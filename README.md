@@ -1,13 +1,12 @@
 # Tela WebUI
 
 <p align="center">
-  <img alt="Windows" src="https://img.shields.io/badge/platform-Windows%2010%2F11-0078D4?logo=windows&logoColor=white">
+  <img alt="Windows 10/11" src="https://img.shields.io/badge/platform-Windows%2010%2F11-0078D4?logo=windows&logoColor=white">
   <img alt="Python 3.10+" src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white">
   <img alt="React 19" src="https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=111">
-  <img alt="Vite 8" src="https://img.shields.io/badge/Vite-8-646CFF?logo=vite&logoColor=white">
   <img alt="Tela CLI" src="https://img.shields.io/badge/engine-Tela%20CLI-3FE0B4">
-  <img alt="MiniMax H3" src="https://img.shields.io/badge/model-MiniMax--H3-8B5CF6">
-  <img alt="Local first" src="https://img.shields.io/badge/local--first-offline--friendly-2EA043">
+  <img alt="MiniMax H3" src="https://img.shields.io/badge/model-MiniMax%20H3-7B61FF">
+  <img alt="Local first" src="https://img.shields.io/badge/local--first-yes-2EA043">
 </p>
 
 <p align="center">
@@ -16,107 +15,95 @@
 
 ![Tela WebUI 创作主控台](docs/screenshots/creator.png)
 
-Tela WebUI 是围绕 [Tela](https://github.com/sfumato-ai/tela) 命令行引擎构建的本地优先 WebUI。它把 `tela render` 封装成五步创作向导，覆盖文生视频、首尾帧、参考生视频、视频换人、短剧分镜、视频续写、图片创作和独立超分；同时提供实时采样预览、作品库、提示词模板、中英双语示例、角色 RefMod、模型管理与引擎升级。
+Tela WebUI 是围绕 [Tela](https://github.com/sfumato-ai/tela) CLI 构建的本地优先 WebUI。它把 `tela render` 封装成五步创作向导，覆盖文生视频、首尾帧、参考生视频、视频换人、短剧分镜、视频续写、图片创作和独立超分，并提供实时预览、作品库、双语提示词模板、AI 提示词助手、成片水印、角色 RefMod 和模型管理。
 
-> 这是一个本地桌面工作台，不是云服务。服务默认只监听 `127.0.0.1`，素材和成片保存在本机；运行前仍需自行准备 Tela 运行时与模型权重。
+> 这是本地桌面工作台，不是云服务。服务默认只监听 `127.0.0.1`，素材、任务记录和成片都保存在本机。只有主动使用 AI 提示词助手时，提示词才会发送到你配置的 AI 接口。
 
-## 亮点
+## 功能概览
 
-- **8 个主工作流**：从单镜头视频到短剧分镜，从图片换装到视频换人，都在同一套五步向导里完成。
-- **本地优先**：提示词、上传素材、生成结果和任务记录不经过第三方云服务。
-- **实时采样预览**：生成过程中显示 Tela 返回的采样画面、进度、耗时和完整日志，完成后自动切换成片。
-- **提示词模板与示例库**：按工作流提供可直接套用的中文模板；9 个完整示例提供中文、英文和中英对照版本。
-- **角色与镜头连续性**：支持 RefMod 烘焙、短剧逐镜参数、视频续写和作品库参数复用，适合连续镜头生产。
-- **模型管理完整**：模型扫描、角色校验、缺失组件检查、HTTPS 直链下载、进度显示和引擎升级都在页面内完成。
-- **8 GB 显存友好**：内置 INT4 / INT8 精度切换、4 / 6 / 8 步加速预设，以及显存和内存预算提示。
-
-## 界面预览
-
-### 示例灵感库
-
-按创作目标筛选案例，详情里提供操作步骤、素材清单、推荐参数和可直接复制的提示词。
-
-![示例灵感库](docs/screenshots/examples.png)
-
-### 中英双语提示词
-
-同一个案例可以在中文、English 和对照视图之间切换；中文用于理解，正式提交时建议优先使用英文版。
-
-![中英双语示例提示词](docs/screenshots/bilingual.png)
+| 功能 | 说明 |
+| --- | --- |
+| **8 个主工作流** | 文生视频、首尾帧、参考生视频、视频换人、短剧分镜、视频续写、图片创作、独立超分 |
+| **五步创作向导** | 从素材与模型，到提示词、输出参数和最终检查，减少命令行参数切换 |
+| **实时采样预览** | 显示 Tela 返回的采样画面、进度、耗时与完整日志，完成后自动切换到成片 |
+| **中英双语提示词模板** | 每个工作流提供对应模板，可切换中文或 English；占位符会自动转成中性描述 |
+| **AI 提示词助手** | 连接 OpenAI 兼容接口，可优化当前提示词，或从一句描述生成完整提示词 |
+| **成片水印** | 图片和视频独立开关，自定义文字，默认右下角灰色 `xin`，由 ffmpeg 后处理 |
+| **角色与镜头连续性** | RefMod 烘焙、逐镜参数、视频续写和作品库参数复用 |
+| **本地模型管理** | 模型扫描、完整性检查、HTTPS 下载、缺失组件提示和引擎升级 |
+| **8 GB 显存友好** | INT4 / INT8 精度切换、4 / 6 / 8 步加速预设、显存与内存预算提示 |
 
 ## 支持的工作流
 
 | 主入口 | Tela 模式 | 适合做什么 | 关键能力 |
 | --- | --- | --- | --- |
-| **文生视频** | T2VA | 从一句描述快速构思镜头、人物动作和环境声 | 单镜叙事、对白口播、产品广告、长视频分段模板 |
-| **首尾帧** | FL2VA | 控制一段运动的起点与终点，做转场、循环或动作过渡 | 首帧 / 尾帧、单镜到底、起止构图锁定 |
-| **参考生视频** | Ref2VA | 用图片、视频或音频参考主体、风格、动作或声音 | 多素材参考、动作迁移、声音参考、主体一致性 |
-| **视频换人** | Ref2VA + RefMod | 保留原视频的表演、机位和原声，替换角色身份 | 人物参考、RefMod 烘焙、强度与 copies、原声沿用 |
-| **短剧分镜** | `--shots` | 把剧情拆成多个连续镜头，逐镜设置提示词、时长和 RefMod | 逐镜参数、自动 / 手动音频、镜头衔接、中英模板 |
-| **视频续写** | `--extend` | 从上一段视频的结尾继续生成下一段 | 衔接帧、续写时长、`:no-audio`、`:soft` 等模式 |
-| **图片创作** | H3-Image | 生成单张图片，或用人像图 + 服装图做换脸、换装与合成 | 多参考图、H3 图片模板、6 步 PDD Euler、自动匹配图片 VAE |
-| **独立超分** | RelayVSR / SeedVR2 | 放大已有图片或视频，不重新生成内容 | 不加载主模型、不写提示词、保留原 FPS 与音轨 |
+| **文生视频** | T2VA | 从文字快速构思镜头、动作、环境与声音 | 单镜叙事、对白、产品广告、长视频分段 |
+| **首尾帧** | FL2VA | 控制一段运动的起点和终点 | 首帧、尾帧、首尾转场、无缝循环 |
+| **参考生视频** | Ref2VA | 参考人物、风格、动作、镜头或声音 | 图片 / 视频 / 音频多参考、动作迁移 |
+| **视频换人** | Ref2VA + RefMod | 保留表演和机位，替换角色身份 | 人物图、参考视频、RefMod、原声沿用 |
+| **短剧分镜** | `--shots` | 把剧情拆成多个连续镜头 | 逐镜提示词、时长、seed、RefMod 与衔接 |
+| **视频续写** | `--extend` | 从上一段结尾继续动作或对白 | 锚定帧、续写时长、`:no-audio`、`:soft` |
+| **图片创作** | H3-Image | 文生图、人物换装、换脸海报、图片精修 | 多参考图、6 步 PDD Euler、自动图片 VAE |
+| **独立超分** | RelayVSR / SeedVR2 | 放大已有图片或视频 | 不加载主模型、保留视频 FPS 与音轨 |
 
-“配音重制”和“局部重绘”仍保留后端兼容与历史任务能力，但不再出现在新任务主入口中，避免普通创作流程过于复杂。
+“配音重制”和“局部重绘”保留后端兼容与历史任务能力，但默认不出现在新任务主入口中。
 
-> 图片换脸 / 换装使用整图参考重建，不是像素级脸部融合。需要严格的逐像素局部编辑时，应使用遮罩工作流或外部修图工具。
+> 图片换脸 / 换装使用整图参考重建，不是像素级 FaceFusion。需要严格局部编辑时，应使用遮罩工作流或外部修图工具。
 
-## 推荐使用路径
+## 界面预览
 
-### 图片换装 / 换脸
+### 示例灵感库
 
-1. 选择 **图片创作**。
-2. 上传人物图和服装图，按顺序使用 `<Picture 1>`、`<Picture 2>` 引用。
-3. 选择“人物换装”或“人物换脸海报”模板，补充要保留与要改变的特征。
-4. 使用 H3-Image INT4 / INT8 模型生成；满意后可在作品库复用参数。
+按创作目标筛选案例，详情包含操作步骤、素材清单、推荐参数和中英文提示词。
 
-### 视频换人
+![示例灵感库](docs/screenshots/examples.png)
 
-1. 准备一张清晰的人物正脸或半身照，以及一段带表演的参考视频。
-2. 若同一角色会出现在多个镜头，先在“角色一致性”里烘焙 RefMod。
-3. 在“视频换人”中组合人物图、参考视频和 RefMod，强度从 `0.85` 起步。
-4. 选择“原声换人”或“换人并生成台词”模板，写清保留哪些身份特征、允许哪些动作与背景变化。
+### 中英双语提示词
 
-### 短剧生产
+同一案例可切换中文、English 和对照视图，方便理解结构并直接套用。
 
-1. 用 **图片创作** 确定角色定妆图和关键场景图。
-2. 用 **短剧分镜** 拆分镜头，逐镜填写动作、台词、时长和 RefMod。
-3. 需要延续上一镜时使用 **视频续写**；需要替换演员时使用 **视频换人**。
-4. 成片完成后用 **独立超分** 放大，保留原 FPS 与音轨。
+![中英双语提示词](docs/screenshots/bilingual.png)
+
+### 提示词模板与成片水印
+
+模板支持中英文切换；水印默认开启，可在图片和视频之间分别控制。
+
+![提示词模板与成片水印](docs/screenshots/watermark.png)
 
 ## 快速开始
 
-### 1. 环境要求
+### 环境要求
 
 - Windows 10 / 11 x86_64
-- NVIDIA RTX 20 / 30 / 40 / 50 系列显卡；Tela 当前构建支持 `sm_86 / sm_89 / sm_120`
-- 建议至少 8 GB 显存、16 GB 内存；8 GB 显存机器优先使用 INT4 与 4 步加速预设
+- NVIDIA RTX 20 / 30 / 40 / 50 系列显卡，Tela 当前构建支持 `sm_86 / sm_89 / sm_120`
+- 建议至少 8 GB 显存、16 GB 内存；8 GB 显存优先使用 INT4 和 4 步预设
 - Python 3.10+
 - `ffmpeg` 与 `ffprobe` 已加入 `PATH`
-- Node.js `20.19+` 或 `22.12+`：仅修改前端源码时需要，直接运行 WebUI 不需要
+- Node.js `20.19+` 或 `22.12+`：仅修改前端源码时需要
 
-### 2. 获取项目与 Tela 引擎
+### 1. 获取项目
 
 ```powershell
 git clone https://github.com/xinx1999/tela-webui.git
 cd tela-webui
 ```
 
-从 [Tela Releases](https://github.com/sfumato-ai/tela/releases/latest) 下载 Windows 包并解压。建议把 WebUI、Tela 运行时和模型目录分开存放。
+### 2. 准备 Tela
+
+从 [Tela Releases](https://github.com/sfumato-ai/tela/releases/latest) 下载 Windows 包并解压：
 
 | 文件 | 适用环境 |
 | --- | --- |
 | `tela-windows-x86_64-cu134.zip` | CUDA 13.0+ / R580+ |
 | `tela-windows-x86_64-cu128.zip` | CUDA 12.8+ / R570+ |
-| `tela-windows-x86_64.zip` | 同 `cu128` |
 
-解压后确认存在 `bin\tela.exe`，并运行：
+确认存在 `bin\tela.exe`，然后运行：
 
 ```powershell
 bin\tela.exe doctor
 ```
 
-也可以使用官方 PowerShell 安装脚本：
+也可以使用官方安装脚本：
 
 ```powershell
 irm https://raw.githubusercontent.com/sfumato-ai/tela/main/install.ps1 | iex
@@ -130,7 +117,7 @@ irm https://raw.githubusercontent.com/sfumato-ai/tela/main/install.ps1 | iex
 pip install -U huggingface_hub
 ```
 
-以 INT8 基础视频栈为例，把 `$MODELS` 改成你的模型根目录：
+以 INT8 视频基础栈为例，把 `$MODELS` 改成你的模型根目录：
 
 ```powershell
 $MODELS = "D:\tela\models"
@@ -145,7 +132,7 @@ hf download Comfy-Org/MiniMax-H3 `
   --local-dir $MODELS
 ```
 
-使用 H3-Image 做图片创作时，再下载图片主模型和 2D VAE：
+图片创作还需要 H3-Image 主模型和 2D VAE：
 
 ```powershell
 hf download Comfy-Org/MiniMax-H3-Image `
@@ -157,96 +144,108 @@ hf download ostris/ostris_h3_image_vae `
   --local-dir "$MODELS\vae"
 ```
 
-常用模型仓库：
+常用仓库：
 
 | 仓库 | 用途 |
 | --- | --- |
 | [Comfy-Org/MiniMax-H3](https://huggingface.co/Comfy-Org/MiniMax-H3) | 视频 DiT、文本编码器、视频 / 音频 VAE、Turbo LoRA |
 | [Comfy-Org/MiniMax-H3-Image](https://huggingface.co/Comfy-Org/MiniMax-H3-Image) | H3 图片主模型 |
-| [ostris/ostris_h3_image_vae](https://huggingface.co/ostris/ostris_h3_image_vae) | 生图专用 2D VAE |
-| [MiniMaxAI/MiniMax-H3](https://huggingface.co/MiniMaxAI/MiniMax-H3) | 官方原始模型与提示词指南 |
 | [sfumato-ai/MiniMax-H3-INT4](https://huggingface.co/sfumato-ai/MiniMax-H3-INT4) | 低显存 W4A8 权重 |
 | [sfumato-ai/MiniMax-H3-NVFP4](https://huggingface.co/sfumato-ai/MiniMax-H3-NVFP4) | Blackwell NVFP4 权重 |
 
-低显存机器可改用 `sfumato-ai/MiniMax-H3-INT4`。WebUI 也支持在“模型管理”中粘贴 HTTPS 直链下载单个 `.safetensors` / `.pth` / `.pt` / `.gguf` 文件。
+也可以在页面里的“模型管理”中粘贴 HTTPS 直链，下载单个模型文件。
 
-### 4. 目录建议
+### 4. 启动
 
-```text
-D:\123\
-├─ tela-webui\                 # 本工程
-│  ├─ 启动Tela-WebUI.bat
-│  ├─ README.md
-│  └─ webui\
-│     ├─ server.py
-│     ├─ frontend\             # React 源码
-│     ├─ static\               # 构建产物，后端托管
-│     └─ data\                 # 上传、输出、任务记录（运行时生成）
-│
-└─ tela\                       # Tela 运行时和模型
-   ├─ bin\tela.exe
-   ├─ models\
-   │  ├─ diffusion_models\     # DiT 主模型
-   │  ├─ text_encoders\        # Qwen3-VL 文本编码器
-   │  ├─ vae\                  # 视频 / 音频 / 生图 VAE
-   │  ├─ loras\                # Turbo / 加速 LoRA
-   │  ├─ refmods\              # 角色 RefMod
-   │  ├─ upscale_models\       # RelayVSR / SeedVR2
-   │  └─ model_patches\        # ControlNet / patch
-   └─ presets\                 # Tela 原生文本预设
-```
-
-模型根目录可以在页面右上角“模型路径”中修改，也可以用 `TELA_MODELS` 指定。不要把几十 GB 的权重放进 `webui\static\` 或 `webui\data\`。
-
-### 5. 启动
-
-最简单的方式是双击根目录的启动脚本：
+双击根目录的启动脚本：
 
 ```bat
 启动Tela-WebUI.bat
 启动Tela-WebUI.bat 8791
 ```
 
-手动启动：
+或手动启动：
 
 ```powershell
 python webui\server.py --open
 python webui\server.py --port 8791 --open
 ```
 
-浏览器打开 `http://127.0.0.1:8790/`（端口按实际为准）。第一次进入后：
+浏览器打开 `http://127.0.0.1:8790/`。首次进入后：
 
 1. 点右上角 **模型路径**，确认 `tela.exe` 和模型根目录正确。
-2. 点 **刷新检测**，直到顶部显示“引擎就绪”并有可用主模型。
-3. 从“创作台”选择工作流，或先浏览“示例”套用一个完整案例。
+2. 点 **刷新检测**，直到顶部显示引擎就绪和可用主模型。
+3. 从“创作台”开始，或先浏览“示例”套用完整案例。
 
-## 模型与显存策略
+建议把 WebUI、Tela 运行时和模型目录分开存放。模型根目录可以在页面中修改，也可以用 `TELA_MODELS` 指定。
 
-- WebUI 默认优先使用 INT4 / 4 步配置；可在“模型与步数”中切换 INT8 或 6 / 8 步预设。
-- H3-Image 使用 checkpoint 内置的 6 步 PDD Euler 调度，不需要视频 Turbo LoRA。
-- 8 GB 显存建议从 `736×1280`、`124` 帧、INT4、4 步开始；确认稳定后再提高分辨率或步数。
-- 任务按顺序执行，避免多个 Tela 进程同时争抢显存。
-- 模型扫描会检查 safetensors 文件头并排除截断模型；运行时还会提示缺少的文本编码器、VAE 或主模型。
-- 切换精度时，WebUI 会重新匹配主模型、文本编码器和量化参数，不要手动混用 INT4 与 INT8 组件。
+## 使用要点
 
-## 提示词模板与示例灵感库
+### 图片换装 / 换脸
 
-提示词框下方会根据当前工作流给出不同模板，而不是一条通用模板：
+1. 选择 **图片创作**。
+2. 按顺序上传人物图和服装图或场景图。
+3. 使用“人物换装”或“人物换脸海报”模板，并补充需要保留和改变的特征。
+4. 先用 1 MP 检查脸、手和服装结构，再按显存情况提高分辨率。
 
-- **图片创作**：H3 文生图、人物换装、人物换脸海报、图片编辑 / 精修、产品多参考。
-- **文生视频**：单镜叙事、对白口播、产品广告、长视频分段。
-- **首尾帧**：动画、转场、循环。
-- **参考生视频**：多素材融合、动作迁移、声音参考。
-- **视频换人**：原声换人、换人并生成台词。
-- **短剧分镜**：剧情四镜、双人对白、产品广告、动作段落。
-- **视频续写**：动作、对白、空镜续写。
+### 视频换人
 
-模板里的 `【】` 是待替换占位符。先换成具体主体、动作、镜头、光线和声音，再提交。示例库按“电影感镜头、人物一致性、剧情与续写、图片换装/换脸、画质增强”分类，并提供中文、English 和对照三种视图。
+1. 准备清晰的人物正脸或半身照，以及带表演的参考视频。
+2. 同一角色跨多个镜头时，先在“角色一致性”中烘焙 RefMod。
+3. 在“视频换人”里组合人物图、参考视频与 RefMod，强度可从 `0.85` 起步。
+4. 选择“原声换人”或“换人并生成台词”，明确身份、动作和背景的保留范围。
 
-官方提示词指南：
+### 短剧生产
+
+1. 用 **图片创作** 确定角色定妆图和关键场景。
+2. 用 **短剧分镜** 拆分镜头，逐镜填写动作、台词、时长和 RefMod。
+3. 需要延续上一镜时使用 **视频续写**；需要替换演员时使用 **视频换人**。
+4. 完成后用 **独立超分** 放大，视频会保留原 FPS 与音轨。
+
+### 提示词模板
+
+- 模板会随当前工作流变化，不使用一条通用提示词。
+- 可在模板卡片右上角切换中文 / English。
+- 模板中的 `【】` 是编辑提示，套用时会自动替换为可编辑的中性默认值。
+- 前后端在提交前还会再次清理占位标签，避免说明文字被画进成片。
+
+示例库按“电影感镜头、人物一致性、剧情与续写、图片换装/换脸、画质增强”分类。官方提示词指南：
 
 - [MiniMax-H3 基础视频提示词](https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/docs/VIDEO_PROMPT_WRITING_GUIDE_base_en.md)
 - [MiniMax-H3 参考视频提示词](https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/docs/VIDEO_PROMPT_WRITING_GUIDE_ref_en.md)
+
+### AI 提示词助手
+
+顶栏“AI 模型”用于连接 OpenAI 兼容的 Chat Completions 接口：
+
+- **接口地址**：例如 `http://127.0.0.1:3425/v1`，也支持完整 `/v1/chat/completions`。
+- **API Key**：仅保存在本机 `webui/data/settings.json`；无鉴权接口可留空。
+- **模型名称**：填写服务商提供的模型 ID，可先点“测试连接”。
+
+提示词框标题旁会显示“AI 优化”：
+
+- **优化当前提示词**：保留原意、参考语法与 `||` 分段，补全动作、镜头、光线和声音。
+- **一句话生成**：从简短描述生成可提交的完整提示词。
+- 结果会先进入预览，可修改后再替换当前提示词。
+
+### 成片水印
+
+创作向导第 3 步提供水印设置：
+
+- 默认开启，默认文字为 `xin`。
+- 图片和视频可以分别选择是否添加。
+- 灰色半透明字体，位于右下角。
+- 由 ffmpeg 在生成完成后叠加，不写入提示词。
+- 缺少 ffmpeg 或字体时，任务仍会保留原片并在实时日志中提示。
+
+## 模型与显存策略
+
+- 默认优先使用 INT4 / 4 步配置，可在“模型与步数”中切换 INT8 或 6 / 8 步。
+- H3-Image 使用 checkpoint 内置的 6 步 PDD Euler 调度，不需要视频 Turbo LoRA。
+- 8 GB 显存建议从 `736×1280`、`124` 帧、INT4、4 步开始。
+- 所有任务串行执行，避免多个 Tela 进程同时争抢显存。
+- 模型扫描会检查 safetensors 文件头，并提示缺少的文本编码器、VAE 或主模型。
+- 切换精度时，WebUI 会重新匹配主模型、文本编码器和量化参数，不要混用 INT4 与 INT8 组件。
 
 ## 项目结构
 
@@ -254,20 +253,21 @@ python webui\server.py --port 8791 --open
 tela-webui/
 ├─ README.md
 ├─ 启动Tela-WebUI.bat
-├─ docs/screenshots/           # README 截图
-├─ tests/
-│  └─ test_webui.py
+├─ docs/screenshots/
+├─ tests/test_webui.py
 └─ webui/
-   ├─ server.py                # Python 标准库 HTTP 服务与任务队列
-   ├─ model_files.py           # 模型扫描、文件头检查与角色识别
+   ├─ server.py                # HTTP 服务、任务队列与媒体后处理
+   ├─ model_files.py           # 模型扫描与完整性检查
    ├─ model_downloads.py       # HTTPS 模型下载
-   ├─ engine_upgrade.py        # Tela release 检查与升级
+   ├─ engine_upgrade.py        # Tela 版本检查与升级
    ├─ frontend/                # React + Vite 源码
-   ├─ static/                  # 构建产物，由后端直接托管
-   └─ data/                    # uploads / outputs / jobs.json / settings.json
+   ├─ static/                  # 构建产物，由后端托管
+   └─ data/                    # uploads / outputs / jobs / settings
 ```
 
-后端只使用 Python 标准库，没有数据库依赖。任务记录写入 `webui\data\jobs.json`，运行时输出写入 `webui\data\outputs\`，每个任务还会保存 `.meta.json` 参数快照。
+后端只使用 Python 标准库，不需要数据库。任务记录写入 `webui/data/jobs.json`，输出位于 `webui/data/outputs/`，每个任务还会保存 `.meta.json` 参数快照。
+
+WebUI 直接调用 `tela render`，不依赖 `tela serve`，因此失败时可以看到完整 CLI 输出；代价是每个任务由 Tela 重新加载模型，不会长期保留热权重。
 
 ## 开发与测试
 
@@ -279,7 +279,7 @@ npm install
 npm run build
 ```
 
-构建产物会写入 `webui/static/`，后端无需重启即可托管新文件。开发时可运行 `npm run dev`，并把 API 代理到后端 `127.0.0.1:8790`。
+构建产物写入 `webui/static/`。开发时可运行 `npm run dev`，并把 API 代理到 `127.0.0.1:8790`。
 
 运行后端测试：
 
@@ -287,40 +287,37 @@ npm run build
 python -m unittest discover -s tests -v
 ```
 
-## 安全边界
+## 安全与隐私
 
 - 默认只监听 `127.0.0.1`，只有显式传入 `--host` 才会监听其他网卡。
-- 只调用本地 `tela.exe`，参数以数组传递，不经过 shell 拼接用户输入。
+- 只调用本地 `tela.exe`，命令参数以数组传递，不经过 shell 拼接用户输入。
 - 静态资源、上传素材和媒体输出都有目录边界检查，文件名会被清洗。
-- 模型下载只接受 HTTPS 直链与已知模型文件类型，目标限制在模型根目录下的已知子目录。
-- safetensors 会校验文件头；其他模型格式至少检查非空，下载完成后原子落盘。
+- 模型下载只接受 HTTPS 直链和已知模型文件类型。
+- safetensors 会校验文件头，其他模型格式至少检查非空，并原子落盘。
 - 页面不加载外部字体、脚本或 CDN 资源。
-
-## 与 `tela serve` 的区别
-
-官方 `tela serve` 提供 OpenAI 兼容 HTTP API，但没有完整网页工作台。本 WebUI 直接调用 `tela render`，不需要先启动或管理 `tela serve`，因此失败时能看到完整 CLI 输出；代价是每个任务由 Tela 重新加载模型，不会长期保留热权重。
+- 只有点击“测试连接”或“AI 优化”时，WebUI 才会访问配置的 AI 接口。
 
 ## 常见问题
 
 **页面显示“未发现模型”**
 
-检查模型根目录是否包含 `diffusion_models`、`text_encoders`、`vae`、`loras` 等子目录，然后点“刷新检测”。文件不完整或被截断时，WebUI 会在模型面板标红。
+检查模型根目录是否包含 `diffusion_models`、`text_encoders`、`vae`、`loras` 等子目录，然后点“刷新检测”。
 
 **引擎异常或显卡不可用**
 
-先运行 `bin\tela.exe doctor`。确认显卡架构在 `sm_86 / sm_89 / sm_120` 范围内，并检查 CUDA 驱动版本是否匹配下载的 Tela 包。
+先运行 `bin\tela.exe doctor`，确认显卡架构和 CUDA 驱动版本与 Tela 包匹配。
 
 **8 GB 显存生成失败**
 
-先用 INT4、4 步、`736×1280`、`124` 帧测试；关闭其他占用显存的程序，必要时降低分辨率或拆成更短镜头。
-
-**中文路径或中文提示词**
-
-WebUI 会把中文提示词写入 UTF-8 临时文件并通过 `@file` 传给 Tela；中文路径会优先使用 ASCII 短路径或硬链接。仍建议模型目录和输出目录尽量使用简单的英文路径。
+先用 INT4、4 步、`736×1280`、`124` 帧测试；关闭其他占用显存的程序，必要时降低分辨率或拆分镜头。
 
 **任务为什么排队**
 
-所有生成任务串行执行，以避免多个 Tela 进程争抢显存。可以在“最近任务”中查看队列、停止当前任务或重试失败任务。
+所有生成任务串行执行，避免多个 Tela 进程争抢显存。可在“最近任务”中查看、停止或重试。
+
+**中文路径或中文提示词**
+
+WebUI 会把中文提示词写入 UTF-8 临时文件并通过 `@file` 传给 Tela。仍建议模型目录和输出目录尽量使用简单的英文路径。
 
 ## 相关链接
 
