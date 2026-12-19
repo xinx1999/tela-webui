@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  api, postJson, alignedResolution, align32,
-  alignFramesUp, basename, toast,
+  api, postJson, alignedResolution, align32, ASPECTS,
+  alignFramesUp, nearestAlignedFrames, basename, toast, uploadPreviewUrl,
   H3_MAX_SINGLE_PASS_FRAMES, countPromptBeats, recommendedLongVideoBeats,
 } from "./api.js";
 import { Topbar } from "./Topbar.jsx";
@@ -19,7 +19,7 @@ import { RefModManager } from "./RefModManager.jsx";
 import { readRecipes, writeRecipes } from "./RecipeManager.jsx";
 import {
   resolveQuickPreset, QUICK_MODE_LABELS, loraVisibleFor,
-  quantForPrecision, loraModifierForPrecision,
+  loraModifierForPrecision, isCharacterSwapModel,
 } from "./ModelPanel.jsx";
 import { neutralizeTemplatePlaceholders, storyboardFrameCount } from "./storyboard.js";
 import { DEFAULT_WORKFLOW, getWorkflow, workflowForMode, workflowForParams } from "./workflows.js";
@@ -85,6 +85,86 @@ function workflowPatch(workflowId) {
       storyboard: [],
     } : {}),
   };
+}
+
+function closestAspect(width, height) {
+  const ratio = Number(width) > 0 && Number(height) > 0
+    ? Number(width) / Number(height)
+    : 9 / 16;
+  let best = ASPECTS[0][0];
+  let bestError = Infinity;
+  for (const [value] of ASPECTS) {
+    const [left, right] = value.split(":").map(Number);
+    const candidate = left / right;
+    const error = Math.abs(Math.log(candidate / ratio));
+    if (error < bestError) {
+      best = value;
+      bestError = error;
+    }
+  }
+  return best;
+}
+
+function characterResolution(refs = []) {
+  const video = refs.find((item) => item.kind === "video" && item.width && item.height);
+  const aspect = video ? closestAspect(video.width, video.height) : "9:16";
+  return { aspect, ...alignedResolution(aspect, "0.57") };
+}
+
+function characterPipelinePatch(models, precision = "auto", refs = []) {
+  const preset = resolveQuickPreset("ref2va", 6, models, precision, "character");
+  const size = characterResolution(refs);
+  const video = refs.find((item) => item.kind === "video" && item.duration);
+  const patch = {
+    mode: "ref2va",
+    workflow: "character",
+    customRes: true,
+    customWidth: size.width,
+    customHeight: size.height,
+    aspect: size.aspect,
+    preset: "",
+    pins: "",
+    keyframeUntil: "",
+    sampler: "lcm",
+    steps: "6",
+    cfg: "1",
+    spark: true,
+    audio: "forced",
+    quant: "",
+    checkpoint: "",
+    ...(video ? { frames: Math.min(5000, nearestAlignedFrames(video.duration * 24)) } : {}),
+  };
+  if (!preset.base) return patch;
+  const swapLora = preset.lora;
+  return {
+    ...patch,
+    swapLoraPath: swapLora?.path || "",
+    swapLoraModifier: swapLora
+      ? loraModifierForPrecision(preset.precision)
+      : "",
+    checkpoint: preset.base.path,
+    preset: preset.preset,
+    precision: preset.precision,
+    sampler: preset.recipe.sampler,
+    steps: String(preset.steps),
+    cfg: String(preset.recipe.cfg),
+    knots: preset.recipe.knots,
+    shift: preset.recipe.shift,
+    textEncoder: preset.textEncoder?.path || "",
+    quant: preset.quant,
+  };
+}
+
+function pipelineLoraMap(models, patch) {
+  const next = new Map();
+  for (const item of models.loras) {
+    next.set(item.path, {
+      checked: patch.swapLoraPath === item.path,
+      strength: 1,
+      modifier: patch.swapLoraPath === item.path ? patch.swapLoraModifier : "",
+    });
+  }
+  return next;
 }
 
 const EXAMPLE_MEDIA_RESET = {
@@ -215,7 +295,7 @@ export default function App() {
     refTokens: "", refMask: "", refVlmDrop: "", refCache: "",
     windowFrames: "", windowOverlap: "", windowRope: "", windowBlend: "",
     cudaGraph: "", swiglu: "", sparkReblock: "", gpuLimit: "", qkvChunk: "", preloadCodecs: "",
-    refinerResidency: "", dub: "", dubName: "", dubUrl: "", remake: "", platoKey: "", dwdAdapter: "",
+    refinerResidency: "", dub: "", dubName: "", dubUrl: "", platoKey: "", dwdAdapter: "",
     storyboardEnabled: false, storyboard: [],
     extendClip: "", extendClipName: "", extendClipUrl: "",
     extendFrames: "", extendAt: "", extendNoAudio: false, extendSoft: false,
@@ -308,6 +388,23 @@ export default function App() {
   const applyModeDefault = useCallback((mode, { notify = false, workflowId = "" } = {}) => {
     const flow = getWorkflow(workflowId || workflowForMode(mode));
     const precision = creative.precision || "int4";
+    if (flow.id === "character") {
+      const patch = characterPipelinePatch(models, "auto", refs);
+      setCreative((prev) => ({
+        ...prev,
+        ...workflowPatch(flow.id),
+        ...patch,
+      }));
+      setLoras(pipelineLoraMap(models, patch));
+      if (!patch.checkpoint && notify) {
+        toast(
+          "未找到可用于视频换人的 H3 Ref2VA / Singularity 主模型。",
+          "warning",
+          8000
+        );
+      }
+      return Boolean(patch.checkpoint);
+    }
     const preset = resolveQuickPreset(mode, 4, models, precision);
     if (!preset.base) {
       setCreative((prev) => ({
@@ -350,7 +447,7 @@ export default function App() {
     }
     setLoras(next);
     return true;
-  }, [models, creative.precision]);
+  }, [models, creative.precision, refs]);
 
   const applyWorkflow = useCallback((workflowId) => {
     const flow = getWorkflow(workflowId);
@@ -378,7 +475,8 @@ export default function App() {
       return;
     }
     const leavingUpscale = creative.workflow === "upscale" || creative.mode === "upscale";
-    if (creative.mode === flow.mode) {
+    const changesSwapPipeline = flow.id === "character" || creative.workflow === "character";
+    if (creative.mode === flow.mode && !changesSwapPipeline) {
       setCreative((prev) => ({
         ...prev,
         ...workflowPatch(flow.id),
@@ -438,6 +536,24 @@ export default function App() {
     applyModeDefault(creative.mode, { workflowId: creative.workflow });
   }, [models, creative.mode, creative.workflow, applyModeDefault]);
 
+  const videoSwapPipelineInitialized = useRef(false);
+  useEffect(() => {
+    if (creative.workflow !== "character") {
+      videoSwapPipelineInitialized.current = false;
+      return;
+    }
+    if (videoSwapPipelineInitialized.current) return;
+    const selectedModel = models.checkpoints.find((item) => item.path === creative.checkpoint);
+    const hasSwapModel = models.checkpoints.some((item) => isCharacterSwapModel(item));
+    const selectedSwapModel = isCharacterSwapModel(
+      selectedModel || basename(creative.checkpoint || "")
+    );
+    if (hasSwapModel && !selectedSwapModel) {
+      applyModeDefault("ref2va", { workflowId: "character" });
+    }
+    if (hasSwapModel || selectedSwapModel) videoSwapPipelineInitialized.current = true;
+  }, [models, creative.workflow, creative.checkpoint, applyModeDefault]);
+
   const resolution = useMemo(() => {
     if (creative.customRes) {
       return {
@@ -494,10 +610,21 @@ export default function App() {
       creative: { ...creative },
       loras: selectedLoras.map((item) => ({ ...item })),
       refs: refs.map((item) => ({
-        path: item.path, name: item.name, kind: item.kind, url: item.url || "",
+        path: item.path,
+        name: item.name,
+        kind: item.kind,
+        url: uploadPreviewUrl(item.path, item.url),
       })),
-      firstFrame: firstFrame ? { path: firstFrame.path, name: firstFrame.name } : null,
-      lastFrame: lastFrame ? { path: lastFrame.path, name: lastFrame.name } : null,
+      firstFrame: firstFrame ? {
+        path: firstFrame.path,
+        name: firstFrame.name,
+        url: uploadPreviewUrl(firstFrame.path, firstFrame.url),
+      } : null,
+      lastFrame: lastFrame ? {
+        path: lastFrame.path,
+        name: lastFrame.name,
+        url: uploadPreviewUrl(lastFrame.path, lastFrame.url),
+      } : null,
     };
     persistRecipes([recipe, ...recipes].slice(0, 30));
     toast(`已保存配方「${recipe.name}」。`, "success", 4200);
@@ -520,10 +647,19 @@ export default function App() {
     setCreative({ ...DEFAULTS, ...recipe.creative });
     setLoras(nextLoras);
     setRefs((Array.isArray(recipe.refs) ? recipe.refs : []).map((item) => ({
-      path: item.path || "", name: item.name || basename(item.path || ""), kind: item.kind || "image", url: item.url || "",
+      path: item.path || "",
+      name: item.name || basename(item.path || ""),
+      kind: item.kind || "image",
+      url: uploadPreviewUrl(item.path, item.url),
     })));
-    setFirstFrame(recipe.firstFrame ? { ...recipe.firstFrame } : null);
-    setLastFrame(recipe.lastFrame ? { ...recipe.lastFrame } : null);
+    setFirstFrame(recipe.firstFrame ? {
+      ...recipe.firstFrame,
+      url: uploadPreviewUrl(recipe.firstFrame.path, recipe.firstFrame.url),
+    } : null);
+    setLastFrame(recipe.lastFrame ? {
+      ...recipe.lastFrame,
+      url: uploadPreviewUrl(recipe.lastFrame.path, recipe.lastFrame.url),
+    } : null);
     setStep(5);
     setView("create");
     toast(
@@ -587,6 +723,7 @@ export default function App() {
     const cleanNegativePrompt = neutralizeTemplatePlaceholders(creative.negativePrompt.trim());
     const payload = {
       mode,
+      workflow: creative.workflow,
       precision: creative.precision,
       prompt: cleanPrompt,
       negative_prompt: cleanNegativePrompt,
@@ -643,7 +780,6 @@ export default function App() {
       preload_codecs: creative.preloadCodecs,
       refiner_residency: creative.refinerResidency,
       dub: creative.dub.trim(),
-      remake: creative.remake,
       plato_key: creative.platoKey.trim(),
       dwd_adapter: creative.dwdAdapter.trim(),
       storyboard: creative.storyboardEnabled
@@ -671,7 +807,12 @@ export default function App() {
       watermark_video: creative.watermarkVideo !== false,
     };
     if (mode === "ref2va" || mode === "image") {
-      payload.refs = refs.map((r) => ({ path: r.path, name: r.name, kind: r.kind }));
+      payload.refs = refs.map((r) => ({
+        path: r.path,
+        name: r.name,
+        kind: r.kind,
+        url: uploadPreviewUrl(r.path, r.url),
+      }));
     }
     if (mode === "fl2va") {
       payload.first_frame = firstFrame?.path || "";
@@ -691,6 +832,7 @@ export default function App() {
     }
     if (!creative.prompt.trim()) return false;
     if (creative.mode === "ref2va" && !refs.length && !String(creative.refmods || "").trim()) return false;
+    if (creative.workflow === "character" && !refs.some((ref) => ref.kind === "video")) return false;
     if (creative.mode === "fl2va" && !firstFrame && !lastFrame) return false;
     return true;
   }, [creative, refs, firstFrame, lastFrame]);
@@ -758,6 +900,31 @@ export default function App() {
     if (creative.mode === "ref2va" && !refs.length && !String(creative.refmods || "").trim()) {
       throw new Error("Ref2VA 至少需要添加一个参考素材，或选择已烘焙的 RefMod。");
     }
+    if (
+      creative.workflow === "character"
+      && !refs.some((ref) => ref.kind === "image")
+      && !String(creative.refmods || "").trim()
+    ) {
+      throw new Error("视频换人需要人物参考图或角色 RefMod，不能只上传参考视频。");
+    }
+    if (creative.workflow === "character") {
+      const sourceVideos = refs.filter((ref) => ref.kind === "video");
+      if (!sourceVideos.length) {
+        throw new Error("视频换人必须先上传一段带表演的参考视频。");
+      }
+      if (sourceVideos.length > 1) {
+        throw new Error("视频换人一次只能使用一段表演参考视频。");
+      }
+      const selectedModel = models.checkpoints.find(
+        (item) => item.path === creative.checkpoint
+      );
+      const selectedSwapModel = selectedModel || basename(creative.checkpoint || "");
+      if (!isCharacterSwapModel(selectedSwapModel)) {
+        throw new Error(
+          "视频换人需要使用 H3 Ref2VA（推荐 Singularity）主模型；请回到「模型与步数」重新应用换人管线。"
+        );
+      }
+    }
     if (creative.mode === "fl2va" && !firstFrame && !lastFrame) throw new Error("FL2VA 模式至少需要首帧或尾帧图片。");
     if (!creative.checkpoint) throw new Error("还没有可用的主模型，请先配置模型路径并选择主模型。");
     const steps = Math.round(Number(creative.steps) || 6);
@@ -810,7 +977,7 @@ export default function App() {
         if (t && t !== "none" && !/^f\d+$/.test(t)) throw new Error("关键帧固定仅支持 f0、f1 等帧号或 none。");
       }
     }
-  }, [settings, creative, refs, firstFrame, lastFrame, effectiveFrames]);
+  }, [settings, creative, refs, firstFrame, lastFrame, effectiveFrames, refmods]);
 
   const refreshJobs = useCallback(async () => {
     const payload = await api("/api/jobs");
@@ -1014,7 +1181,7 @@ export default function App() {
         upscaleSource: params.source || "",
         upscaleSourceName: params.source_name || basename(params.source || ""),
         upscaleSourceKind: params.source_kind || "",
-        upscaleSourceUrl: params.source_url || "",
+        upscaleSourceUrl: uploadPreviewUrl(params.source, params.source_url),
         upscaleSourceSize: 0,
         upscaleScale: scaleMatch ? scaleMatch[1] : "2",
         upscaleQuant: modifierValue("quant", "auto"),
@@ -1052,6 +1219,17 @@ export default function App() {
     const precision = params.precision || (/int4|w4a4|nvfp4/i.test(params.checkpoint || "") ? "int4" : "int8");
     const width = Number(params.width) || 1056;
     const height = Number(params.height) || 1888;
+    const reusedRefs = (mode === "ref2va" || mode === "image")
+      ? (params.refs || []).map((ref) => ({
+        path: ref.path,
+        url: uploadPreviewUrl(ref.path, ref.url),
+        name: ref.name || basename(ref.path),
+        kind: ref.kind || "image",
+      }))
+      : [];
+    const characterPatch = workflow === "character" && mode === "ref2va"
+      ? characterPipelinePatch(models, "auto", reusedRefs)
+      : null;
     setCreative((prev) => ({
       ...prev,
       mode,
@@ -1112,8 +1290,7 @@ export default function App() {
       refinerResidency: params.refiner_residency || "",
       dub: params.dub || "",
       dubName: params.dub ? basename(params.dub) : "",
-      dubUrl: "",
-      remake: params.remake || "",
+      dubUrl: uploadPreviewUrl(params.dub, params.dub_url),
       platoKey: params.plato_key || "",
       dwdAdapter: params.dwd_adapter || "",
       storyboardEnabled: Array.isArray(params.storyboard) && params.storyboard.length > 0,
@@ -1129,7 +1306,7 @@ export default function App() {
       })),
       extendClip: params.extend_clip || "",
       extendClipName: params.extend_clip ? basename(params.extend_clip) : "",
-      extendClipUrl: "",
+      extendClipUrl: uploadPreviewUrl(params.extend_clip, params.extend_clip_url),
       extendFrames: params.extend_frames || "",
       extendAt: params.extend_at ?? "",
       extendNoAudio: Boolean(params.extend_no_audio),
@@ -1138,25 +1315,25 @@ export default function App() {
       watermarkText: params.watermark_text ?? params.watermark?.text ?? "xin",
       watermarkImage: params.watermark_image ?? params.watermark?.image ?? true,
       watermarkVideo: params.watermark_video ?? params.watermark?.video ?? true,
+      ...(characterPatch || {}),
     }));
-    if (mode === "ref2va" || mode === "image") {
-      setRefs((params.refs || []).map((ref) => ({
-        path: ref.path,
-        url: ref.url || "",
-        name: ref.name || basename(ref.path),
-        kind: ref.kind || "image",
-      })));
-    } else {
-      setRefs([]);
-    }
+    setRefs(reusedRefs);
     if (mode === "fl2va") {
-      setFirstFrame(params.first_frame ? { path: params.first_frame, name: basename(params.first_frame) } : null);
-      setLastFrame(params.last_frame ? { path: params.last_frame, name: basename(params.last_frame) } : null);
+      setFirstFrame(params.first_frame ? {
+        path: params.first_frame,
+        name: basename(params.first_frame),
+        url: uploadPreviewUrl(params.first_frame, params.first_frame_url),
+      } : null);
+      setLastFrame(params.last_frame ? {
+        path: params.last_frame,
+        name: basename(params.last_frame),
+        url: uploadPreviewUrl(params.last_frame, params.last_frame_url),
+      } : null);
     } else {
       setFirstFrame(null);
       setLastFrame(null);
     }
-    const savedLoras = Array.isArray(params.loras) ? params.loras : [];
+    const savedLoras = characterPatch ? [] : (Array.isArray(params.loras) ? params.loras : []);
     const nextLoras = new Map();
     for (const item of models.loras) {
       const saved = savedLoras.find((lora) => lora.path === item.path);
@@ -1166,12 +1343,15 @@ export default function App() {
         modifier: saved?.modifier || "",
       });
     }
-    setLoras(nextLoras);
+    if (characterPatch) setLoras(pipelineLoraMap(models, characterPatch));
+    else setLoras(nextLoras);
     setStep(3);
     setView("create");
     const missingLoras = savedLoras.filter((lora) => !models.loras.some((item) => item.path === lora.path));
     if (missingLoras.length) {
       toast(`已复用参数，但有 ${missingLoras.length} 个 LoRA 不在当前模型目录，已跳过。`, "warning", 6000);
+    } else if (characterPatch) {
+      toast("已复用参数，并自动套用可用的 H3 Ref2VA 换人管线。", "success", 5200);
     } else {
       toast("已复用该任务的参数。", "success");
     }
@@ -1179,23 +1359,38 @@ export default function App() {
   };
 
   const useRefmod = (name) => {
-    const token = `${name}:0.85:1`;
+    const token = `${name}:1:1`;
+    const pipeline = characterPipelinePatch(
+      models,
+      "auto",
+      refs
+    );
     setCreative((previous) => {
       const existing = String(previous.refmods || "").split(/\s+/).filter(Boolean);
       const alreadySelected = existing.some((item) => item.split(":")[0] === name);
       return {
         ...previous,
         ...workflowPatch("character"),
+        ...pipeline,
         ...(previous.workflow === "upscale" || previous.mode === "upscale"
           ? { upscaler: "" }
           : {}),
         refmods: (alreadySelected ? existing : [...existing, token]).join(" "),
       };
     });
+    setLoras(pipelineLoraMap(models, pipeline));
     setRefModManagerOpen(false);
-    setStep(1);
+    setStep(3);
     setView("create");
-    toast(`已切换到人物替换，并加入 RefMod「${name}」。`, "success", 4200);
+    if (pipeline.checkpoint) {
+      toast(`已切换到视频换人，并加入 RefMod「${name}」。`, "success", 4200);
+    } else {
+      toast(
+        `已加入 RefMod「${name}」，但没有找到可用的 H3 Ref2VA 换人模型；请先安装主模型。`,
+        "warning",
+        8000
+      );
+    }
   };
 
   const selectedJob = jobs.find((j) => j.id === selectedJobId) || null;
@@ -1292,6 +1487,7 @@ export default function App() {
       {refModManagerOpen && (
         <RefModManager
           modelsDir={settings?.models_dir || ""}
+          jobs={jobs}
           onClose={() => setRefModManagerOpen(false)}
           onChanged={refreshRefmods}
           onUse={useRefmod}

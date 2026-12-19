@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { api, formatBytes, postJson, toast } from "./api.js";
+import { Select } from "./Select.jsx";
 
 const STATUS_LABELS = {
   queued: "排队",
@@ -152,13 +153,13 @@ export function ModelManager({ modelsDir, onClose, onCompleted }) {
           <form className="model-download-form" onSubmit={start}>
             <div className="settings-field">
               <label>下载到</label>
-              <select value={category} onChange={(event) => setCategory(event.target.value)}>
+              <Select value={category} onChange={(event) => setCategory(event.target.value)}>
                 {categories.map((item) => (
                   <option key={item.value} value={item.value}>
                     {item.label} · {item.directory}
                   </option>
                 ))}
-              </select>
+              </Select>
               <small>目标目录：{selectedCategory?.directory || "—"}</small>
             </div>
             <div className="settings-field">

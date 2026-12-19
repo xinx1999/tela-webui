@@ -1,10 +1,14 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   SAMPLERS, ASPECTS, MEGAPIXELS, basename, shortName, toast,
+  alignedResolution, nearestAlignedFrames,
   H3_MAX_SINGLE_PASS_FRAMES, countPromptBeats, recommendedLongVideoBeats,
 } from "./api.js";
+import { Select, SelectField } from "./Select.jsx";
 import { AdvancedPanel } from "./AdvancedPanel.jsx";
-import { ModelStep } from "./ModelPanel.jsx";
+import {
+  ModelStep, isH3Ref2vaSwapModel, isCharacterSwapModel,
+} from "./ModelPanel.jsx";
 import { StoryboardEditor } from "./StoryboardEditor.jsx";
 import { RefModPicker } from "./RefModPicker.jsx";
 import { UpscaleModelStep, UpscaleOptions } from "./UpscalePanel.jsx";
@@ -12,6 +16,8 @@ import { PromptViewer } from "./PromptViewer.jsx";
 import { PromptTemplatePicker } from "./PromptTemplatePicker.jsx";
 import { PromptAssistant } from "./PromptAssistant.jsx";
 import { RecipeManager } from "./RecipeManager.jsx";
+import { LibraryAssetPicker } from "./LibraryAssetPicker.jsx";
+import { moveItem, useDragSort } from "./useDragSort.js";
 import {
   promptFromTemplate,
   storyboardMaxShotFrames,
@@ -45,6 +51,11 @@ const DURATION_PRESETS = [
   ["1450", "60 秒"],
 ];
 const AUDIO_LABELS = { generate: "自动生成", forced: "沿用参考", none: "静音" };
+const REF_KIND_LABELS = { image: "图片", video: "视频", audio: "音频" };
+
+function normalizedRefKind(ref) {
+  return ref?.kind === "video" || ref?.kind === "audio" ? ref.kind : "image";
+}
 
 const TEMPLATE_REQUIREMENT_LABELS = {
   anyFrame: "至少 1 张首帧或尾帧",
@@ -55,6 +66,7 @@ const TEMPLATE_REQUIREMENT_LABELS = {
   video: "视频参考",
   audio: "音频参考",
   audio2: "至少 2 段音频",
+  identity: "人物图或角色 RefMod",
   extendClip: "前续视频",
   refmod: "角色 RefMod",
 };
@@ -72,6 +84,10 @@ function missingTemplateRequirements(template, { firstFrame, lastFrame, refs, cr
       if (requirement === "video") return !refsList.some((ref) => ref.kind === "video");
       if (requirement === "audio") return !refsList.some((ref) => ref.kind === "audio");
       if (requirement === "audio2") return refsList.filter((ref) => ref.kind === "audio").length < 2;
+      if (requirement === "identity") {
+        return !refsList.some((ref) => ref.kind === "image")
+          && !String(creative.refmods || "").trim();
+      }
       if (requirement === "extendClip") return !String(creative.extendClip || "").trim();
       if (requirement === "refmod") return !String(creative.refmods || "").trim();
       return false;
@@ -219,20 +235,88 @@ function durationRisk(frames) {
   return { label: "极高", level: "danger", hint: "长视频高风险，建议拆分为故事板多镜" };
 }
 
-function Select({ label, value, onChange, options, placeholder }) {
-  return (
-    <div className="form-field compact">
-      {label && <label>{label}</label>}
-      <select value={value} onChange={(e) => onChange(e.target.value)}>
-        {placeholder !== undefined && <option value="">{placeholder}</option>}
-        {options.map(([val, labelText]) => <option key={val} value={val}>{labelText}</option>)}
-      </select>
-    </div>
-  );
+function closestAspectForVideo(width, height) {
+  const ratio = Number(width) / Number(height);
+  let best = "9:16";
+  let bestError = Infinity;
+  for (const [value] of ASPECTS) {
+    const [left, right] = value.split(":").map(Number);
+    const error = Math.abs(Math.log((left / right) / ratio));
+    if (error < bestError) {
+      best = value;
+      bestError = error;
+    }
+  }
+  return best;
+}
+
+function swapOutputForVideo(width, height) {
+  const aspect = closestAspectForVideo(width, height);
+  return { aspect, ...alignedResolution(aspect, "0.57") };
+}
+
+function probeVideoFile(file) {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const video = document.createElement("video");
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      URL.revokeObjectURL(url);
+      resolve(value);
+    };
+    const timer = window.setTimeout(() => finish(null), 8000);
+    video.preload = "metadata";
+    video.muted = true;
+    video.onloadedmetadata = () => {
+      window.clearTimeout(timer);
+      finish({
+        width: video.videoWidth || 0,
+        height: video.videoHeight || 0,
+        duration: Number(video.duration) || 0,
+      });
+    };
+    video.onerror = () => {
+      window.clearTimeout(timer);
+      finish(null);
+    };
+    video.src = url;
+  });
+}
+
+function probeVideoURL(url) {
+  return new Promise((resolve) => {
+    const video = document.createElement("video");
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      video.removeAttribute("src");
+      video.load();
+      resolve(value);
+    };
+    const timer = window.setTimeout(() => finish(null), 8000);
+    video.preload = "metadata";
+    video.muted = true;
+    video.onloadedmetadata = () => {
+      window.clearTimeout(timer);
+      finish({
+        width: video.videoWidth || 0,
+        height: video.videoHeight || 0,
+        duration: Number(video.duration) || 0,
+      });
+    };
+    video.onerror = () => {
+      window.clearTimeout(timer);
+      finish(null);
+    };
+    video.src = url;
+  });
 }
 
 function PreflightPanel({
-  creative, refs, firstFrame, lastFrame, settings, system, models,
+  creative, refs, firstFrame, lastFrame, settings, system, models, refmods = [],
   modelReadiness, invalidModels, resolution, alignedFrames, onOpenSettings, previewMeta, loading = false,
 }) {
   if (loading) {
@@ -317,11 +401,43 @@ function PreflightPanel({
 
   if (creative.workflow === "character" && creative.mode === "ref2va") {
     const promptText = String(creative.prompt || "").trim();
+    const sourceVideos = refs.filter((ref) => ref.kind === "video");
+    if (!refs.some((ref) => ref.kind === "image") && !String(creative.refmods || "").trim()) {
+      add("error", "视频换人需要人物参考图或已选择的角色 RefMod，不能只上传参考视频。");
+    }
+    if (!sourceVideos.length) {
+      add("error", "视频换人必须先上传一段带表演的参考视频。");
+    } else if (sourceVideos.length > 1) {
+      add("error", "视频换人一次只能使用一段表演参考视频。");
+    }
+    const swapModel = (models.checkpoints || []).find(isCharacterSwapModel);
+    const selectedSwapModel = (models.checkpoints || []).find(
+      (item) => item.path === creative.checkpoint
+    );
+    if (!swapModel) {
+      add("error", "未安装可用于换人的 H3 Ref2VA（推荐 Singularity）主模型。");
+    } else if (!selectedSwapModel || !isCharacterSwapModel(selectedSwapModel)) {
+      add("error", "当前主模型不是换人模型；请回到「模型与步数」重新应用 H3 Ref2VA 换人管线。");
+    }
+    const sourceVideo = sourceVideos[0];
+    if (sourceVideo?.width && sourceVideo?.height) {
+      const sourceRatio = sourceVideo.width / sourceVideo.height;
+      const outputRatio = resolution.width / resolution.height;
+      if (Math.abs(Math.log(sourceRatio / outputRatio)) > 0.04) {
+        add(
+          "warning",
+          `参考视频是 ${sourceVideo.width}×${sourceVideo.height}，输出却是 ${resolution.width}×${resolution.height}；画幅差异过大会裁切人物，建议重新上传视频让系统自动匹配。`
+        );
+      }
+    }
+    if (resolution.width * resolution.height > 750_000) {
+      add("warning", "当前换人输出高于约 0.75 MP；H3 Ref2VA 首测建议约 0.57 MP。");
+    }
     if (promptText.length > 0 && promptText.length < 80) {
       add("warning", "人物替换提示词偏短。CFG=1.0 时 Ref2VA 容易直接复刻参考画面，建议点击“人物替换”工作流模板补全动作、镜头、环境与声音。");
     }
-    if (promptText && !/<(?:picture|subject|video|audio)\s*1>/i.test(promptText)) {
-      add("warning", "提示词没有引用 <Picture 1>、<Subject 1> 或 <Video 1>，RefMod 的身份绑定可能不够明确。");
+    if (promptText && !/<Subject\s*1>/i.test(promptText)) {
+      add("warning", "换人提示词没有定义 <Subject 1>；只写「所选角色 RefMod」时模型可能直接复刻原表演者。请重新点一次「视频换人」模板。");
     }
     if (promptText && !/retention|preserv|identity|same person|consistent|一致|保持|同一人物/i.test(promptText)) {
       add("warning", "提示词没有描述身份保持范围，建议写明保留哪些面部/发型/服装特征，以及允许变化的表情、动作和背景。");
@@ -477,7 +593,10 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
   const maskInputRef = useRef(null);
   const upscaleInputRef = useRef(null);
   const [previewRef, setPreviewRef] = useState(null);
+  const [libraryPickerOpen, setLibraryPickerOpen] = useState(false);
   const [promptAssistantOpen, setPromptAssistantOpen] = useState(false);
+  const refSort = useDragSort((from, to) => setRefs((prev) => moveItem(prev, from, to)));
+  const appliedPromptTemplateRef = useRef(null);
   const activeWorkflow = getWorkflow(creative.workflow || "text");
   const showReferences = activeWorkflow.mode === "ref2va" || activeWorkflow.mode === "image";
   const showFrames = activeWorkflow.mode === "fl2va";
@@ -501,11 +620,15 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
     toast(`已清空${label}。`, "success", 2600);
   };
   const referenceKinds = refs.reduce((counts, ref) => {
-    const kind = ref.kind === "image" || ref.kind === "video" || ref.kind === "audio"
-      ? ref.kind
-      : "image";
+    const kind = normalizedRefKind(ref);
     return { ...counts, [kind]: (counts[kind] || 0) + 1 };
   }, {});
+  const refKindCounters = {};
+  const refBadges = refs.map((ref) => {
+    const kind = normalizedRefKind(ref);
+    refKindCounters[kind] = (refKindCounters[kind] || 0) + 1;
+    return { kind, label: `${REF_KIND_LABELS[kind]}${refKindCounters[kind]}` };
+  });
   const assistantContext = {
     aspect: creative.aspect,
     frames: alignedFrames,
@@ -528,6 +651,32 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
     && alignedFrames > H3_MAX_SINGLE_PASS_FRAMES;
   const hasPictureReference = refs.some((ref) => ref.kind === "image");
   const hasVideoReference = refs.some((ref) => ref.kind === "video");
+  const h3SwapModel = (models.checkpoints || []).find(isH3Ref2vaSwapModel) || null;
+  const selectedSwapModel = (models.checkpoints || []).find(
+    (item) => item.path === creative.checkpoint && isCharacterSwapModel(item)
+  ) || h3SwapModel;
+  const applyCharacterVideoMetadata = (metadata) => {
+    if (!showCharacter || !metadata?.width || !metadata?.height) return false;
+    const size = swapOutputForVideo(metadata.width, metadata.height);
+    set({
+      customRes: true,
+      customWidth: size.width,
+      customHeight: size.height,
+      aspect: size.aspect,
+      ...(metadata.duration > 0
+        ? { frames: Math.min(5000, nearestAlignedFrames(metadata.duration * 24)) }
+        : {}),
+      audio: "forced",
+      pins: "",
+      keyframeUntil: "",
+    });
+    toast(
+      `已按参考视频 ${metadata.width}×${metadata.height} · ${Number(metadata.duration || 0).toFixed(1)} 秒设置 ${size.width}×${size.height} 输出，并将音频设为沿用原声。`,
+      "success",
+      7000
+    );
+    return true;
+  };
 
   const uploadOne = async (file) => {
     const response = await fetch(`/api/upload?filename=${encodeURIComponent(file.name)}`, { method: "POST", body: file });
@@ -610,24 +759,64 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
           else if (!firstFrame) setFirstFrame(item);
           else if (!lastFrame) setLastFrame(item);
         } else {
-          setRefs((prev) => [...prev, { path: payload.path, url: payload.url, name: file.name, kind }]);
+          let metadata = null;
+          if (kind === "video" && showCharacter) {
+            metadata = await probeVideoFile(file);
+            applyCharacterVideoMetadata(metadata);
+          }
+          setRefs((prev) => [...prev, {
+            path: payload.path,
+            url: payload.url,
+            name: file.name,
+            kind,
+            ...(metadata?.width && metadata?.height
+              ? { width: metadata.width, height: metadata.height, duration: metadata.duration }
+              : {}),
+          }]);
         }
       } catch (error) { toast(error.message, "error"); }
     }
   };
 
-  const applyPromptTemplate = (template) => {
-    const nextPrompt = promptFromTemplate(template.id, creative.prompt, {
+  const activeRefmodNames = String(creative.refmods || "")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((token) => token.split(":")[0])
+    .filter((name) => name && name !== "none");
+  const hasActiveRefmod = activeRefmodNames.length > 0;
+
+  const buildPromptFromTemplate = (template, language, audioMode = creative.audio) => (
+    promptFromTemplate(template.id, "", {
       frames: alignedFrames,
       seconds: alignedFrames / 24,
       hasFirstFrame: Boolean(firstFrame),
       hasLastFrame: Boolean(lastFrame),
       hasPicture: hasPictureReference,
+      hasRefmod: hasActiveRefmod,
       hasVideo: hasVideoReference,
-      audioMode: creative.audio,
+      audioMode,
+      language,
+    })
+  );
+
+  const applyPromptTemplate = (template) => {
+    const nextAudio = template.recommended?.audio || creative.audio;
+    const nextPrompt = buildPromptFromTemplate(template, promptLanguage, nextAudio);
+    const appearanceNotice = "";
+    appliedPromptTemplateRef.current = {
+      id: template.id,
+      prompt: nextPrompt,
       language: promptLanguage,
+    };
+    set({
+      prompt: nextPrompt,
+      ...(nextAudio !== creative.audio ? { audio: nextAudio } : {}),
     });
-    set({ prompt: nextPrompt });
+    const audioLabel = AUDIO_LABELS[nextAudio] || nextAudio;
+    const audioNotice = nextAudio !== creative.audio
+      ? ` 已同步切换音频模式为「${audioLabel}」。`
+      : "";
     const missing = missingTemplateRequirements(template, {
       firstFrame,
       lastFrame,
@@ -635,17 +824,41 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
       creative,
     });
     if (missing.length) {
-      const missingLabel = promptLanguage === "en" ? (template.labelEn || template.label) : template.label;
       toast(
-        `已填入「${missingLabel}」模板；还需要准备：${missing.join("、")}。`,
+        `已清空原提示词并填入「${template.label}」模板；还需要准备：${missing.join("、")}。${audioNotice}${appearanceNotice}`,
         "warning",
         7200
       );
       return;
     }
-    const templateLabel = promptLanguage === "en" ? (template.labelEn || template.label) : template.label;
-    const templateHint = promptLanguage === "en" ? (template.hintEn || template.hint) : template.hint;
-    toast(`已填入「${templateLabel}」模板：${templateHint}`, "success", 6200);
+    toast(`已清空原提示词并填入「${template.label}」模板：${template.hint}${audioNotice}${appearanceNotice}`, "success", 6200);
+  };
+
+  const changePromptLanguage = (nextLanguage) => {
+    const applied = appliedPromptTemplateRef.current;
+    if (
+      applied
+      && applied.language !== nextLanguage
+      && creative.prompt === applied.prompt
+    ) {
+      const nextPrompt = buildPromptFromTemplate(
+        { id: applied.id },
+        nextLanguage,
+        creative.audio
+      );
+      appliedPromptTemplateRef.current = {
+        ...applied,
+        prompt: nextPrompt,
+        language: nextLanguage,
+      };
+      set({ prompt: nextPrompt });
+      toast(
+        nextLanguage === "en" ? "已将模板提示词切换为 English。" : "已将模板提示词切换为中文。",
+        "success",
+        2800
+      );
+    }
+    onPromptLanguageChange?.(nextLanguage);
   };
 
   const resetAll = () => {
@@ -661,7 +874,7 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
       refTokens: "", refMask: "", refVlmDrop: "", refCache: "",
       windowFrames: "", windowOverlap: "", windowRope: "", windowBlend: "",
       cudaGraph: "", swiglu: "", sparkReblock: "", gpuLimit: "", qkvChunk: "", preloadCodecs: "",
-      refinerResidency: "", dub: "", dubName: "", dubUrl: "", remake: "", platoKey: "", dwdAdapter: "",
+      refinerResidency: "", dub: "", dubName: "", dubUrl: "", platoKey: "", dwdAdapter: "",
       storyboardEnabled: false, storyboard: [],
       extendClip: "", extendClipName: "", extendClipUrl: "",
       extendFrames: "", extendAt: "", extendNoAudio: false, extendSoft: false,
@@ -986,46 +1199,77 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
                     accept={activeWorkflow.mode === "image" ? "image/*" : "image/*,video/*,audio/*"}
                     onChange={(e) => { onFiles(e.target.files); e.target.value = ""; }} />
                 </div>
+                <div className="asset-source-row">
+                  <span>也可以直接采用作品库中已生成的图片或视频</span>
+                  <button
+                    type="button"
+                    className="mini-button accent-outline"
+                    onClick={() => setLibraryPickerOpen(true)}
+                  >
+                    从作品库选择
+                  </button>
+                </div>
                 {activeWorkflow.mode === "image" && (
                   <small className="workflow-help">
                     人物换脸/换装建议上传两张图：第 1 张人物，第 2 张服装或造型；提示词中用 <code>&lt;Picture 1&gt;</code>、<code>&lt;Picture 2&gt;</code> 明确引用。
                   </small>
                 )}
+                {showCharacter && (
+                  <small className="workflow-help">
+                    先放人物图或选择 RefMod，再上传一段表演视频。上传视频后会自动匹配横竖画幅、约 0.57 MP 输出与 24 FPS 帧数；不要再上传第二段视频。
+                  </small>
+                )}
 
                 {refs.length > 0 && (
-                  <div className="ref-grid">
-                    {refs.map((ref, idx) => (
-                      <div key={idx} className="ref-card" title={`点击预览 · ${ref.name}`}>
-                        <button
-                          type="button"
-                          className="ref-preview"
-                          title="点击预览大图 / 播放视频"
-                          onClick={() => setPreviewRef(ref)}
+                  <>
+                    <small className="workflow-help">
+                      拖动素材卡片右下角的 ⠿ 可调整顺序；排列顺序就是 {"<Picture 1>"}、{"<Picture 2>"} 的编号。
+                    </small>
+                    <div className="ref-grid">
+                      {refs.map((ref, idx) => {
+                        const badge = refBadges[idx] || { kind: normalizedRefKind(ref), label: "图片1" };
+                        return (
+                        <div
+                          key={ref.path || ref.name}
+                          className={`ref-card${refSort.dragIndex === idx ? " sorting-dragging" : ""}${refSort.overIndex === idx ? " sorting-over" : ""}`}
+                          title={`点击预览 · ${ref.name}`}
+                          {...refSort.dropProps(idx)}
                         >
-                          {ref.kind === "image" && ref.url ? (
-                            <img src={ref.url} alt={ref.name} />
-                          ) : ref.kind === "video" && ref.url ? (
-                            <video src={ref.url} muted preload="metadata" />
-                          ) : (
-                            <span className="ref-audio-mark">♪</span>
-                          )}
-                          <span className={`ref-kind-badge ref-kind-${ref.kind || "image"}`}>
-                            {ref.kind === "video" ? "视频" : ref.kind === "audio" ? "音频" : "图片"}
-                          </span>
-                          <span className="ref-preview-hint">点击预览</span>
-                        </button>
-                        <span className="ref-name">{ref.name}</span>
-                        <button
-                          type="button"
-                          className="ref-remove"
-                          title="移除素材"
-                          onClick={() => setRefs((prev) => prev.filter((_, i) => i !== idx))}
-                        >
-                          ✕
-                        </button>
-                      </div>
-                    ))}
-                  </div>
+                          <button
+                            type="button"
+                            className="ref-preview"
+                            title="点击预览大图 / 播放视频"
+                            onClick={() => setPreviewRef(ref)}
+                          >
+                            {ref.kind === "image" && ref.url ? (
+                              <img src={ref.url} alt={ref.name} />
+                            ) : ref.kind === "video" && ref.url ? (
+                              <video src={ref.url} muted preload="metadata" />
+                            ) : (
+                              <span className="ref-audio-mark">♪</span>
+                            )}
+                            <span className={`ref-kind-badge ref-kind-${badge.kind}`}>
+                              {badge.label}
+                            </span>
+                            <span className="ref-preview-hint">点击预览</span>
+                          </button>
+                          <div className="ref-card-foot">
+                            <span className="ref-name">{ref.name}</span>
+                            <span className="sort-handle ref-sort-handle" aria-label="拖动排序" {...refSort.handleProps(idx)}>⠿</span>
+                          </div>
+                          <button
+                            type="button"
+                            className="ref-remove"
+                            title="移除素材"
+                            onClick={() => setRefs((prev) => prev.filter((_, i) => i !== idx))}
+                          >
+                            ✕
+                          </button>
+                        </div>
+                        );
+                      })}
+                    </div>
+                  </>
                 )}
               </>
             )}
@@ -1045,9 +1289,27 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
                   refmods={refmods}
                   onManage={onOpenRefModManager}
                 />
+                <div className="wizard-info-card workflow-info">
+                  <strong>外观完全参考人物图 / RefMod</strong>
+                  <span>脸、发型、体型与整套服装、鞋和配饰全部来自人物图或 RefMod，无需另写外观描述。套用提示词模板即可。</span>
+                </div>
+                {selectedSwapModel ? (
+                  <div className="wizard-info-card workflow-info">
+                    <strong>换人管线已就绪</strong>
+                    <span>
+                      当前将使用 H3 Ref2VA：{selectedSwapModel.name}。参考视频提供动作与镜头，
+                      脸、发型、体型和完整服装来自人物图或 RefMod。
+                    </span>
+                  </div>
+                ) : (
+                  <div className="wizard-info-card workflow-info swap-model-missing">
+                    <strong>缺少可用的换人主模型</strong>
+                    <span>请先安装 Singularity / H3 Ref2VA INT8 换人主模型。</span>
+                  </div>
+                )}
                 <div className="character-recipe">
                   <strong>推荐用法</strong>
-                  <span>保持角色：RefMod 可单独使用，也可叠加参考图；图片换脸/换装请使用「图片创作」上传人物图与服装图。</span>
+                  <span>换人时参考视频请选原片：人物图或 RefMod 负责身份，视频负责动作、机位与场景；输出画幅会按视频自动匹配到约 0.57 MP。</span>
                 </div>
               </div>
             )}
@@ -1135,10 +1397,8 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
                   templates={availablePromptTemplates}
                   onApply={applyPromptTemplate}
                   language={promptLanguage}
-                  onLanguageChange={onPromptLanguageChange}
-                  titleEn="Prompt templates"
-                  hint="点击模板会重建提示词结构，并尽量保留你当前提示词里的主体描述；【占位符】会自动换成可编辑的中性默认值，避免被画进成片，也不会改动时长、比例与采样参数。"
-                  hintEn="Applying a template rebuilds the prompt structure while keeping your current subject description where possible. 【Placeholders】 become editable neutral defaults so they are not rendered, and timing, aspect and sampling settings stay unchanged."
+                  onLanguageChange={changePromptLanguage}
+                  hint="中文 / English 会切换实际写入的提示词语言；套用模板后切换语言，会直接把未手改的模板提示词重写为对应语言。点击模板会先清空当前提示词，再完整写入模板内容；【占位符】会自动换成可编辑的中性默认值，音频模式会按模板建议同步，时长、比例与采样参数不变。"
                 />
               )}
               <div className="form-field">
@@ -1201,8 +1461,8 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
                 <span className="section-meta">{creative.mode === "image" ? "PNG · 1 FRAME" : "24 FPS"}</span>
               </div>
               <div className="output-grid">
-                <Select label="画面比例" value={creative.aspect} onChange={(v) => set({ aspect: v })} options={ASPECTS} />
-                <Select label="输出像素" value={creative.megapixels} onChange={(v) => set({ megapixels: v })} options={MEGAPIXELS} />
+                <SelectField label="画面比例" value={creative.aspect} onChange={(v) => set({ aspect: v })} options={ASPECTS} />
+                <SelectField label="输出像素" value={creative.megapixels} onChange={(v) => set({ megapixels: v })} options={MEGAPIXELS} />
                 <div className="resolution-display">
                   <span>输出分辨率</span>
                   <strong>{resolution.width} × {resolution.height}</strong>
@@ -1295,7 +1555,7 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
                 </small>
               )}
               <div className="sampling-grid">
-                <Select label="采样器" value={creative.sampler} onChange={(v) => set({ sampler: v })} options={SAMPLERS} />
+                <SelectField label="采样器" value={creative.sampler} onChange={(v) => set({ sampler: v })} options={SAMPLERS} />
                 <div className="form-field compact"><label>步数</label>
                   <input type="number" min="1" max="200" value={creative.steps} onChange={(e) => set({ steps: e.target.value })} /></div>
                 <div className="form-field compact"><label>CFG</label>
@@ -1311,11 +1571,11 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
                 {activeWorkflow.mode !== "image" && !showDub && (
                   <div className="form-field compact" style={{ gridColumn: "span 2" }}>
                     <label>音频模式</label>
-                    <select value={creative.audio} onChange={(e) => set({ audio: e.target.value })}>
+                    <Select value={creative.audio} onChange={(e) => set({ audio: e.target.value })}>
                       <option value="generate">自动生成音频</option>
                       <option value="forced">沿用参考音频</option>
                       <option value="none">不生成音频</option>
-                    </select>
+                    </Select>
                   </div>
                 )}
               </div>
@@ -1469,6 +1729,7 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
               settings={settings}
               system={system}
               models={models}
+              refmods={refmods}
               modelReadiness={modelReadiness}
               invalidModels={invalidModels}
               resolution={resolution}
@@ -1597,12 +1858,58 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
         </div>
       </div>
     ) : null}
+    <LibraryAssetPicker
+      open={libraryPickerOpen}
+      jobs={jobs}
+      kinds={activeWorkflow.mode === "image" ? ["image"] : ["image", "video", "audio"]}
+      usedJobIds={refs.map((item) => item.source_job_id).filter(Boolean)}
+      title={activeWorkflow.mode === "image" ? "从作品库选择参考图片" : "从作品库选择参考素材"}
+      onClose={() => setLibraryPickerOpen(false)}
+      onAdopted={async (items) => {
+        const enriched = [];
+        let hasSourceVideo = refs.some((item) => item.kind === "video");
+        for (const item of items) {
+          let metadata = null;
+          if (item.kind === "video" && showCharacter) {
+            metadata = await probeVideoURL(item.url);
+            if (!hasSourceVideo && metadata?.width && metadata?.height) {
+              applyCharacterVideoMetadata(metadata);
+              hasSourceVideo = true;
+            }
+          }
+          enriched.push({
+            ...item,
+            ...(metadata?.width && metadata?.height
+              ? { width: metadata.width, height: metadata.height, duration: metadata.duration }
+              : {}),
+          });
+        }
+        setRefs((previous) => {
+          const paths = new Set(previous.map((item) => item.path));
+          return [
+            ...previous,
+            ...enriched
+              .filter((item) => !paths.has(item.path))
+              .map((item) => ({
+                path: item.path,
+                url: item.url,
+                name: item.name,
+                kind: item.kind,
+                source_job_id: item.source_job_id,
+                ...(item.width && item.height
+                  ? { width: item.width, height: item.height, duration: item.duration }
+                  : {}),
+              })),
+          ];
+        });
+      }}
+    />
     <PromptAssistant
       open={promptAssistantOpen}
       onClose={() => setPromptAssistantOpen(false)}
       currentPrompt={creative.prompt}
       language={promptLanguage}
-      onLanguageChange={onPromptLanguageChange}
+      onLanguageChange={changePromptLanguage}
       workflow={activeWorkflow.id}
       context={assistantContext}
       onApply={(value) => {

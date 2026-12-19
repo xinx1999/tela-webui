@@ -1,4 +1,5 @@
 import React from "react";
+import { Select } from "./Select.jsx";
 
 function parseRows(value) {
   return String(value || "")
@@ -28,7 +29,12 @@ function serialize(rows) {
 
 export function RefModPicker({ value, onChange, refmods = [], onManage }) {
   const rows = parseRows(value);
-  const names = refmods.filter((item) => item.valid).map((item) => item.name);
+  const available = refmods.filter((item) => item.valid);
+  const names = available.map((item) => item.name);
+  const labelOf = (name) => {
+    const found = available.find((item) => item.name === name);
+    return found ? (found.label || found.name) : name;
+  };
 
   const patchRow = (index, patch) => {
     const next = rows.map((row, current) => current === index ? { ...row, ...patch } : row);
@@ -37,7 +43,7 @@ export function RefModPicker({ value, onChange, refmods = [], onManage }) {
 
   const addRow = () => {
     const fallback = names[0] || "";
-    onChange(serialize([...rows, { name: fallback, strength: "0.85", copies: "1" }]));
+    onChange(serialize([...rows, { name: fallback, strength: "1", copies: "1" }]));
   };
 
   return (
@@ -61,14 +67,14 @@ export function RefModPicker({ value, onChange, refmods = [], onManage }) {
             <div className="refmod-picker-row" key={`${index}-${row.name}`}>
               <label>
                 <span>RefMod</span>
-                <select
+                <Select
                   value={row.name}
                   onChange={(event) => patchRow(index, { name: event.target.value })}
                 >
                   {!names.includes(row.name) && row.name ? <option value={row.name}>{row.name}（自定义）</option> : null}
-                  {names.map((name) => <option key={name} value={name}>{name}</option>)}
+                  {available.map((item) => <option key={item.name} value={item.name} title={item.name}>{item.label || item.name}</option>)}
                   {!names.length && !row.name ? <option value="">暂无已安装 RefMod</option> : null}
-                </select>
+                </Select>
               </label>
               <label>
                 <span>渲染强度</span>
@@ -87,7 +93,7 @@ export function RefModPicker({ value, onChange, refmods = [], onManage }) {
                   max="1"
                   step="0.05"
                   value={row.strength}
-                  title="拖动调节：0.95 严格 / 0.85 均衡 / 0.6 柔和"
+                  title="拖动调节：1.0 完整换人 / 0.95 严格 / 0.85 均衡 / 0.6 柔和"
                   onChange={(event) => patchRow(index, { strength: event.target.value })}
                 />
               </label>
@@ -133,7 +139,7 @@ export function RefModPicker({ value, onChange, refmods = [], onManage }) {
         <input
           value={value}
           onChange={(event) => onChange(event.target.value)}
-          placeholder="hero:0.85:1 other:0.6:2"
+          placeholder="hero:1:1 other:0.85:2"
           spellCheck="false"
         />
         <small>格式 <code>name[:strength[:copies]]</code>，空格分隔多个；<code>none</code> 可清空。</small>

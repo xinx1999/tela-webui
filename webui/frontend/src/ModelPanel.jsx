@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { toast, shortName } from "./api.js";
+import { Select } from "./Select.jsx";
 
 const QUICK_STEPS = [4, 6, 8];
 const QUICK_RECIPES = {
@@ -15,6 +16,13 @@ const FL2VA_8STEP_RECIPE = {
   knots: "1.0,0.976744,0.947368,0.909091,0.857143,0.782609,0.666667,0.461538,0.0",
 };
 const IMAGE_RECIPE = { label: "PDD 自动", sampler: "euler", cfg: 1, shift: "", knots: "" };
+const H3_REF2VA_SWAP_RECIPE = {
+  label: "H3 参考换人",
+  sampler: "lcm",
+  cfg: 1,
+  shift: "12/3",
+  knots: "1.0,0.972973,0.923077,0.8,0.571429,0.333333,0.0",
+};
 export const QUICK_MODE_LABELS = { t2va: "文本生视频", fl2va: "首尾帧", ref2va: "参考视频", image: "图片创作" };
 const BASE_PATTERNS = {
   int8: {
@@ -39,6 +47,61 @@ export function quantForPrecision(precision) {
 }
 export function loraModifierForPrecision(precision) {
   return precision === "int4" ? "branch" : "fold";
+}
+
+export function isH3Ref2vaSwapModel(item) {
+  const name = typeof item === "string" ? item : (item?.name || item?.path || "");
+  if (/(?:^|[-_])image(?:[-_]|$)/i.test(name)) return false;
+  if (/(?:ref2va|ref2v)/i.test(name)) return true;
+  return typeof item === "object" && item?.role === "ref2va";
+}
+
+export function isCharacterSwapModel(item) {
+  return isH3Ref2vaSwapModel(item);
+}
+
+export function h3Ref2vaSwapPrecision(item) {
+  const name = typeof item === "string" ? item : (item?.name || item?.path || "");
+  if (/int4|w4a8|nvfp4/i.test(name)) return "int4";
+  if (/int8/i.test(name)) return "int8";
+  return "";
+}
+
+export function findH3Ref2vaSwapModel(models, precision = "auto") {
+  const candidates = (models?.checkpoints || []).filter(isH3Ref2vaSwapModel);
+  const wanted = precision === "int4" || precision === "int8" ? precision : "";
+  const matching = wanted
+    ? candidates.filter((item) => h3Ref2vaSwapPrecision(item) === wanted)
+    : candidates;
+  return matching.find((item) => /singularity.*ref2va/i.test(item.name))
+    || matching.find((item) => h3Ref2vaSwapPrecision(item) === "int8")
+    || matching[0]
+    || candidates.find((item) => /singularity.*ref2va/i.test(item.name))
+    || candidates.find((item) => h3Ref2vaSwapPrecision(item) === "int8")
+    || candidates[0]
+    || null;
+}
+
+export function resolveH3Ref2vaSwapPreset(models, precision = "auto") {
+  const base = findH3Ref2vaSwapModel(models, precision);
+  const modelPrecision = h3Ref2vaSwapPrecision(base) || (precision === "int4" ? "int4" : "int8");
+  return {
+    kind: "ref2va",
+    steps: 6,
+    precision: modelPrecision,
+    recipe: H3_REF2VA_SWAP_RECIPE,
+    base,
+    lora: firstMatch(models?.loras || [], [/pika.*ref2va/i, /pika.*ref2v/i]),
+    textEncoder: firstMatch(
+      models?.text_encoders || [],
+      modelPrecision === "int8"
+        ? [/qwen3vl.*int4/i, /qwen3vl.*int8/i]
+        : (TEXT_ENCODER_PATTERNS[modelPrecision] || TEXT_ENCODER_PATTERNS.int4)
+    ),
+    quant: modelPrecision === "int8" ? "dit=int8 text=w4a8" : quantForPrecision(modelPrecision),
+    preset: "",
+    audio: "forced",
+  };
 }
 const LORA_PATTERNS = {
   ref2va: {
@@ -123,7 +186,10 @@ function firstMatch(items, patterns) {
   return null;
 }
 
-export function resolveQuickPreset(mode, steps, models, precision = "int4") {
+export function resolveQuickPreset(mode, steps, models, precision = "int4", workflowId = "") {
+  if (workflowId === "character") {
+    return resolveH3Ref2vaSwapPreset(models, precision);
+  }
   const normalizedMode = BASE_PATTERNS.int8[mode] ? mode : "t2va";
   const normalizedPrecision = precision === "int4" ? "int4" : "int8";
   const recipe = normalizedMode === "image"
@@ -155,11 +221,22 @@ export function ModelStep({
 
   const applyQuickPreset = (steps, precisionOverride) => {
     const precision = precisionOverride || creative.precision || "int4";
-    const preset = resolveQuickPreset(creative.mode, steps, models, precision);
+    const preset = resolveQuickPreset(
+      creative.mode,
+      steps,
+      models,
+      precision,
+      creative.workflow
+    );
     if (!preset.base) {
-      toast(`当前模型目录没有适合「${QUICK_MODE_LABELS[creative.mode] || creative.mode}」的 ${precision.toUpperCase()} 主模型。`, "warning", 5000);
+      if (creative.workflow === "character") {
+        toast("未找到可用于视频换人的 H3 Ref2VA 主模型。", "warning", 7000);
+      } else {
+        toast(`当前模型目录没有适合「${QUICK_MODE_LABELS[creative.mode] || creative.mode}」的 ${precision.toUpperCase()} 主模型。`, "warning", 5000);
+      }
       return;
     }
+    const resolvedPrecision = preset.precision || precision;
     const next = new Map();
     for (const item of models.loras) {
       next.set(item.path, { checked: false, strength: 1, modifier: "" });
@@ -168,14 +245,14 @@ export function ModelStep({
       next.set(preset.lora.path, {
         checked: true,
         strength: 1,
-        modifier: loraModifierForPrecision(precision),
+        modifier: loraModifierForPrecision(resolvedPrecision),
       });
     }
     setLoras(next);
     set({
       checkpoint: preset.base.path,
-      preset: "",
-      precision,
+      preset: preset.preset || "",
+      precision: resolvedPrecision,
       sampler: preset.recipe.sampler,
       steps: String(preset.steps),
       cfg: String(preset.recipe.cfg),
@@ -185,9 +262,15 @@ export function ModelStep({
       textEncoder: preset.textEncoder?.path || "",
       quant: preset.quant,
       dwdAdapter: "",
+      ...(preset.audio ? { audio: preset.audio } : {}),
+      ...(creative.workflow === "character"
+        ? { preset: preset.preset || "", pins: "", keyframeUntil: "" }
+        : {}),
     });
-    const label = precision === "int4" ? "INT4 低显存" : "INT8 高画质";
-    if (preset.lora) {
+    const label = resolvedPrecision === "int4" ? "INT4 低显存" : "INT8 高画质";
+    if (creative.workflow === "character") {
+      toast(`已应用 H3 Ref2VA 换人管线：${preset.base.name}`, "success", 6000);
+    } else if (preset.lora) {
       toast(`已应用 ${label} · ${preset.steps} 步${preset.recipe.label}：${preset.base.name} + ${preset.lora.name}`, "success", 5500);
     } else if (creative.mode === "image") {
       toast(`已应用 ${label} · ${preset.recipe.label}：${preset.base.name}`, "success", 5000);
@@ -198,21 +281,40 @@ export function ModelStep({
 
   const choosePrecision = (precision) => {
     const steps = creative.mode === "image" ? 6 : Number(creative.steps) || 6;
-    const probe = resolveQuickPreset(creative.mode, steps, models, precision);
+    const probe = resolveQuickPreset(
+      creative.mode,
+      steps,
+      models,
+      precision,
+      creative.workflow
+    );
     if (!probe.base) {
-      toast(`当前模型目录没有适合「${QUICK_MODE_LABELS[creative.mode] || creative.mode}」的 ${precision.toUpperCase()} 主模型。`, "warning", 5000);
+      if (creative.workflow === "character") {
+        toast("未找到可用于视频换人的 H3 Ref2VA 主模型。", "warning", 7000);
+      } else {
+        toast(`当前模型目录没有适合「${QUICK_MODE_LABELS[creative.mode] || creative.mode}」的 ${precision.toUpperCase()} 主模型。`, "warning", 5000);
+      }
       return;
     }
     applyQuickPreset(steps, precision);
   };
 
-  const quickSteps = creative.mode === "image" ? [6] : QUICK_STEPS;
+  const quickSteps = creative.mode === "image" || creative.workflow === "character"
+    ? [6]
+    : QUICK_STEPS;
   const quickPresets = quickSteps.map((steps) => {
-    const preset = resolveQuickPreset(creative.mode, steps, models, creative.precision);
+    const preset = resolveQuickPreset(
+      creative.mode,
+      steps,
+      models,
+      creative.precision,
+      creative.workflow
+    );
     const active = Boolean(preset.base)
       && creative.checkpoint === preset.base.path
       && creative.precision === preset.precision
       && Number(creative.steps) === preset.steps
+      && (!preset.preset || creative.preset === preset.preset)
       && (preset.lora ? Boolean(loras.get(preset.lora.path)?.checked) : true);
     return { ...preset, active };
   });
@@ -245,7 +347,11 @@ export function ModelStep({
             <span className="eyebrow">QUICK START</span>
             <h2>一键步数预设</h2>
           </div>
-          <span className="quick-preset-mode">{QUICK_MODE_LABELS[creative.mode] || creative.mode}</span>
+          <span className="quick-preset-mode">
+            {creative.workflow === "character"
+              ? "视频换人"
+              : (QUICK_MODE_LABELS[creative.mode] || creative.mode)}
+          </span>
         </div>
         <div className="precision-row">
           <span className="precision-label">精度</span>
@@ -268,7 +374,7 @@ export function ModelStep({
           </div>
         </div>
         <div className="precision-hint">
-          INT4（W4A8）更省显存，为默认；INT8 画质更稳。切换会重新匹配主模型、文本编码器与量化参数。
+          视频换人固定使用 H3 Ref2VA；优先 INT8 Singularity + Pika 6 步。切换会重新匹配主模型、文本编码器与量化参数。
           <span>当前 quant：{creative.quant || "自动"}</span>
         </div>
         <div className="quick-preset-grid">
@@ -289,7 +395,9 @@ export function ModelStep({
         <div className="quick-preset-hint" title={activeQuick ? `${activeQuick.base.name}${activeQuick.lora ? ` + ${activeQuick.lora.name}` : ""}` : ""}>
           {activeQuick
             ? `当前：${shortName(activeQuick.base.name, 36)}${activeQuick.lora ? ` + ${shortName(activeQuick.lora.name, 24)}` : ""}`
-            : "点击自动选择当前模式的主模型、加速 LoRA 与采样参数。"}
+            : creative.workflow === "character"
+              ? "未找到可用换人模型。请安装 Singularity / H3 Ref2VA 主模型。"
+              : "点击自动选择当前模式的主模型、加速 LoRA 与采样参数。"}
         </div>
       </div>
 
@@ -303,32 +411,32 @@ export function ModelStep({
           {fields.checkpoint && (
             <div className="form-field">
               <label>DiT 主模型</label>
-              <select value={creative.checkpoint} onChange={(e) => set({ checkpoint: e.target.value })}>
+              <Select value={creative.checkpoint} onChange={(e) => set({ checkpoint: e.target.value })}>
                 <option value="">{models.checkpoints.length ? "请选择主模型…" : "未发现模型，请配置模型路径"}</option>
                 {models.checkpoints.map((item) => (
                   <option key={item.path} value={item.path} title={item.path}>{shortName(item.name)}</option>
                 ))}
-              </select>
+              </Select>
             </div>
           )}
 
           {fields.textEncoder && (
             <div className="form-field">
               <label>文本编码器</label>
-              <select value={creative.textEncoder} onChange={(e) => set({ textEncoder: e.target.value })}>
+              <Select value={creative.textEncoder} onChange={(e) => set({ textEncoder: e.target.value })}>
                 <option value="">自动匹配（推荐）</option>
                 {models.text_encoders.map((item) => <option key={item.path} value={item.path} title={item.path}>{shortName(item.name)}</option>)}
-              </select>
+              </Select>
             </div>
           )}
 
           {fields.imageVae && (
             <div className="form-field">
               <label>图像 VAE</label>
-              <select value={creative.imageVae} onChange={(e) => set({ imageVae: e.target.value })}>
+              <Select value={creative.imageVae} onChange={(e) => set({ imageVae: e.target.value })}>
                 <option value="">自动匹配（推荐）</option>
                 {imageVaes.map((item) => <option key={item.path} value={item.path} title={item.path}>{shortName(item.name)}</option>)}
-              </select>
+              </Select>
             </div>
           )}
 
@@ -393,7 +501,7 @@ export function ModelStep({
                       if (Number.isFinite(n)) updateLora(item.path, { strength: n });
                     }}
                   />
-                  <select
+                  <Select
                     className="lora-modifier"
                     value={entry.modifier || ""}
                     disabled={!entry.checked}
@@ -403,7 +511,7 @@ export function ModelStep({
                     <option value="fold">fold</option>
                     <option value="branch">branch</option>
                     <option value="ref">ref</option>
-                  </select>
+                  </Select>
                 </label>
               );
             })}

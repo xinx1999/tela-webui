@@ -1,8 +1,20 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { STATUS_LABELS, basename, toast } from "./api.js";
 import { workflowForParams, workflowLabel } from "./workflows.js";
+import { Select } from "./Select.jsx";
+import { moveItem, useDragSort } from "./useDragSort.js";
 
+const LIBRARY_ORDER_KEY = "tela.library.order";
 const MODE_LABELS = { t2va: "文本生视频", fl2va: "首尾帧", ref2va: "参考驱动", image: "H3 生图", upscale: "独立超分" };
+
+function readSavedOrder() {
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(LIBRARY_ORDER_KEY) || "[]");
+    return Array.isArray(parsed) ? parsed.filter((id) => typeof id === "string") : [];
+  } catch {
+    return [];
+  }
+}
 
 function formatElapsed(seconds) {
   const total = Math.max(0, Math.floor(Number(seconds) || 0));
@@ -114,6 +126,30 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
   const [loraFilter, setLoraFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [previewId, setPreviewId] = useState(null);
+  const [manualOrder, setManualOrder] = useState(readSavedOrder);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(LIBRARY_ORDER_KEY, JSON.stringify(manualOrder));
+    } catch {
+      // 本地存储不可用时仅保留本次会话的顺序。
+    }
+  }, [manualOrder]);
+
+  const orderedJobs = useMemo(() => {
+    const savedRank = new Map(manualOrder.map((id, index) => [id, index]));
+    const baseRank = new Map(jobs.map((job, index) => [job.id, index]));
+    return [...jobs].sort((a, b) => {
+      const aRank = savedRank.has(a.id) ? savedRank.get(a.id) : Number.MAX_SAFE_INTEGER;
+      const bRank = savedRank.has(b.id) ? savedRank.get(b.id) : Number.MAX_SAFE_INTEGER;
+      if (aRank !== bRank) return aRank - bRank;
+      return (baseRank.get(a.id) || 0) - (baseRank.get(b.id) || 0);
+    });
+  }, [jobs, manualOrder]);
+
+  const librarySort = useDragSort((from, to) => {
+    setManualOrder(() => moveItem(orderedJobs, from, to).map((job) => job.id));
+  });
 
   const counts = useMemo(() => ({
     all: jobs.length,
@@ -143,7 +179,7 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
 
   const hasAdvancedFilters = Boolean(workflowFilter || checkpointFilter || loraFilter || statusFilter);
 
-  const filtered = useMemo(() => jobs.filter((job) => {
+  const filtered = useMemo(() => orderedJobs.filter((job) => {
     if (filter === "video" && isImageJob(job)) return false;
     if (filter === "image" && !isImageJob(job)) return false;
     const params = job.params || {};
@@ -155,7 +191,7 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
     if (statusFilter === "failed" && job.status !== "failed") return false;
     if (statusFilter === "active" && !["queued", "running"].includes(job.status)) return false;
     return true;
-  }), [jobs, filter, workflowFilter, checkpointFilter, loraFilter, statusFilter]);
+  }), [orderedJobs, filter, workflowFilter, checkpointFilter, loraFilter, statusFilter]);
 
   const previewJob = previewId ? jobs.find((job) => job.id === previewId) || null : null;
 
@@ -172,7 +208,7 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
           <div className="library-head-copy">
             <span className="eyebrow">LIBRARY</span>
             <h1>作品库</h1>
-            <p>所有生成过的视频与图片都保存在这里，可随时预览、复用参数或下载。</p>
+            <p>所有生成过的视频与图片都保存在这里，可随时预览、复用参数或下载；拖动卡片右上角的 ⠿ 可调整顺序。</p>
           </div>
           <div className="library-head-tools">
             <div className="library-filters">
@@ -193,33 +229,33 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
         <div className="library-filter-bar">
           <label>
             <span>工作流</span>
-            <select value={workflowFilter} onChange={(event) => setWorkflowFilter(event.target.value)}>
+            <Select size="sm" value={workflowFilter} onChange={(event) => setWorkflowFilter(event.target.value)}>
               <option value="">全部工作流</option>
               {facets.workflows.map((item) => <option key={item} value={item}>{item}</option>)}
-            </select>
+            </Select>
           </label>
           <label>
             <span>主模型</span>
-            <select value={checkpointFilter} onChange={(event) => setCheckpointFilter(event.target.value)}>
+            <Select size="sm" value={checkpointFilter} onChange={(event) => setCheckpointFilter(event.target.value)}>
               <option value="">全部主模型</option>
               {facets.checkpoints.map((item) => <option key={item} value={item} title={item}>{item}</option>)}
-            </select>
+            </Select>
           </label>
           <label>
             <span>LoRA</span>
-            <select value={loraFilter} onChange={(event) => setLoraFilter(event.target.value)}>
+            <Select size="sm" value={loraFilter} onChange={(event) => setLoraFilter(event.target.value)}>
               <option value="">全部 LoRA</option>
               {facets.loras.map((item) => <option key={item} value={item} title={item}>{item}</option>)}
-            </select>
+            </Select>
           </label>
           <label>
             <span>状态</span>
-            <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
+            <Select size="sm" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
               <option value="">全部状态</option>
               <option value="active">排队 / 生成中</option>
               <option value="success">成功</option>
               <option value="failed">失败</option>
-            </select>
+            </Select>
           </label>
           {hasAdvancedFilters && (
             <button
@@ -239,10 +275,15 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
 
         {filtered.length > 0 ? (
           <div className="library-grid">
-            {filtered.map((job) => {
+            {filtered.map((job, index) => {
               const active = ["queued", "running"].includes(job.status);
+              const imageJob = isImageJob(job);
               return (
-                <article key={job.id} className={`library-card${job.id === selectedJobId ? " selected" : ""}`}>
+                <article
+                  key={job.id}
+                  className={`library-card${job.id === selectedJobId ? " selected" : ""}${librarySort.dragIndex === index ? " sorting-dragging" : ""}${librarySort.overIndex === index ? " sorting-over" : ""}`}
+                  {...librarySort.dropProps(index)}
+                >
                   <div
                     className={`library-thumb${job.output_available || active ? " clickable" : ""}`}
                     onClick={() => {
@@ -252,9 +293,15 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
                     }}
                   >
                     <JobThumb job={job} />
-                    <span className="library-status" data-status={job.status}>
-                      {STATUS_LABELS[job.status] || job.status}
-                    </span>
+                    <div className="library-badges">
+                      <span className="library-kind-badge" data-kind={imageJob ? "image" : "video"}>
+                        {imageJob ? "图片" : "视频"}
+                      </span>
+                      <span className="library-status" data-status={job.status}>
+                        {STATUS_LABELS[job.status] || job.status}
+                      </span>
+                    </div>
+                    <span className="sort-handle library-sort-handle" aria-label="拖动排序" {...librarySort.handleProps(index)}>⠿</span>
                     {job.output_available && (
                       <span className="library-play" aria-hidden="true">{isVideo(job) ? "▶" : "⤢"}</span>
                     )}

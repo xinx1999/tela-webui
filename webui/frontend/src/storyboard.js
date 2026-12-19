@@ -458,67 +458,153 @@ overall_soundscape: 【可无缝循环的环境底噪与轻微动作声】
 non_diegetic_music: N/A`;
 }
 
-function buildCharacterSwapPrompt({ base = "", beat = "" } = {}) {
-  const content = joinPromptParts([base, beat])
-    || "Match the exact performance, framing and camera movement of the guide video.";
+function characterIdentitySource(hasPicture = false, hasRefmod = false, language = "en") {
+  if (language === "zh") {
+    if (hasPicture && hasRefmod) return "<Picture 1> 与所选角色 RefMod";
+    if (hasPicture) return "<Picture 1>";
+    if (hasRefmod) return "所选角色 RefMod";
+    return "当前选择的角色身份素材";
+  }
+  if (hasPicture && hasRefmod) return "<Picture 1> and the selected character RefMod";
+  if (hasPicture) return "<Picture 1>";
+  if (hasRefmod) return "the selected character RefMod";
+  return "the selected character identity source";
+}
+
+function normalizeCharacterDirection(text, hasPicture = false, hasRefmod = false, language = "en") {
+  const chinese = language === "zh";
+  const picture = "<Picture 1>";
+  const refmod = chinese ? "所选角色 RefMod" : "the selected character RefMod";
+  const fallback = chinese ? "当前角色身份素材" : "the selected character identity source";
+  let value = String(text || "");
+  const mixed = /<Picture\s*1>\s*(?:或|or|与|and)\s*(?:the selected character RefMod|所选角色\s*RefMod)/gi;
+  const replacement = hasPicture && hasRefmod
+    ? (chinese ? "<Picture 1> 与所选角色 RefMod" : "<Picture 1> and the selected character RefMod")
+    : hasPicture
+      ? picture
+      : hasRefmod
+        ? refmod
+        : fallback;
+  value = value.replace(mixed, replacement);
+  if (!hasPicture) value = value.replace(/<Picture\s*1>/gi, hasRefmod ? refmod : fallback);
+  if (!hasRefmod) {
+    value = value.replace(
+      /(?:the selected character RefMod|所选角色\s*RefMod)/gi,
+      hasPicture ? picture : fallback
+    );
+  }
+  return value;
+}
+
+function buildCharacterSwapPrompt({
+  base = "",
+  beat = "",
+  hasPicture = false,
+  hasRefmod = false,
+  audioMode = "forced",
+} = {}) {
+  const content = joinPromptParts([
+    normalizeCharacterDirection(base, hasPicture, hasRefmod, "en"),
+    beat,
+  ]);
+  const extraDirection = content ? ` ${sentence(content)}` : "";
+  const reference = characterIdentitySource(hasPicture, hasRefmod, "en");
+  const reuseAudio = audioMode === "forced";
+  const silent = audioMode === "none";
+  const audioRetention = reuseAudio
+    ? "\n<Audio 1> (throughout [Shot 1]): original voice, room tone and synchronized action sounds fully_copy from <Audio 1>."
+    : "";
+  const soundscape = reuseAudio
+    ? "Match <Audio 1>: original voice, room tone and synchronized action sounds."
+    : silent
+      ? "N/A"
+      : "New diegetic sound only: footsteps, fabric, breathing, room tone and props synchronized with the visible action.";
+  const audioDirection = reuseAudio
+    ? " Lips stay synchronized with <Audio 1>; do not use speaker or dialogue markup when reusing the original audio."
+    : silent
+      ? ""
+      : " Do not copy the source performer's voice.";
   return `subject_definitions:
-<Subject 1>: The person from <Picture 1>, keeping the exact face, eyes, eyebrows, nose, lips, skin tone, hairstyle, body proportions and signature outfit.
+<Video 1> is the source performance video for this editing task.
+<Subject 1>: the person supplied by ${reference}. This is the only identity reference for <Subject 1>; do not describe or invent any appearance detail in words. The final video shows <Subject 1> in place of the performer in <Video 1>.
 
 summary:
-[video editing + reference generation + audio reuse] Replace the performer in <Video 1> with <Subject 1>, preserving the exact body choreography, facial timing, camera trajectory, environment and lighting from <Video 1> while keeping the original soundtrack from <Audio 1>.
+[video editing + reference generation${reuseAudio ? " + audio reuse" : ""}] Completely replace the performer in <Video 1> with <Subject 1>. Every visible trait of <Subject 1> comes from ${reference} only. Keep only the body motion, gestures, camera path, scene, background and lighting${reuseAudio ? ", plus the original audio" : ""} from <Video 1>; the source performer's identity and clothing are removed entirely.
 
 retention_analysis:
-<Subject 1> (throughout [Shot 1]): face, identity, natural skin texture, hair, body proportions and clothing fully_preserved from <Picture 1>.
-<Video 1> (throughout [Shot 1]): scene layout, lighting direction, camera movement, posture shifts, hand gestures and lip-sync timing attribute_transfer from <Video 1>.
-<Audio 1> (throughout [Shot 1]): original voice and ambient audio fully_copy from <Audio 1>.
+<Subject 1> (throughout [Shot 1]): identity and all visible traits fully_preserved from ${reference}.
+<Video 1> (throughout [Shot 1]): body motion, posture, head turns, gestures, framing, camera movement, scene layout, background, shadows, depth and lighting attribute_transfer from <Video 1>.${audioRetention}
 
 detailed_description:
-[Shot 1] Live-action shot matching the lens perspective, framing and camera movement of <Video 1>. ${sentence(content)} <Subject 1> performs the exact head turns, eye gaze shifts, shoulder motion and hand gestures of the original performer, while hair and clothing react naturally. Lips stay synchronized with <Audio 1>. Background surfaces, shadows and depth remain consistent with <Video 1>. Do not add (S1) or <d> tags when reusing the original audio.
+[Shot 1]${extraDirection} Live-action video in the same shot, framing, room, background and lighting as <Video 1>. <Subject 1> is the performer and matches ${reference} exactly, with the face clearly readable. The source performer's identity and clothing are completely gone and must not reappear. <Subject 1> performs the same body motion as <Video 1> while hair and fabric react naturally. Walls, floor, furniture, shadows, depth of field and light direction stay exactly as in <Video 1>; do not change location.${audioDirection}
 
-overall_soundscape: Match <Audio 1> verbatim with synchronized lip movement.
+overall_soundscape: ${soundscape}
 
 non_diegetic_music: N/A`;
 }
 
-function buildCharacterSpeechPrompt({ base = "", beat = "" } = {}) {
-  const content = joinPromptParts([base, beat])
-    || "The subject follows the guide video's timing, then delivers a new spoken line to the camera.";
+function buildCharacterSpeechPrompt({
+  base = "",
+  beat = "",
+  hasPicture = false,
+  hasRefmod = false,
+} = {}) {
+  const content = joinPromptParts([
+    normalizeCharacterDirection(base, hasPicture, hasRefmod, "en"),
+    beat,
+  ]);
+  const extraDirection = content ? `${sentence(content)} ` : "";
+  const identitySource = characterIdentitySource(hasPicture, hasRefmod, "en");
+  const bodyAndOutfit = "body build, gender presentation, shoulder width, chest, waist, hips, limb proportions, complete outfit with every visible layer (top, jacket or outerwear, bottom, shoes, belt if present, accessories)";
+  const targetDefinition = hasPicture
+    ? `<Picture 1> is the target character: the person whose face, eyes, eyebrows, nose, lips, skin tone, hairstyle, ${bodyAndOutfit} are visible in <Picture 1>.`
+    : `<Subject 1> is the target character defined by ${identitySource}: the person whose face, eyes, eyebrows, nose, lips, skin tone, hairstyle, ${bodyAndOutfit} are visible in that reference.`;
   return `subject_definitions:
-<Subject 1>: The person from <Picture 1>, keeping the exact face, eyes, eyebrows, nose, lips, skin tone, hairstyle, body proportions and clothing.
+Video 1 is the source performance video for the editing task.
+${targetDefinition}
+<Subject 1> is the person from ${identitySource}. The final video shows <Subject 1> in place of the performer from <Video 1>.
 
 summary:
-[video editing + reference generation] Replace the performer in <Video 1> with <Subject 1>, preserving body motion, framing and camera rhythm while generating a new synchronized voice performance.
+[video editing + reference generation] The final video completely replaces the source performer with <Subject 1>: the target person's face, hair, body and complete outfit replace the source performer's face, hair, body and clothing. <Subject 1> follows the body motion, framing and camera rhythm of <Video 1> while speaking a new synchronized line in the same scene.
 
 retention_analysis:
-<Subject 1> (throughout [Shot 1]): face, identity, skin texture, hair, body proportions and clothing fully_preserved from <Picture 1>.
-<Video 1> (throughout [Shot 1]): posture, head movement, hand gestures, camera framing and lighting attribute_transfer from <Video 1>.
+<Subject 1> (throughout [Shot 1]): face, facial identity, skin texture, hairstyle, body build, gender presentation, shoulder width, chest, waist, hips, limb proportions, complete outfit and accessories fully_preserved from ${identitySource}. The visible body is the target person's body.
+<Video 1> (throughout [Shot 1]): posture, head movement, hand gestures, camera framing, camera movement, scene layout, background and lighting attribute_transfer from <Video 1>.
 The new spoken voice is newly_generated and must remain stable throughout the shot.
 
 detailed_description:
-[Shot 1] ${sentence(content)}
-<Subject 1> (S1), speaking in a 【语气、语速、年龄感】 voice close to the microphone, says: <d>[English] 【逐字台词，按每秒 2–3 个词控制】</d>. Match lip movement, breathing and small facial reactions to the new line. Preserve the guide video's scene layout and camera movement.
+[Shot 1] ${extraDirection}A live-action shot with the same framing and camera movement as <Video 1>. <Subject 1> has the same face, eyes, eyebrows, nose, lips, skin tone, hairstyle, body build, gender presentation, shoulder width, chest, waist, hips, limb proportions, complete outfit (top, jacket or outerwear, bottom, shoes, belt if present, accessories) as ${identitySource}; the face is clearly readable whenever it is visible. The target person's body and complete outfit replace the source performer's body and clothing completely; only the body motion, pose, gestures and camera path come from <Video 1>. <Subject 1> (S1), speaking in a 【语气、语速、年龄感】 voice close to the microphone, says: <d>[English] 【逐字台词，按每秒 2–3 个词控制】</d>. Lip movement, breathing and small facial reactions follow the new line. The scene, background, shadows and lighting match <Video 1>.
 
 overall_soundscape: 【场景底噪】 plus natural breathing, cloth movement and synchronized action sounds.
 
 non_diegetic_music: N/A`;
 }
 
-function buildCharacterStillPrompt({ base = "", beat = "" } = {}) {
-  const content = joinPromptParts([base, beat])
+function buildCharacterStillPrompt({
+  base = "",
+  beat = "",
+  hasPicture = false,
+  hasRefmod = false,
+} = {}) {
+  const content = joinPromptParts([
+    normalizeCharacterDirection(base, hasPicture, hasRefmod, "en"),
+    beat,
+  ])
     || "The subject performs 【主要动作】 with clear camera direction and environment sound.";
+  const identitySource = characterIdentitySource(hasPicture, hasRefmod, "en");
   return `subject_definitions:
-<Subject 1>: The person defined by <Picture 1> or the selected character RefMod, keeping the exact face, eyes, eyebrows, nose, lips, skin tone, hairstyle, body proportions and signature outfit.
+<Subject 1>: The person defined by ${identitySource}, keeping the exact face, eyes, eyebrows, nose, lips, skin tone, hairstyle, body proportions and signature outfit.
 
 summary:
 [reference generation] One continuous cinematic shot of <Subject 1> performing a clear action in 【地点】, with a defined lens, camera move and light source.
 
 retention_analysis:
-<Subject 1> (throughout [Shot 1]): identity, face geometry, hairstyle, skin tone, body proportions and signature clothing fully_preserved.
+<Subject 1> (throughout [Shot 1]): identity, face geometry, hairstyle, skin tone, body proportions and signature clothing fully_preserved from ${identitySource}.
 Pose, expression, hand gestures, camera angle, background, weather and lighting may change naturally for this shot.
 
 detailed_description:
 [Shot 1] ${sentence(content)}
-Describe the starting pose, causal action chain, camera movement, environment, light direction and final frame. Do not copy the reference photo's background unless explicitly requested. Keep one coherent performance.
+Describe the starting pose, causal action chain, camera movement, environment, light direction and final frame. Do not copy the character-reference background unless explicitly requested. Keep one coherent performance and keep the identity from ${identitySource} consistent.
 
 overall_soundscape: 【与动作同步的环境声、脚步、衣物、呼吸和道具声】
 
@@ -711,6 +797,11 @@ function buildImageFacePrompt({ base = "", beat = "" } = {}) {
   return `Candid 【近景/半身】 photograph of the person from <Picture 1>, naturally integrated into the environment, camera angle, pose direction and practical lighting of <Picture 2>. Keep the exact facial structure, eyes, eyebrows, nose, lips, skin tone and hairstyle of <Picture 1>; let <Picture 2> define the location, atmosphere, color palette, framing and mood. Use a 【28mm/35mm/50mm】 lens, flat or overcast practical light, natural skin pores, realistic fabric texture and restrained grain. No typography, watermark, extra people or duplicated facial features.${content ? ` Additional direction: ${sentence(content)}` : ""}`;
 }
 
+function buildImageFaceSwapPrompt({ base = "", beat = "" } = {}) {
+  const content = joinPromptParts([base, beat]);
+  return `Photorealistic face swap portrait. Use <Picture 2> as the unchanging base photograph: preserve its exact body, pose, hand positions, hairstyle, outfit, background, camera angle, framing, lighting direction, color grading and depth of field. Replace only the face with the identity of the person from <Picture 1>: keep the exact facial structure, eyes, eyebrows, nose, lips, jawline, skin tone, age appearance and natural expression from <Picture 1>, adapted to the head angle and light of <Picture 2>. Match skin texture, pores, shadows and grain to the target photo; seamless jawline and hairline with no seams, no double face, no duplicated features, and no change to the body or background. Use a 【50mm or 85mm】 lens under 【soft natural light or available light】. No text, watermark or extra people.${content ? ` Additional direction: ${sentence(content)}` : ""}`;
+}
+
 function buildImageEditPrompt({ base = "", beat = "" } = {}) {
   const content = joinPromptParts([base, beat])
     || "Change 【需要修改的对象】 into 【目标外观、材质或颜色】";
@@ -843,67 +934,115 @@ overall_soundscape: 【可无缝循环的环境底噪与轻微动作声】
 non_diegetic_music: N/A`;
 }
 
-function buildCharacterSwapPromptZh({ base = "", beat = "" } = {}) {
-  const content = joinPromptParts([base, beat])
-    || "精确匹配参考视频中的表演、构图与镜头运动。";
+function buildCharacterSwapPromptZh({
+  base = "",
+  beat = "",
+  hasPicture = false,
+  hasRefmod = false,
+  audioMode = "forced",
+} = {}) {
+  const content = joinPromptParts([
+    normalizeCharacterDirection(base, hasPicture, hasRefmod, "zh"),
+    beat,
+  ]);
+  const extraDirection = content ? ` ${sentence(content)}` : "";
+  const reference = characterIdentitySource(hasPicture, hasRefmod, "zh");
+  const reuseAudio = audioMode === "forced";
+  const silent = audioMode === "none";
+  const audioRetention = reuseAudio
+    ? "\n<Audio 1>（贯穿 [Shot 1]）：原始人声、环境声与同步动作声 fully_copy from <Audio 1>。"
+    : "";
+  const soundscape = reuseAudio
+    ? "完整匹配 <Audio 1> 的原始人声、环境声与同步动作声，并与口型同步。"
+    : silent
+      ? "N/A"
+      : "只生成与画面动作同步的环境声、脚步、衣物、呼吸和道具声，不复制原视频人声。";
+  const audioDirection = reuseAudio
+    ? "嘴唇与 <Audio 1> 保持同步；沿用原声时不要写说话人或对白标记。"
+    : silent
+      ? ""
+      : "不要复制原视频表演者的声音。";
   return `subject_definitions:
-<Subject 1>: 来自 <Picture 1> 的人物，完整保留面部、眼睛、眉毛、鼻子、嘴唇、肤色、发型、身体比例与标志性服装。
+<Video 1> 是本次视频编辑的源表演视频。
+<Subject 1>: ${reference} 中的人物。${reference} 是 <Subject 1> 的唯一身份参考，此处不用文字描述也不臆造任何外观细节。成片中以 <Subject 1> 替换 <Video 1> 中的表演者。
 
 summary:
-[video editing + reference generation + audio reuse] 用 <Subject 1> 替换 <Video 1> 中的表演者，保留原有的身体动作、面部节奏、镜头轨迹、环境与光线，并沿用 <Audio 1> 的原始声音。
+[video editing + reference generation${reuseAudio ? " + audio reuse" : ""}] 用 <Subject 1> 完整替换 <Video 1> 中的表演者。<Subject 1> 的所有可见特征都只来自 ${reference}。只保留 <Video 1> 的动作、姿态、镜头、场景、背景、光线${reuseAudio ? "和原声" : ""}；原表演者的身份和衣服全部去除。
 
 retention_analysis:
-<Subject 1>（贯穿 [Shot 1]）：面部、身份、自然皮肤质感、头发、身体比例与服装完整保留自 <Picture 1>。
-<Video 1>（贯穿 [Shot 1]）：场景布局、光线方向、镜头运动、姿态变化、手势与口型节奏来自 <Video 1>。
-<Audio 1>（贯穿 [Shot 1]）：原始人声与环境声完整沿用自 <Audio 1>。
+<Subject 1>（贯穿 [Shot 1]）：身份与全部可见特征 fully_preserved from ${reference}。
+<Video 1>（贯穿 [Shot 1]）：动作、姿态、转头、手势、构图、镜头运动、场景布局、背景、阴影、景深和光线 attribute_transfer from <Video 1>。${audioRetention}
 
 detailed_description:
-[Shot 1] 实拍镜头，匹配 <Video 1> 的镜头视角、构图与摄影机运动。${sentence(content)}<Subject 1> 完成原表演者相同的转头、视线变化、肩部动作与手势，头发与衣物自然反应。嘴唇与 <Audio 1> 保持同步。背景表面、阴影与景深与 <Video 1> 一致。沿用原声时不要添加 (S1) 或 <d> 标签。
+[Shot 1]${extraDirection} 与 <Video 1> 同一镜头、同一构图、同一房间、同一背景和同一光线的实拍视频。表演者是 <Subject 1>，与 ${reference} 完全一致，脸部清晰可见；原表演者的身份和衣服完全消失，不得再次出现。<Subject 1> 完成与 <Video 1> 相同的动作，头发和衣物自然摆动。墙面、地面、家具、阴影、景深和光线保持 <Video 1> 原样，不换场景。${audioDirection}
 
-overall_soundscape: 完整匹配 <Audio 1> 的人声与环境声，并与口型同步。
+overall_soundscape: ${soundscape}
 
 non_diegetic_music: N/A`;
 }
 
-function buildCharacterSpeechPromptZh({ base = "", beat = "" } = {}) {
-  const content = joinPromptParts([base, beat])
-    || "主体跟随参考视频的节奏，然后面对镜头说出一句新台词。";
+function buildCharacterSpeechPromptZh({
+  base = "",
+  beat = "",
+  hasPicture = false,
+  hasRefmod = false,
+} = {}) {
+  const content = joinPromptParts([
+    normalizeCharacterDirection(base, hasPicture, hasRefmod, "zh"),
+    beat,
+  ]);
+  const extraDirection = content ? `${sentence(content)} ` : "";
+  const identitySource = characterIdentitySource(hasPicture, hasRefmod, "zh");
+  const bodyAndOutfit = "体型、性别呈现、肩宽、胸廓、腰胯、四肢比例，以及包含上装、外套、下装、鞋、腰带（如有）与配饰在内的完整服装层级";
+  const targetDefinition = hasPicture
+    ? `<Picture 1> 是目标角色：即 <Picture 1> 中可见的那个人，具有该参考中的面部、眼睛、眉毛、鼻子、嘴唇、肤色、发型、${bodyAndOutfit}。`
+    : `<Subject 1> 是由${identitySource}定义的目标角色，具有该参考中的面部、眼睛、眉毛、鼻子、嘴唇、肤色、发型、${bodyAndOutfit}。`;
   return `subject_definitions:
-<Subject 1>: 来自 <Picture 1> 的人物，完整保留面部、眼睛、眉毛、鼻子、嘴唇、肤色、发型、身体比例与服装。
+Video 1 是本次视频编辑的源表演视频。
+${targetDefinition}
+<Subject 1> 是来自 ${identitySource} 的人物。成片中以 <Subject 1> 作为画面里的表演者。
 
 summary:
-[video editing + reference generation] 用 <Subject 1> 替换 <Video 1> 中的表演者，保留身体动作、构图与镜头节奏，同时生成新的同步人声表演。
+[video editing + reference generation] 成片用 <Subject 1> 完整替换 <Video 1> 中的表演者：目标人物的面部、头发、身体与整套服装替换原表演者的面部、头发、身体与服装。<Subject 1> 在 <Video 1> 相同的场景里，保持其身体动作、构图与镜头节奏，并说出新的同步人声台词。
 
 retention_analysis:
-<Subject 1>（贯穿 [Shot 1]）：面部、身份、皮肤质感、头发、身体比例与服装完整保留自 <Picture 1>。
-<Video 1>（贯穿 [Shot 1]）：姿态、头部运动、手势、镜头构图与光线来自 <Video 1>。
+<Subject 1>（贯穿 [Shot 1]）：面部、面部身份、皮肤质感、眼睛、眉毛、鼻子、嘴唇、肤色、发型、体型、性别呈现、肩宽、胸廓、腰胯、四肢比例、完整服装与配饰 fully_preserved from ${identitySource}。画面中可见的身体是目标人物的身体。
+<Video 1>（贯穿 [Shot 1]）：姿态、头部运动、手势、镜头构图、镜头运动、场景布局、背景与光线 attribute_transfer from <Video 1>。
 新说出的人声为新生成内容，并在本镜内保持稳定。
 
 detailed_description:
-[Shot 1] ${sentence(content)}
-<Subject 1>（S1）以【语气、语速、年龄感】靠近麦克风说：<d>[Chinese]【逐字台词，按每秒 2–3 个词控制】</d>。口型、呼吸与细微面部反应贴合新台词。保持参考视频的场景布局与镜头运动。
+[Shot 1] ${extraDirection}与 <Video 1> 使用相同构图和摄影机运动的实拍画面。<Subject 1> 的面部、眼睛、眉毛、鼻子、嘴唇、肤色、发型、体型、性别呈现、肩宽、胸廓、腰胯、四肢比例，以及包含上装、外套、下装、鞋、腰带（如有）与配饰的完整服装都与 ${identitySource} 一致，脸部可见时始终清晰可辨。目标人物的身体与整套服装完整替换原表演者的身体与服装；只有身体动作、姿态、手势与镜头轨迹来自 <Video 1>。<Subject 1>（S1）以【语气、语速、年龄感】靠近麦克风说：<d>[Chinese]【逐字台词，按每秒 2–3 个词控制】</d>。口型、呼吸与细微面部反应贴合新台词。场景、背景、阴影与光线均与 <Video 1> 一致。
 
 overall_soundscape: 【场景底噪】，以及自然呼吸、衣物摩擦与同步动作声。
 
 non_diegetic_music: N/A`;
 }
 
-function buildCharacterStillPromptZh({ base = "", beat = "" } = {}) {
-  const content = joinPromptParts([base, beat])
+function buildCharacterStillPromptZh({
+  base = "",
+  beat = "",
+  hasPicture = false,
+  hasRefmod = false,
+} = {}) {
+  const content = joinPromptParts([
+    normalizeCharacterDirection(base, hasPicture, hasRefmod, "zh"),
+    beat,
+  ])
     || "主体完成【主要动作】，镜头方向清晰，环境声自然。";
+  const identitySource = characterIdentitySource(hasPicture, hasRefmod, "zh");
   return `subject_definitions:
-<Subject 1>: 由 <Picture 1> 或所选角色 RefMod 定义的人物，完整保留面部、眼睛、眉毛、鼻子、嘴唇、肤色、发型、身体比例与标志性服装。
+<Subject 1>: 以${identitySource} 为角色身份来源，完整保留面部、眼睛、眉毛、鼻子、嘴唇、肤色、发型、身体比例与标志性服装。
 
 summary:
 [reference generation] <Subject 1> 在【地点】完成一个清晰动作的单镜电影感镜头，镜头、机位与光源明确。
 
 retention_analysis:
-<Subject 1>（贯穿 [Shot 1]）：身份、面部结构、发型、肤色、身体比例与标志性服装完整保留。
+<Subject 1>（贯穿 [Shot 1]）：身份、面部结构、发型、肤色、身体比例与标志性服装 fully_preserved from ${identitySource}。
 姿态、表情、手势、镜头角度、背景、天气与光线可以为本镜自然变化。
 
 detailed_description:
 [Shot 1] ${sentence(content)}
-描述起始姿态、因果动作链、镜头运动、环境、光线方向与最终画面。除非明确要求，不要复制参考图的背景。保持表演连贯。
+描述起始姿态、因果动作链、镜头运动、环境、光线方向与最终画面。除非明确要求，不要复制角色参考素材的背景。保持表演连贯，并始终保持${identitySource} 定义的人物身份。
 
 overall_soundscape: 【与动作同步的环境声、脚步、衣物、呼吸和道具声】
 
@@ -1092,6 +1231,11 @@ function buildImageOutfitPromptZh({ base = "", beat = "" } = {}) {
 function buildImageFacePromptZh({ base = "", beat = "" } = {}) {
   const content = joinPromptParts([base, beat]);
   return `自然抓拍的【近景/半身】人像，<Picture 1> 中的人物自然融入 <Picture 2> 的环境、机位、姿态方向与实际光线。保留 <Picture 1> 的面部结构、眼睛、眉毛、鼻子、嘴唇、肤色与发型；由 <Picture 2> 决定地点、氛围、配色、构图与情绪。使用【28mm/35mm/50mm】镜头，柔和阴天或实际光线，皮肤毛孔与织物纹理真实，颗粒克制。无文字、水印、多余人物或重复面部特征。${content ? ` 补充方向：${sentence(content)}` : ""}`;
+}
+
+function buildImageFaceSwapPromptZh({ base = "", beat = "" } = {}) {
+  const content = joinPromptParts([base, beat]);
+  return `写实换脸人像：以 <Picture 2> 为完全保留的底图，保持其身体、姿态、手部位置、发型、服装、背景、机位、构图、光线方向、色调与景深不变。只把面部替换为 <Picture 1> 中人物的身份：保留 <Picture 1> 的面部结构、眼睛、眉毛、鼻子、嘴唇、下颌线、肤色、年龄感与自然表情，并自然贴合 <Picture 2> 的头部角度和光线。皮肤纹理、毛孔、阴影与颗粒与目标照片一致，下颌与发际线衔接无痕，无双重面孔、无重复五官，身体与背景不得改变。使用【50mm/85mm】镜头，【柔和自然光/现场光】。无文字、水印或多余人物。${content ? ` 补充方向：${sentence(content)}` : ""}`;
 }
 
 function buildImageEditPromptZh({ base = "", beat = "" } = {}) {
@@ -1317,15 +1461,15 @@ export const WORKFLOW_PROMPT_TEMPLATES = [
   {
     id: "character",
     workflow: "character",
-    label: "原声换人",
-    labelEn: "Voice-preserving character swap",
-    hint: "人物图 + 表演视频 + 原声，保留动作、机位和声音，替换演员身份。",
-    hintEn: "Character image + performance video + original audio; keeps motion, camera and sound while replacing the performer's identity.",
-    assetHint: "人物图 + 有原声视频",
-    assetHintEn: "Character image + video with audio",
-    requires: ["picture", "video"],
+    label: "视频换人",
+    labelEn: "Character swap",
+    hint: "人物图或 RefMod + 表演视频，完整替换脸、发型、身材和整套服装，保留动作、机位和场景。原声、静音或自动生成由参数决定。",
+    hintEn: "Character image or RefMod plus a performance video; fully replaces face, hair, body and outfit while keeping motion, camera and scene. Audio mode follows the parameter.",
+    assetHint: "人物图/RefMod + 表演视频",
+    assetHintEn: "Character image/RefMod + performance video",
+    requires: ["identity", "video"],
     split: false,
-    recommended: { aspect: "9:16", audio: "forced", cfg: 1 },
+    recommended: { aspect: "9:16", cfg: 1 },
     build: buildCharacterSwapPrompt,
     buildZh: buildCharacterSwapPromptZh,
   },
@@ -1334,11 +1478,11 @@ export const WORKFLOW_PROMPT_TEMPLATES = [
     workflow: "character",
     label: "换人并生成台词",
     labelEn: "Swap character and generate dialogue",
-    hint: "保留参考视频动作与镜头，生成新的声音和同步口型台词。",
-    hintEn: "Keeps reference motion and camera, generates a new voice and synchronized lip-sync dialogue.",
-    assetHint: "人物图 + 参考视频",
-    assetHintEn: "Character image + reference video",
-    requires: ["picture", "video"],
+    hint: "使用人物图或 RefMod，保留参考视频动作与镜头，生成新的声音和同步口型台词。",
+    hintEn: "Uses a character image or RefMod to keep reference motion and camera while generating a new voice and synchronized lip-sync dialogue.",
+    assetHint: "人物图/RefMod + 参考视频",
+    assetHintEn: "Character image/RefMod + reference video",
+    requires: ["identity", "video"],
     split: false,
     recommended: { aspect: "9:16", audio: "generate", cfg: 1 },
     build: buildCharacterSpeechPrompt,
@@ -1346,13 +1490,14 @@ export const WORKFLOW_PROMPT_TEMPLATES = [
   },
   {
     id: "character-still",
-    workflow: "character",
+    workflow: "reference",
     label: "人物一致性镜头",
     labelEn: "Character consistency shot",
     hint: "只用人物图或 RefMod 生成新动作，背景和机位允许重新设计。",
     hintEn: "Uses only a character image or RefMod to generate a new action; background and camera can be redesigned.",
     assetHint: "人物图或 RefMod",
     assetHintEn: "Character image or RefMod",
+    requires: ["identity"],
     split: false,
     recommended: { aspect: "9:16", audio: "generate", cfg: 1 },
     build: buildCharacterStillPrompt,
@@ -1360,7 +1505,7 @@ export const WORKFLOW_PROMPT_TEMPLATES = [
   },
   {
     id: "character-dialogue",
-    workflow: "character",
+    workflow: "reference",
     label: "双人对白",
     labelEn: "Two-person dialogue",
     hint: "两张人物图 + 两段音色参考，按 S1/S2 生成连续双人对话。",
@@ -1633,6 +1778,21 @@ export const WORKFLOW_PROMPT_TEMPLATES = [
     buildZh: buildImageFacePromptZh,
   },
   {
+    id: "image-faceswap",
+    workflow: "image",
+    label: "人物换脸",
+    labelEn: "Character face swap",
+    hint: "<Picture 1> 只提供脸部身份，<Picture 2> 保留身体、姿态、服装、背景与光线，只换脸不换场景。",
+    hintEn: "<Picture 1> supplies only the face identity; <Picture 2> keeps its body, pose, outfit, background and lighting. Swap the face, not the scene.",
+    assetHint: "人脸图 + 目标人像图",
+    assetHintEn: "Face image + target portrait",
+    requires: ["picture2"],
+    split: false,
+    recommended: { aspect: "1:1", megapixels: "1", audio: "none", cfg: 1 },
+    build: buildImageFaceSwapPrompt,
+    buildZh: buildImageFaceSwapPromptZh,
+  },
+  {
     id: "image-edit",
     workflow: "image",
     label: "图片编辑/精修",
@@ -1691,6 +1851,7 @@ export function templatePresetSummary(templateId, { includeFrames = true } = {})
   }
   if (preset.aspect) parts.push(preset.aspect);
   if (preset.megapixels) parts.push(`${preset.megapixels} MP`);
+  if (preset.audio === "forced") parts.push("沿用参考音频");
   if (preset.audio === "generate") parts.push("自动音频");
   if (preset.audio === "none") parts.push("无音频");
   if (preset.cfg !== undefined) parts.push(`CFG ${preset.cfg}`);
@@ -1782,7 +1943,8 @@ export function storyboardMaxShotFrames(shots) {
 }
 
 export function templateByID(id) {
-  return WORKFLOW_PROMPT_TEMPLATES.find((item) => item.id === id) || WORKFLOW_PROMPT_TEMPLATES[0];
+  const normalized = id === "character-silent" ? "character" : id;
+  return WORKFLOW_PROMPT_TEMPLATES.find((item) => item.id === normalized) || WORKFLOW_PROMPT_TEMPLATES[0];
 }
 
 export function buildStoryboardFromTemplate({
@@ -1791,6 +1953,7 @@ export function buildStoryboardFromTemplate({
   basePrompt = "",
   shotCount = 0,
   language = "zh",
+  preserveBase = false,
 } = {}) {
   const template = templateByID(templateId);
   const style = String(
@@ -1804,7 +1967,9 @@ export function buildStoryboardFromTemplate({
     Math.min(12, requestedShots || Math.max(2, Math.ceil(Number(totalSeconds || 30) / 8)))
   );
   const seconds = Math.max(1, Number(totalSeconds || 30) / count);
-  const base = normalizeBasePrompt(basePrompt, language).replace(/\s*\|\|\s*/g, "；");
+  const base = preserveBase
+    ? normalizeBasePrompt(basePrompt, language).replace(/\s*\|\|\s*/g, "；")
+    : "";
   const shots = Array.from({ length: count }, (_, index) => {
     const beat = templateBeatAt(template, index, language);
     return {
@@ -1848,20 +2013,65 @@ export function splitStoryboardFromPrompt(prompt, totalSeconds, language = "zh")
   });
 }
 
-function extractReferenceBody(text) {
+function cleanCharacterReferenceBody(text) {
+  let value = String(text || "").trim();
+  const generatedProse = [
+    /实拍镜头，匹配\s*<Video\s*1>\s*的镜头视角、构图与摄影机运动。/gi,
+    /Live-action shot matching the lens perspective, framing and camera movement of\s*<Video\s*1>\./gi,
+    /主体完成一个清晰的主要动作，镜头方向清晰，环境声自然。/g,
+    /The subject performs [^.]*clear camera direction and environment sound\./gi,
+    /描述起始姿态、因果动作链、镜头运动、环境、光线方向与最终画面。/g,
+    /Describe the starting pose, causal action chain, camera movement, environment, light direction and final frame\./gi,
+    /除非明确要求，不要复制(?:参考图|角色参考素材)的背景。/g,
+    /Do not copy the (?:reference photo's|character-reference) background unless explicitly requested\./gi,
+    /保持表演连贯(?:，并始终保持[^。]*)?。/g,
+    /Keep one coherent performance(?: and keep the identity from [^.]*)?\./gi,
+    /<Subject\s*1>\s*完成与\s*<Video\s*1>\s*表演者一致的[^。]*。/gi,
+    /<Subject\s*1>\s*完成原表演者相同的[^。]*。/gi,
+    /<Subject\s*1>\s*performs the exact head turns[^.]*\./gi,
+    /人物身份、面部与服装始终以[^。]*。/g,
+    /Identity, face and clothing remain consistent with[^.]*\./gi,
+    /背景表面、(?:场景布局、)?阴影与景深(?:保持)?与\s*<Video\s*1>\s*一致。/g,
+    /(?:Scene layout, )?background surfaces, shadows and depth remain consistent with\s*<Video\s*1>\./gi,
+    /嘴唇与\s*<Audio\s*1>\s*保持同步[^。]*。/g,
+    /Lips stay synchronized with\s*<Audio\s*1>[^.]*\./gi,
+    /沿用原声时不要添加\s*\(S1\)\s*或\s*<d>\s*标签。/g,
+    /Do not add \(S1\) or <d> tags when reusing the original audio\./gi,
+    /沿用原声时不要写说话人或对白标记。/g,
+    /Do not use speaker or dialogue markup when reusing the original audio\./gi,
+    /保持参考视频的场景布局与镜头运动。/g,
+    /口型、呼吸与细微面部反应贴合新台词。/g,
+    /对话控制在本镜时长内，保留自然停顿、呼吸与手势。/g,
+    /<Subject\s*1>（S1）以[^。]*?说：<d>[\s\S]*?<\/d>。/g,
+    /<Subject\s*2>（S2）先做出反应[^。]*?<\/d>。/g,
+    /<Subject\s*1>\s*\(S1\),\s*speaking in[^.]*?says:\s*<d>[\s\S]*?<\/d>\./gi,
+    /Match lip movement, breathing and small facial reactions to the new line\./gi,
+    /Preserve the (?:guide video's|scene layout and camera movement of <Video 1>)[^.]*\./gi,
+  ];
+  for (const pattern of generatedProse) value = value.replace(pattern, " ");
+  value = value.replace(/^\[Shot\s+\d+\]\s*/i, "").replace(/\s+/g, " ").trim();
+  const sentences = value
+    .split(/(?<=[。！？.!?])\s*/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  return sentences.filter((part, index) => sentences.indexOf(part) === index).join(" ");
+}
+
+function extractReferenceBody(text, template = null) {
   const match = String(text || "").match(
     /detailed_description\s*:\s*([\s\S]*?)(?=\n\s*(?:overall_soundscape|non_diegetic_music)\s*:|$)/i
   );
   let body = String(match ? match[1] : text).trim();
   const shotIndex = body.search(/\[Shot\s+\d+\]/i);
   if (shotIndex >= 0) body = body.slice(shotIndex);
-  return body.replace(/^\[Shot\s+\d+\]\s*/i, "").trim();
+  body = body.replace(/^\[Shot\s+\d+\]\s*/i, "").trim();
+  return template?.workflow === "character" ? cleanCharacterReferenceBody(body) : body;
 }
 
 function extractBasePrompt(template, prompt, options = {}) {
   const text = String(prompt || "").trim();
   if (!text) return "";
-  if (containsFullReferencePrompt(text)) return extractReferenceBody(text);
+  if (containsFullReferencePrompt(text)) return extractReferenceBody(text, template);
   const language = options.language === "en" ? "en" : "zh";
   const alternateLanguage = language === "en" ? "zh" : "en";
   const candidates = WORKFLOW_PROMPT_TEMPLATES.filter((candidate) => (
@@ -1896,7 +2106,9 @@ export function promptFromTemplate(templateId, basePrompt = "", options = {}) {
   const builder = language === "en"
     ? template.build
     : (template.buildZh || template.build);
-  const base = extractBasePrompt(template, basePrompt, options);
+  const base = options.preserveBase === true
+    ? extractBasePrompt(template, basePrompt, options)
+    : "";
   const frames = Number(options.frames)
     || Math.round((Number(options.seconds) || 0) * H3_FPS);
   const beatCount = template.split === false || frames <= H3_MAX_SINGLE_PASS_FRAMES
@@ -1920,53 +2132,53 @@ export function promptFromTemplate(templateId, basePrompt = "", options = {}) {
 
 export function buildRefmodPromptTemplate({
   hasPicture = false,
+  hasRefmod = null,
   hasVideo = false,
   audioMode = "generate",
 } = {}) {
-  const identitySource = hasPicture
-    ? "<Picture 1>"
-    : hasVideo
-      ? "<Video 1>"
-      : "the selected character RefMod";
-  const subjectDefinition = hasPicture
-    ? `<Subject 1>: The person from <Picture 1>, keeping the exact face, eyes, eyebrows, nose, lips, skin tone, hair, build and signature outfit. Describe gender, approximate age and one or two unmistakable details.`
-    : hasVideo
-      ? `<Subject 1>: The person from <Video 1>, keeping the exact face, eyes, eyebrows, nose, lips, skin tone, hair, build and signature outfit. Describe gender, approximate age and one or two unmistakable details.`
-    : `<Subject 1>: The person defined by the selected character RefMod. Describe gender, approximate age, face shape, hair, skin tone, build, signature outfit and one or two unmistakable details.`;
+  const useRefmod = hasRefmod === null ? !hasPicture : Boolean(hasRefmod);
+  const identitySource = characterIdentitySource(hasPicture, useRefmod, "en");
+  const subjectDefinition = `<Subject 1>: The person defined by ${identitySource}, keeping the exact face, eyes, eyebrows, nose, lips, skin tone, hair, build and signature outfit. Describe gender, approximate age and one or two unmistakable details.`;
   const taskPrefix = hasVideo
     ? (audioMode === "forced"
       ? "[video editing + reference generation + audio reuse]"
       : "[video editing + reference generation]")
     : "[reference generation]";
   const videoRetention = hasVideo
-    ? `\n<Video 1> (throughout [Shot 1]): body motion, posture, head turns, facial timing, camera framing and lighting attribute_transfer from <Video 1>.`
+    ? `\n<Video 1> (throughout [Shot 1]): body motion, posture, head turns, facial timing, camera framing, camera movement, scene layout, background, shadows, depth and lighting attribute_transfer from <Video 1>.`
     : "";
+  const sourceExclusion = hasVideo
+    ? "; do not inherit the source performer's identity, face, hair or clothing when a reference video is present."
+    : ".";
   const audioRetention = hasVideo && audioMode === "forced"
-    ? `\n<Audio 1> (throughout [Shot 1]): original voice and ambient audio fully_copy from <Audio 1>.`
+    ? `\n<Audio 1> (throughout [Shot 1]): original voice, room tone and synchronized action sounds fully_copy from <Audio 1>.`
     : "";
   const videoDirection = hasVideo
-    ? " Match the body choreography, framing and camera movement of <Video 1>."
+    ? " Match the body choreography, framing, camera movement, scene layout and lighting direction of <Video 1>."
     : "";
   const lipSyncDirection = hasVideo && audioMode === "forced"
     ? " <Subject 1> lip-syncs the original performance from <Audio 1>; do not add (S1) or <d> tags."
     : "";
   const transferDirection = hasVideo
-    ? "attribute_transfer: body motion, posture, head movement and camera timing follow <Video 1>; do not invent large pose or framing changes outside the requested edit."
+    ? "attribute_transfer: body motion, posture, head movement, lip timing and camera timing follow <Video 1>; do not invent large pose or framing changes outside the requested edit."
     : "attribute_transfer: allow pose, expression, hand gestures, camera angle, background, weather and lighting to change naturally for this shot.";
   const backgroundDirection = hasVideo
     ? "Preserve the background layout and camera framing from <Video 1> unless the direction below explicitly changes them."
     : hasPicture
       ? "Do not copy the background from <Picture 1> unless it is explicitly described below."
       : "Do not preserve an unrelated background baked into the selected character RefMod.";
+  const taskSummary = hasVideo
+    ? `${taskPrefix} Replace the performer in <Video 1> with <Subject 1>, preserving the requested performance and camera attributes from <Video 1>.`
+    : `${taskPrefix} One continuous cinematic shot of <Subject 1> performing a clear action in a specific location, with camera angle, lens, movement, time of day and lighting.`;
 
   return `subject_definitions:
 ${subjectDefinition}
 
 summary:
-${taskPrefix} One continuous cinematic shot of <Subject 1> performing a clear action in a specific location, with camera angle, lens, movement, time of day and lighting.
+${taskSummary}
 
 retention_analysis:
-<Subject 1> (throughout [Shot 1]): identity, face geometry, hairstyle, eye color, skin tone, body proportions and signature outfit details fully_preserved from ${identitySource}.${videoRetention}${audioRetention}
+<Subject 1> (throughout [Shot 1]): identity, face geometry, hairstyle, eye color, skin tone, body proportions and signature outfit details fully_preserved from ${identitySource}${sourceExclusion}${videoRetention}${audioRetention}
 ${transferDirection}
 ${backgroundDirection}
 

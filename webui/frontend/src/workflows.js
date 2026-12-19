@@ -21,7 +21,7 @@ export const WORKFLOWS = [
     title: "视频换人",
     shortTitle: "视频换人",
     icon: "◉",
-    description: "上传人物参考图或视频，替换视频中的角色，保持人物身份与动作连续。",
+    description: "用 H3 Ref2VA（推荐 Singularity）替换视频角色，保留动作与镜头，可完整替换脸、发型、体型和服装。",
   },
   {
     id: "reference",
@@ -108,6 +108,7 @@ export function workflowForParams(params = {}) {
   params = params || {};
   if (params.kind === "upscale" || params.mode === "upscale") return "upscale";
   const mode = params.mode || "t2va";
+  if (params.workflow === "character") return "character";
   const refmods = Array.isArray(params.refmods)
     ? params.refmods
     : String(params.refmods || "").split(/\s+/).filter(Boolean);

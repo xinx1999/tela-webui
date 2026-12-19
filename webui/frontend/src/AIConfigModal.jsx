@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { postJson, toast } from "./api.js";
+import { Select } from "./Select.jsx";
 
 const DEFAULT_BASE_URL = "http://127.0.0.1:3425/v1";
 const DEFAULT_MODEL = "opencode-zen-free/deepseek-v4.1-flash-free";
@@ -244,7 +245,7 @@ export function AIConfigModal({ settings, onClose, onSaved }) {
                     {loadingModels ? "读取中…" : "读取可用模型"}
                   </button>
                 </div>
-                <select
+                <Select
                   id="ai-model-select"
                   value={customModel ? CUSTOM_MODEL : draft.ai_model}
                   onChange={(event) => {
@@ -267,7 +268,7 @@ export function AIConfigModal({ settings, onClose, onSaved }) {
                     </option>
                   ))}
                   <option value={CUSTOM_MODEL}>自定义模型 ID…</option>
-                </select>
+                </Select>
 
                 {customModel ? (
                   <input

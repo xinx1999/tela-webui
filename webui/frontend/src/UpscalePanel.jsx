@@ -1,5 +1,6 @@
 import React, { useMemo } from "react";
 import { UPSCALER_PRESETS, basename, formatBytes } from "./api.js";
+import { Select } from "./Select.jsx";
 
 function selectedFamily(value) {
   const text = String(value || "").toLowerCase();
@@ -163,25 +164,25 @@ export function UpscaleOptions({ creative, set, resolution }) {
         <div className="upscale-options-grid">
           <label className="settings-field">
             <span>缩放倍数</span>
-            <select
+            <Select
               value={creative.upscaleScale || scaleFromUpscaler(creative.upscaler)}
               onChange={(event) => set({ upscaleScale: event.target.value })}
             >
               <option value="1">x1</option>
               <option value="2">x2 · 默认</option>
               <option value="4">x4 · 高倍</option>
-            </select>
+            </Select>
           </label>
           <label className="settings-field">
             <span>量化</span>
-            <select
+            <Select
               value={creative.upscaleQuant || "auto"}
               onChange={(event) => set({ upscaleQuant: event.target.value })}
             >
               <option value="auto">auto · 默认</option>
               <option value="int8">int8 · 显存友好</option>
               <option value="bf16">bf16 · 质量优先</option>
-            </select>
+            </Select>
           </label>
           <label className="settings-field">
             <span>种子</span>
@@ -245,7 +246,7 @@ export function UpscaleOptions({ creative, set, resolution }) {
             <div className="upscale-options-grid">
               <label className="settings-field">
                 <span>校色 color-fix</span>
-                <select
+                <Select
                   value={creative.upscaleColorFix || "lab"}
                   onChange={(event) => set({ upscaleColorFix: event.target.value })}
                 >
@@ -253,7 +254,7 @@ export function UpscaleOptions({ creative, set, resolution }) {
                   <option value="wavelet">wavelet</option>
                   <option value="adain">adain</option>
                   <option value="off">off</option>
-                </select>
+                </Select>
               </label>
               <label className="settings-field">
                 <span>时间批次 batch</span>

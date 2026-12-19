@@ -10,6 +10,7 @@ import {
   templatesForWorkflow,
 } from "./storyboard.js";
 import { PromptTemplatePicker } from "./PromptTemplatePicker.jsx";
+import { ComboField } from "./ComboField.jsx";
 
 function updateShot(shots, index, patch) {
   return shots.map((shot, current) => (
@@ -34,6 +35,7 @@ export function StoryboardEditor({
     Number(targetSeconds) || Number(creative.frames) / 24 || 30
   );
   const [planSeconds, setPlanSeconds] = React.useState(fallbackSeconds);
+  const appliedTemplateRef = React.useRef(null);
   const availableTemplates = templatesForWorkflow("storyboard");
 
   React.useEffect(() => {
@@ -59,9 +61,16 @@ export function StoryboardEditor({
     const built = buildStoryboardFromTemplate({
       templateId,
       totalSeconds: planSeconds,
-      basePrompt: creative.prompt,
+      basePrompt: "",
       language: promptLanguage,
     });
+    appliedTemplateRef.current = {
+      id: templateId,
+      prompt: built.prompt,
+      shots: built.shots,
+      language: promptLanguage,
+      totalSeconds: planSeconds,
+    };
     set({
       ...parameterPatch,
       storyboardEnabled: true,
@@ -69,14 +78,39 @@ export function StoryboardEditor({
       storyboard: built.shots,
     });
     const presetSummary = templatePresetSummary(templateId, { includeFrames: false });
-    const templateLabel = promptLanguage === "en"
-      ? (built.template.labelEn || built.template.label)
-      : built.template.label;
     toast(
-      `已套用「${templateLabel}」并设置 ${presetSummary}，生成 ${built.shots.length} 个分镜。`,
+      `已清空原分镜提示词并套用「${built.template.label}」，设置 ${presetSummary}，生成 ${built.shots.length} 个分镜。`,
       "success",
       6000
     );
+  };
+
+  const changeTemplateLanguage = (nextLanguage) => {
+    const applied = appliedTemplateRef.current;
+    const unchanged = applied
+      && creative.prompt === applied.prompt
+      && JSON.stringify(shots) === JSON.stringify(applied.shots);
+    if (applied && applied.language !== nextLanguage && unchanged) {
+      const built = buildStoryboardFromTemplate({
+        templateId: applied.id,
+        totalSeconds: applied.totalSeconds,
+        basePrompt: "",
+        language: nextLanguage,
+      });
+      appliedTemplateRef.current = {
+        ...applied,
+        prompt: built.prompt,
+        shots: built.shots,
+        language: nextLanguage,
+      };
+      set({ prompt: built.prompt, storyboard: built.shots });
+      toast(
+        nextLanguage === "en" ? "已将故事板提示词切换为 English。" : "已将故事板提示词切换为中文。",
+        "success",
+        2800
+      );
+    }
+    onPromptLanguageChange?.(nextLanguage);
   };
 
   const splitCurrentPrompt = () => {
@@ -174,11 +208,9 @@ export function StoryboardEditor({
               templates={availableTemplates}
               onApply={(template) => applyTemplate(template.id)}
               language={promptLanguage}
-              onLanguageChange={onPromptLanguageChange}
+              onLanguageChange={changeTemplateLanguage}
               title="故事板模板"
-              titleEn="Storyboard templates"
-              hint="套用模板会按模板节奏生成固定镜头数，并把目标总时长平均分配；同时设置推荐画面比例、自动音频与 CFG 1.0。统一风格会写入每个镜头。"
-              hintEn="Applying a template generates a fixed shot count, splits the target duration evenly, and sets the recommended aspect, auto audio and CFG 1.0. The global style is written into every shot."
+              hint="套用模板会先清空现有分镜提示词，再按模板节奏生成固定镜头数并平均分配目标总时长；同时设置推荐画面比例、自动音频与 CFG 1.0。统一风格会写入每个镜头。"
             />
           )}
 
@@ -265,15 +297,22 @@ export function StoryboardEditor({
                             cfg: event.target.value === "" ? undefined : event.target.value,
                           }))}
                         />
-                        <input
-                          className="shot-refmod"
-                          list="storyboard-refmod-options"
-                          placeholder="refmod:0.8"
-                          title="可选：本镜使用的人物 RefMod，格式 name[:strength[:copies]]"
+                        <ComboField
+                          bare
+                          className="shot-refmod-combo"
+                          label="本镜 RefMod"
                           value={shot.refmod ?? ""}
-                          onChange={(event) => setShots(updateShot(shots, index, {
-                            refmod: event.target.value || undefined,
+                          onChange={(v) => setShots(updateShot(shots, index, {
+                            refmod: v || undefined,
                           }))}
+                          placeholder="name:0.85:1"
+                          options={refmods.filter((item) => item.valid).map((item) => ({
+                            value: `${item.name}:0.85:1`,
+                            label: item.label || item.name,
+                            title: item.name,
+                          }))}
+                          emptyOption={{ value: "", label: "不使用" }}
+                          hint="格式 name:强度:copies；可选 preset 或手填，点 ⤢ 弹框编辑。"
                         />
                         {String(shot.refmod || "").trim() ? (
                           <button
@@ -302,14 +341,6 @@ export function StoryboardEditor({
           )}
         </>
       )}
-      <datalist id="storyboard-refmod-options">
-        {refmods.filter((item) => item.valid).map((item) => (
-          <option key={item.name} value={`${item.name}:0.85:1`}>
-            {item.label || item.name}
-          </option>
-        ))}
-        <option value="none">不使用 RefMod</option>
-      </datalist>
     </div>
   );
 }

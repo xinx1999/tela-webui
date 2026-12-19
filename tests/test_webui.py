@@ -355,7 +355,6 @@ class RenderCommandTests(unittest.TestCase):
             "qkv_chunk": "256",
             "preload_codecs": "on",
             "refiner_residency": "host",
-            "remake": "on",
         }
         command, normalized = build_render_command(
             payload, self.settings, self.output_dir / "full.mp4"
@@ -385,7 +384,6 @@ class RenderCommandTests(unittest.TestCase):
         self.assertEqual(argument_after(command, "--qkv-chunk"), "256")
         self.assertEqual(argument_after(command, "--preload-codecs"), "on")
         self.assertEqual(argument_after(command, "--refiner-residency"), "host")
-        self.assertEqual(argument_after(command, "--remake"), "on")
         self.assertEqual(normalized["guidance"], "apg:0.5")
 
     def test_rejects_invalid_p1_p2_values(self) -> None:

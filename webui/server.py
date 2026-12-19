@@ -214,6 +214,58 @@ AI_WORKFLOW_LABELS = {
     "image": "图片创作",
 }
 
+CHARACTER_SWAP_RECOMMENDED_MEGAPIXELS = 0.57
+H3_REF2VA_SWAP_GUIDE_SIZE = "0.23mp"
+H3_REF2VA_SWAP_IMAGE_SIZE = "0.92mp"
+H3_REF2VA_SWAP_LORA = "pika_h3_flex_ref2va_v1_bf16.safetensors"
+
+
+def _is_h3_ref2va_swap_checkpoint(path: str | Path) -> bool:
+    name = Path(path).name
+    lowered = name.lower()
+    return (
+        bool(re.search(r"ref2va|ref2v", lowered))
+        and "image" not in lowered
+        and "edit" not in lowered
+    )
+
+
+def _is_character_swap_checkpoint(path: str | Path) -> bool:
+    return _is_h3_ref2va_swap_checkpoint(path)
+
+
+def _is_int4_text_encoder(path: str | Path) -> bool:
+    return bool(
+        re.search(r"int4|w4a8|w4a4|nvfp4", Path(path).name, re.IGNORECASE)
+    )
+
+
+def _align_h3_text_quant(
+    quants: list[str],
+    checkpoint: str,
+    text_encoder: str,
+) -> tuple[list[str], bool]:
+    model_name = Path(checkpoint).name.lower() if checkpoint else ""
+    if not text_encoder or not ("h3" in model_name or "minimax" in model_name):
+        return quants, False
+    if _is_int4_text_encoder(text_encoder):
+        return quants, False
+    aligned: list[str] = []
+    changed = False
+    for spec in quants:
+        key, _, value = spec.partition("=")
+        if key == "text" and value.strip().lower() in {
+            "int4",
+            "w4a8",
+            "w4a4",
+            "nvfp4",
+        }:
+            aligned.append("text=int8")
+            changed = True
+        else:
+            aligned.append(spec)
+    return aligned, changed
+
 
 def _validate_budget(value: str) -> bool:
     if value == "auto":
@@ -3377,10 +3429,15 @@ def build_render_command(
     mode = str(payload.get("mode") or "").lower()
     if mode not in {"ref2va", "fl2va", "t2va", "image"}:
         raise ApiError("未知生成模式。")
+    workflow = str(payload.get("workflow") or "").strip().lower()
+    video_swap = workflow == "character"
+    h3_ref2va_swap = False
 
     storyboard = _normalize_storyboard(payload.get("storyboard") or payload.get("shots"))
     if storyboard and mode == "image":
         raise ApiError("H3-Image 模式不支持故事板分镜。")
+    if storyboard and video_swap:
+        raise ApiError("视频换人暂不支持故事板分镜，请改用单段参考视频。")
 
     placeholder_removed = 0
     for shot in storyboard:
@@ -3416,6 +3473,17 @@ def build_render_command(
         if not checkpoint_path.is_file():
             raise ApiError(f"找不到模型文件：{checkpoint}")
         checkpoint = str(checkpoint_path.resolve())
+        if video_swap:
+            h3_ref2va_swap = _is_h3_ref2va_swap_checkpoint(checkpoint)
+            if not _is_character_swap_checkpoint(checkpoint):
+                raise ApiError(
+                    "视频换人需要使用 H3 Ref2VA（推荐 Singularity）主模型，"
+                    "当前主模型无法完成换人。"
+                )
+    elif video_swap:
+        raise ApiError(
+            "视频换人缺少主模型。请选择 H3 Ref2VA（推荐 Singularity）checkpoint。"
+        )
 
     auto_schedule = payload.get("auto_schedule")
     if auto_schedule is None:
@@ -3511,6 +3579,14 @@ def build_render_command(
             "Ref2VA 模式至少需要一张参考图、一个视频、一段音频，"
             "或一个已烘焙的 RefMod。"
         )
+    if video_swap:
+        video_refs = [item for item in references if item.get("kind") == "video"]
+        if not video_refs:
+            raise ApiError("视频换人需要上传一段带表演的参考视频。")
+        if len(video_refs) > 1:
+            raise ApiError("视频换人一次只能使用一段表演参考视频。")
+        if not any(item.get("kind") == "image" for item in references) and not refmods:
+            raise ApiError("视频换人需要人物参考图或角色 RefMod。")
 
     first_frame = ""
     last_frame = ""
@@ -3554,6 +3630,16 @@ def build_render_command(
                 "modifier": modifier,
             }
         )
+    auto_swap_lora = ""
+    if h3_ref2va_swap and not loras and preset != "anyflow2-ref2va":
+        pika_lora = Path(settings["models_dir"]) / "loras" / H3_REF2VA_SWAP_LORA
+        if pika_lora.is_file():
+            loras = [{
+                "path": str(pika_lora.resolve()),
+                "strength": 1.0,
+                "modifier": "",
+            }]
+            auto_swap_lora = pika_lora.name
 
     text_encoder = str(payload.get("text_encoder") or "").strip()
     if text_encoder:
@@ -3602,6 +3688,9 @@ def build_render_command(
     dials = _parse_repeatable(payload.get("dials"), "方向调节")
 
     quants = _parse_quant(payload.get("quant"))
+    quants, text_quant_aligned = _align_h3_text_quant(
+        quants, checkpoint, text_encoder
+    )
     crf = _parse_crf(payload.get("crf"))
     pix_fmt = _parse_pix_fmt(payload.get("pix_fmt"))
     metadata = _parse_metadata(payload.get("metadata"))
@@ -3646,11 +3735,32 @@ def build_render_command(
         (extend_frames > 0, extend_at is not None, extend_no_audio, extend_soft)
     ):
         raise ApiError("已填写续写选项，但还没有选择前续视频。")
-    remake = _parse_onoff(payload.get("remake"))
     plato_key = _parse_required_path(payload.get("plato_key"), "Plato 密钥")
     dwd_adapter = _parse_required_path(payload.get("dwd_adapter"), "DWD 适配器")
 
     structural_warnings: list[str] = []
+    if text_quant_aligned:
+        structural_warnings.append(
+            "H3 主模型使用 INT8 文本编码器，已将 text=w4a8 自动纠正为 text=int8。"
+        )
+    if video_swap:
+        if h3_ref2va_swap:
+            if auto_swap_lora:
+                structural_warnings.append(
+                    f"H3 Ref2VA 换人已自动挂载 {auto_swap_lora}（6 步加速）。"
+                )
+            elif not loras and preset != "anyflow2-ref2va":
+                structural_warnings.append(
+                    "H3 Ref2VA 换人没有 Pika 6 步 LoRA；建议安装 "
+                    f"{H3_REF2VA_SWAP_LORA} 并使用 6 步 Pika 参数。"
+                )
+        megapixels = width * height / 1_000_000
+        if megapixels > CHARACTER_SWAP_RECOMMENDED_MEGAPIXELS * 1.3:
+            structural_warnings.append(
+                f"当前换人输出约 {megapixels:.2f} MP，高于推荐的 "
+                f"{CHARACTER_SWAP_RECOMMENDED_MEGAPIXELS:.2f} MP；"
+                "首测建议降低到 0.57 MP 附近。"
+            )
     if storyboard:
         if window_frames not in {"", "0"} or window_overlap not in {"", "0"}:
             structural_warnings.append(
@@ -3742,6 +3852,8 @@ def build_render_command(
 
     normalized: dict[str, Any] = {
         "mode": mode,
+        "workflow": workflow,
+        "swap_pipeline": "ref2va" if h3_ref2va_swap else "",
         "prompt": prompt,
         "negative_prompt": negative_prompt,
         "checkpoint": checkpoint,
@@ -3804,7 +3916,6 @@ def build_render_command(
         "extend_at": extend_at,
         "extend_no_audio": extend_no_audio,
         "extend_soft": extend_soft,
-        "remake": remake,
         "plato_key": plato_key,
         "dwd_adapter": dwd_adapter,
         "storyboard": storyboard,
@@ -3838,6 +3949,22 @@ def build_render_command(
             prompt_warnings.append(
                 "提示词没有引用 <Picture 1>、<Subject 1> 或 <Video 1>，"
                 "纯 RefMod 也应至少用 <Subject 1> 明确角色身份。"
+            )
+        if video_swap and not re.search(r"<Subject\s*1>", prompt, re.IGNORECASE):
+            prompt_warnings.append(
+                "视频换人提示词没有定义 <Subject 1>；只写「所选角色 RefMod」时，"
+                "模型可能直接复刻原表演者。请重新套用「视频换人」提示词模板。"
+            )
+        has_image_reference = any(item.get("kind") == "image" for item in references)
+        if (
+            refmods
+            and not has_image_reference
+            and not video_swap
+            and re.search(r"<Picture\s*1>", prompt, re.IGNORECASE)
+        ):
+            prompt_warnings.append(
+                "当前只提供了 RefMod 和参考视频，没有人物图；"
+                "提示词请删除 <Picture 1>，改用所选角色 RefMod 或 <Subject 1>。"
             )
         if not re.search(
             r"retention|preserv|identity|same person|consistent|一致|保持|同一人物",
@@ -4043,10 +4170,15 @@ def build_render_command(
             command, "--control", (control,), capabilities, warnings, critical=True
         )
     for reference in references:
+        reference_spec = reference["path"]
+        if h3_ref2va_swap and reference.get("kind") == "video":
+            reference_spec = f"{reference_spec}:{H3_REF2VA_SWAP_GUIDE_SIZE}"
+        elif h3_ref2va_swap and reference.get("kind") == "image":
+            reference_spec = f"{reference_spec}:{H3_REF2VA_SWAP_IMAGE_SIZE}"
         _append_supported_flag(
             command,
             "--ref",
-            (reference["path"],),
+            (reference_spec,),
             capabilities,
             warnings,
             critical=True,
@@ -4151,7 +4283,6 @@ def build_render_command(
         ("--preload-codecs", preload_codecs),
         ("--refiner-residency", refiner_residency),
         ("--dub", dub),
-        ("--remake", remake),
         ("--plato-key", plato_key),
         ("--dwd-adapter", dwd_adapter),
     ):
@@ -4211,12 +4342,56 @@ def preview_render_command(
     }
 
 
+def upload_preview_url(value: Any) -> str:
+    """Return the WebUI media URL for a file stored in the uploads cache."""
+    try:
+        path = Path(str(value or "").strip()).resolve()
+        path.relative_to(UPLOADS_DIR.resolve())
+    except (OSError, RuntimeError, ValueError):
+        return ""
+    if not path.is_file():
+        return ""
+    return "/api/uploads/" + urllib.parse.quote(path.name)
+
+
+def public_job_params(params: Any) -> Any:
+    if not isinstance(params, dict):
+        return params
+    value = dict(params)
+    refs = params.get("refs")
+    if isinstance(refs, list):
+        public_refs = []
+        for raw in refs:
+            if not isinstance(raw, dict):
+                public_refs.append(raw)
+                continue
+            item = dict(raw)
+            if not str(item.get("url") or "").strip():
+                item["url"] = upload_preview_url(item.get("path"))
+            public_refs.append(item)
+        value["refs"] = public_refs
+    for path_key, url_key in (
+        ("first_frame", "first_frame_url"),
+        ("last_frame", "last_frame_url"),
+        ("canvas", "canvas_url"),
+        ("mask", "mask_url"),
+        ("control", "control_url"),
+        ("dub", "dub_url"),
+        ("extend_clip", "extend_clip_url"),
+        ("source", "source_url"),
+    ):
+        if not str(value.get(url_key) or "").strip() and value.get(path_key):
+            value[url_key] = upload_preview_url(value.get(path_key))
+    return value
+
+
 def public_job(job: dict[str, Any]) -> dict[str, Any]:
     value = {
         key: item
         for key, item in job.items()
         if key not in {"output_path", "log_path", "hud_lines", "hud_status"}
     }
+    value["params"] = public_job_params(job.get("params"))
     value["kind"] = job.get("kind") or "render"
     output_path = Path(job.get("output_path") or "")
     value["output_available"] = output_path.is_file()
@@ -4504,6 +4679,9 @@ def _drama_shot(raw: Any, index: int) -> dict[str, Any] | None:
         "status": _drama_text(raw.get("status"), 40) or "draft",
         "job_id": _drama_text(raw.get("job_id"), 120),
         "output_url": _drama_text(raw.get("output_url"), 2000),
+        "output_path": _drama_text(raw.get("output_path"), 2000),
+        "output_name": _drama_text(raw.get("output_name"), 500),
+        "source_job_id": _drama_text(raw.get("source_job_id"), 120),
     }
 
 
@@ -4572,6 +4750,7 @@ def _normalize_drama_project(payload: dict[str, Any], project_id: str = "") -> d
     project = {
         "id": _drama_id(project_id or payload.get("id"), "drama"),
         "title": _drama_text(payload.get("title"), 120) or "未命名短剧",
+        "script": _drama_text(payload.get("script"), 12000),
         "style": _drama_text(payload.get("style"), 6000),
         "aspect": _drama_text(payload.get("aspect"), 20) or "16:9",
         "megapixels": _drama_text(payload.get("megapixels"), 20) or "1",
@@ -4625,10 +4804,73 @@ def _normalize_drama_project(payload: dict[str, Any], project_id: str = "") -> d
         "render_job_id": _drama_text(payload.get("render_job_id"), 120),
         "render_status": _drama_text(payload.get("render_status"), 40),
         "render_output_url": _drama_text(payload.get("render_output_url"), 2000),
+        "status": _drama_text(payload.get("status"), 40) or "draft",
         "created_at": _drama_text(payload.get("created_at"), 80) or now,
         "updated_at": now,
     }
     return project
+
+
+def validate_drama_project(project: dict[str, Any]) -> dict[str, Any]:
+    errors: list[str] = []
+    warnings: list[str] = []
+    model = project.get("model") if isinstance(project.get("model"), dict) else {}
+    checkpoint = project.get("checkpoint") or model.get("checkpoint")
+    if not checkpoint:
+        errors.append("请选择视频主模型。")
+
+    characters = project.get("characters") or []
+    scenes = project.get("scenes") or []
+    shots = project.get("shots") or []
+    extensions = project.get("extensions") or []
+    if not shots and not extensions:
+        errors.append("请先添加分镜或续写段。")
+    if shots:
+        if not project.get("style"):
+            warnings.append("未填写统一影像风格，各镜头的视觉一致性可能不足。")
+        for index, shot in enumerate(shots, 1):
+            if not shot.get("prompt"):
+                errors.append(f"第 {index} 镜缺少提示词。")
+            for character_id in shot.get("character_ids") or []:
+                character = next(
+                    (item for item in characters if item.get("id") == character_id),
+                    None,
+                )
+                if character and not character.get("ref_path"):
+                    errors.append(f"第 {index} 镜引用的角色「{character.get('name') or '未命名角色'}」还没有参考图。")
+            if shot.get("scene_id"):
+                scene = next(
+                    (item for item in scenes if item.get("id") == shot.get("scene_id")),
+                    None,
+                )
+                if scene and not scene.get("ref_path"):
+                    errors.append(f"第 {index} 镜引用的场景「{scene.get('name') or '未命名场景'}」还没有参考图。")
+        if not characters:
+            warnings.append("尚未创建角色，人物身份连续性会依赖提示词描述。")
+        if not scenes:
+            warnings.append("尚未创建场景，空间与光线连续性会依赖提示词描述。")
+        if all(not item.get("refmod") for item in characters):
+            warnings.append("角色尚未绑定 RefMod，跨镜头人物一致性可能不够稳定。")
+
+    for index, extension in enumerate(extensions, 1):
+        if not extension.get("source_path"):
+            errors.append(f"第 {index} 个续写段缺少前续视频。")
+        if not extension.get("prompt"):
+            errors.append(f"第 {index} 个续写段缺少提示词。")
+
+    status = "blocked" if errors else ("ready" if not warnings else "attention")
+    return {
+        "ok": not errors,
+        "status": status,
+        "errors": errors,
+        "warnings": warnings,
+        "counts": {
+            "characters": len(characters),
+            "scenes": len(scenes),
+            "shots": len(shots),
+            "extensions": len(extensions),
+        },
+    }
 
 
 class DramaProjectStore:
@@ -4684,6 +4926,12 @@ class DramaProjectStore:
         with self.lock:
             path.unlink()
         return {"ok": True, "id": project_id}
+
+    def preflight(self, project_id: str) -> dict[str, Any]:
+        project = self.get(project_id)
+        validation = validate_drama_project(project)
+        validation["project"] = project
+        return validation
 
 
 class JobManager:
@@ -5653,6 +5901,9 @@ class App:
                 estimate["estimate_source"] = "theoretical"
         return result
 
+    def drama_preflight(self, project_id: str) -> dict[str, Any]:
+        return self.drama.preflight(project_id)
+
     def update_ai_config(self, payload: dict[str, Any]) -> dict[str, Any]:
         return {"settings": self.settings.update_ai(payload)}
 
@@ -5863,6 +6114,8 @@ class App:
                 raise ApiError("任务不存在。", 404)
             if job.get("status") != "completed":
                 raise ApiError("任务尚未完成，暂时不能采用为素材。", 409)
+            if not job.get("expose_output", True):
+                raise ApiError("该任务没有可复用的输出。", 409)
             source = Path(job.get("output_path") or "")
             extension = str(job.get("output_extension") or source.suffix).lower()
             delete_output = bool(job.get("delete_output", True))
@@ -5870,20 +6123,37 @@ class App:
             raise ApiError("任务输出文件不存在。", 404)
         if not delete_output:
             raise ApiError("该任务输出不是可复用的媒体素材。", 409)
+        if not extension.startswith("."):
+            extension = f".{extension}"
         kind = ALLOWED_EXTENSIONS.get(extension, "")
         if not kind:
-            raise ApiError("该任务输出类型不能作为短剧素材。", 409)
-        target = UPLOADS_DIR / f"drama-{job_id}{extension}"
-        if not target.is_file():
-            temporary = target.with_suffix(target.suffix + ".tmp")
-            try:
-                shutil.copy2(source, temporary)
-                os.replace(temporary, target)
-            finally:
+            raise ApiError("该任务输出类型不能作为参考素材。", 409)
+        UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+        target = UPLOADS_DIR / f"asset-{job_id}{extension}"
+        if not target.is_file() or target.stat().st_size <= 0:
+            if target.is_file():
                 try:
-                    temporary.unlink(missing_ok=True)
+                    target.unlink()
                 except OSError:
                     pass
+            try:
+                os.link(source, target)
+            except FileExistsError:
+                pass
+            except OSError:
+                temporary = UPLOADS_DIR / (
+                    f".{target.name}.{secrets.token_hex(4)}.tmp"
+                )
+                try:
+                    shutil.copy2(source, temporary)
+                    os.replace(temporary, target)
+                finally:
+                    try:
+                        temporary.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+        if not target.is_file() or target.stat().st_size <= 0:
+            raise ApiError("无法把作品输出保存为参考素材。", 500)
         return {
             "name": target.name,
             "path": str(target.resolve()),
@@ -5908,11 +6178,22 @@ class App:
             raise ApiError("只能删除 refmods 目录内的 RefMod 文件。", 403)
         if not target.is_file():
             raise ApiError("RefMod 文件不存在。", 404)
+        # 缩略图与模型同名、后缀 .thumb.png，随 RefMod 一并清理，避免遗留孤儿图片。
+        thumb = target.with_name(target.stem + ".thumb.png")
+        thumb_removed = ""
         try:
             target.unlink()
+            if thumb.is_file() and thumb.parent == directory:
+                thumb.unlink()
+                thumb_removed = thumb.name
         except OSError as error:
             raise ApiError(f"无法删除 RefMod：{error}") from error
-        return {"ok": True, "file": target.name, "name": target.stem}
+        return {
+            "ok": True,
+            "file": target.name,
+            "name": target.stem,
+            "thumb_removed": thumb_removed,
+        }
 
     def update_refmod(self, payload: dict[str, Any]) -> dict[str, Any]:
         settings = self.settings.snapshot()
@@ -6365,6 +6646,12 @@ class WebUIHandler(BaseHTTPRequestHandler):
             self.app.inspector.get(force=True)
             bootstrap = self.app.bootstrap()
             self._send_json(200, bootstrap)
+            return
+        preflight_match = re.fullmatch(r"/api/drama/projects/([^/]+)/preflight", path)
+        if preflight_match:
+            self._drain_body()
+            project_id = urllib.parse.unquote(preflight_match.group(1))
+            self._send_json(200, self.app.drama_preflight(project_id))
             return
         if path == "/api/browse-paths":
             incoming = self._read_json()

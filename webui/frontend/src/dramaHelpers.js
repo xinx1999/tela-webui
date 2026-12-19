@@ -2,6 +2,7 @@ import { alignedResolution, alignFramesUp, basename } from "./api.js";
 import { resolveQuickPreset } from "./ModelPanel.jsx";
 
 export const DRAMA_TABS = [
+  ["script", "剧本"],
   ["characters", "角色"],
   ["scenes", "场景"],
   ["shots", "分镜"],
@@ -47,12 +48,14 @@ export function quickVideoModel(models, precision = "int4", steps = 6) {
 
 export function createDramaProject({
   title = "未命名短剧",
+  script = "",
   models = { checkpoints: [], loras: [], text_encoders: [] },
   precision = "int4",
 } = {}) {
   return {
     id: dramaId("drama"),
     title,
+    script,
     style: "实拍电影短剧，统一人物身份与场景空间，自然表演，克制的手持镜头，真实皮肤与布料质感。",
     aspect: "16:9",
     megapixels: "1",
@@ -66,6 +69,7 @@ export function createDramaProject({
     render_job_id: "",
     render_status: "",
     render_output_url: "",
+    status: "draft",
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
   };
@@ -118,12 +122,17 @@ export function createShot(previous = null) {
     status: "draft",
     job_id: "",
     output_url: "",
+    output_path: "",
+    output_name: "",
+    source_job_id: "",
   };
 }
 
 export function createExtension(source = null) {
   return {
     id: dramaId("extension"),
+    character_ids: [],
+    scene_id: "",
     source_path: source?.path || "",
     source_name: source?.name || (source?.path ? basename(source.path) : ""),
     source_url: source?.url || "",
@@ -136,6 +145,31 @@ export function createExtension(source = null) {
     output_name: "",
     created_at: new Date().toISOString(),
   };
+}
+
+export function splitScriptToShots(script, shotCount = 4) {
+  const normalized = String(script || "")
+    .replace(/\r\n?/g, "\n")
+    .split(/\n\s*(?:---|===|\*{3,}|#{2,})\s*\n/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const blocks = normalized.length
+    ? normalized
+    : String(script || "")
+      .split(/\n+/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+  const count = Math.max(1, Math.min(12, Number(shotCount) || blocks.length || 1));
+  const perBlock = Math.max(1, Math.ceil(blocks.length / count));
+  const shots = [];
+  for (let index = 0; index < count; index += 1) {
+    const block = blocks.slice(index * perBlock, (index + 1) * perBlock).join("\n").trim();
+    if (block) {
+      shots.push(createShot(shots[shots.length - 1]));
+      shots[shots.length - 1].prompt = block.slice(0, 4000);
+    }
+  }
+  return recomputeShotChain(shots);
 }
 
 function ratioText(width, height) {
@@ -164,6 +198,9 @@ function legacyShot(shot) {
     status: "draft",
     job_id: "",
     output_url: "",
+    output_path: "",
+    output_name: "",
+    source_job_id: "",
   };
 }
 
@@ -374,11 +411,45 @@ export function composeShotPrompt(project, shot) {
 }
 
 export function composeExtensionPrompt(project, extension) {
+  const characters = (project.characters || []).filter((item) => (
+    (extension.character_ids || []).includes(item.id)
+  ));
+  const scene = (project.scenes || []).find((item) => item.id === extension.scene_id);
   return [
     project.style ? `统一风格：${compact(project.style, 1200)}` : "",
     "从上一段视频的结尾继续，保持人物、服装、场景、光线和动作方向连续，不重新交代已经发生的剧情。",
+    ...characters.map((item) => (
+      `角色「${item.name}」：${compact(characterLine(item) || "保持参考图中的同一人物身份与外观", 520)}`
+    )),
+    scene ? `场景「${scene.name}」：${compact(sceneLine(scene) || "保持参考图中的同一空间与光线", 520)}` : "",
     compact(extension.prompt, 2600),
   ].filter(Boolean).join("\n");
+}
+
+export function recomputeShotChain(shots) {
+  return (Array.isArray(shots) ? shots : []).map((shot, index) => ({
+    ...shot,
+    chain: index > 0,
+  }));
+}
+
+export function dramaAssetReadiness(project) {
+  const characters = project.characters || [];
+  const scenes = project.scenes || [];
+  const shots = project.shots || [];
+  return {
+    characters: characters.length,
+    charactersReady: characters.filter((item) => item.ref_path).length,
+    scenes: scenes.length,
+    scenesReady: scenes.filter((item) => item.ref_path).length,
+    referencedCharacters: shots
+      .flatMap((shot) => shot.character_ids || [])
+      .filter((id, index, list) => list.indexOf(id) === index),
+    referencedScenes: shots
+      .map((shot) => shot.scene_id)
+      .filter(Boolean)
+      .filter((id, index, list) => list.indexOf(id) === index),
+  };
 }
 
 export function buildAssetImagePayload(project, asset, kind, models) {
@@ -478,6 +549,10 @@ export function buildStoryboardPayload(project) {
   };
 }
 
+export function buildSingleShotPayload(project, shot) {
+  return buildStoryboardPayload({ ...project, shots: [shot] });
+}
+
 export function buildExtensionPayload(project, extension) {
   if (!extension?.source_path) throw new Error("请先上传前续视频。");
   if (Number(extension.seconds) < 2) throw new Error("续写时长建议至少 2 秒，以容纳 39 帧连续性锚点。");
@@ -492,6 +567,16 @@ export function buildExtensionPayload(project, extension) {
     extend_at: null,
     extend_no_audio: false,
     extend_soft: false,
+    refs: [
+      ...(project.characters || []).filter((item) => (extension.character_ids || []).includes(item.id)),
+      (project.scenes || []).find((item) => item.id === extension.scene_id),
+    ]
+      .filter((item) => item?.ref_path)
+      .map((item) => ({ path: item.ref_path, name: basename(item.ref_path), kind: "image" })),
+    refmods: (project.characters || [])
+      .filter((item) => (extension.character_ids || []).includes(item.id))
+      .map((item) => String(item.refmod || "").trim())
+      .filter(Boolean),
   };
 }
 
@@ -504,6 +589,27 @@ function jobTargetStatus(job) {
 
 export function patchDramaProjectForJob(project, watch, job, adopted = null) {
   const status = jobTargetStatus(job);
+  if (watch.type === "shot") {
+    return {
+      ...project,
+      shots: project.shots.map((item) => (
+        item.id === watch.targetId
+          ? {
+              ...item,
+              status: status === "ready" ? "rendered" : status,
+              job_id: job.id,
+              ...(adopted ? {
+                output_url: adopted.url,
+                output_path: adopted.path,
+                output_name: adopted.name,
+                source_job_id: job.id,
+              } : {}),
+            }
+          : item
+      )),
+      updated_at: new Date().toISOString(),
+    };
+  }
   if (watch.type === "asset") {
     const key = watch.assetKind === "scene" ? "scenes" : "characters";
     return {

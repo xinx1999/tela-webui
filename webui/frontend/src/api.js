@@ -40,6 +40,15 @@ export function basename(path) {
   return index >= 0 ? normalized.slice(index + 1) : normalized;
 }
 
+export function uploadPreviewUrl(path, explicitUrl = "") {
+  const url = String(explicitUrl || "").trim();
+  if (url) return url;
+  const normalized = String(path || "").replaceAll("\\", "/");
+  if (!/(^|\/)uploads\//i.test(normalized)) return "";
+  const name = basename(normalized);
+  return name ? `/api/uploads/${encodeURIComponent(name)}` : "";
+}
+
 export function shortName(value, max = 30) {
   const full = basename(value);
   if (!full || full.length <= max) return full;
@@ -110,6 +119,13 @@ export function alignFramesUp(value) {
   const numeric = Math.max(1, Math.round(Number(value) || 1));
   if (numeric <= 5) return 5;
   return 17 * Math.ceil((numeric - 5) / 17) + 5;
+}
+
+export function nearestAlignedFrames(value) {
+  const numeric = Math.max(5, Math.round(Number(value) || 5));
+  const up = alignFramesUp(numeric);
+  const down = Math.max(5, up - 17);
+  return numeric - down <= up - numeric ? down : up;
 }
 
 export const H3_FPS = 24;

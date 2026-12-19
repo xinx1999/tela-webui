@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { api, postJson, toast } from "./api.js";
+import { Select } from "./Select.jsx";
 
 const BUDGET_STEPS = [6, 8, 12, 16, 24, 32];
 
@@ -238,15 +239,15 @@ export function SettingsModal({ settings, system, models, onClose, onSaved }) {
           />
           <div className="settings-field">
             <label>使用显卡</label>
-            <select value={draft.device} onChange={(e) => setDraft({ ...draft, device: e.target.value })}>
+            <Select value={draft.device} onChange={(e) => setDraft({ ...draft, device: e.target.value })}>
               {deviceOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-            </select>
+            </Select>
             <small>多卡机器可指定渲染所用显卡。检测到的显卡见扫描摘要。</small>
           </div>
           <div className="settings-field split-field">
             <div>
               <label>显存预算</label>
-              <select value={draft.vram_budget} onChange={(e) => setDraft({ ...draft, vram_budget: e.target.value })}>
+              <Select value={draft.vram_budget} onChange={(e) => setDraft({ ...draft, vram_budget: e.target.value })}>
                 <option value="">自动</option>
                 <option value="6gb">6 GB</option>
                 <option value="8gb">8 GB</option>
@@ -254,7 +255,7 @@ export function SettingsModal({ settings, system, models, onClose, onSaved }) {
                 <option value="16gb">16 GB</option>
                 <option value="24gb">24 GB</option>
                 <option value="32gb">32 GB</option>
-              </select>
+              </Select>
               {recommended ? (
                 <small className="budget-hint">
                   {selectedVramGb} GB 显存，推荐 {recommended.replace("gb", " GB")}
@@ -267,13 +268,13 @@ export function SettingsModal({ settings, system, models, onClose, onSaved }) {
             </div>
             <div>
               <label>内存预算</label>
-              <select value={draft.ram_budget} onChange={(e) => setDraft({ ...draft, ram_budget: e.target.value })}>
+              <Select value={draft.ram_budget} onChange={(e) => setDraft({ ...draft, ram_budget: e.target.value })}>
                 <option value="">自动</option>
                 <option value="8gb">8 GB</option>
                 <option value="16gb">16 GB</option>
                 <option value="32gb">32 GB</option>
                 <option value="64gb">64 GB</option>
-              </select>
+              </Select>
             </div>
           </div>
           <div className="settings-field">

@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { api, formatBytes, postJson, toast } from "./api.js";
+import { LibraryAssetPicker } from "./LibraryAssetPicker.jsx";
+import { Select } from "./Select.jsx";
 
 const RETENTION_OPTIONS = [
   ["", "默认（1.0）"],
@@ -38,7 +40,7 @@ function refmodUsage(item) {
   return pieces.join(" · ");
 }
 
-export function RefModManager({ modelsDir, onClose, onChanged, onUse }) {
+export function RefModManager({ modelsDir, jobs = [], onClose, onChanged, onUse }) {
   const [data, setData] = useState({ directory: "", exists: false, refmods: [] });
   const [loading, setLoading] = useState(true);
   const [refs, setRefs] = useState([]);
@@ -61,6 +63,7 @@ export function RefModManager({ modelsDir, onClose, onChanged, onUse }) {
   const [deleting, setDeleting] = useState("");
   const [editing, setEditing] = useState(null);
   const [thumbPreview, setThumbPreview] = useState(null);
+  const [libraryPickerOpen, setLibraryPickerOpen] = useState(false);
   const fileInputRef = useRef(null);
   const maskInputRef = useRef(null);
 
@@ -199,8 +202,9 @@ export function RefModManager({ modelsDir, onClose, onChanged, onUse }) {
       return;
     }
     try {
-      await postJson("/api/refmods/delete", { file: item.file });
-      toast(`已删除 RefMod「${item.name}」。`, "success");
+      const result = await postJson("/api/refmods/delete", { file: item.file });
+      const extra = result?.thumb_removed ? "，并清理了配套缩略图" : "";
+      toast(`已删除 RefMod「${item.name}」${extra}。`, "success");
       setDeleting("");
       await refresh();
       onChanged?.();
@@ -411,6 +415,16 @@ export function RefModManager({ modelsDir, onClose, onChanged, onUse }) {
                   }}
                 />
               </div>
+              <div className="asset-source-row compact">
+                <span>已生成的人物图或视频也可以直接复用</span>
+                <button
+                  type="button"
+                  className="mini-button accent-outline"
+                  onClick={() => setLibraryPickerOpen(true)}
+                >
+                  从作品库选择
+                </button>
+              </div>
 
               {refs.length ? (
                 <div className="refmod-ref-list">
@@ -427,7 +441,7 @@ export function RefModManager({ modelsDir, onClose, onChanged, onUse }) {
                         <span>{item.kind === "image" ? "Picture" : item.kind === "video" ? "Video" : "Audio"} {index + 1}</span>
                       </div>
                       {item.kind !== "audio" ? (
-                        <select
+                        <Select
                           value={item.size}
                           onChange={(event) => updateRef(index, { size: event.target.value })}
                           title="烘焙时冻结的细节预算"
@@ -435,7 +449,7 @@ export function RefModManager({ modelsDir, onClose, onChanged, onUse }) {
                           {SIZE_OPTIONS
                             .filter(([value]) => item.kind === "image" || !["match", "max"].includes(value))
                             .map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-                        </select>
+                        </Select>
                       ) : (
                         <span className="refmod-audio-note">音频不加尺寸</span>
                       )}
@@ -491,7 +505,7 @@ export function RefModManager({ modelsDir, onClose, onChanged, onUse }) {
                 </label>
                 <label className="settings-field">
                   <span>烘焙保留度 retention</span>
-                  <select
+                  <Select
                     value={form.retention}
                     onChange={(event) => setForm((previous) => ({ ...previous, retention: event.target.value }))}
                   >
@@ -499,19 +513,19 @@ export function RefModManager({ modelsDir, onClose, onChanged, onUse }) {
                       ? <option value={form.retention}>{form.retention} · 自定义</option>
                       : null}
                     {RETENTION_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-                  </select>
+                  </Select>
                   <small>这是烘焙强度；渲染时的 strength 会再乘一次。</small>
                 </label>
                 <label className="settings-field">
                   <span>dtype</span>
-                  <select
+                  <Select
                     value={form.dtype}
                     onChange={(event) => setForm((previous) => ({ ...previous, dtype: event.target.value }))}
                   >
                     <option value="f32">f32 · 默认最稳</option>
                     <option value="f16">f16 · 体积更小</option>
                     <option value="bf16">bf16 · 兼容上游</option>
-                  </select>
+                  </Select>
                 </label>
               </div>
 
@@ -652,6 +666,31 @@ export function RefModManager({ modelsDir, onClose, onChanged, onUse }) {
         </div>
       </div>
     ) : null}
+    <LibraryAssetPicker
+      open={libraryPickerOpen}
+      jobs={jobs}
+      usedJobIds={refs.map((item) => item.source_job_id).filter(Boolean)}
+      title="从作品库选择 RefMod 参考素材"
+      onClose={() => setLibraryPickerOpen(false)}
+      onAdopted={(items) => {
+        setRefs((previous) => {
+          const paths = new Set(previous.map((item) => item.path));
+          return [
+            ...previous,
+            ...items
+              .filter((item) => !paths.has(item.path))
+              .map((item) => ({
+                path: item.path,
+                url: item.url,
+                name: item.name,
+                kind: item.kind,
+                size: item.kind === "audio" ? "" : "1.0mp",
+                source_job_id: item.source_job_id,
+              })),
+          ];
+        });
+      }}
+    />
     </>
   );
 }

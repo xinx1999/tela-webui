@@ -30,6 +30,7 @@ Tela WebUI 是围绕 [Tela](https://github.com/sfumato-ai/tela) CLI 构建的本
 | **AI 提示词助手** | 连接 OpenAI 兼容接口，读取 `/models` 列表，可优化当前提示词或从一句描述生成完整提示词 |
 | **成片水印** | 图片和视频独立开关，自定义文字，默认右下角灰色 `xin`，由 ffmpeg 后处理 |
 | **角色与镜头连续性** | 项目级角色/场景参考、RefMod、逐镜参数、视频续写和作品库参数复用 |
+| **作品素材复用** | 参考素材和 RefMod 烘焙可直接选择作品库中已完成的图片或视频，并保存为独立上传副本 |
 | **本地模型管理** | 模型扫描、完整性检查、HTTPS 下载、缺失组件提示和引擎升级 |
 | **8 GB 显存友好** | INT4 / INT8 精度切换、4 / 6 / 8 步加速预设、显存与内存预算提示 |
 
@@ -40,7 +41,7 @@ Tela WebUI 是围绕 [Tela](https://github.com/sfumato-ai/tela) CLI 构建的本
 | **文生视频** | T2VA | 从文字快速构思镜头、动作、环境与声音 | 单镜叙事、对白、产品广告、长视频分段 |
 | **首尾帧** | FL2VA | 控制一段运动的起点和终点 | 首帧、尾帧、首尾转场、无缝循环 |
 | **参考生视频** | Ref2VA | 参考人物、风格、动作、镜头或声音 | 图片 / 视频 / 音频多参考、动作迁移 |
-| **视频换人** | Ref2VA + RefMod | 保留表演和机位，替换角色身份 | 人物图、参考视频、RefMod、原声沿用 |
+| **视频换人** | H3 Ref2VA + RefMod | 保留表演和机位，完整替换角色身份 | Singularity INT8、参考视频、人物图或 RefMod、原声沿用 |
 | **短剧创作 · 分镜** | `--shots` | 把剧情拆成多个连续镜头 | 项目角色/场景参考、逐镜提示词、时长、seed、RefMod 与衔接 |
 | **短剧创作 · 续写** | `--extend` | 从上一段结尾继续动作或对白 | 39 帧连续性锚点、成片自动接管、以本段继续 |
 | **图片创作** | H3-Image | 文生图、人物换装、换脸海报、图片精修 | 多参考图、6 步 PDD Euler、自动图片 VAE |
@@ -152,8 +153,11 @@ hf download ostris/ostris_h3_image_vae `
 | [Comfy-Org/MiniMax-H3-Image](https://huggingface.co/Comfy-Org/MiniMax-H3-Image) | H3 图片主模型 |
 | [sfumato-ai/MiniMax-H3-INT4](https://huggingface.co/sfumato-ai/MiniMax-H3-INT4) | 低显存 W4A8 权重 |
 | [sfumato-ai/MiniMax-H3-NVFP4](https://huggingface.co/sfumato-ai/MiniMax-H3-NVFP4) | Blackwell NVFP4 权重 |
-
 也可以在页面里的“模型管理”中粘贴 HTTPS 直链，下载单个模型文件。
+
+视频换人使用
+`Minimax-h3_Singularity_ref2va_Pruned_v1.3_int8.safetensors` +
+`pika_h3_flex_ref2va_v1_bf16.safetensors` 的 H3 Ref2VA 管线。
 
 ### 4. 启动
 
@@ -190,10 +194,18 @@ python webui\server.py --port 8791 --open
 
 ### 视频换人
 
-1. 准备清晰的人物正脸或半身照，以及带表演的参考视频。
-2. 同一角色跨多个镜头时，先在“角色一致性”中烘焙 RefMod。
-3. 在“视频换人”里组合人物图、参考视频与 RefMod，强度可从 `0.85` 起步。
-4. 选择“原声换人”或“换人并生成台词”，明确身份、动作和背景的保留范围。
+1. 安装 `Minimax-h3_Singularity_ref2va_Pruned_v1.3_int8.safetensors` 和 Pika Ref2VA 6 步 LoRA。普通 Ref2VA 主模型只能参考生成，不会真正换人，WebUI 会阻止误提交。
+2. 准备清晰的人物照，或为同一角色烘焙 RefMod；两种身份来源至少准备一个。想要连体型和全套服装一起替换时，优先使用全身照或至少到膝盖的参考图；只有头像/半身时，模型更容易保留源视频的体型。烘焙 RefMod 时请填写准确的 `description`（发色、发型、服装、鞋和配饰）便于在列表中辨认，换人模板不再把这段描述写进提示词。
+3. 上传一段带表演的参考视频。系统会自动按视频方向匹配画幅（竖屏源不会再输出横屏）、把首测像素控制在约 `0.57 MP`，并按 24 FPS 对齐帧数。
+4. 选择“视频换人”或“换人并生成台词”，点一下模板即可。换人模板只有一个，声音在参数里选：沿用参考、静音或自动生成；模板会按身份来源自动生成 `<Picture 1>` 或纯 RefMod 提示词，并把脸、发型、体型与整套服装、鞋和配饰全部绑定到人物图 / RefMod，**提示词里不再写单独的外观描述，页面也没有「目标人物外观」字段**。要让体型和服装也换得准，请用全身照或至少到膝盖的参考图。
+5. 提交时 WebUI 会自动挂载 Pika 6 步 LoRA，把参考视频压到 `:0.23mp`、人物图压到 `:0.92mp`，使用 `lcm` 6 步和 H3 Ref2VA 管线。
+
+### 从作品库选择参考素材
+
+1. 在“添加参考素材”区域点击 **从作品库选择**。
+2. 从已完成的作品中多选图片或视频；已添加过的作品会标记为“已添加”。
+3. 点 **添加到参考** 后会生成独立的 `uploads` 素材副本，原作品之后删除也不影响当前任务。
+4. RefMod 管理器的“添加参考素材”也使用同一个作品库选择器。
 
 ### 短剧生产
 
@@ -207,6 +219,7 @@ python webui\server.py --port 8791 --open
 
 - 模板会随当前工作流变化，不使用一条通用提示词。
 - 可在模板卡片右上角切换中文 / English。
+- 套用模板会先清空当前提示词（故事板会清空现有分镜提示词），再完整替换为模板内容，不会把旧提示词追加进来。
 - 模板中的 `【】` 是编辑提示，套用时会自动替换为可编辑的中性默认值。
 - 前后端在提交前还会再次清理占位标签，避免说明文字被画进成片。
 
@@ -259,7 +272,6 @@ tela-webui/
 ├─ README.md
 ├─ 启动Tela-WebUI.bat
 ├─ docs/screenshots/
-├─ tests/test_webui.py
 └─ webui/
    ├─ server.py                # HTTP 服务、任务队列与媒体后处理
    ├─ model_files.py           # 模型扫描与完整性检查
@@ -274,7 +286,7 @@ tela-webui/
 
 WebUI 直接调用 `tela render`，不依赖 `tela serve`，因此失败时可以看到完整 CLI 输出；代价是每个任务由 Tela 重新加载模型，不会长期保留热权重。
 
-## 开发与测试
+## 开发
 
 修改 `webui/frontend/src/` 后重新构建：
 
@@ -285,12 +297,6 @@ npm run build
 ```
 
 构建产物写入 `webui/static/`。开发时可运行 `npm run dev`，并把 API 代理到 `127.0.0.1:8790`。
-
-运行后端测试：
-
-```powershell
-python -m unittest discover -s tests -v
-```
 
 ## 安全与隐私
 

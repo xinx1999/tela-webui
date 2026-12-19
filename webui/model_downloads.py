@@ -230,8 +230,23 @@ class ModelDownloadManager:
         target = Path(plan["target_path"])
         if target.exists():
             raise ValueError(f"目标文件已存在：{target.name}。请先手动删除或重命名。")
+        with self.lock:
+            active_duplicate = next(
+                (
+                    job
+                    for job in self.downloads.values()
+                    if str(job.get("target_path") or "") == plan["target_path"]
+                    and str(job.get("status") or "")
+                    in {"queued", "downloading", "verifying"}
+                ),
+                None,
+            )
+        if active_duplicate:
+            raise ValueError(
+                f"该模型已有进行中的下载任务：{active_duplicate.get('filename')}"
+            )
         job_id = datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(3)
-        part_path = target.with_name(f".{target.name}.{job_id}.part")
+        part_path = target.with_name(f".{target.name}.part")
         job: dict[str, Any] = {
             "id": job_id,
             "url": plan["url"],
@@ -300,96 +315,184 @@ class ModelDownloadManager:
         hf_token = os.environ.get("HF_TOKEN", "").strip()
         if hf_token:
             headers["Authorization"] = f"Bearer {hf_token}"
-        request = urllib.request.Request(
-            url,
-            headers=headers,
-        )
+        total = 0
+        received = part_path.stat().st_size if part_path.is_file() else 0
+        session_started = time.monotonic()
+        session_bytes = 0
+        last_error: Exception | None = None
+        completed = False
         try:
-            with urllib.request.urlopen(request, timeout=45) as response:
-                final_url = response.geturl()
-                if urllib.parse.urlsplit(final_url).scheme.lower() != "https":
-                    raise ModelDownloadError("下载重定向到了非 HTTPS 地址，已拒绝。")
-                total = 0
+            max_attempts = 120
+            stalled_attempts = 0
+            for attempt in range(max_attempts):
+                before = part_path.stat().st_size if part_path.is_file() else 0
+                request_headers = dict(headers)
+                if before > 0:
+                    request_headers["Range"] = f"bytes={before}-"
+                request = urllib.request.Request(url, headers=request_headers)
                 try:
-                    total = max(0, int(response.headers.get("Content-Length") or 0))
-                except ValueError:
-                    total = 0
-                if total > MAX_DOWNLOAD_BYTES:
-                    raise ModelDownloadError("模型文件超过 64 GB 下载上限。")
-                received = 0
-                started = time.monotonic()
-                last_update = started
-                self._update(
-                    job_id,
-                    {"total_bytes": total, "status": "downloading"},
-                )
-                with part_path.open("wb") as handle:
-                    while True:
-                        with self.lock:
-                            current = self.downloads.get(job_id) or {}
-                            canceled = bool(current.get("cancel_requested"))
-                        if canceled or self.stop_event.is_set():
-                            raise InterruptedError("下载已取消。")
-                        chunk = response.read(CHUNK_BYTES)
-                        if not chunk:
-                            break
-                        handle.write(chunk)
-                        received += len(chunk)
-                        if received > MAX_DOWNLOAD_BYTES:
-                            raise ModelDownloadError("模型文件超过 64 GB 下载上限。")
-                        now = time.monotonic()
-                        if now - last_update >= 0.4:
-                            elapsed = max(0.001, now - started)
-                            speed = received / elapsed
-                            remaining = max(0, total - received) if total else 0
-                            progress = (received / total * 100.0) if total else 0.0
-                            self._update(
-                                job_id,
-                                {
-                                    "bytes_received": received,
-                                    "progress": progress,
-                                    "speed_bps": int(speed),
-                                    "eta_s": int(remaining / speed) if speed > 0 else 0,
-                                },
+                    with urllib.request.urlopen(request, timeout=90) as response:
+                        final_url = response.geturl()
+                        if urllib.parse.urlsplit(final_url).scheme.lower() != "https":
+                            raise ModelDownloadError("下载重定向到了非 HTTPS 地址，已拒绝。")
+                        status = int(getattr(response, "status", 200) or 200)
+                        content_length = 0
+                        try:
+                            content_length = max(
+                                0, int(response.headers.get("Content-Length") or 0)
                             )
-                            last_update = now
-                    handle.flush()
-                    os.fsync(handle.fileno())
-                if total and received != total:
-                    raise ModelDownloadError(
-                        f"下载不完整：收到 {received} / {total} 字节。"
-                    )
-                self._update(
-                    job_id,
-                    {
-                        "status": "verifying",
-                        "bytes_received": received,
-                        "progress": 100.0,
-                    },
-                )
-                self._persist()
-                if target_path.suffix.lower() == ".safetensors":
-                    inspected = read_safetensors_header(part_path)
-                    if not inspected.get("valid"):
-                        raise ModelDownloadError(
-                            f"文件校验失败：{inspected.get('reason') or '不是有效的 safetensors 文件。'}"
+                        except ValueError:
+                            content_length = 0
+                        if status == 206:
+                            content_range = str(
+                                response.headers.get("Content-Range") or ""
+                            )
+                            match = re.match(
+                                r"bytes\s+(\d+)-(\d+)/(\d+|\*)",
+                                content_range,
+                            )
+                            if not match:
+                                raise ModelDownloadError("服务器返回了无效的断点续传范围。")
+                            range_start = int(match.group(1))
+                            if range_start != before:
+                                raise ModelDownloadError(
+                                    "服务器返回的断点位置与本地临时文件不一致。"
+                                )
+                            total = (
+                                int(match.group(3))
+                                if match.group(3) != "*"
+                                else 0
+                            )
+                            mode = "ab"
+                            received = before
+                        else:
+                            if before > 0:
+                                raise ModelDownloadError(
+                                    "服务器未接受断点续传请求，已保留本地临时文件。"
+                                )
+                            total = content_length
+                            received = 0
+                            mode = "wb"
+                        if total > MAX_DOWNLOAD_BYTES:
+                            raise ModelDownloadError("模型文件超过 64 GB 下载上限。")
+                        self._update(
+                            job_id,
+                            {
+                                "total_bytes": total,
+                                "status": "downloading",
+                                "error": "",
+                                "bytes_received": received,
+                                "progress": (
+                                    received / total * 100.0 if total else 0.0
+                                ),
+                            },
                         )
-                elif received <= 0:
-                    raise ModelDownloadError("文件校验失败：下载内容为空。")
-                os.replace(part_path, target_path)
-                self._update(
-                    job_id,
-                    {
-                        "status": "completed",
-                        "progress": 100.0,
-                        "finished_at": _utc_now(),
-                        "bytes_received": received,
-                        "total_bytes": total or received,
-                        "speed_bps": 0,
-                        "eta_s": 0,
-                        "error": "",
-                    },
-                )
+                        last_update = time.monotonic()
+                        with part_path.open(mode) as handle:
+                            while True:
+                                with self.lock:
+                                    current = self.downloads.get(job_id) or {}
+                                    canceled = bool(current.get("cancel_requested"))
+                                if canceled or self.stop_event.is_set():
+                                    raise InterruptedError("下载已取消。")
+                                chunk = response.read(CHUNK_BYTES)
+                                if not chunk:
+                                    break
+                                handle.write(chunk)
+                                received += len(chunk)
+                                session_bytes += len(chunk)
+                                if received > MAX_DOWNLOAD_BYTES:
+                                    raise ModelDownloadError(
+                                        "模型文件超过 64 GB 下载上限。"
+                                    )
+                                now = time.monotonic()
+                                if now - last_update >= 0.4:
+                                    elapsed = max(0.001, now - session_started)
+                                    speed = session_bytes / elapsed
+                                    remaining = (
+                                        max(0, total - received) if total else 0
+                                    )
+                                    progress = (
+                                        received / total * 100.0 if total else 0.0
+                                    )
+                                    self._update(
+                                        job_id,
+                                        {
+                                            "bytes_received": received,
+                                            "progress": progress,
+                                            "speed_bps": int(speed),
+                                            "eta_s": (
+                                                int(remaining / speed)
+                                                if speed > 0
+                                                else 0
+                                            ),
+                                        },
+                                    )
+                                    last_update = now
+                            handle.flush()
+                            os.fsync(handle.fileno())
+                        if total and received != total:
+                            raise ModelDownloadError(
+                                f"下载不完整：收到 {received} / {total} 字节。"
+                            )
+                        completed = True
+                        break
+                except urllib.error.HTTPError as error:
+                    if error.code == 416 and before > 0:
+                        total = before
+                        received = before
+                        completed = True
+                        break
+                    last_error = error
+                except InterruptedError:
+                    raise
+                except (
+                    OSError,
+                    urllib.error.URLError,
+                    ModelDownloadError,
+                ) as error:
+                    last_error = error
+                current = part_path.stat().st_size if part_path.is_file() else 0
+                if current > before:
+                    stalled_attempts = 0
+                else:
+                    stalled_attempts += 1
+                if stalled_attempts >= 6 or attempt >= max_attempts - 1:
+                    raise last_error or ModelDownloadError("模型下载失败。")
+                time.sleep(min(15, 2 + stalled_attempts * 2))
+            if not completed:
+                raise last_error or ModelDownloadError("模型下载失败。")
+            self._update(
+                job_id,
+                {
+                    "status": "verifying",
+                    "bytes_received": received,
+                    "progress": 100.0,
+                },
+            )
+            self._persist()
+            if target_path.suffix.lower() == ".safetensors":
+                inspected = read_safetensors_header(part_path)
+                if not inspected.get("valid"):
+                    raise ModelDownloadError(
+                        f"文件校验失败：{inspected.get('reason') or '不是有效的 safetensors 文件。'}"
+                    )
+            elif received <= 0:
+                raise ModelDownloadError("文件校验失败：下载内容为空。")
+            os.replace(part_path, target_path)
+            self._update(
+                job_id,
+                {
+                    "status": "completed",
+                    "progress": 100.0,
+                    "finished_at": _utc_now(),
+                    "bytes_received": received,
+                    "total_bytes": total or received,
+                    "speed_bps": 0,
+                    "eta_s": 0,
+                    "error": "",
+                },
+            )
         except InterruptedError:
             try:
                 part_path.unlink(missing_ok=True)
@@ -405,16 +508,20 @@ class ModelDownloadManager:
                     "eta_s": 0,
                 },
             )
-        except (OSError, urllib.error.URLError, urllib.error.HTTPError, ModelDownloadError) as error:
+        except (OSError, urllib.error.URLError, ModelDownloadError) as error:
             try:
-                part_path.unlink(missing_ok=True)
+                kept = part_path.stat().st_size if part_path.is_file() else 0
             except OSError:
-                pass
+                kept = 0
             self._update(
                 job_id,
                 {
                     "status": "failed",
-                    "error": str(error),
+                    "error": (
+                        f"{error}（已保留 {kept} 字节，再次下载会断点续传）"
+                        if kept
+                        else str(error)
+                    ),
                     "finished_at": _utc_now(),
                     "speed_bps": 0,
                     "eta_s": 0,

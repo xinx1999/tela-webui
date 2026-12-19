@@ -1,5 +1,7 @@
 import React from "react";
 import { toast } from "./api.js";
+import { Select } from "./Select.jsx";
+import { ComboField } from "./ComboField.jsx";
 
 function Field({ label, value, onChange, placeholder, hint, type = "text", step, disabled = false, list }) {
   return (
@@ -16,10 +18,10 @@ function Choice({ label, value, onChange, options, disabled = false }) {
   return (
     <div className="form-field compact">
       <label>{label}</label>
-      <select value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled}>
+      <Select value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled}>
         <option value="">自动</option>
         {options.map(([val, label]) => <option key={val} value={val}>{label}</option>)}
-      </select>
+      </Select>
     </div>
   );
 }
@@ -38,7 +40,6 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
   const showKeyframes = flow.id === "text" || flow.id === "frames";
   const showWindows = isVideo && !isStoryboard;
   const showModelIntegration = ["text", "reference", "character"].includes(flow.id);
-  const hasViggle = (models?.checkpoints || []).some((item) => /viggle/i.test(item.name));
 
   const loraEntries = [...loras.entries()];
   const codecEntry = loraEntries.find(([path]) => /codecopsd/i.test(path));
@@ -126,10 +127,15 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
             <Field label="画布素材" value={creative.canvas} onChange={(v) => set({ canvas: v })} hint="重绘/修复源画布。" disabled={!supports("--canvas")} />
             <Field label="遮罩" value={creative.mask} onChange={(v) => set({ mask: v })} placeholder="path:invert" hint=":invert / :grow= / :feather=。" disabled={!supports("--mask")} />
             <Field label="重绘强度" value={creative.denoise} onChange={(v) => set({ denoise: v })} type="number" step="0.05" hint="0–1，越高越自由。" disabled={!supports("--denoise")} />
-            <Field label="ControlNet" value={creative.controlnet} onChange={(v) => set({ controlnet: v })} placeholder="file:1.0:0:1" list="controlnet-models" hint={models?.controlnet?.length ? "从已扫描的 model_patches 中选择，或手填 文件:强度:起始:结束。" : "未发现 model_patches 模型；可手填路径，或先安装 ControlNet Union。"} disabled={!supports("--controlnet")} />
-            <datalist id="controlnet-models">
-              {(models?.controlnet || []).map((item) => <option key={item.path} value={item.path}>{item.name}</option>)}
-            </datalist>
+            <ComboField
+              label="ControlNet"
+              value={creative.controlnet || ""}
+              onChange={(v) => set({ controlnet: v })}
+              placeholder="file:1.0:0:1"
+              options={(models?.controlnet || []).map((item) => ({ value: item.path, label: item.name, title: item.path }))}
+              hint={models?.controlnet?.length ? "选模型或手动写 文件:强度:起始:结束；点 ⤢ 弹框编辑。" : "未发现 model_patches 模型；可手填路径，或先安装 ControlNet Union。"}
+              disabled={!supports("--controlnet")}
+            />
             <Field label="控制素材" value={creative.control} onChange={(v) => set({ control: v })} hint="ControlNet 参考图/视频。" disabled={!supports("--control")} />
             <div className="form-field compact">
               <label>人脸修复</label>
@@ -196,11 +202,6 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
 
         {showModelIntegration && (
           <Group title="高级模型接入">
-            {hasViggle ? (
-              <Choice label="重建 remake" value={creative.remake} onChange={(v) => set({ remake: v })} options={[["on", "on"], ["off", "off"]]} disabled={!supports("--remake")} />
-            ) : (
-              <small className="workflow-help">未安装 Viggle Remake 主模型，已隐藏 remake 开关。</small>
-            )}
             <Field label="Plato 密钥" value={creative.platoKey} onChange={(v) => set({ platoKey: v })} hint="可选密钥文件路径。" disabled={!supports("--plato-key")} />
             <Field label="DWD 适配器" value={creative.dwdAdapter} onChange={(v) => set({ dwdAdapter: v })} hint="可选适配器路径。" disabled={!supports("--dwd-adapter")} />
           </Group>
