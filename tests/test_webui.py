@@ -104,7 +104,7 @@ class RenderCommandTests(unittest.TestCase):
         )
         self.assertEqual(argument_after(command, "-o"), str(output))
         self.assertIn("--offline", command)
-        self.assertEqual(argument_after(command, "--preview"), "off")
+        self.assertEqual(argument_after(command, "--preview"), "on")
 
     def test_image_command_uses_single_frame_and_png(self) -> None:
         payload = {
@@ -277,7 +277,7 @@ class RenderCommandTests(unittest.TestCase):
         self.assertEqual(argument_after(command, "--slg"), "off")
         self.assertEqual(argument_after(command, "--spectral"), "on")
         self.assertEqual(arguments_after(command, "--dial"), ["style:1.2", "motion:0.8"])
-        self.assertEqual(arguments_after(command, "--refmod"), ["face:1.0"])
+        self.assertEqual(arguments_after(command, "--refmod"), ["face:1"])
         self.assertEqual(arguments_after(command, "--quant"), ["dit=int8", "attn=fp8"])
         self.assertEqual(argument_after(command, "--crf"), "18")
         self.assertEqual(argument_after(command, "--pix-fmt"), "yuv420p")

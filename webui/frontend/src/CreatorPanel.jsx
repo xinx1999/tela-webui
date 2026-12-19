@@ -1,56 +1,423 @@
-import React from "react";
-import { SAMPLERS, ASPECTS, MEGAPIXELS, MODE_COPY, toast } from "./api.js";
+import React, { useRef, useState } from "react";
+import {
+  SAMPLERS, ASPECTS, MEGAPIXELS, basename, shortName, toast,
+  H3_MAX_SINGLE_PASS_FRAMES, countPromptBeats, recommendedLongVideoBeats,
+} from "./api.js";
 import { AdvancedPanel } from "./AdvancedPanel.jsx";
+import { ModelStep } from "./ModelPanel.jsx";
+import { StoryboardEditor } from "./StoryboardEditor.jsx";
+import { RefModPicker } from "./RefModPicker.jsx";
+import { UpscaleModelStep, UpscaleOptions } from "./UpscalePanel.jsx";
+import { PromptViewer } from "./PromptViewer.jsx";
+import { RecipeManager } from "./RecipeManager.jsx";
+import {
+  hasDialogueSyntax,
+  promptFromTemplate,
+  refmodPromptFromTemplate,
+  speechPromptFromTemplate,
+  storyboardMaxShotFrames,
+  storyboardSeconds,
+  templateParameterPatch,
+  templatePresetSummary,
+  templatesForWorkflow,
+} from "./storyboard.js";
+import { WORKFLOWS, getWorkflow } from "./workflows.js";
 
-function Select({ label, value, onChange, options, placeholder, small }) {
+const WIZARD_STEPS = [
+  { id: 1, title: "工作流与素材", hint: "选择创作页面并添加对应素材" },
+  { id: 2, title: "模型与步数", hint: "主模型、加速 LoRA 与步数预设" },
+  { id: 3, title: "提示词与参数", hint: "提示词、输出规格与采样参数" },
+  { id: 4, title: "检查与生成", hint: "运行前检查并提交任务" },
+];
+const UPSCALE_WIZARD_STEPS = [
+  { id: 1, title: "工作流与素材", hint: "选择独立超分并上传源图片或视频" },
+  { id: 2, title: "超分模型", hint: "选择 RelayVSR 或 SeedVR2 模型族" },
+  { id: 3, title: "超分参数", hint: "缩放、量化与模型专属参数" },
+  { id: 4, title: "检查与超分", hint: "检查源文件与命令并提交任务" },
+];
+const DURATION_PRESETS = [
+  ["73", "3 秒"],
+  ["124", "5 秒"],
+  ["209", "9 秒"],
+  ["362", "15 秒"],
+  ["481", "20 秒"],
+  ["736", "30 秒"],
+  ["1093", "45 秒"],
+  ["1450", "60 秒"],
+];
+const AUDIO_LABELS = { generate: "自动生成", forced: "沿用参考", none: "静音" };
+
+function durationRisk(frames) {
+  const value = Number(frames) || 0;
+  if (value <= 209) return { label: "低", level: "safe", hint: "单次生成，显存压力低" };
+  if (value <= 362) return { label: "中", level: "medium", hint: "接近单次上限，建议关注显存" };
+  if (value <= 481) return { label: "高", level: "high", hint: "进入分窗模式，CFG 需保持 1.0" };
+  return { label: "极高", level: "danger", hint: "长视频高风险，建议拆分为故事板多镜" };
+}
+
+function Select({ label, value, onChange, options, placeholder }) {
   return (
-    <div className={`form-field${small ? " compact" : ""}`}>
+    <div className="form-field compact">
       {label && <label>{label}</label>}
       <select value={value} onChange={(e) => onChange(e.target.value)}>
         {placeholder !== undefined && <option value="">{placeholder}</option>}
-        {options.map(([val, label]) => <option key={val} value={val}>{label}</option>)}
+        {options.map(([val, labelText]) => <option key={val} value={val}>{labelText}</option>)}
       </select>
-      {small}
     </div>
   );
 }
 
-function Field({ label, value, onChange, placeholder, hint, type = "text", step }) {
+function PreflightPanel({
+  creative, refs, firstFrame, lastFrame, settings, system, models,
+  modelReadiness, invalidModels, resolution, alignedFrames, onOpenSettings, previewMeta, loading = false,
+}) {
+  if (loading) {
+    return (
+      <div className="preflight-card" data-state="checking">
+        <div className="preflight-head">
+          <div><span className="eyebrow">PRE-FLIGHT</span><h2>运行前检查</h2></div>
+          <span className="preflight-badge">检测中…</span>
+        </div>
+        <div className="preflight-item checking">
+          <span className="preflight-icon">…</span>
+          <span className="preflight-text">正在检测 Tela 引擎、显卡与本地模型，请稍候。</span>
+        </div>
+      </div>
+    );
+  }
+  if (!settings) return null;
+  const issues = [];
+  const add = (level, text, action) => issues.push({ level, text, action });
+  const openSettings = onOpenSettings ? { label: "打开模型路径", onClick: onOpenSettings } : null;
+
+  if (!settings?.tela_exists) add("error", "找不到 Tela 可执行文件，请在模型路径中重新选择。", openSettings);
+  else if (!system?.version) add("warning", system?.error || "Tela 引擎尚未就绪，请检查可执行文件与驱动。", openSettings);
+
+  const readiness = modelReadiness?.[creative.mode];
+  if (readiness) {
+    for (const reason of readiness.reasons || []) add("error", reason, openSettings);
+    for (const warning of readiness.warnings || []) add("warning", warning, openSettings);
+  } else if (!models.checkpoints.length) {
+    add("warning", "模型目录中未发现 DiT 主模型。", openSettings);
+  } else if (!creative.checkpoint) {
+    add("error", "还没有选择 DiT 主模型。");
+  }
+
+  const selectedModel = models.checkpoints.find((item) => item.path === creative.checkpoint);
+  if (
+    selectedModel
+    && Array.isArray(selectedModel.compatible_modes)
+    && !selectedModel.compatible_modes.includes(creative.mode)
+  ) {
+    add(
+      "error",
+      `当前主模型「${selectedModel.name}」属于 ${selectedModel.role_label || "其他"}，不适用于当前模式。`
+    );
+  }
+  if (invalidModels?.length) {
+    const details = invalidModels
+      .slice(0, 3)
+      .map((item) => `${item.name}：${item.reason}`)
+      .join("；");
+    const suffix = invalidModels.length > 3 ? "；其余请在模型目录中检查" : "";
+    add(
+      "warning",
+      `模型目录中有 ${invalidModels.length} 个文件损坏或未下载完整，已自动排除。${details}${suffix}`,
+      openSettings
+    );
+  }
+
+  const capabilities = system?.capabilities;
+  if (capabilities && !capabilities.probed) {
+    add("warning", capabilities.error || "无法探测当前 Tela 支持的参数，将按完整兼容模式运行。", openSettings);
+  }
+
+  const storyboardActive = Boolean(creative.storyboardEnabled);
+  const storyboardShots = storyboardActive ? (creative.storyboard || []) : [];
+  if (storyboardActive) {
+    if (creative.mode === "image") add("error", "H3-Image 模式不支持故事板分镜。");
+    if (!storyboardShots.length) add("error", "故事板至少需要添加一个分镜。");
+    if (storyboardShots.some((shot) => !String(shot.prompt || "").trim())) {
+      add("error", "故事板中还有分镜没有填写提示词。");
+    }
+    if (storyboardShots.length > 64) add("error", "故事板最多支持 64 个分镜。");
+  } else if (!creative.prompt.trim()) {
+    add("error", "正向提示词为空。");
+  }
+  if (creative.mode === "ref2va" && !refs.length && !String(creative.refmods || "").trim()) {
+    add("error", "Ref2VA 至少需要添加一个参考素材，或选择已烘焙的 RefMod。");
+  }
+  if (creative.mode === "ref2va" && refs.length > 16) add("warning", `参考素材共 ${refs.length} 个，后端最多使用前 16 个。`);
+  if (creative.mode === "fl2va" && !firstFrame && !lastFrame) add("error", "首尾帧模式至少需要提供首帧或尾帧图片。");
+  if (creative.mode === "image" && refs.some((ref) => ref.kind !== "image")) add("error", "H3 生图模式仅支持图片参考素材。");
+
+  if (creative.workflow === "character" && creative.mode === "ref2va") {
+    const promptText = String(creative.prompt || "").trim();
+    if (promptText.length > 0 && promptText.length < 80) {
+      add("warning", "人物替换提示词偏短。CFG=1.0 时 Ref2VA 容易直接复刻参考画面，建议使用六段式模板补全动作、镜头、环境与声音。");
+    }
+    if (promptText && !/<(?:picture|subject|video|audio)\s*1>/i.test(promptText)) {
+      add("warning", "提示词没有引用 <Picture 1>、<Subject 1> 或 <Video 1>，RefMod 的身份绑定可能不够明确。");
+    }
+    if (promptText && !/retention|preserv|identity|same person|consistent|一致|保持|同一人物/i.test(promptText)) {
+      add("warning", "提示词没有描述身份保持范围，建议写明保留哪些面部/发型/服装特征，以及允许变化的表情、动作和背景。");
+    }
+    if (refs.some((ref) => ref.kind === "video") && creative.audio === "generate") {
+      add("warning", "参考素材包含视频且音频模式为“自动生成”。如需沿用原声，请把音频模式改为“沿用参考音频”。");
+    }
+  }
+
+  const hasExtendClip = Boolean(creative.extendClip?.trim());
+  const hasDub = Boolean(creative.dub?.trim());
+  if (hasExtendClip && storyboardActive) add("error", "故事板分镜与视频续写暂不支持同时使用，请二选一。");
+  if (hasExtendClip && hasDub) add("error", "视频续写与配音视频不能同时使用。");
+  if (hasExtendClip && creative.canvas?.trim() && !creative.extendSoft) {
+    add("error", "视频续写与画布重绘同时使用时，需要开启续写软引导（:soft）。");
+  }
+  if (
+    !hasExtendClip
+    && (String(creative.extendFrames || "").trim() || creative.extendAt !== "" || creative.extendNoAudio || creative.extendSoft)
+  ) {
+    add("error", "已填写续写选项，但还没有选择前续视频。");
+  }
+  if (creative.workflow === "dub" && !hasDub) {
+    add("error", "配音重制需要先上传源视频。");
+  }
+
+  const steps = Math.round(Number(creative.steps) || 6);
+  const cfg = Number(creative.cfg) || 1;
+  if (steps < 1 || steps > 200) add("error", "采样步数应在 1 到 200 之间。");
+  if (cfg < 0 || cfg > 20) add("error", "CFG 应在 0 到 20 之间。");
+
+  const denoise = Number(creative.denoise);
+  if (Number.isFinite(denoise) && denoise !== 0 && denoise < 1 && !creative.canvas.trim()) add("error", "使用重绘强度前需要提供画布素材。");
+  if (creative.facefix && !(creative.canvas.trim() && creative.mask.trim())) add("error", "人脸修复需要同时提供画布与遮罩。");
+  if (creative.pins.trim()) {
+    const invalid = creative.pins.split(",").map((t) => t.trim().toLowerCase())
+      .filter((t) => t && t !== "none" && !/^f\d+$/.test(t));
+    if (invalid.length) add("error", `关键帧固定仅支持 f0、f1 等帧号或 none（无效：${invalid.join("、")}）。`);
+  }
+
+  const gpus = system?.gpus || [];
+  const selectedGpu = gpus.find((g) => String(g.index) === String(settings?.device ?? "0")) || gpus[0];
+  const vramGb = selectedGpu?.vram_total_mb ? Math.round(selectedGpu.vram_total_mb / 1024) : 0;
+  const budget = String(settings?.vram_budget || "");
+  if (vramGb && budget) {
+    const budgetGb = Number(budget.replace(/gb$/i, ""));
+    if (Number.isFinite(budgetGb) && budgetGb > vramGb) {
+      add("warning", `显存预算 ${budget} 高于所选显卡的 ${vramGb} GB 显存，可能触发换出或 OOM。`, openSettings);
+    }
+  } else if (vramGb && vramGb <= 8 && !budget) {
+    add("warning", `检测到 ${vramGb} GB 显存，建议在设置中设置显存预算，避免长视频或高分辨率时显存不足。`, openSettings);
+  }
+  const workloadFrames = storyboardActive
+    ? storyboardMaxShotFrames(storyboardShots) || alignedFrames
+    : alignedFrames;
+  if (creative.mode !== "image" && vramGb && vramGb <= 8 && (workloadFrames > 209 || resolution.width * resolution.height > 2_500_000)) {
+    add("warning", `当前 ${resolution.width}×${resolution.height} / ${workloadFrames} 帧${storyboardActive ? "单镜" : ""}在 ${vramGb} GB 显存下负担较高，可降低像素或帧数。`);
+  }
+
+  if (!storyboardActive && creative.mode !== "image" && alignedFrames > H3_MAX_SINGLE_PASS_FRAMES) {
+    const promptBeats = countPromptBeats(creative.prompt);
+    const recommendedBeats = recommendedLongVideoBeats(alignedFrames);
+    if (promptBeats < 2) {
+      add(
+        "error",
+        `视频约 ${(alignedFrames / 24).toFixed(1)} 秒，超过 Tela 约 22 秒的单次稳定上限。请在正向提示词中用 || 拆成连续镜头段，当前时长建议约 ${recommendedBeats} 段。`
+      );
+    } else if (promptBeats < recommendedBeats) {
+      add(
+        "warning",
+        `已检测到 ${promptBeats} 段 ||，建议扩展到约 ${recommendedBeats} 段（每段 8–10 秒），可降低长视频重复和显存压力。`
+      );
+    }
+  }
+
+  const estimate = previewMeta?.estimate;
+  if (estimate && vramGb) {
+    if (Number(estimate.estimated_vram_gb) > vramGb) {
+      add(
+        "warning",
+        `预计单窗显存约 ${estimate.estimated_vram_gb} GB，高于当前显卡 ${vramGb} GB；建议提高显存预算、开启换出或降低分辨率/时长。`,
+        openSettings
+      );
+    } else if (Number(estimate.estimated_vram_gb) > vramGb * 0.88) {
+      add("warning", `预计单窗显存约 ${estimate.estimated_vram_gb} GB，已接近 ${vramGb} GB 显卡上限，建议关注实时日志。`);
+    }
+  }
+
+  const errors = issues.filter((item) => item.level === "error");
+  const warnings = issues.filter((item) => item.level === "warning");
+  const state = errors.length ? "error" : warnings.length ? "warn" : "ok";
+  const badge = errors.length ? `${errors.length} 项阻塞` : warnings.length ? `${warnings.length} 项提示` : "全部通过";
+
   return (
-    <div className="form-field compact">
-      <label>{label}</label>
-      <input type={type} step={step} value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} />
-      {hint && <small>{hint}</small>}
+    <div className="preflight-card" data-state={state}>
+      <div className="preflight-head">
+        <div><span className="eyebrow">PRE-FLIGHT</span><h2>运行前检查</h2></div>
+        <span className="preflight-badge">{badge}</span>
+      </div>
+      {issues.length === 0 ? (
+        <div className="preflight-item ok">
+          <span className="preflight-icon">✓</span>
+          <span className="preflight-text">引擎、模型、提示词与素材检查通过，可以开始生成。</span>
+        </div>
+      ) : (
+        <div className="preflight-list">
+          {issues.map((item, index) => (
+            <div key={index} className={`preflight-item ${item.level}`}>
+              <span className="preflight-icon">{item.level === "error" ? "×" : "!"}</span>
+              <span className="preflight-text">{item.text}</span>
+              {item.action ? <button type="button" className="mini-button" onClick={item.action.onClick}>{item.action.label}</button> : null}
+            </div>
+          ))}
+        </div>
+      )}
+      {estimate ? (
+        <div className="preflight-estimate">
+          <div><span>预计窗口</span><strong>{estimate.windows} 个 · {estimate.window_seconds} 秒/窗</strong></div>
+          <div><span>预计显存</span><strong>{estimate.estimated_vram_gb} GB</strong></div>
+          <div>
+            <span>预计耗时{estimate.estimate_source === "history" ? "（历史均值）" : ""}</span>
+            <strong>{Math.max(1, Math.round(Number(estimate.estimated_seconds || 0) / 60))} 分钟</strong>
+          </div>
+          <div><span>任务类型</span><strong>{estimate.storyboard ? "故事板" : estimate.extend ? "续写" : "标准"}</strong></div>
+        </div>
+      ) : null}
+      {previewMeta?.history?.total ? (
+        <div className="preflight-history">
+          近期同类任务 {previewMeta.history.total} 个 · 成功 {previewMeta.history.completed} · 失败 {previewMeta.history.failed}
+          {previewMeta.history.average_elapsed_s ? ` · 平均耗时 ${Math.round(previewMeta.history.average_elapsed_s / 60 * 10) / 10} 分钟` : ""}
+        </div>
+      ) : null}
     </div>
   );
 }
 
 export function CreatorPanel({ creative, set, resolution, alignedFrames,
   loras, setLoras, refs, setRefs, firstFrame, setFirstFrame, lastFrame, setLastFrame,
-  fileInputRef, preview, onSubmit, submitting, jobs, onCancel }) {
+  fileInputRef, preview, previewMeta, modelReadiness, invalidModels,
+  onSubmit, submitting, jobs, onCancel,
+  settings, system, models, onOpenSettings, onModeChange, onWorkflowChange,
+  refmods = [], onOpenRefModManager, onUseRefmod, step = 1, setStep,
+  recipes = [], onSaveRecipe, onApplyRecipe, onDeleteRecipe, loading = false }) {
   const hasLive = jobs.some((j) => ["queued", "running"].includes(j.status));
-  const modes = [
-    ["t2va", "文本生视频"],
-    ["fl2va", "首尾帧"],
-    ["ref2va", "参考驱动"],
-    ["image", "H3 生图"],
-  ];
+  const selectedLoraList = [...loras.entries()]
+    .filter(([, value]) => value.checked)
+    .map(([path, value]) => ({ name: basename(path), modifier: value.modifier || "" }));
+  const frameTargetRef = useRef(null);
+  const extendInputRef = useRef(null);
+  const dubInputRef = useRef(null);
+  const canvasInputRef = useRef(null);
+  const maskInputRef = useRef(null);
+  const upscaleInputRef = useRef(null);
+  const [previewRef, setPreviewRef] = useState(null);
+  const activeWorkflow = getWorkflow(creative.workflow || "text");
+  const showReferences = activeWorkflow.mode === "ref2va" || activeWorkflow.mode === "image";
+  const showFrames = activeWorkflow.mode === "fl2va";
+  const showExtend = activeWorkflow.extend;
+  const showStoryboard = activeWorkflow.storyboard;
+  const showCharacter = activeWorkflow.id === "character";
+  const showLocalEdit = activeWorkflow.edit;
+  const showDub = activeWorkflow.dub;
+  const showUpscale = Boolean(activeWorkflow.upscale);
+  const availablePromptTemplates = creative.storyboardEnabled
+    ? []
+    : templatesForWorkflow(activeWorkflow.id);
+  const showStoryboardTemplates = availablePromptTemplates.length > 0;
+  const showPromptTemplates = showStoryboardTemplates || showCharacter;
+  const wizardSteps = showUpscale ? UPSCALE_WIZARD_STEPS : WIZARD_STEPS;
+  const goToStep = (next) => { if (typeof setStep === "function") setStep(next); };
+  const promptBeats = countPromptBeats(creative.prompt);
+  const recommendedBeats = recommendedLongVideoBeats(alignedFrames);
+  const isLongVideo = creative.mode !== "image"
+    && !creative.storyboardEnabled
+    && alignedFrames > H3_MAX_SINGLE_PASS_FRAMES;
+  const hasPictureReference = refs.some((ref) => ref.kind === "image");
+  const hasVideoReference = refs.some((ref) => ref.kind === "video");
 
-  const onFiles = async (fileList) => {
+  const uploadOne = async (file) => {
+    const response = await fetch(`/api/upload?filename=${encodeURIComponent(file.name)}`, { method: "POST", body: file });
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload?.error || "上传失败");
+    return payload;
+  };
+
+  const onExtendFile = async (file) => {
+    if (!file) return;
+    try {
+      const payload = await uploadOne(file);
+      set({
+        extendClip: payload.path,
+        extendClipName: file.name,
+        extendClipUrl: payload.url || "",
+      });
+      toast("已添加续写前续视频。", "success", 3600);
+    } catch (error) {
+      toast(error.message, "error");
+    }
+  };
+
+  const onDubFile = async (file) => {
+    if (!file) return;
+    try {
+      const payload = await uploadOne(file);
+      set({
+        dub: payload.path,
+        dubName: file.name,
+        dubUrl: payload.url || "",
+      });
+      toast("已添加配音源视频。", "success", 3600);
+    } catch (error) {
+      toast(error.message, "error");
+    }
+  };
+
+  const onUpscaleFile = async (file) => {
+    if (!file) return;
+    try {
+      const payload = await uploadOne(file);
+      set({
+        upscaleSource: payload.path,
+        upscaleSourceName: file.name,
+        upscaleSourceKind: payload.kind === "video" ? "video" : "image",
+        upscaleSourceUrl: payload.url || "",
+        upscaleSourceSize: payload.size || 0,
+      });
+      toast("已添加超分源文件。", "success", 3200);
+    } catch (error) {
+      toast(error.message, "error");
+    }
+  };
+
+  const onLocalAsset = async (file, field) => {
+    if (!file) return;
+    try {
+      const payload = await uploadOne(file);
+      set({ [field]: payload.path });
+      toast(field === "canvas" ? "已添加画布素材。" : "已添加遮罩素材。", "success", 3200);
+    } catch (error) {
+      toast(error.message, "error");
+    }
+  };
+
+  const onFiles = async (fileList, frameSetter = null) => {
     const files = [...fileList];
     for (const file of files) {
       try {
-        const response = await fetch(`/api/upload?filename=${encodeURIComponent(file.name)}`, { method: "POST", body: file });
-        const payload = await response.json();
-        if (!response.ok) throw new Error(payload?.error || "上传失败");
+        const payload = await uploadOne(file);
         const ext = file.name.split(".").pop().toLowerCase();
         const kind = /^(mp4|mov|webm|mkv)$/.test(ext) ? "video"
           : /^(wav|mp3|flac|ogg|m4a)$/.test(ext) ? "audio" : "image";
         if (creative.mode === "fl2va" && kind === "image") {
-          if (!firstFrame) setFirstFrame({ path: payload.url, name: file.name });
-          else if (!lastFrame) setLastFrame({ path: payload.url, name: file.name });
+          const target = frameSetter || frameTargetRef.current;
+          frameTargetRef.current = null;
+          const item = { path: payload.path, url: payload.url, name: file.name };
+          if (target) target(item);
+          else if (!firstFrame) setFirstFrame(item);
+          else if (!lastFrame) setLastFrame(item);
         } else {
-          setRefs((prev) => [...prev, { path: payload.url, name: file.name, kind }]);
+          setRefs((prev) => [...prev, { path: payload.path, url: payload.url, name: file.name, kind }]);
         }
       } catch (error) { toast(error.message, "error"); }
     }
@@ -58,10 +425,10 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
 
   const resetAll = () => {
     set({
-      mode: "ref2va", aspect: "9:16", megapixels: "2", frames: 362, sampler: "lcm",
+      mode: "t2va", workflow: "text", aspect: "16:9", megapixels: "1", frames: 124, sampler: "lcm",
       steps: 6, cfg: 1, seed: -1, audio: "generate", spark: true,
       prompt: "", negativePrompt: "", checkpoint: creative.checkpoint, preset: "", textEncoder: "",
-      imageVae: "", upscaler: "", customRes: false, customWidth: 1056, customHeight: 1888,
+      imageVae: "", upscaler: "", customRes: false, customWidth: 1312, customHeight: 736,
       pins: "", keyframeUntil: "", knots: "", shift: "",
       canvas: "", mask: "", denoise: "", diffDiffusion: "", controlnet: "", control: "", facefix: false,
       guidance: "", slg: "", spectral: "", dials: "", refmods: "", quant: "",
@@ -69,7 +436,10 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
       refTokens: "", refMask: "", refVlmDrop: "", refCache: "",
       windowFrames: "", windowOverlap: "", windowRope: "", windowBlend: "",
       cudaGraph: "", swiglu: "", sparkReblock: "", gpuLimit: "", qkvChunk: "", preloadCodecs: "",
-      refinerResidency: "", dub: "", remake: "", platoKey: "", dwdAdapter: "",
+      refinerResidency: "", dub: "", dubName: "", dubUrl: "", remake: "", platoKey: "", dwdAdapter: "",
+      storyboardEnabled: false, storyboard: [],
+      extendClip: "", extendClipName: "", extendClipUrl: "",
+      extendFrames: "", extendAt: "", extendNoAudio: false, extendSoft: false,
     });
     setRefs([]);
     setFirstFrame(null);
@@ -77,187 +447,956 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
     const next = new Map(loras);
     for (const v of next.values()) v.checked = false;
     setLoras(next);
+    if (typeof onModeChange === "function") onModeChange("t2va");
+    goToStep(1);
     toast("创作参数已重置。");
   };
 
   return (
-    <section className="panel creator-panel">
-      <div className="creator-heading">
+    <>
+    <section className="panel creator-panel wizard-panel">
+      <div className="creator-heading wizard-heading">
         <div>
           <span className="eyebrow">CREATE</span>
           <h1>创作主控台</h1>
+          <span className="creator-workflow-label">{activeWorkflow.title}</span>
         </div>
-        <button className="text-button" onClick={resetAll}>重置参数</button>
+        <div className="wizard-heading-actions">
+          <span className="wizard-progress-label">步骤 {step} / {wizardSteps.length}</span>
+          <button type="button" className="text-button" onClick={resetAll}>重置参数</button>
+        </div>
       </div>
 
-      <div className="mode-tabs">
-        {modes.map(([mode, label]) => (
-          <button key={mode} className={`mode-tab${creative.mode === mode ? " active" : ""}`} onClick={() => set({ mode })}>
-            {label}
+      <div className="wizard-steps">
+        {wizardSteps.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            className={`wizard-step${step === item.id ? " active" : ""}${step > item.id ? " done" : ""}`}
+            onClick={() => goToStep(item.id)}
+          >
+            <span className="wizard-step-index">{step > item.id ? "✓" : item.id}</span>
+            <span className="wizard-step-copy">
+              <strong>{item.title}</strong>
+              <small>{item.hint}</small>
+            </span>
           </button>
         ))}
       </div>
-      <div className="mode-desc">{MODE_COPY[creative.mode]}</div>
 
-      {(creative.mode === "ref2va" || creative.mode === "image") && (
-        <div
-          className="drop-zone"
-          onDragOver={(e) => e.preventDefault()}
-          onDrop={(e) => { e.preventDefault(); onFiles(e.dataTransfer.files); }}
-          onClick={() => fileInputRef.current?.click()}
-        >
-          <strong>{creative.mode === "image" ? "添加参考图片" : "添加参考素材"}</strong>
-          <span>拖拽到此处，或点击选择{creative.mode === "image" ? "图片" : "图片、视频和音频"}</span>
-          <input ref={fileInputRef} type="file" multiple hidden
-            accept={creative.mode === "image" ? "image/*" : "image/*,video/*,audio/*"}
-            onChange={(e) => { onFiles(e.target.files); e.target.value = ""; }} />
-        </div>
-      )}
-
-      {refs.length > 0 && (
-        <div className="ref-list" style={{ marginBottom: 12 }}>
-          {refs.map((ref, idx) => (
-            <div key={idx} className="ref-item">
-              <span className="ref-kind">{ref.kind}</span>
-              <span className="ref-name">{ref.name}</span>
-              <button className="mini-button" onClick={() => setRefs((prev) => prev.filter((_, i) => i !== idx))}>移除</button>
+      <div className="wizard-step-body" key={step}>
+        {step === 1 && (
+          <div className="wizard-pane">
+            <div className="workflow-grid" role="tablist" aria-label="创作工作流">
+              {WORKFLOWS.map((flow) => (
+                <button
+                  key={flow.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={activeWorkflow.id === flow.id}
+                  className={`workflow-card${activeWorkflow.id === flow.id ? " active" : ""}`}
+                  onClick={() => {
+                    if (activeWorkflow.id === flow.id) return;
+                    if (typeof onWorkflowChange === "function") onWorkflowChange(flow.id);
+                    else set({
+                      workflow: flow.id,
+                      mode: flow.mode,
+                      storyboardEnabled: Boolean(flow.storyboard),
+                    });
+                  }}
+                >
+                  <span className="workflow-icon" aria-hidden="true">{flow.icon}</span>
+                  <span className="workflow-copy">
+                    <strong>{flow.title}</strong>
+                    <small>{flow.description}</small>
+                  </span>
+                  {flow.storyboard || flow.extend || flow.edit ? <span className="workflow-badge">工作流</span> : null}
+                </button>
+              ))}
             </div>
-          ))}
-        </div>
-      )}
+            <div className="workflow-desc">
+              <strong>{activeWorkflow.title}</strong>
+              <span>{activeWorkflow.description}</span>
+            </div>
 
-      {creative.mode === "fl2va" && (
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 12 }}>
-          {[["首帧", firstFrame, setFirstFrame], ["尾帧", lastFrame, setLastFrame]].map(([label, current, setter]) => (
-            <div key={label} className="drop-zone" style={{ marginBottom: 0 }}
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={(e) => { e.preventDefault(); onFiles(e.dataTransfer.files); }}
-              onClick={() => fileInputRef.current?.click()}>
-              <strong>{label}</strong>
-              <span>{current ? current.name : "拖拽或点击上传图片"}</span>
-              {current && (
-                <button className="mini-button" style={{ marginTop: 8 }} onClick={(e) => { e.stopPropagation(); setter(null); }}>移除</button>
+            {activeWorkflow.id === "text" && (
+              <div className="wizard-info-card">
+                <strong>文生视频</strong>
+                <span>无需上传素材；下一步选择模型与步数后，在提示词页填写镜头描述。</span>
+              </div>
+            )}
+
+            {showUpscale && (
+              <div className="section-card upscale-source-upload">
+                <div className="section-title-row">
+                  <div>
+                    <h2>超分源文件</h2>
+                    <span className="section-meta">上传一张图片或一段视频；不会加载 DiT 主模型</span>
+                  </div>
+                  {creative.upscaleSource ? <span className="extension-badge">已添加</span> : null}
+                </div>
+                {creative.upscaleSource ? (
+                  <div className="upscale-selected">
+                    <div className="upscale-selected-preview">
+                      {creative.upscaleSourceKind === "video"
+                        ? <video src={creative.upscaleSourceUrl} muted preload="metadata" />
+                        : <img src={creative.upscaleSourceUrl} alt={creative.upscaleSourceName} />}
+                    </div>
+                    <div>
+                      <strong title={creative.upscaleSource}>
+                        {creative.upscaleSourceName || basename(creative.upscaleSource)}
+                      </strong>
+                      <span>{creative.upscaleSourceKind === "video" ? "视频 · 输出 MP4，保留 FPS / 音轨" : "图片 · 输出保持原图片格式"}</span>
+                    </div>
+                    <button
+                      type="button"
+                      className="mini-button danger-button"
+                      onClick={() => set({
+                        upscaleSource: "",
+                        upscaleSourceName: "",
+                        upscaleSourceKind: "",
+                        upscaleSourceUrl: "",
+                        upscaleSourceSize: 0,
+                      })}
+                    >
+                      移除
+                    </button>
+                  </div>
+                ) : (
+                  <div
+                    className="drop-zone"
+                    onDragOver={(event) => event.preventDefault()}
+                    onDrop={(event) => {
+                      event.preventDefault();
+                      onUpscaleFile(event.dataTransfer.files?.[0]);
+                    }}
+                    onClick={() => upscaleInputRef.current?.click()}
+                  >
+                    <strong>添加要放大的图片或视频</strong>
+                    <span>支持 PNG / JPG / WEBP / BMP / MP4 / MOV / WEBM / MKV</span>
+                    <input
+                      ref={upscaleInputRef}
+                      type="file"
+                      accept="image/*,video/*"
+                      hidden
+                      onChange={(event) => {
+                        onUpscaleFile(event.target.files?.[0]);
+                        event.target.value = "";
+                      }}
+                    />
+                  </div>
+                )}
+                <small className="workflow-help">
+                  独立超分不需要提示词、checkpoint、步数或 CFG；视频会保留原 FPS 与音轨。
+                </small>
+              </div>
+            )}
+
+            {showStoryboard && (
+              <div className="wizard-info-card workflow-info">
+                <strong>分段故事板</strong>
+                <span>在下一步的「分段故事板」编辑器里逐镜填写提示词、时长、承接关系、seed 与 RefMod；每镜会通过 <code>--shots</code> 连续渲染。</span>
+              </div>
+            )}
+
+            {showExtend && (
+              <div className="section-card extend-card">
+                <div className="section-title-row">
+                  <div>
+                    <h2>视频续写</h2>
+                    <span className="section-meta">从上一段视频的结尾继续生成</span>
+                  </div>
+                  {creative.extendClip ? <span className="extension-badge">已添加</span> : null}
+                </div>
+                {creative.extendClip ? (
+                  <div className="extend-selected">
+                    {creative.extendClipUrl ? (
+                      <video src={creative.extendClipUrl} muted preload="metadata" />
+                    ) : (
+                      <span className="extend-file-mark">▶</span>
+                    )}
+                    <div>
+                      <strong title={creative.extendClip}>{creative.extendClipName || basename(creative.extendClip)}</strong>
+                      <span>{creative.extendClip}</span>
+                    </div>
+                    <button type="button" className="mini-button danger-button"
+                      onClick={() => set({ extendClip: "", extendClipName: "", extendClipUrl: "" })}>移除</button>
+                  </div>
+                ) : (
+                  <div
+                    className="drop-zone compact-drop"
+                    onDragOver={(event) => event.preventDefault()}
+                    onDrop={(event) => {
+                      event.preventDefault();
+                      onExtendFile(event.dataTransfer.files?.[0]);
+                    }}
+                    onClick={() => extendInputRef.current?.click()}
+                  >
+                    <strong>添加前续视频</strong>
+                    <span>拖拽或点击上传 MP4 / MOV / WEBM / MKV</span>
+                    <input ref={extendInputRef} type="file" accept="video/*" hidden
+                      onChange={(event) => {
+                        onExtendFile(event.target.files?.[0]);
+                        event.target.value = "";
+                      }} />
+                  </div>
+                )}
+                <div className="extend-options-grid workflow-extend-options">
+                  <label><span>续写帧数</span><input type="number" min="0" value={creative.extendFrames}
+                    placeholder="自动" onChange={(event) => set({ extendFrames: event.target.value })} /></label>
+                  <label><span>衔接帧索引</span><input type="number" min="0" value={creative.extendAt}
+                    placeholder="自动" onChange={(event) => set({ extendAt: event.target.value })} /></label>
+                  <label className="switch-row inline"><span><strong>不沿用音频</strong></span>
+                    <input type="checkbox" checked={creative.extendNoAudio}
+                      onChange={(event) => set({ extendNoAudio: event.target.checked })} />
+                    <span className="switch-track" /></label>
+                  <label className="switch-row inline"><span><strong>软引导 :soft</strong></span>
+                    <input type="checkbox" checked={creative.extendSoft}
+                      onChange={(event) => set({ extendSoft: event.target.checked })} />
+                    <span className="switch-track" /></label>
+                </div>
+                <small className="workflow-help">故事板与续写不能同时使用；局部重绘与续写同时使用时需开启软引导。</small>
+              </div>
+            )}
+
+            {showDub && (
+              <div className="section-card dub-card">
+                <div className="section-title-row">
+                  <div>
+                    <h2>配音重制</h2>
+                    <span className="section-meta">锁定原视频画面，只生成新的音频轨</span>
+                  </div>
+                  {creative.dub ? <span className="extension-badge">已添加</span> : null}
+                </div>
+                {creative.dub ? (
+                  <div className="extend-selected">
+                    {creative.dubUrl ? (
+                      <video src={creative.dubUrl} muted preload="metadata" />
+                    ) : (
+                      <span className="extend-file-mark">♫</span>
+                    )}
+                    <div>
+                      <strong title={creative.dub}>{creative.dubName || basename(creative.dub)}</strong>
+                      <span>{creative.dub}</span>
+                    </div>
+                    <button type="button" className="mini-button danger-button"
+                      onClick={() => set({ dub: "", dubName: "", dubUrl: "" })}>移除</button>
+                  </div>
+                ) : (
+                  <div
+                    className="drop-zone compact-drop"
+                    onDragOver={(event) => event.preventDefault()}
+                    onDrop={(event) => {
+                      event.preventDefault();
+                      onDubFile(event.dataTransfer.files?.[0]);
+                    }}
+                    onClick={() => dubInputRef.current?.click()}
+                  >
+                    <strong>添加要配音的视频</strong>
+                    <span>拖拽或点击上传 MP4 / MOV / WEBM / MKV</span>
+                    <input ref={dubInputRef} type="file" accept="video/*" hidden
+                      onChange={(event) => {
+                        onDubFile(event.target.files?.[0]);
+                        event.target.value = "";
+                      }} />
+                  </div>
+                )}
+                <small className="workflow-help">
+                  提示词描述对白、音效与环境声；Tela 会锁定源视频并重新生成音频。输出为带新音轨的视频，适合后期配音。
+                </small>
+              </div>
+            )}
+
+            {showReferences && (
+              <>
+                <div
+                  className="drop-zone"
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => { e.preventDefault(); onFiles(e.dataTransfer.files); }}
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  <strong>{activeWorkflow.mode === "image" ? "添加参考图片" : showCharacter ? "添加角色参考素材" : "添加参考素材"}</strong>
+                  <span>
+                    拖拽到此处，或点击上传
+                    {activeWorkflow.mode === "image" ? "图片" : showCharacter ? "角色图片、视频或音频" : "图片、视频和音频"}
+                  </span>
+                  <input ref={fileInputRef} type="file" multiple hidden
+                    accept={activeWorkflow.mode === "image" ? "image/*" : "image/*,video/*,audio/*"}
+                    onChange={(e) => { onFiles(e.target.files); e.target.value = ""; }} />
+                </div>
+
+                {refs.length > 0 && (
+                  <div className="ref-grid">
+                    {refs.map((ref, idx) => (
+                      <div key={idx} className="ref-card" title={`点击预览 · ${ref.name}`}>
+                        <button
+                          type="button"
+                          className="ref-preview"
+                          title="点击预览大图 / 播放视频"
+                          onClick={() => setPreviewRef(ref)}
+                        >
+                          {ref.kind === "image" && ref.url ? (
+                            <img src={ref.url} alt={ref.name} />
+                          ) : ref.kind === "video" && ref.url ? (
+                            <video src={ref.url} muted preload="metadata" />
+                          ) : (
+                            <span className="ref-audio-mark">♪</span>
+                          )}
+                          <span className={`ref-kind-badge ref-kind-${ref.kind || "image"}`}>
+                            {ref.kind === "video" ? "视频" : ref.kind === "audio" ? "音频" : "图片"}
+                          </span>
+                          <span className="ref-preview-hint">点击预览</span>
+                        </button>
+                        <span className="ref-name">{ref.name}</span>
+                        <button
+                          type="button"
+                          className="ref-remove"
+                          title="移除素材"
+                          onClick={() => setRefs((prev) => prev.filter((_, i) => i !== idx))}
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+
+            {showCharacter && (
+              <div className="section-card character-card">
+                <div className="section-title-row">
+                  <div>
+                    <h2>角色一致性</h2>
+                    <span className="section-meta">参考图负责外观，RefMod 负责可复用的角色身份</span>
+                  </div>
+                  <span className="workflow-badge">RefMod</span>
+                </div>
+                <RefModPicker
+                  value={creative.refmods}
+                  onChange={(value) => set({ refmods: value })}
+                  refmods={refmods}
+                  onManage={onOpenRefModManager}
+                />
+                <div className="character-recipe">
+                  <strong>推荐用法</strong>
+                  <span>保持角色：RefMod 可单独使用，也可叠加参考图；局部换装/换人：到「局部重绘」页配合画布、遮罩与重绘强度。</span>
+                </div>
+              </div>
+            )}
+
+            {showLocalEdit && (
+              <div className="section-card local-edit-card">
+                <div className="section-title-row">
+                  <div>
+                    <h2>局部重绘素材</h2>
+                    <span className="section-meta">画布 + 遮罩 + 重绘强度；高级组里还能接 ControlNet</span>
+                  </div>
+                  <span className="workflow-badge">Canvas</span>
+                </div>
+                <div className="local-asset-grid">
+                  <div className={`local-asset${creative.canvas ? " selected" : ""}`}>
+                    <div className="local-asset-head">
+                      <strong>画布素材</strong>
+                      {creative.canvas ? (
+                        <button type="button" className="mini-button danger-button"
+                          onClick={() => set({ canvas: "" })}>移除</button>
+                      ) : null}
+                    </div>
+                    {creative.canvas ? (
+                      <span className="local-asset-path" title={creative.canvas}>{basename(creative.canvas)}</span>
+                    ) : (
+                      <div
+                        className="drop-zone compact-drop"
+                        onDragOver={(event) => event.preventDefault()}
+                        onDrop={(event) => {
+                          event.preventDefault();
+                          onLocalAsset(event.dataTransfer.files?.[0], "canvas");
+                        }}
+                        onClick={() => canvasInputRef.current?.click()}
+                      >
+                        <strong>添加原图或原视频</strong>
+                        <span>拖拽或点击上传</span>
+                        <input ref={canvasInputRef} type="file" accept="image/*,video/*" hidden
+                          onChange={(event) => {
+                            onLocalAsset(event.target.files?.[0], "canvas");
+                            event.target.value = "";
+                          }} />
+                      </div>
+                    )}
+                  </div>
+                  <div className={`local-asset${creative.mask ? " selected" : ""}`}>
+                    <div className="local-asset-head">
+                      <strong>遮罩</strong>
+                      {creative.mask ? (
+                        <button type="button" className="mini-button danger-button"
+                          onClick={() => set({ mask: "" })}>移除</button>
+                      ) : null}
+                    </div>
+                    {creative.mask ? (
+                      <span className="local-asset-path" title={creative.mask}>{basename(creative.mask)}</span>
+                    ) : (
+                      <div
+                        className="drop-zone compact-drop"
+                        onDragOver={(event) => event.preventDefault()}
+                        onDrop={(event) => {
+                          event.preventDefault();
+                          onLocalAsset(event.dataTransfer.files?.[0], "mask");
+                        }}
+                        onClick={() => maskInputRef.current?.click()}
+                      >
+                        <strong>添加黑白遮罩</strong>
+                        <span>白色区域会被重绘</span>
+                        <input ref={maskInputRef} type="file" accept="image/*" hidden
+                          onChange={(event) => {
+                            onLocalAsset(event.target.files?.[0], "mask");
+                            event.target.value = "";
+                          }} />
+                      </div>
+                    )}
+                  </div>
+                </div>
+                <small className="workflow-help">
+                  也可在下一步的「局部编辑」高级组直接填写路径、重绘强度、ControlNet 与人脸修复。
+                </small>
+              </div>
+            )}
+
+            {showFrames && (
+              <div className="frame-drop-grid">
+                {[["首帧", firstFrame, setFirstFrame], ["尾帧", lastFrame, setLastFrame]].map(([label, current, setter]) => (
+                  <div key={label}
+                    className={`drop-zone frame-drop${current ? " has-preview" : ""}`}
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={(e) => { e.preventDefault(); frameTargetRef.current = setter; onFiles(e.dataTransfer.files, setter); }}
+                    onClick={() => { frameTargetRef.current = setter; fileInputRef.current?.click(); }}>
+                    {current ? (
+                      <>
+                        <div className="frame-preview">
+                          {current.url ? <img src={current.url} alt={current.name} /> : <span>已上传</span>}
+                        </div>
+                        <div className="frame-caption">
+                          <strong>{label}</strong>
+                          <span title={current.name}>{current.name}</span>
+                        </div>
+                        <button type="button" className="frame-remove" title="移除图片"
+                          onClick={(e) => { e.stopPropagation(); setter(null); }}>✕</button>
+                      </>
+                    ) : (
+                      <>
+                        <span className="frame-empty-icon" aria-hidden="true">＋</span>
+                        <strong>{label}</strong>
+                        <span>拖拽或点击上传图片</span>
+                      </>
+                    )}
+                  </div>
+                ))}
+                <input ref={fileInputRef} type="file" accept="image/*" hidden onChange={(e) => { onFiles(e.target.files); e.target.value = ""; }} />
+              </div>
+            )}
+          </div>
+        )}
+
+        {step === 2 && (
+          <div className="wizard-pane">
+            {showUpscale ? (
+              <UpscaleModelStep
+                creative={creative}
+                set={set}
+                models={models}
+                system={system}
+                settings={settings}
+              />
+            ) : (
+              <ModelStep
+                models={models}
+                settings={settings}
+                creative={creative}
+                set={set}
+                loras={loras}
+                setLoras={setLoras}
+                onOpenSettings={onOpenSettings}
+              />
+            )}
+          </div>
+        )}
+
+        {step === 3 && (
+          <div className="wizard-pane">
+            {showUpscale ? (
+              <UpscaleOptions creative={creative} set={set} resolution={resolution} />
+            ) : (
+              <>
+            <div className="section-card">
+              <div className="section-title-row">
+                <div>
+                  <h2>提示词</h2>
+                  <span className="section-meta">
+                    {showDub
+                      ? "描述新的对白、音色、环境声与配乐；画面来自已上传视频"
+                      : creative.storyboardEnabled
+                      ? "当前作为故事板统一风格说明，可留空后逐镜填写"
+                      : "描述主体、动作、镜头、环境、光线与声音"}
+                  </span>
+                </div>
+              </div>
+              <div className="form-field">
+                <div className="prompt-field-head">
+                  <label>{showDub ? "音频/对白提示词" : creative.storyboardEnabled ? "统一风格提示词（可选）" : "正向提示词"}</label>
+                  <PromptViewer
+                    label={showDub ? "音频/对白提示词" : creative.storyboardEnabled ? "统一风格提示词" : "正向提示词"}
+                    value={creative.prompt}
+                    onChange={(value) => set({ prompt: value })}
+                    placeholder="描述主体、动作、镜头、环境、光线与声音…"
+                  />
+                </div>
+                <textarea rows="4" value={creative.prompt} onChange={(e) => set({ prompt: e.target.value })}
+                  placeholder="描述主体、动作、镜头、环境、光线与声音…" />
+              </div>
+              {showPromptTemplates && (
+                <div className="template-chip-row prompt-template-row">
+                  <span>本地模板</span>
+                  {availablePromptTemplates.map((template) => (
+                    <button
+                      type="button"
+                      key={template.id}
+                      className="chip-button"
+                      onClick={() => {
+                        const parameterPatch = templateParameterPatch(template.id);
+                        const targetFrames = Number(parameterPatch.frames) || alignedFrames;
+                        const nextPrompt = promptFromTemplate(
+                          template.id,
+                          creative.prompt,
+                          { frames: targetFrames }
+                        );
+                        set({ ...parameterPatch, prompt: nextPrompt });
+                        const segmentCount = countPromptBeats(nextPrompt);
+                        const presetSummary = templatePresetSummary(template.id);
+                        if (isLongVideo && segmentCount > 1) {
+                          toast(
+                            `已套用「${template.label}」并设置 ${presetSummary}，按长视频拆成 ${segmentCount} 段 || 提示词。`,
+                            "success",
+                            5200
+                          );
+                        } else if (template.id === "dialogue") {
+                          toast(
+                            `已套用双人对话模板并设置 ${presetSummary}；模板中的逐字台词是占位符，请替换后再生成。`,
+                            "success",
+                            6800
+                          );
+                        } else {
+                          toast(
+                            `已套用「${template.label}」并设置 ${presetSummary}。`,
+                            "success",
+                            4200
+                          );
+                        }
+                      }}
+                      title={`${template.global}\n推荐参数：${templatePresetSummary(template.id)}`}
+                    >
+                      {template.label}
+                    </button>
+                  ))}
+                  {showCharacter && (
+                    <>
+                      <button
+                        type="button"
+                        className="chip-button prompt-template-special"
+                        onClick={() => {
+                          set({
+                            prompt: refmodPromptFromTemplate(creative.prompt, {
+                              hasPicture: hasPictureReference,
+                              hasVideo: hasVideoReference,
+                              audioMode: creative.audio,
+                            }),
+                          });
+                          toast("已套用人物替换六段式模板，请替换其中的占位描述。", "success", 5200);
+                        }}
+                        title="包含 subject_definitions / summary / retention_analysis / detailed_description / overall_soundscape / non_diegetic_music"
+                      >
+                        人物替换六段式
+                      </button>
+                      <button
+                        type="button"
+                        className="chip-button"
+                        onClick={() => {
+                          if (creative.audio === "forced") {
+                            toast("沿用参考音频时不要添加 (S1) 或 <d> 对白标签。", "warning", 5600);
+                            return;
+                          }
+                          if (hasDialogueSyntax(creative.prompt)) {
+                            toast("提示词里已经有 <d> 对白，避免了重复插入。", "warning", 4800);
+                            return;
+                          }
+                          set({ prompt: speechPromptFromTemplate(creative.prompt) });
+                          toast("已在详细描述段添加对白语法，请把语言和逐字台词改成实际内容。", "success", 5200);
+                        }}
+                        title="仅在自动生成音频且角色说话时使用：(S1) + <d>[Language] 逐字台词</d>"
+                      >
+                        对白语法
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+              {showStoryboardTemplates && (
+                <small className="workflow-help">
+                  点击叙事模板会同时设置推荐时长、画面比例、自动音频与 CFG 1.0；不会改动主模型、采样器、步数或已上传素材。
+                </small>
+              )}
+              <div className="form-field">
+                <div className="prompt-field-head">
+                  <label>负向提示词</label>
+                  <PromptViewer
+                    label="负向提示词"
+                    value={creative.negativePrompt}
+                    onChange={(value) => set({ negativePrompt: value })}
+                    placeholder="描述不希望出现的画面元素、文字或瑕疵…"
+                  />
+                </div>
+                <textarea rows="2" value={creative.negativePrompt} onChange={(e) => set({ negativePrompt: e.target.value })}
+                  placeholder="描述不希望出现的画面元素、文字或瑕疵…" />
+              </div>
+            </div>
+
+            {showStoryboard && (
+              <StoryboardEditor
+                creative={creative}
+                set={set}
+                refmods={refmods}
+                targetSeconds={
+                  creative.storyboardEnabled
+                    ? storyboardSeconds(creative.storyboard)
+                    : alignedFrames / 24
+                }
+              />
+            )}
+
+            <div className="section-card">
+              <div className="section-title-row">
+                <h2>输出规格</h2>
+                <span className="section-meta">{creative.mode === "image" ? "PNG · 1 FRAME" : "24 FPS"}</span>
+              </div>
+              <div className="output-grid">
+                <Select label="画面比例" value={creative.aspect} onChange={(v) => set({ aspect: v })} options={ASPECTS} />
+                <Select label="输出像素" value={creative.megapixels} onChange={(v) => set({ megapixels: v })} options={MEGAPIXELS} />
+                <div className="resolution-display">
+                  <span>输出分辨率</span>
+                  <strong>{resolution.width} × {resolution.height}</strong>
+                  <small>32 px 对齐</small>
+                </div>
+              </div>
+
+              <div className="custom-resolution-row">
+                <label className="switch-row inline">
+                  <span><strong>自定义分辨率</strong><small>直接指定宽高，自动按 32 px 对齐。</small></span>
+                  <input type="checkbox" checked={creative.customRes} onChange={(e) => set({ customRes: e.target.checked })} />
+                  <span className="switch-track" />
+                </label>
+                {creative.customRes && (
+                  <div className="custom-resolution-inputs">
+                    <div className="form-field compact"><label>宽 (W)</label>
+                      <input type="number" min="64" step="32" value={creative.customWidth}
+                        onChange={(e) => set({ customWidth: e.target.value })} /></div>
+                    <div className="form-field compact"><label>高 (H)</label>
+                      <input type="number" min="64" step="32" value={creative.customHeight}
+                        onChange={(e) => set({ customHeight: e.target.value })} /></div>
+                  </div>
+                )}
+              </div>
+
+              {creative.mode !== "image" && creative.storyboardEnabled && (
+                <div className="frames-row storyboard-total-row">
+                  <div className="frame-length-control">
+                    <label>总长度</label>
+                    <strong className="storyboard-total-value">{alignedFrames} 帧</strong>
+                  </div>
+                  <div className="duration-box"><span>总时长</span><strong>{(alignedFrames / 24).toFixed(2)} 秒</strong></div>
+                  <div className="frame-note">
+                    <span>{creative.storyboard.length} 个分镜 · 每镜独立时长</span>
+                    <small className="long-video-hint">
+                      故事板将通过 <code>--shots</code> 连续渲染，不再使用窗口分窗；总帧数由各镜时长相加。
+                    </small>
+                  </div>
+                </div>
+              )}
+
+              {creative.mode !== "image" && !creative.storyboardEnabled && (
+                <div className="frames-row">
+                  <div className="frame-length-control">
+                    <label>长度</label>
+                    <div className="stepper">
+                      <button type="button" onClick={() => set({ frames: Math.max(5, Number(creative.frames) - 17) })}>−</button>
+                      <input value={alignedFrames} onChange={(e) => set({ frames: e.target.value })} />
+                      <button type="button" onClick={() => set({ frames: Number(creative.frames) + 17 })}>＋</button>
+                    </div>
+                  </div>
+                  <div className="duration-box"><span>时长</span><strong>{(alignedFrames / 24).toFixed(2)} 秒</strong></div>
+                  <div className="frame-note">
+                    <span>{alignedFrames} 帧 · 17k + 5 对齐</span>
+                    <div>
+                      {DURATION_PRESETS.map(([frames, label]) => {
+                        const risk = durationRisk(Number(frames));
+                        return (
+                          <button
+                            type="button"
+                            key={frames}
+                            className={`chip-button duration-chip${alignedFrames === Number(frames) ? " active" : ""}`}
+                            onClick={() => set({ frames })}
+                            title={`${label} · 显存风险：${risk.label}（${risk.hint}）`}
+                          >
+                            <span>{label}</span>
+                            <em className={`risk-${risk.level}`}>{risk.label}</em>
+                          </button>
+                        );
+                      })}
+                      <small className="duration-risk-hint">低 ≤9 秒 · 中 ≤15 秒 · 高 ≤20 秒 · 极高 &gt;20 秒；长视频建议拆镜。</small>
+                    </div>
+                    {isLongVideo && (
+                      <small className={`long-video-hint${promptBeats < 2 ? " warn" : ""}`}>
+                        {promptBeats < 2
+                          ? `超过约 22 秒需在提示词中用 || 拆分连续镜头；当前时长建议约 ${recommendedBeats} 段，例如“镜头一… || 镜头二…”。`
+                          : `检测到 ${promptBeats} 段提示词，提交时将自动设置长视频分窗；建议约 ${recommendedBeats} 段（每段 8–10 秒）。`}
+                      </small>
+                    )}
+                  </div>
+                </div>
               )}
             </div>
-          ))}
-          <input ref={fileInputRef} type="file" accept="image/*" hidden onChange={(e) => { onFiles(e.target.files); e.target.value = ""; }} />
-        </div>
-      )}
 
-      <div className="section-card">
-        <div className="section-title-row"><h2>提示词</h2></div>
-        <div className="form-field">
-          <label>正向提示词</label>
-          <textarea rows="3" value={creative.prompt} onChange={(e) => set({ prompt: e.target.value })}
-            placeholder="描述主体、动作、镜头、环境、光线与声音…" />
-        </div>
-        <div className="form-field">
-          <label>负向提示词</label>
-          <textarea rows="2" value={creative.negativePrompt} onChange={(e) => set({ negativePrompt: e.target.value })}
-            placeholder="描述不希望出现的画面元素、文字或瑕疵…" />
-        </div>
-      </div>
+            <div className="section-card sampling-card">
+              <div className="section-title-row"><h2>采样参数</h2><span className="section-meta">决定速度、稳定性与画面细节</span></div>
+              <div className="sampling-grid">
+                <Select label="采样器" value={creative.sampler} onChange={(v) => set({ sampler: v })} options={SAMPLERS} />
+                <div className="form-field compact"><label>步数</label>
+                  <input type="number" min="1" max="200" value={creative.steps} onChange={(e) => set({ steps: e.target.value })} /></div>
+                <div className="form-field compact"><label>CFG</label>
+                  <input type="number" min="0" max="20" step="0.1" value={creative.cfg} onChange={(e) => set({ cfg: e.target.value })} /></div>
+                <div className="form-field compact seed-field">
+                  <label>SEED</label>
+                  <div className="input-with-button">
+                    <input type="number" min="-1" value={creative.seed} onChange={(e) => set({ seed: e.target.value })} />
+                    <button type="button" className="inline-icon-button" onClick={() => set({ seed: -1 })} title="重新随机">↻</button>
+                  </div>
+                  <small>{Number(creative.seed) === -1 ? "−1 表示每次生成随机种子" : "固定种子，便于复现"}</small>
+                </div>
+                {activeWorkflow.mode !== "image" && !showDub && (
+                  <div className="form-field compact" style={{ gridColumn: "span 2" }}>
+                    <label>音频模式</label>
+                    <select value={creative.audio} onChange={(e) => set({ audio: e.target.value })}>
+                      <option value="generate">自动生成音频</option>
+                      <option value="forced">沿用参考音频</option>
+                      <option value="none">不生成音频</option>
+                    </select>
+                  </div>
+                )}
+              </div>
+            </div>
 
-      <div className="section-card">
-        <div className="section-title-row">
-          <h2>输出规格</h2>
-          <span className="section-meta">{creative.mode === "image" ? "PNG · 1 FRAME" : "24 FPS"}</span>
-        </div>
-        <div className="output-grid">
-          <Select label="画面比例" value={creative.aspect} onChange={(v) => set({ aspect: v })} options={ASPECTS} small />
-          <Select label="输出像素" value={creative.megapixels} onChange={(v) => set({ megapixels: v })} options={MEGAPIXELS} small />
-          <div className="resolution-display">
-            <span>输出分辨率</span>
-            <strong>{resolution.width} × {resolution.height}</strong>
-            <small>32 px 对齐</small>
+            <AdvancedPanel creative={creative} set={set} system={system} workflow={activeWorkflow}
+              loras={loras} setLoras={setLoras} />
+              </>
+            )}
           </div>
-        </div>
+        )}
 
-        <div className="custom-resolution-row">
-          <label className="switch-row inline">
-            <span><strong>自定义分辨率</strong><small>直接指定宽高，自动按 32 px 对齐。</small></span>
-            <input type="checkbox" checked={creative.customRes} onChange={(e) => set({ customRes: e.target.checked })} />
-            <span className="switch-track" />
-          </label>
-          {creative.customRes && (
-            <div className="custom-resolution-inputs">
-              <div className="form-field compact"><label>宽 (W)</label>
-                <input type="number" min="64" step="32" value={creative.customWidth}
-                  onChange={(e) => set({ customWidth: e.target.value })} /></div>
-              <div className="form-field compact"><label>高 (H)</label>
-                <input type="number" min="64" step="32" value={creative.customHeight}
-                  onChange={(e) => set({ customHeight: e.target.value })} /></div>
+        {step === 4 && (
+          <div className="wizard-pane">
+            <RecipeManager
+              recipes={recipes}
+              creative={creative}
+              loras={loras}
+              onSave={onSaveRecipe}
+              onApply={onApplyRecipe}
+              onDelete={onDeleteRecipe}
+            />
+            <div className="summary-section-head">
+              <div><span className="eyebrow">FINAL CHECK</span><h2>最终参数摘要</h2></div>
+              <span>提交前请再确认一次</span>
             </div>
-          )}
-        </div>
-
-        {creative.mode !== "image" && (
-          <div className="frames-row">
-            <div className="frame-length-control">
-              <label>长度</label>
-              <div className="stepper">
-                <button onClick={() => set({ frames: Math.max(5, Number(creative.frames) - 17) })}>−</button>
-                <input value={alignedFrames} onChange={(e) => set({ frames: e.target.value })} />
-                <button onClick={() => set({ frames: Number(creative.frames) + 17 })}>＋</button>
+            {showUpscale ? (
+              <div className="wizard-summary">
+                <div><span>工作流</span><strong>独立超分</strong></div>
+                <div><span>超分模型</span><strong title={creative.upscaler}>{creative.upscaler ? shortName(creative.upscaler) : "未选择"}</strong></div>
+                <div><span>源文件</span><strong title={creative.upscaleSource}>{creative.upscaleSourceName || basename(creative.upscaleSource || "") || "未选择"}</strong></div>
+                <div><span>输出</span><strong>{creative.upscaleSourceKind === "video" ? "MP4 · 原 FPS / 音轨" : "图片 · 原格式"}</strong></div>
+                <div><span>倍数 / 量化</span><strong>x{creative.upscaleScale || "2"} · {creative.upscaleQuant || "auto"}</strong></div>
+                <div className="summary-wide">
+                  <span>说明</span>
+                  <strong>独立超分不加载 DiT 主模型，不需要提示词、采样步数或 CFG。</strong>
+                </div>
+              </div>
+            ) : (
+            <div className="wizard-summary">
+              <div><span>工作流</span><strong>{activeWorkflow.title}</strong></div>
+              <div><span>主模型</span><strong title={creative.checkpoint}>{creative.checkpoint ? shortName(creative.checkpoint, 28) : "未选择"}</strong></div>
+              <div><span>精度 / 量化</span><strong>{String(creative.precision || "int4").toUpperCase()} · {creative.quant || "自动"}</strong></div>
+              <div><span>步数 / 采样器</span><strong>{creative.steps} 步 · {creative.sampler}</strong></div>
+              <div><span>CFG / SEED</span><strong>{creative.cfg} · {Number(creative.seed) === -1 ? "随机" : creative.seed}</strong></div>
+              <div><span>音频 / Spark</span><strong>{AUDIO_LABELS[creative.audio] || creative.audio} · {creative.spark ? "开" : "关"}</strong></div>
+              <div><span>文本编码器</span><strong title={creative.textEncoder}>{creative.textEncoder ? shortName(creative.textEncoder, 28) : "自动匹配"}</strong></div>
+              <div><span>分辨率</span><strong>{resolution.width} × {resolution.height}</strong></div>
+              <div><span>时长 / 帧数</span><strong>{creative.mode === "image" ? "单张 PNG" : `${(alignedFrames / 24).toFixed(2)} 秒 · ${alignedFrames} 帧`}</strong></div>
+              {creative.storyboardEnabled ? (
+                <div><span>故事板</span><strong>{creative.storyboard.length} 镜 · {storyboardSeconds(creative.storyboard).toFixed(2)} 秒</strong></div>
+              ) : null}
+              {creative.extendClip ? (
+                <div><span>视频续写</span><strong title={creative.extendClip}>{creative.extendClipName || basename(creative.extendClip)}</strong></div>
+              ) : null}
+              {showDub && creative.dub ? (
+                <div><span>配音源</span><strong title={creative.dub}>{creative.dubName || basename(creative.dub)}</strong></div>
+              ) : null}
+              {showCharacter && creative.refmods.trim() ? (
+                <div><span>RefMod</span><strong title={creative.refmods}>{creative.refmods}</strong></div>
+              ) : null}
+              <div className="summary-wide">
+                <span>LoRA{selectedLoraList.length ? ` · ${selectedLoraList.length} 个` : ""}</span>
+                <strong title={selectedLoraList.map((item) => item.name).join("、")}>
+                  {selectedLoraList.length
+                    ? selectedLoraList.map((item) => `${shortName(item.name, 24)}${item.modifier ? `（${item.modifier}）` : ""}`).join("、")
+                    : "未启用"}
+                </strong>
               </div>
             </div>
-            <div className="duration-box"><span>时长</span><strong>{(alignedFrames / 24).toFixed(2)} 秒</strong></div>
-            <div className="frame-note">
-              <span>{alignedFrames} 帧 · 17k + 5 对齐</span>
-              <div>
-                {[["73", "3 秒"], ["124", "5 秒"], ["209", "9 秒"], ["362", "15 秒"]].map(([frames, label]) => (
-                  <button key={frames} className="chip-button" onClick={() => set({ frames })}>{label}</button>
-                ))}
+            )}
+
+            {!showUpscale && (
+            <PreflightPanel
+              creative={creative}
+              refs={refs}
+              firstFrame={firstFrame}
+              lastFrame={lastFrame}
+              settings={settings}
+              system={system}
+              models={models}
+              modelReadiness={modelReadiness}
+              invalidModels={invalidModels}
+              resolution={resolution}
+              alignedFrames={alignedFrames}
+              onOpenSettings={onOpenSettings}
+              previewMeta={previewMeta}
+              loading={loading}
+            />
+            )}
+            {showUpscale && (
+              <div className="preflight-card" data-state={
+                !creative.upscaleSource || !creative.upscaler ? "error" : "ok"
+              }>
+                <div className="preflight-head">
+                  <div><span className="eyebrow">PRE-FLIGHT</span><h2>超分前检查</h2></div>
+                  <span className="preflight-badge">
+                    {!creative.upscaleSource || !creative.upscaler ? "需要补充" : "可以超分"}
+                  </span>
+                </div>
+                <div className="preflight-list">
+                  <div className={`preflight-item ${creative.upscaleSource ? "ok" : "error"}`}>
+                    <span className="preflight-icon">{creative.upscaleSource ? "✓" : "×"}</span>
+                    <span className="preflight-text">
+                      {creative.upscaleSource ? `源文件：${creative.upscaleSourceName || basename(creative.upscaleSource)}` : "尚未上传源图片或视频。"}
+                    </span>
+                  </div>
+                  <div className={`preflight-item ${creative.upscaler ? "ok" : "error"}`}>
+                    <span className="preflight-icon">{creative.upscaler ? "✓" : "×"}</span>
+                    <span className="preflight-text">
+                      {creative.upscaler ? `超分模型：${creative.upscaler}` : "尚未选择超分模型或别名。"}
+                    </span>
+                  </div>
+                  <div className="preflight-item warning">
+                    <span className="preflight-icon">!</span>
+                    <span className="preflight-text">
+                      独立超分不会使用提示词、checkpoint、LoRA、步数或 CFG；视频会保留原 FPS 与音轨。
+                    </span>
+                  </div>
+                </div>
               </div>
-            </div>
+            )}
+
+            <details className="command-block final-command-block">
+              <summary>
+                <span>完整 CLI 命令 · 展开查看（与服务端同源）</span>
+                <button
+                  type="button"
+                  className="mini-button copy-button"
+                  disabled={!preview || previewMeta?.loading}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (!navigator.clipboard) {
+                      toast("当前浏览器不支持自动复制，请手动选择命令。", "warning");
+                      return;
+                    }
+                    navigator.clipboard.writeText(preview)
+                      .then(() => toast("已复制到剪贴板"))
+                      .catch((error) => toast(`复制失败：${error.message}`, "error"));
+                  }}
+                >
+                  复制
+                </button>
+              </summary>
+              {previewMeta?.loading && <div className="command-state">正在编译服务端命令…</div>}
+              {previewMeta?.error && <div className="command-state error">{previewMeta.error}</div>}
+              {(previewMeta?.warnings || []).map((warning, index) => (
+                <div className="command-state warning" key={`${index}-${warning}`}>{warning}</div>
+              ))}
+              <pre>{preview || "参数通过校验后将在这里显示与后端完全一致的命令。"}</pre>
+            </details>
           </div>
         )}
       </div>
 
-      <div className="section-card sampling-card">
-        <div className="section-title-row"><h2>采样参数</h2><span className="section-meta">决定速度、稳定性与画面细节</span></div>
-        <div className="sampling-grid">
-          <Select label="采样器" value={creative.sampler} onChange={(v) => set({ sampler: v })} options={SAMPLERS} small />
-          <div className="form-field compact"><label>步数</label>
-            <input type="number" min="1" max="200" value={creative.steps} onChange={(e) => set({ steps: e.target.value })} /></div>
-          <div className="form-field compact"><label>CFG</label>
-            <input type="number" min="0" max="20" step="0.1" value={creative.cfg} onChange={(e) => set({ cfg: e.target.value })} /></div>
-          <div className="form-field compact seed-field">
-            <label>SEED</label>
-            <div className="input-with-button">
-              <input type="number" min="-1" value={creative.seed} onChange={(e) => set({ seed: e.target.value })} />
-              <button className="inline-icon-button" onClick={() => set({ seed: -1 })} title="重新随机">↻</button>
+      <div className="wizard-footer">
+        <div className="wizard-footer-left">
+          {step > 1 ? (
+            <button type="button" className="button secondary-button" onClick={() => goToStep(step - 1)}>← 上一步</button>
+          ) : (
+            <span className="wizard-footer-hint">按步骤完成配置，最后一步检查并生成。</span>
+          )}
+          {step === 4 ? <span className="queue-hint">任务会按顺序执行，避免多个渲染同时争抢显存。</span> : null}
+        </div>
+        <div className="wizard-footer-right">
+          {step < 4 ? (
+            <button type="button" className="button model-path-button" onClick={() => goToStep(step + 1)}>下一步 →</button>
+          ) : (
+            <button type="button" className="generate-button" onClick={onSubmit} disabled={submitting}>
+              {submitting
+                ? "正在提交…"
+                : hasLive
+                  ? "加入生成队列"
+                  : showUpscale
+                    ? "开始超分"
+                    : "开始生成"}
+            </button>
+          )}
+        </div>
+      </div>
+    </section>
+    {previewRef ? (
+      <div className="modal-backdrop ref-preview-modal-backdrop" onClick={() => setPreviewRef(null)}>
+        <div className="ref-preview-modal" onClick={(event) => event.stopPropagation()}>
+          <div className="modal-header">
+            <div>
+              <span className="eyebrow">参考素材预览</span>
+              <h2 title={previewRef.name}>{previewRef.name}</h2>
             </div>
-            <small>{Number(creative.seed) === -1 ? "−1 表示每次生成随机种子" : "固定种子，便于复现"}</small>
+            <button type="button" className="icon-button" onClick={() => setPreviewRef(null)} aria-label="关闭预览">✕</button>
           </div>
-          <div className="form-field compact" style={{ gridColumn: "span 2" }}>
-            <label>音频模式</label>
-            <select value={creative.audio} onChange={(e) => set({ audio: e.target.value })}
-              style={{ display: creative.mode === "image" ? "none" : "block" }}>
-              <option value="generate">自动生成音频</option>
-              <option value="forced">沿用参考音频</option>
-              <option value="none">不生成音频</option>
-            </select>
+          <div className="ref-preview-modal-body">
+            {previewRef.kind === "image" && previewRef.url ? (
+              <img src={previewRef.url} alt={previewRef.name} />
+            ) : previewRef.kind === "video" && previewRef.url ? (
+              <video src={previewRef.url} controls autoPlay />
+            ) : previewRef.kind === "audio" && previewRef.url ? (
+              <audio src={previewRef.url} controls />
+            ) : (
+              <span>该素材没有可预览的内容。</span>
+            )}
+          </div>
+          <div className="ref-preview-modal-foot">
+            {previewRef.kind === "video" ? "视频参考 · 提供动作、镜头与背景" : previewRef.kind === "audio" ? "音频参考 · 提供声音" : "图片参考 · 提供人物外观与身份"}
           </div>
         </div>
       </div>
-
-      <AdvancedPanel creative={creative} set={set} />
-
-      <details className="command-block" open>
-        <summary>
-          <span>CLI 命令预览</span>
-          <button className="mini-button copy-button" onClick={() => navigator.clipboard?.writeText(preview).then(() => toast("已复制到剪贴板"))}>复制</button>
-        </summary>
-        <pre>{preview}</pre>
-      </details>
-
-      <div className="generate-dock">
-        <div className="queue-hint">任务会按顺序执行，避免多个渲染同时争抢显存。</div>
-        <button className="generate-button" onClick={onSubmit} disabled={submitting}>
-          {submitting ? "正在提交…" : hasLive ? "加入生成队列" : "开始生成"}
-        </button>
-      </div>
-    </section>
+    ) : null}
+    </>
   );
 }

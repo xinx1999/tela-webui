@@ -1,0 +1,353 @@
+import React, { useEffect, useMemo, useState } from "react";
+import { STATUS_LABELS, basename, toast } from "./api.js";
+import { workflowForParams, workflowLabel } from "./workflows.js";
+
+const MODE_LABELS = { t2va: "文本生视频", fl2va: "首尾帧", ref2va: "参考驱动", image: "H3 生图", upscale: "独立超分" };
+
+function formatElapsed(seconds) {
+  const total = Math.max(0, Math.floor(Number(seconds) || 0));
+  if (!total) return "";
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
+  const mm = String(minutes).padStart(2, "0");
+  const ss = String(secs).padStart(2, "0");
+  return hours > 0 ? `${hours}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
+function formatDate(value) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  const hour = String(date.getHours()).padStart(2, "0");
+  const minute = String(date.getMinutes()).padStart(2, "0");
+  return `${month}-${day} ${hour}:${minute}`;
+}
+
+function isVideo(job) {
+  if (!job?.output_url) return false;
+  if (job.output_extension) return ![".png", ".jpg", ".jpeg", ".webp", ".bmp"].includes(job.output_extension);
+  return job.params?.mode !== "image";
+}
+
+function isImageJob(job) {
+  const params = job?.params || {};
+  if (params.kind === "upscale" || params.mode === "upscale") {
+    return params.source_kind === "image";
+  }
+  if (job?.output_extension) {
+    return [".png", ".jpg", ".jpeg", ".webp", ".bmp"].includes(job.output_extension);
+  }
+  return params.mode === "image";
+}
+
+function useLiveElapsed(job) {
+  const running = Boolean(job && job.status === "running" && job.started_epoch);
+  const [now, setNow] = useState(() => Date.now() / 1000);
+  useEffect(() => {
+    if (!running) return undefined;
+    setNow(Date.now() / 1000);
+    const timer = window.setInterval(() => setNow(Date.now() / 1000), 1000);
+    return () => window.clearInterval(timer);
+  }, [running, job?.id, job?.started_epoch]);
+  if (!job) return 0;
+  if (running) return Math.max(0, now - Number(job.started_epoch));
+  return Number(job.elapsed_s || 0);
+}
+
+function JobMeta({ job }) {
+  const params = job.params || {};
+  const elapsedSeconds = useLiveElapsed(job);
+  const parts = [];
+  parts.push(workflowLabel(workflowForParams(params)));
+  if (params.mode && params.mode !== "t2va") parts.push(MODE_LABELS[params.mode] || params.mode);
+  if (params.kind === "upscale" || params.mode === "upscale") {
+    if (params.upscaler) parts.push(params.upscaler);
+    if (params.source_name) parts.push(params.source_name);
+  } else if (params.width && params.height) {
+    parts.push(`${params.width}×${params.height}`);
+  }
+  if (params.steps) parts.push(`${params.steps}步`);
+  if (job.peak_vram_mb) parts.push(`峰值 ${Math.round(job.peak_vram_mb / 1024 * 10) / 10}GB`);
+  const elapsed = formatElapsed(elapsedSeconds);
+  if (elapsed) parts.push(elapsed);
+  const date = formatDate(job.created_at);
+  if (date) parts.push(date);
+  return (
+    <div className="library-tags">
+      {parts.map((part) => <span key={part}>{part}</span>)}
+    </div>
+  );
+}
+
+function JobThumb({ job }) {
+  if (!job.output_available) {
+    const active = ["queued", "running"].includes(job.status);
+    if (active) {
+      const pct = Math.max(0, Math.min(100, Math.round(Number(job.progress) || 0)));
+      return (
+        <div className="library-loading">
+          <div className="loading-ring small" style={{ "--pct": pct }}>
+            <strong>{job.status === "queued" ? "…" : `${pct}%`}</strong>
+          </div>
+          <span>{job.status === "queued" ? "排队中" : "正在生成"}</span>
+        </div>
+      );
+    }
+    return (
+      <div className="library-placeholder">
+        <span>{STATUS_LABELS[job.status] || job.status}</span>
+      </div>
+    );
+  }
+  return isVideo(job)
+    ? <video src={job.output_url} preload="metadata" muted playsInline />
+    : <img src={job.output_url} alt={job.title} loading="lazy" />;
+}
+
+export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, onCancel, onRetry }) {
+  const [filter, setFilter] = useState("all");
+  const [workflowFilter, setWorkflowFilter] = useState("");
+  const [checkpointFilter, setCheckpointFilter] = useState("");
+  const [loraFilter, setLoraFilter] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
+  const [previewId, setPreviewId] = useState(null);
+
+  const counts = useMemo(() => ({
+    all: jobs.length,
+    video: jobs.filter((job) => !isImageJob(job)).length,
+    image: jobs.filter((job) => isImageJob(job)).length,
+  }), [jobs]);
+
+  const facets = useMemo(() => {
+    const workflows = new Set();
+    const checkpoints = new Set();
+    const loras = new Set();
+    for (const job of jobs) {
+      const params = job.params || {};
+      workflows.add(workflowLabel(workflowForParams(params)));
+      if (params.checkpoint) checkpoints.add(basename(params.checkpoint));
+      for (const lora of Array.isArray(params.loras) ? params.loras : []) {
+        const name = basename(lora?.path || "");
+        if (name) loras.add(name);
+      }
+    }
+    return {
+      workflows: [...workflows].filter(Boolean).sort(),
+      checkpoints: [...checkpoints].filter(Boolean).sort(),
+      loras: [...loras].filter(Boolean).sort(),
+    };
+  }, [jobs]);
+
+  const hasAdvancedFilters = Boolean(workflowFilter || checkpointFilter || loraFilter || statusFilter);
+
+  const filtered = useMemo(() => jobs.filter((job) => {
+    if (filter === "video" && isImageJob(job)) return false;
+    if (filter === "image" && !isImageJob(job)) return false;
+    const params = job.params || {};
+    if (workflowFilter && workflowLabel(workflowForParams(params)) !== workflowFilter) return false;
+    if (checkpointFilter && basename(params.checkpoint || "") !== checkpointFilter) return false;
+    if (loraFilter && !(Array.isArray(params.loras) ? params.loras : [])
+      .some((lora) => basename(lora?.path || "") === loraFilter)) return false;
+    if (statusFilter === "success" && job.status !== "completed") return false;
+    if (statusFilter === "failed" && job.status !== "failed") return false;
+    if (statusFilter === "active" && !["queued", "running"].includes(job.status)) return false;
+    return true;
+  }), [jobs, filter, workflowFilter, checkpointFilter, loraFilter, statusFilter]);
+
+  const previewJob = previewId ? jobs.find((job) => job.id === previewId) || null : null;
+
+  const filters = [
+    ["all", "全部", counts.all],
+    ["video", "视频", counts.video],
+    ["image", "图片", counts.image],
+  ];
+
+  return (
+    <div className="library-page">
+      <section className="panel library-panel">
+        <div className="library-head">
+          <div className="library-head-copy">
+            <span className="eyebrow">LIBRARY</span>
+            <h1>作品库</h1>
+            <p>所有生成过的视频与图片都保存在这里，可随时预览、复用参数或下载。</p>
+          </div>
+          <div className="library-head-tools">
+            <div className="library-filters">
+              {filters.map(([key, label, count]) => (
+                <button
+                  key={key}
+                  type="button"
+                  className={`library-filter${filter === key ? " active" : ""}`}
+                  onClick={() => setFilter(key)}
+                >
+                  {label}<span>{count}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="library-filter-bar">
+          <label>
+            <span>工作流</span>
+            <select value={workflowFilter} onChange={(event) => setWorkflowFilter(event.target.value)}>
+              <option value="">全部工作流</option>
+              {facets.workflows.map((item) => <option key={item} value={item}>{item}</option>)}
+            </select>
+          </label>
+          <label>
+            <span>主模型</span>
+            <select value={checkpointFilter} onChange={(event) => setCheckpointFilter(event.target.value)}>
+              <option value="">全部主模型</option>
+              {facets.checkpoints.map((item) => <option key={item} value={item} title={item}>{item}</option>)}
+            </select>
+          </label>
+          <label>
+            <span>LoRA</span>
+            <select value={loraFilter} onChange={(event) => setLoraFilter(event.target.value)}>
+              <option value="">全部 LoRA</option>
+              {facets.loras.map((item) => <option key={item} value={item} title={item}>{item}</option>)}
+            </select>
+          </label>
+          <label>
+            <span>状态</span>
+            <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
+              <option value="">全部状态</option>
+              <option value="active">排队 / 生成中</option>
+              <option value="success">成功</option>
+              <option value="failed">失败</option>
+            </select>
+          </label>
+          {hasAdvancedFilters && (
+            <button
+              type="button"
+              className="mini-button"
+              onClick={() => {
+                setWorkflowFilter("");
+                setCheckpointFilter("");
+                setLoraFilter("");
+                setStatusFilter("");
+              }}
+            >
+              清除筛选
+            </button>
+          )}
+        </div>
+
+        {filtered.length > 0 ? (
+          <div className="library-grid">
+            {filtered.map((job) => {
+              const active = ["queued", "running"].includes(job.status);
+              return (
+                <article key={job.id} className={`library-card${job.id === selectedJobId ? " selected" : ""}`}>
+                  <div
+                    className={`library-thumb${job.output_available || active ? " clickable" : ""}`}
+                    onClick={() => {
+                      if (job.output_available) setPreviewId(job.id);
+                      else if (active) onOpen?.(job);
+                      else toast("该任务还没有可预览的输出。", "warning");
+                    }}
+                  >
+                    <JobThumb job={job} />
+                    <span className="library-status" data-status={job.status}>
+                      {STATUS_LABELS[job.status] || job.status}
+                    </span>
+                    {job.output_available && (
+                      <span className="library-play" aria-hidden="true">{isVideo(job) ? "▶" : "⤢"}</span>
+                    )}
+                  </div>
+                  <div className="library-info">
+                    <strong className="library-title" title={job.title}>{job.title || job.id}</strong>
+                    <JobMeta job={job} />
+                    {job.diagnosis?.code ? (
+                      <div className="library-diagnosis" data-code={job.diagnosis.code}>
+                        <strong>{job.diagnosis.label}</strong>
+                        <span>{job.diagnosis.hint}</span>
+                      </div>
+                    ) : null}
+                    <div className="library-actions">
+                      <button
+                        type="button"
+                        className="mini-button"
+                        onClick={() => {
+                          if (job.output_available) setPreviewId(job.id);
+                          else if (active) onOpen?.(job);
+                          else toast("该任务还没有可预览的输出。", "warning");
+                        }}
+                      >
+                        {active ? "查看进度" : "预览"}
+                      </button>
+                      {job.params && (
+                        <button type="button" className="mini-button" onClick={() => onReuse?.(job)}>复用参数</button>
+                      )}
+                      {!active && job.params && onRetry && (
+                        <button type="button" className="mini-button accent-outline" onClick={() => onRetry(job)}>重试</button>
+                      )}
+                      {job.output_available && (
+                        <a className="mini-button" href={job.output_url} download>下载</a>
+                      )}
+                      {active ? (
+                        <button type="button" className="mini-button" onClick={() => onCancel?.(job.id)}>停止</button>
+                      ) : onDelete && (
+                        <button type="button" className="mini-button danger-button" onClick={() => onDelete(job)}>删除</button>
+                      )}
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="library-empty">
+            <strong>{jobs.length ? (hasAdvancedFilters ? "没有符合筛选条件的作品" : "这个分类下还没有作品") : "作品库还是空的"}</strong>
+            <span>回到创作台生成第一个作品，完成后会自动收进作品库。</span>
+            <button type="button" className="button model-path-button" onClick={() => onOpen?.(null)}>去创作</button>
+          </div>
+        )}
+      </section>
+
+      {previewJob && (
+        <div className="library-modal-backdrop" onClick={() => setPreviewId(null)}>
+          <div className="library-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="library-modal-head">
+              <div>
+                <span className="eyebrow">PREVIEW</span>
+                <h2 title={previewJob.title}>{previewJob.title || previewJob.id}</h2>
+              </div>
+              <button type="button" className="icon-button" onClick={() => setPreviewId(null)} aria-label="关闭预览">✕</button>
+            </div>
+            <div className="library-modal-media">
+              {previewJob.output_available ? (
+                isVideo(previewJob)
+                  ? <video src={previewJob.output_url} controls autoPlay />
+                  : <img src={previewJob.output_url} alt={previewJob.title} />
+              ) : (
+                <div className="library-placeholder"><span>{STATUS_LABELS[previewJob.status] || previewJob.status}</span></div>
+              )}
+            </div>
+            <div className="library-modal-foot">
+              <JobMeta job={previewJob} />
+              <div className="library-actions">
+                {previewJob.params && (
+                  <button type="button" className="mini-button" onClick={() => { setPreviewId(null); onReuse?.(previewJob); }}>复用参数</button>
+                )}
+                {previewJob.params && onRetry && (
+                  <button type="button" className="mini-button accent-outline" onClick={() => { setPreviewId(null); onRetry(previewJob); }}>重试</button>
+                )}
+                {previewJob.output_available && (
+                  <a className="mini-button" href={previewJob.output_url} download>下载</a>
+                )}
+                <button type="button" className="mini-button accent-outline" onClick={() => { setPreviewId(null); onOpen?.(previewJob); }}>
+                  在创作台查看
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

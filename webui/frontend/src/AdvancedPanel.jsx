@@ -1,20 +1,22 @@
 import React from "react";
+import { toast } from "./api.js";
 
-function Field({ label, value, onChange, placeholder, hint, type = "text", step }) {
+function Field({ label, value, onChange, placeholder, hint, type = "text", step, disabled = false }) {
   return (
     <div className="form-field compact">
       <label>{label}</label>
-      <input type={type} step={step} value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} />
-      {hint && <small>{hint}</small>}
+      <input type={type} step={step} value={value} placeholder={placeholder} disabled={disabled}
+        onChange={(e) => onChange(e.target.value)} />
+      {hint && <small>{disabled ? "当前 Tela 不支持此参数。" : hint}</small>}
     </div>
   );
 }
 
-function Choice({ label, value, onChange, options }) {
+function Choice({ label, value, onChange, options, disabled = false }) {
   return (
     <div className="form-field compact">
       <label>{label}</label>
-      <select value={value} onChange={(e) => onChange(e.target.value)}>
+      <select value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled}>
         <option value="">自动</option>
         {options.map(([val, label]) => <option key={val} value={val}>{label}</option>)}
       </select>
@@ -22,108 +24,184 @@ function Choice({ label, value, onChange, options }) {
   );
 }
 
-export function AdvancedPanel({ creative, set }) {
+export function AdvancedPanel({ creative, set, system, workflow, loras = new Map(), setLoras }) {
+  const capabilities = system?.capabilities;
+  const flags = new Set(capabilities?.probed ? capabilities.flags || [] : []);
+  const supports = (flag) => !capabilities?.probed || flags.has(flag);
+  const flow = workflow || { id: "text", title: "文生视频" };
+  const isDub = flow.id === "dub";
+  const isVideo = flow.id !== "image" && !isDub;
+  const isStoryboard = flow.id === "storyboard";
+  const isCharacter = flow.id === "character";
+  const isReference = flow.id === "reference" || isCharacter;
+  const isLocalEdit = flow.id === "edit" || isCharacter;
+  const showKeyframes = flow.id === "text" || flow.id === "frames";
+  const showWindows = isVideo && !isStoryboard;
+  const showModelIntegration = ["text", "reference", "character"].includes(flow.id);
+
+  const loraEntries = [...loras.entries()];
+  const codecEntry = loraEntries.find(([path]) => /codecopsd/i.test(path));
+  const dwdEntry = loraEntries.find(([path]) => /pi_h3.*dwd_adapter/i.test(path));
+  const codecOn = Boolean(codecEntry?.[1]?.checked) || /codec/i.test(String(creative.refTokens || ""));
+  const dwdOn = Boolean(String(creative.dwdAdapter || "").trim());
+  const updateLora = (path, patch) => {
+    if (typeof setLoras !== "function") return;
+    const next = new Map(loras);
+    const entry = next.get(path) || { checked: false, strength: 1, modifier: "" };
+    next.set(path, { ...entry, ...patch });
+    setLoras(next);
+  };
+  const toggleCodec = (checked) => {
+    const refTokens = String(creative.refTokens || "");
+    set({
+      refTokens: checked ? "codec" : (/codec/i.test(refTokens) ? "" : refTokens),
+    });
+    if (codecEntry) {
+      updateLora(codecEntry[0], { checked, modifier: checked ? "ref" : "" });
+    } else if (checked) {
+      toast("已开启 codec 参考编码，但未找到 CodecOPSD LoRA。", "warning", 4800);
+    }
+  };
+  const toggleDwd = (checked) => {
+    if (checked && !dwdEntry) return;
+    set(checked
+      ? {
+          sampler: "piflow",
+          steps: 4,
+          shift: "12/3",
+          cfg: 1,
+          dwdAdapter: dwdEntry[0],
+        }
+      : { dwdAdapter: "" });
+    if (checked && dwdEntry?.[1]?.checked) {
+      updateLora(dwdEntry[0], { checked: false });
+    }
+  };
+
+  const Group = ({ title, children }) => (
+    <div className="advanced-group">
+      <h3>{title}</h3>
+      <div className="advanced-grid">{children}</div>
+    </div>
+  );
+
   return (
-    <details className="advanced-block" open>
-      <summary><span>高级选项</span><small>关键帧、采样、引导与性能调优</small></summary>
+    <details className="advanced-block">
+      <summary>
+        <span>{flow.title} · 高级选项</span>
+        <small>只显示当前工作流相关的参数</small>
+      </summary>
       <div className="advanced-body">
-        <label className="switch-row">
-          <span><strong>Spark 稀疏注意力</strong><small>推荐开启。可加速长序列生成，但会占用更多初始化时间。</small></span>
-          <input type="checkbox" checked={creative.spark} onChange={(e) => set({ spark: e.target.checked })} />
-          <span className="switch-track" />
-        </label>
+        {showKeyframes && (
+          <Group title="关键帧与采样">
+            <label className="switch-row inline advanced-switch">
+              <span>
+                <strong>pi-H3 DWD 适配器</strong>
+                <small>自动设置 piflow / 4 步 / shift 12/3 / CFG 1.0，并填入 DWD 适配器路径。</small>
+              </span>
+              <input type="checkbox" checked={dwdOn} disabled={!supports("--dwd-adapter") || !dwdEntry}
+                onChange={(event) => toggleDwd(event.target.checked)} />
+              <span className="switch-track" />
+            </label>
+            <Field label="关键帧固定 pins" value={creative.pins} onChange={(v) => set({ pins: v })} placeholder="f0,none" hint="固定起始帧。" disabled={!supports("--pins")} />
+            <Field label="关键帧延续" value={creative.keyframeUntil} onChange={(v) => set({ keyframeUntil: v })} type="number" step="0.05" hint="0–1 延续比例。" disabled={!supports("--keyframe-until")} />
+            <Field label="关键帧间隔 knots" value={creative.knots} onChange={(v) => set({ knots: v })} placeholder="0.3,0.6" hint="逗号分隔数值。" disabled={!supports("--knots")} />
+            <Choice label="偏移校正 shift" value={creative.shift} onChange={(v) => set({ shift: v })} options={[["12/3", "12/3（默认）"], ["6/3", "6/3（8步加速）"], ["vid", "vid"], ["aud", "aud"]]} disabled={!supports("--shift")} />
+          </Group>
+        )}
 
-        <div className="advanced-group">
-          <h3>关键帧与采样</h3>
-          <div className="advanced-grid">
-            <Field label="关键帧固定 pins" value={creative.pins} onChange={(v) => set({ pins: v })} placeholder="f0,none" hint="固定起始帧。" />
-            <Field label="关键帧延续" value={creative.keyframeUntil} onChange={(v) => set({ keyframeUntil: v })} type="number" step="0.05" hint="0–1 延续比例。" />
-            <Field label="关键帧间隔 knots" value={creative.knots} onChange={(v) => set({ knots: v })} placeholder="0.3,0.6" hint="逗号分隔数值。" />
-            <Choice label="偏移校正 shift" value={creative.shift} onChange={(v) => set({ shift: v })} options={[["vid", "vid"], ["aud", "aud"]]} />
-          </div>
-        </div>
+        {isVideo && (
+          <Group title="引导与扩散">
+            <Field label="引导模式 guidance" value={creative.guidance} onChange={(v) => set({ guidance: v })} placeholder="apg:0.5" hint="off/linear/apg/tcfg/zero-star/norm=。" disabled={!supports("--guidance")} />
+            <Field label="SLG 块" value={creative.slg} onChange={(v) => set({ slg: v })} placeholder="off" hint="off 或 blocks:scale=。" disabled={!supports("--slg")} />
+            <Field label="Spectral" value={creative.spectral} onChange={(v) => set({ spectral: v })} placeholder="on" hint="on / off / fixed:0.65@0,1.0@2。" disabled={!supports("--spectral")} />
+            <Choice label="差分扩散" value={creative.diffDiffusion} onChange={(v) => set({ diffDiffusion: v })} options={[["on", "on"], ["off", "off"]]} disabled={!supports("--diff-diffusion")} />
+            <Field label="方向调节 dial" value={creative.dials} onChange={(v) => set({ dials: v })} placeholder="name:1.0" hint="空格分隔多个。" disabled={!supports("--dial")} />
+          </Group>
+        )}
 
-        <div className="advanced-group">
-          <h3>引导与扩散</h3>
-          <div className="advanced-grid">
-            <Field label="引导模式 guidance" value={creative.guidance} onChange={(v) => set({ guidance: v })} placeholder="apg:0.5" hint="off/linear/apg/tcfg/zero-star/norm=。" />
-            <Field label="SLG 块" value={creative.slg} onChange={(v) => set({ slg: v })} placeholder="off" hint="off 或 blocks:scale=。" />
-            <Field label="Spectral" value={creative.spectral} onChange={(v) => set({ spectral: v })} placeholder="on" hint="on / off / fixed:0.65@0,1.0@2。" />
-            <Choice label="差分扩散" value={creative.diffDiffusion} onChange={(v) => set({ diffDiffusion: v })} options={[["on", "on"], ["off", "off"]]} />
-            <Field label="方向调节 dial" value={creative.dials} onChange={(v) => set({ dials: v })} placeholder="name:1.0" hint="空格分隔多个。" />
-            <Field label="参考修饰 refmod" value={creative.refmods} onChange={(v) => set({ refmods: v })} placeholder="name:1.0" hint="空格分隔多个。" />
-          </div>
-        </div>
-
-        <div className="advanced-group">
-          <h3>局部编辑</h3>
-          <div className="advanced-grid">
-            <Field label="画布素材" value={creative.canvas} onChange={(v) => set({ canvas: v })} hint="重绘/修复源画布。" />
-            <Field label="遮罩" value={creative.mask} onChange={(v) => set({ mask: v })} placeholder="path:invert" hint=":invert / :grow= / :feather=。" />
-            <Field label="重绘强度" value={creative.denoise} onChange={(v) => set({ denoise: v })} type="number" step="0.05" hint="0–1，越高越自由。" />
-            <Field label="ControlNet" value={creative.controlnet} onChange={(v) => set({ controlnet: v })} placeholder="file:1.0" hint="模型路径。" />
-            <Field label="控制素材" value={creative.control} onChange={(v) => set({ control: v })} hint="ControlNet 参考图/视频。" />
+        {isLocalEdit && (
+          <Group title={isCharacter ? "替换范围（可选，局部换人/换装）" : "局部编辑"}>
+            <Field label="画布素材" value={creative.canvas} onChange={(v) => set({ canvas: v })} hint="重绘/修复源画布。" disabled={!supports("--canvas")} />
+            <Field label="遮罩" value={creative.mask} onChange={(v) => set({ mask: v })} placeholder="path:invert" hint=":invert / :grow= / :feather=。" disabled={!supports("--mask")} />
+            <Field label="重绘强度" value={creative.denoise} onChange={(v) => set({ denoise: v })} type="number" step="0.05" hint="0–1，越高越自由。" disabled={!supports("--denoise")} />
+            <Field label="ControlNet" value={creative.controlnet} onChange={(v) => set({ controlnet: v })} placeholder="file:1.0" hint="模型路径。" disabled={!supports("--controlnet")} />
+            <Field label="控制素材" value={creative.control} onChange={(v) => set({ control: v })} hint="ControlNet 参考图/视频。" disabled={!supports("--control")} />
             <div className="form-field compact">
               <label>人脸修复</label>
               <label className="switch-row inline">
                 <span><strong>facefix</strong><small>需画布与遮罩。</small></span>
-                <input type="checkbox" checked={creative.facefix} onChange={(e) => set({ facefix: e.target.checked })} />
+                <input type="checkbox" checked={creative.facefix} disabled={!supports("--facefix")}
+                  onChange={(e) => set({ facefix: e.target.checked })} />
                 <span className="switch-track" />
               </label>
             </div>
-          </div>
-        </div>
+          </Group>
+        )}
 
-        <div className="advanced-group">
-          <h3>量化与编码</h3>
-          <div className="advanced-grid">
-            <Field label="量化 quant" value={creative.quant} onChange={(v) => set({ quant: v })} placeholder="dit=int8" hint="空格分隔，如 dit=int8 attn=fp8。" />
-            <Field label="CRF" value={creative.crf} onChange={(v) => set({ crf: v })} type="number" hint="0–51，越小越清晰。" />
-            <Choice label="像素格式" value={creative.pixFmt} onChange={(v) => set({ pixFmt: v })} options={[["yuv420p", "yuv420p"], ["yuv444p", "yuv444p"]]} />
-            <Choice label="元数据" value={creative.metadata} onChange={(v) => set({ metadata: v })} options={[["embed", "embed"], ["sidecar", "sidecar"], ["none", "none"]]} />
-            <Field label="输出命名" value={creative.name} onChange={(v) => set({ name: v })} placeholder="job-{seed}" hint="文件名模板。" />
-          </div>
-        </div>
+        {isReference && (
+          <Group title="参考编码">
+            <label className="switch-row inline advanced-switch">
+              <span>
+                <strong>CodecOPSD 参考编码</strong>
+                <small>自动设置参考编码为 codec，并把 CodecOPSD LoRA 修饰符设为 ref。</small>
+              </span>
+              <input type="checkbox" checked={codecOn} disabled={!supports("--ref-tokens")}
+                onChange={(event) => toggleCodec(event.target.checked)} />
+              <span className="switch-track" />
+            </label>
+            <Field label="参考编码" value={creative.refTokens} onChange={(v) => set({ refTokens: v })} placeholder="full" hint="full / codec:drop / pcrg。" disabled={!supports("--ref-tokens")} />
+            <Field label="参考遮罩" value={creative.refMask} onChange={(v) => set({ refMask: v })} hint="路径或 off。" disabled={!supports("--ref-mask")} />
+            <Choice label="VLM 丢弃" value={creative.refVlmDrop} onChange={(v) => set({ refVlmDrop: v })} options={[["on", "on"], ["off", "off"]]} disabled={!supports("--ref-vlm-drop")} />
+            <Field label="参考缓存" value={creative.refCache} onChange={(v) => set({ refCache: v })} placeholder="dna" hint="off / auto / dna。" disabled={!supports("--ref-cache")} />
+          </Group>
+        )}
 
-        <div className="advanced-group">
-          <h3>参考编码</h3>
-          <div className="advanced-grid">
-            <Field label="参考编码" value={creative.refTokens} onChange={(v) => set({ refTokens: v })} placeholder="full" hint="full / codec:drop / pcrg。" />
-            <Field label="参考遮罩" value={creative.refMask} onChange={(v) => set({ refMask: v })} hint="路径或 off。" />
-            <Choice label="VLM 丢弃" value={creative.refVlmDrop} onChange={(v) => set({ refVlmDrop: v })} options={[["on", "on"], ["off", "off"]]} />
-            <Field label="参考缓存" value={creative.refCache} onChange={(v) => set({ refCache: v })} placeholder="dna" hint="off / auto / dna。" />
-          </div>
-        </div>
+        <Group title="量化与编码">
+            <Field label="量化 quant" value={creative.quant} onChange={(v) => set({ quant: v })} placeholder="dit=int8" hint="空格分隔，如 dit=int8 attn=fp8。" disabled={!supports("--quant")} />
+            <Field label="CRF" value={creative.crf} onChange={(v) => set({ crf: v })} type="number" hint="0–51，越小越清晰。" disabled={!supports("--crf")} />
+            <Choice label="像素格式" value={creative.pixFmt} onChange={(v) => set({ pixFmt: v })} options={[["yuv420p", "yuv420p"], ["yuv444p", "yuv444p"]]} disabled={!supports("--pix-fmt")} />
+            <Choice label="元数据" value={creative.metadata} onChange={(v) => set({ metadata: v })} options={[["embed", "embed"], ["sidecar", "sidecar"], ["none", "none"]]} disabled={!supports("--metadata")} />
+            <Field label="输出命名" value={creative.name} onChange={(v) => set({ name: v })} placeholder="job-{seed}" hint="文件名模板。" disabled={!supports("--name")} />
+        </Group>
 
-        <div className="advanced-group">
-          <h3>性能与显存调优</h3>
-          <div className="advanced-grid">
-            <Field label="窗口帧数" value={creative.windowFrames} onChange={(v) => set({ windowFrames: v })} hint="0 为自动。" />
-            <Field label="窗口重叠" value={creative.windowOverlap} onChange={(v) => set({ windowOverlap: v })} hint="帧重叠数。" />
-            <Choice label="窗口 RoPE" value={creative.windowRope} onChange={(v) => set({ windowRope: v })} options={[["local", "local"], ["global", "global"]]} />
-            <Field label="窗口混合" value={creative.windowBlend} onChange={(v) => set({ windowBlend: v })} placeholder="average" hint="average/pin/warmup。" />
-            <Choice label="CUDA Graph" value={creative.cudaGraph} onChange={(v) => set({ cudaGraph: v })} options={[["on", "on"], ["off", "off"]]} />
-            <Choice label="SwiGLU 量化" value={creative.swiglu} onChange={(v) => set({ swiglu: v })} options={[["on", "on"], ["off", "off"]]} />
-            <Choice label="Spark 重块复用" value={creative.sparkReblock} onChange={(v) => set({ sparkReblock: v })} options={[["on", "on"], ["off", "off"]]} />
-            <Field label="显存占用上限" value={creative.gpuLimit} onChange={(v) => set({ gpuLimit: v })} placeholder="85" hint="10–100 或带 %。" />
-            <Field label="QKV 分块" value={creative.qkvChunk} onChange={(v) => set({ qkvChunk: v })} hint="auto / off / N。" />
-            <Choice label="预加载编解码" value={creative.preloadCodecs} onChange={(v) => set({ preloadCodecs: v })} options={[["on", "on"], ["off", "off"]]} />
-            <Choice label="Refiner 驻留" value={creative.refinerResidency} onChange={(v) => set({ refinerResidency: v })} options={[["host", "host"]]} />
-            <Field label="配音视频" value={creative.dub} onChange={(v) => set({ dub: v })} hint="可选配音源。" />
-          </div>
-        </div>
+        {showWindows && !isStoryboard && (
+          <Group title="长视频分窗">
+            <Field label="窗口帧数" value={creative.windowFrames} onChange={(v) => set({ windowFrames: v })} hint="0/留空自动；长视频按 || 段数计算。" disabled={!supports("--window-frames")} />
+            <Field label="窗口重叠" value={creative.windowOverlap} onChange={(v) => set({ windowOverlap: v })} hint="0/留空自动；也可与窗口帧数同时手填。" disabled={!supports("--window-overlap")} />
+            <Choice label="窗口 RoPE" value={creative.windowRope} onChange={(v) => set({ windowRope: v })} options={[["local", "local"], ["global", "global"]]} disabled={!supports("--window-rope")} />
+            <Field label="窗口混合" value={creative.windowBlend} onChange={(v) => set({ windowBlend: v })} placeholder="average" hint="average/pin/warmup。" disabled={!supports("--window-blend")} />
+          </Group>
+        )}
 
-        <div className="advanced-group">
-          <h3>高级模型接入</h3>
-          <div className="advanced-grid">
-            <Choice label="重建 remake" value={creative.remake} onChange={(v) => set({ remake: v })} options={[["on", "on"], ["off", "off"]]} />
-            <Field label="Plato 密钥" value={creative.platoKey} onChange={(v) => set({ platoKey: v })} hint="可选密钥文件路径。" />
-            <Field label="DWD 适配器" value={creative.dwdAdapter} onChange={(v) => set({ dwdAdapter: v })} hint="可选适配器路径。" />
-          </div>
-        </div>
+        <Group title="性能与显存调优">
+            <label className="switch-row inline">
+              <span><strong>Spark 稀疏注意力</strong><small>推荐开启。可加速长序列生成，但会增加初始化时间。</small></span>
+              <input type="checkbox" checked={creative.spark} disabled={!supports("--spark")}
+                onChange={(e) => set({ spark: e.target.checked })} />
+              <span className="switch-track" />
+            </label>
+            <Choice label="CUDA Graph" value={creative.cudaGraph} onChange={(v) => set({ cudaGraph: v })} options={[["on", "on"], ["off", "off"]]} disabled={!supports("--cuda-graph")} />
+            <Choice label="SwiGLU 量化" value={creative.swiglu} onChange={(v) => set({ swiglu: v })} options={[["on", "on"], ["off", "off"]]} disabled={!supports("--swiglu-quant")} />
+            <Choice label="Spark 重块复用" value={creative.sparkReblock} onChange={(v) => set({ sparkReblock: v })} options={[["on", "on"], ["off", "off"]]} disabled={!supports("--spark-reblock-reuse")} />
+            <Field label="显存占用上限" value={creative.gpuLimit} onChange={(v) => set({ gpuLimit: v })} placeholder="85" hint="10–100 或带 %。" disabled={!supports("--gpu-limit")} />
+            <Field label="QKV 分块" value={creative.qkvChunk} onChange={(v) => set({ qkvChunk: v })} hint="auto / off / N。" disabled={!supports("--qkv-chunk")} />
+            <Choice label="预加载编解码" value={creative.preloadCodecs} onChange={(v) => set({ preloadCodecs: v })} options={[["on", "on"], ["off", "off"]]} disabled={!supports("--preload-codecs")} />
+            <Choice label="Refiner 驻留" value={creative.refinerResidency} onChange={(v) => set({ refinerResidency: v })} options={[["host", "host"]]} disabled={!supports("--refiner-residency")} />
+        </Group>
+
+        {showModelIntegration && (
+          <Group title="高级模型接入">
+            <Choice label="重建 remake" value={creative.remake} onChange={(v) => set({ remake: v })} options={[["on", "on"], ["off", "off"]]} disabled={!supports("--remake")} />
+            <Field label="Plato 密钥" value={creative.platoKey} onChange={(v) => set({ platoKey: v })} hint="可选密钥文件路径。" disabled={!supports("--plato-key")} />
+            <Field label="DWD 适配器" value={creative.dwdAdapter} onChange={(v) => set({ dwdAdapter: v })} hint="可选适配器路径。" disabled={!supports("--dwd-adapter")} />
+          </Group>
+        )}
 
         <div className="advanced-note">
-          推理精度、显存预算与窗口模式由 Tela 根据模型和显卡自动选择；需要更细的手动参数时可使用命令行。
+          {capabilities?.probed
+            ? `已按当前 Tela ${capabilities.version || ""} 的实际参数表启用高级选项；当前页只显示 ${flow.title} 相关字段，不支持的字段会自动禁用。`
+            : "暂未取得 Tela 参数表，高级选项保持完整兼容模式；运行前检查会提示探测失败原因。"}
         </div>
       </div>
     </details>

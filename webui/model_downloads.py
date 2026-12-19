@@ -1,0 +1,447 @@
+from __future__ import annotations
+
+import json
+import os
+import queue
+import re
+import secrets
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+try:
+    from .model_files import read_safetensors_header
+except ImportError:
+    from model_files import read_safetensors_header
+
+
+CATEGORY_DIRS = {
+    "checkpoints": "diffusion_models",
+    "loras": "loras",
+    "text_encoders": "text_encoders",
+    "vaes": "vae",
+    "upscalers": "upscale_models",
+}
+
+CATEGORY_LABELS = {
+    "checkpoints": "DiT 主模型",
+    "loras": "LoRA",
+    "text_encoders": "文本编码器",
+    "vaes": "VAE",
+    "upscalers": "超分模型",
+}
+
+MAX_DOWNLOAD_BYTES = 64 * 1024 * 1024 * 1024
+CHUNK_BYTES = 1024 * 1024
+
+
+class ModelDownloadError(ValueError):
+    pass
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _write_json_atomic(path: Path, value: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(
+        json.dumps(value, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    os.replace(temporary, path)
+
+
+def _read_json(path: Path, fallback: Any) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return fallback
+
+
+def _safe_filename(raw: str) -> str:
+    name = urllib.parse.unquote(str(raw or "").strip())
+    name = name.replace("\\", "/").split("/")[-1]
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name).strip(" .")
+    if not name:
+        raise ModelDownloadError("下载文件名不能为空。")
+    if len(name) > 160:
+        stem, suffix = Path(name).stem[:140], Path(name).suffix[:20]
+        name = f"{stem}{suffix}"
+    if Path(name).suffix.lower() != ".safetensors":
+        raise ModelDownloadError("在线下载目前仅支持 .safetensors 模型文件。")
+    return name
+
+
+def _validate_https_url(raw: str) -> str:
+    text = str(raw or "").strip()
+    if not text:
+        raise ModelDownloadError("请填写模型下载地址。")
+    parsed = urllib.parse.urlsplit(text)
+    if parsed.scheme.lower() != "https":
+        raise ModelDownloadError("模型下载只允许 HTTPS 地址。")
+    if not parsed.hostname:
+        raise ModelDownloadError("下载地址缺少有效域名。")
+    if parsed.username or parsed.password:
+        raise ModelDownloadError("下载地址不能包含用户名或密码。")
+    if parsed.port is not None and not (1 <= parsed.port <= 65535):
+        raise ModelDownloadError("下载地址端口无效。")
+    return text
+
+
+def plan_download(
+    models_dir: str | Path,
+    category: str,
+    url: str,
+    filename: str = "",
+) -> dict[str, str]:
+    normalized_category = str(category or "").strip().lower()
+    if normalized_category not in CATEGORY_DIRS:
+        raise ModelDownloadError("未知模型类别。")
+    normalized_url = _validate_https_url(url)
+    root = Path(models_dir).expanduser()
+    if not str(root).strip():
+        raise ModelDownloadError("请先在设置中配置模型根目录。")
+    if not root.is_dir():
+        raise ModelDownloadError(f"模型根目录不存在：{root}")
+    root = root.resolve()
+    target_dir = (root / CATEGORY_DIRS[normalized_category]).resolve()
+    if target_dir != root and root not in target_dir.parents:
+        raise ModelDownloadError("模型下载目录越界。")
+    name = _safe_filename(filename or urllib.parse.urlsplit(normalized_url).path)
+    target = (target_dir / name).resolve()
+    if target.parent != target_dir:
+        raise ModelDownloadError("模型文件名越界。")
+    return {
+        "url": normalized_url,
+        "category": normalized_category,
+        "filename": name,
+        "directory": str(target_dir),
+        "target_path": str(target),
+    }
+
+
+class ModelDownloadManager:
+    """Background HTTPS downloader restricted to known model directories."""
+
+    def __init__(
+        self,
+        settings_store: Any,
+        downloads_file: Path,
+    ) -> None:
+        self.settings_store = settings_store
+        self.downloads_file = downloads_file
+        self.lock = threading.RLock()
+        self.downloads: dict[str, dict[str, Any]] = {}
+        self.queue: queue.Queue[str | None] = queue.Queue()
+        self.stop_event = threading.Event()
+        self._load()
+        self.worker = threading.Thread(
+            target=self._worker_loop,
+            name="tela-model-downloader",
+            daemon=True,
+        )
+        self.worker.start()
+
+    def _load(self) -> None:
+        loaded = _read_json(self.downloads_file, [])
+        if not isinstance(loaded, list):
+            return
+        changed = False
+        for job in loaded[-80:]:
+            if not isinstance(job, dict) or not job.get("id"):
+                continue
+            if job.get("status") in {"queued", "downloading", "verifying"}:
+                job["status"] = "interrupted"
+                job["error"] = "WebUI 上次关闭时下载尚未完成。"
+                job["finished_at"] = _utc_now()
+                changed = True
+            self.downloads[str(job["id"])] = job
+        if changed:
+            self._persist()
+
+    def _persist(self) -> None:
+        with self.lock:
+            ordered = sorted(
+                self.downloads.values(),
+                key=lambda job: job.get("created_at") or "",
+                reverse=True,
+            )
+            _write_json_atomic(self.downloads_file, ordered[:80])
+
+    @staticmethod
+    def public(job: dict[str, Any]) -> dict[str, Any]:
+        value = {
+            key: item
+            for key, item in job.items()
+            if key not in {"cancel_requested"}
+        }
+        value["category_label"] = CATEGORY_LABELS.get(
+            str(job.get("category") or ""),
+            str(job.get("category") or ""),
+        )
+        value["progress"] = round(max(0.0, min(100.0, float(job.get("progress") or 0))), 1)
+        return value
+
+    def list(self) -> dict[str, Any]:
+        with self.lock:
+            ordered = sorted(
+                self.downloads.values(),
+                key=lambda job: job.get("created_at") or "",
+                reverse=True,
+            )
+            return {
+                "downloads": [self.public(job) for job in ordered],
+                "categories": [
+                    {
+                        "value": key,
+                        "label": label,
+                        "directory": CATEGORY_DIRS[key],
+                    }
+                    for key, label in CATEGORY_LABELS.items()
+                ],
+            }
+
+    def start(self, payload: dict[str, Any]) -> dict[str, Any]:
+        settings = self.settings_store.snapshot()
+        models_dir = str(settings.get("models_dir") or "").strip()
+        try:
+            plan = plan_download(
+                models_dir,
+                str(payload.get("category") or ""),
+                str(payload.get("url") or ""),
+                str(payload.get("filename") or ""),
+            )
+        except ModelDownloadError as error:
+            raise ValueError(str(error)) from error
+        target = Path(plan["target_path"])
+        if target.exists():
+            raise ValueError(f"目标文件已存在：{target.name}。请先手动删除或重命名。")
+        job_id = datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(3)
+        part_path = target.with_name(f".{target.name}.{job_id}.part")
+        job: dict[str, Any] = {
+            "id": job_id,
+            "url": plan["url"],
+            "host": urllib.parse.urlsplit(plan["url"]).hostname or "",
+            "category": plan["category"],
+            "filename": plan["filename"],
+            "directory": plan["directory"],
+            "target_path": plan["target_path"],
+            "part_path": str(part_path),
+            "status": "queued",
+            "progress": 0.0,
+            "bytes_received": 0,
+            "total_bytes": 0,
+            "speed_bps": 0,
+            "eta_s": 0,
+            "error": "",
+            "created_at": _utc_now(),
+            "started_at": "",
+            "finished_at": "",
+            "cancel_requested": False,
+        }
+        with self.lock:
+            self.downloads[job_id] = job
+        self._persist()
+        self.queue.put(job_id)
+        return self.public(job)
+
+    def cancel(self, job_id: str) -> dict[str, Any]:
+        with self.lock:
+            job = self.downloads.get(job_id)
+            if not job:
+                raise ValueError("下载任务不存在。")
+            status = str(job.get("status") or "")
+            if status == "queued":
+                job["status"] = "canceled"
+                job["finished_at"] = _utc_now()
+                self._persist()
+                return self.public(job)
+            if status not in {"downloading", "verifying"}:
+                raise ValueError("该下载当前无法取消。")
+            job["cancel_requested"] = True
+            return self.public(job)
+
+    def _update(self, job_id: str, patch: dict[str, Any]) -> None:
+        with self.lock:
+            job = self.downloads.get(job_id)
+            if job:
+                job.update(patch)
+
+    def _run(self, job_id: str) -> None:
+        with self.lock:
+            job = self.downloads.get(job_id)
+            if not job or job.get("status") != "queued":
+                return
+            job["status"] = "downloading"
+            job["started_at"] = _utc_now()
+            url = str(job["url"])
+            part_path = Path(job["part_path"])
+            target_path = Path(job["target_path"])
+        self._persist()
+        part_path.parent.mkdir(parents=True, exist_ok=True)
+        request = urllib.request.Request(
+            url,
+            headers={
+                "User-Agent": "Tela-WebUI/1.0 model-downloader",
+                "Accept": "application/octet-stream,*/*",
+            },
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=45) as response:
+                final_url = response.geturl()
+                if urllib.parse.urlsplit(final_url).scheme.lower() != "https":
+                    raise ModelDownloadError("下载重定向到了非 HTTPS 地址，已拒绝。")
+                total = 0
+                try:
+                    total = max(0, int(response.headers.get("Content-Length") or 0))
+                except ValueError:
+                    total = 0
+                if total > MAX_DOWNLOAD_BYTES:
+                    raise ModelDownloadError("模型文件超过 64 GB 下载上限。")
+                received = 0
+                started = time.monotonic()
+                last_update = started
+                self._update(
+                    job_id,
+                    {"total_bytes": total, "status": "downloading"},
+                )
+                with part_path.open("wb") as handle:
+                    while True:
+                        with self.lock:
+                            current = self.downloads.get(job_id) or {}
+                            canceled = bool(current.get("cancel_requested"))
+                        if canceled or self.stop_event.is_set():
+                            raise InterruptedError("下载已取消。")
+                        chunk = response.read(CHUNK_BYTES)
+                        if not chunk:
+                            break
+                        handle.write(chunk)
+                        received += len(chunk)
+                        if received > MAX_DOWNLOAD_BYTES:
+                            raise ModelDownloadError("模型文件超过 64 GB 下载上限。")
+                        now = time.monotonic()
+                        if now - last_update >= 0.4:
+                            elapsed = max(0.001, now - started)
+                            speed = received / elapsed
+                            remaining = max(0, total - received) if total else 0
+                            progress = (received / total * 100.0) if total else 0.0
+                            self._update(
+                                job_id,
+                                {
+                                    "bytes_received": received,
+                                    "progress": progress,
+                                    "speed_bps": int(speed),
+                                    "eta_s": int(remaining / speed) if speed > 0 else 0,
+                                },
+                            )
+                            last_update = now
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                if total and received != total:
+                    raise ModelDownloadError(
+                        f"下载不完整：收到 {received} / {total} 字节。"
+                    )
+                self._update(
+                    job_id,
+                    {
+                        "status": "verifying",
+                        "bytes_received": received,
+                        "progress": 100.0,
+                    },
+                )
+                self._persist()
+                inspected = read_safetensors_header(part_path)
+                if not inspected.get("valid"):
+                    raise ModelDownloadError(
+                        f"文件校验失败：{inspected.get('reason') or '不是有效的 safetensors 文件。'}"
+                    )
+                os.replace(part_path, target_path)
+                self._update(
+                    job_id,
+                    {
+                        "status": "completed",
+                        "progress": 100.0,
+                        "finished_at": _utc_now(),
+                        "bytes_received": received,
+                        "total_bytes": total or received,
+                        "speed_bps": 0,
+                        "eta_s": 0,
+                        "error": "",
+                    },
+                )
+        except InterruptedError:
+            try:
+                part_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            self._update(
+                job_id,
+                {
+                    "status": "canceled",
+                    "error": "下载已取消。",
+                    "finished_at": _utc_now(),
+                    "speed_bps": 0,
+                    "eta_s": 0,
+                },
+            )
+        except (OSError, urllib.error.URLError, urllib.error.HTTPError, ModelDownloadError) as error:
+            try:
+                part_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            self._update(
+                job_id,
+                {
+                    "status": "failed",
+                    "error": str(error),
+                    "finished_at": _utc_now(),
+                    "speed_bps": 0,
+                    "eta_s": 0,
+                },
+            )
+        finally:
+            with self.lock:
+                if job_id in self.downloads:
+                    self.downloads[job_id]["cancel_requested"] = False
+            self._persist()
+
+    def _worker_loop(self) -> None:
+        while not self.stop_event.is_set():
+            try:
+                job_id = self.queue.get(timeout=0.5)
+            except queue.Empty:
+                continue
+            if job_id is None:
+                break
+            try:
+                self._run(job_id)
+            except Exception as error:
+                self._update(
+                    job_id,
+                    {
+                        "status": "failed",
+                        "error": f"下载任务异常：{error}",
+                        "finished_at": _utc_now(),
+                        "speed_bps": 0,
+                        "eta_s": 0,
+                    },
+                )
+                self._persist()
+            finally:
+                self.queue.task_done()
+
+    def shutdown(self) -> None:
+        self.stop_event.set()
+        with self.lock:
+            for job in self.downloads.values():
+                if job.get("status") in {"downloading", "verifying"}:
+                    job["cancel_requested"] = True
+        self.queue.put(None)
+        self.worker.join(timeout=5)

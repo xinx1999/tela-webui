@@ -40,6 +40,18 @@ export function basename(path) {
   return index >= 0 ? normalized.slice(index + 1) : normalized;
 }
 
+export function shortName(value, max = 30) {
+  const full = basename(value);
+  if (!full || full.length <= max) return full;
+  const dot = full.lastIndexOf(".");
+  const ext = dot > 0 ? full.slice(dot) : "";
+  const stem = dot > 0 ? full.slice(0, dot) : full;
+  const budget = Math.max(8, max - ext.length - 1);
+  const head = Math.max(4, Math.ceil(budget * 0.58));
+  const tail = Math.max(3, budget - head);
+  return `${stem.slice(0, head)}…${stem.slice(-tail)}${ext}`;
+}
+
 export function quoteArgument(value) {
   const text = String(value);
   if (!text || !/[\s"&|<>^]/.test(text)) return text;
@@ -100,6 +112,27 @@ export function alignFramesUp(value) {
   return 17 * Math.ceil((numeric - 5) / 17) + 5;
 }
 
+export const H3_FPS = 24;
+export const H3_MAX_SINGLE_PASS_FRAMES = 532;
+export const H3_RECOMMENDED_WINDOW_FRAMES = 209;
+export const H3_DEFAULT_WINDOW_OVERLAP = 39;
+
+export function countPromptBeats(prompt) {
+  const text = String(prompt || "");
+  if (!text.includes("||")) return 1;
+  return Math.max(1, text.split("||").filter((part) => part.trim()).length);
+}
+
+export function recommendedLongVideoBeats(frames) {
+  const value = Number(frames) || 1;
+  if (value <= H3_RECOMMENDED_WINDOW_FRAMES) return 1;
+  const stride = H3_RECOMMENDED_WINDOW_FRAMES - H3_DEFAULT_WINDOW_OVERLAP;
+  return Math.max(
+    2,
+    1 + Math.ceil((value - H3_RECOMMENDED_WINDOW_FRAMES) / stride)
+  );
+}
+
 export const SAMPLERS = [
   ["lcm", "LCM · 快速"],
   ["euler", "Euler · 稳定"],
@@ -111,6 +144,27 @@ export const SAMPLERS = [
   ["dpmpp_2m", "DPM++ 2M"],
   ["dpmpp_2m_sde", "DPM++ 2M SDE"],
   ["dpmpp_3m_sde", "DPM++ 3M SDE"],
+];
+
+export const UPSCALER_PRESETS = [
+  {
+    value: "relayvsr",
+    label: "RelayVSR · 快速",
+    hint: "低显存、速度快，适合 8 GB 显卡和批量视频。",
+    family: "relayvsr",
+  },
+  {
+    value: "seedvr2",
+    label: "SeedVR2 3B · 细节",
+    hint: "皮肤、织物与纹理更强，时间稳定性好。",
+    family: "seedvr2",
+  },
+  {
+    value: "seedvr2-7b",
+    label: "SeedVR2 7B · 最高质量",
+    hint: "质量最高但显存压力大；8 GB 显卡只建议短片段测试。",
+    family: "seedvr2",
+  },
 ];
 
 export const ASPECTS = [

@@ -2,21 +2,49 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import mimetypes
 import os
 import queue
 import re
 import secrets
+import shutil
+import struct
 import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.parse
+import urllib.request
 import webbrowser
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+
+try:
+    from .model_files import (
+        checkpoint_mode_check,
+        compute_model_readiness,
+        inspect_model_entry,
+    )
+    from .model_downloads import ModelDownloadManager
+    from .engine_upgrade import check_latest, compare, start_upgrade, status as upgrade_status
+    from .tela_caps import probe_tela_capabilities, supports_flag
+    from .tela_hud import TelaHudParser, is_placeholder_frame, split_hud_row
+    from .tela_runtime import prepare_tela_command
+except ImportError:
+    from model_files import (
+        checkpoint_mode_check,
+        compute_model_readiness,
+        inspect_model_entry,
+    )
+    from model_downloads import ModelDownloadManager
+    from engine_upgrade import check_latest, compare, start_upgrade, status as upgrade_status
+    from tela_caps import probe_tela_capabilities, supports_flag
+    from tela_hud import TelaHudParser, is_placeholder_frame, split_hud_row
+    from tela_runtime import prepare_tela_command
 
 
 WEBUI_DIR = Path(__file__).resolve().parent
@@ -70,6 +98,54 @@ MODEL_DIRECTORIES = {
     "upscalers": ("upscale_models", "latent_upscale_models", "video_upscale_models", "upscalers"),
 }
 
+UPSCALER_DIRECTORIES = (
+    "upscale_models",
+    "latent_upscale_models",
+    "video_upscale_models",
+    "upscalers",
+    # Tela also accepts standalone RelayVSR/SeedVR2 files from this folder.
+    "diffusion_models",
+)
+UPSCALER_ALIASES = {
+    "relayvsr",
+    "relayvsr-x2",
+    "relayvsr-x4",
+    "seedvr2",
+    "seedvr2-3b",
+    "seedvr2-7b",
+}
+UPSCALER_MODIFIER_KEYS = (
+    "tile-overlap",
+    "color-fix",
+    "interval",
+    "overlap",
+    "detail",
+    "quant",
+    "noise",
+    "batch",
+    "tile",
+    "seed",
+    "vae",
+)
+
+
+def _upscaler_family(value: str) -> str:
+    lowered = str(value or "").lower()
+    if "seedvr2" in lowered:
+        return "seedvr2"
+    if "relayvsr" in lowered:
+        return "relayvsr"
+    return "custom"
+REFMOD_RETENTION_PRESETS = {
+    "fully_preserved": 1.0,
+    "partially_preserved": 0.7,
+    "attribute_transfer": 0.4,
+    "weak_reference": 0.15,
+}
+UPSCALE_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
+UPSCALE_VIDEO_EXTENSIONS = {".mp4", ".mov", ".webm", ".mkv"}
+REFMOD_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
 ANSI_RE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\))")
 
 
@@ -116,6 +192,85 @@ def _validate_budget(value: str) -> bool:
     if value == "auto":
         return True
     return bool(BUDGET_RE.match(value.strip()))
+
+
+def browse_paths(
+    raw_path: str,
+    kind: str = "directory",
+    extensions: list[str] | None = None,
+) -> dict[str, Any]:
+    """列出本机目录（可选文件），供设置弹窗中的路径选择器使用。"""
+    if kind not in {"directory", "file"}:
+        raise ApiError("不支持的路径类型。")
+
+    requested = str(raw_path or "").strip()
+    if requested in {"", "@drives"}:
+        if os.name == "nt":
+            roots = [
+                {"name": f"{letter}:\\", "path": f"{letter}:\\", "kind": "directory"}
+                for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+                if os.path.exists(f"{letter}:\\")
+            ]
+        else:
+            roots = [{"name": "/", "path": "/", "kind": "directory"}]
+        return {"current": "", "parent": "", "entries": roots, "kind": kind}
+
+    expanded = os.path.abspath(os.path.expanduser(os.path.expandvars(requested)))
+    target = Path(expanded)
+    if target.is_file():
+        target = target.parent
+    if not target.exists():
+        raise ApiError(f"路径不存在：{requested}")
+    if not target.is_dir():
+        raise ApiError(f"不是有效目录：{requested}")
+
+    resolved = target.resolve()
+    allowed = None
+    if kind == "file" and extensions:
+        allowed = {
+            str(item).lower() for item in extensions if str(item).startswith(".")
+        }
+
+    folders: list[dict[str, str]] = []
+    files: list[dict[str, str]] = []
+    try:
+        children = list(resolved.iterdir())
+    except OSError as error:
+        raise ApiError(f"无法读取目录：{error}") from error
+    for child in children:
+        try:
+            is_dir = child.is_dir()
+        except OSError:
+            continue
+        if is_dir:
+            folders.append(
+                {"name": child.name, "path": str(child), "kind": "directory"}
+            )
+            continue
+        if kind != "file":
+            continue
+        try:
+            is_file = child.is_file()
+        except OSError:
+            continue
+        if not is_file:
+            continue
+        if allowed is not None and child.suffix.lower() not in allowed:
+            continue
+        files.append({"name": child.name, "path": str(child), "kind": "file"})
+
+    def sort_key(item: dict[str, str]) -> str:
+        return item["name"].casefold()
+
+    folders.sort(key=sort_key)
+    files.sort(key=sort_key)
+    parent = resolved.parent if resolved.parent != resolved else None
+    return {
+        "current": str(resolved),
+        "parent": str(parent) if parent else "",
+        "entries": [*folders, *files],
+        "kind": kind,
+    }
 
 
 class SettingsStore:
@@ -340,6 +495,43 @@ def scan_model_directory(models_dir: Path) -> dict[str, list[dict[str, Any]]]:
     return result
 
 
+def scan_and_validate_models(
+    models_dir: Path,
+    scanned: dict[str, list[dict[str, Any]]] | None = None,
+) -> dict[str, Any]:
+    """Scan model folders, validate safetensors headers, and build readiness."""
+    scanned = scanned if scanned is not None else scan_model_directory(models_dir)
+    valid_models: dict[str, list[dict[str, Any]]] = {}
+    invalid_models: list[dict[str, Any]] = []
+    for category, items in scanned.items():
+        valid_items: list[dict[str, Any]] = []
+        for raw in items:
+            inspected = inspect_model_entry(
+                Path(str(raw.get("path") or "")),
+                category,
+                relative=str(raw.get("relative") or raw.get("name") or ""),
+            )
+            target_category = category
+            if category == "checkpoints" and inspected.get("role") == "upscaler":
+                target_category = "upscalers"
+                inspected["category"] = target_category
+            if inspected.get("valid"):
+                if target_category == category:
+                    valid_items.append(inspected)
+                else:
+                    valid_models.setdefault(target_category, []).append(inspected)
+            else:
+                invalid_models.append(inspected)
+        valid_models.setdefault(category, []).extend(valid_items)
+    for items in valid_models.values():
+        items.sort(key=lambda item: str(item.get("name") or "").lower())
+    return {
+        "models": valid_models,
+        "invalid_models": invalid_models,
+        "model_readiness": compute_model_readiness(valid_models),
+    }
+
+
 def merge_doctor_models(
     scanned: dict[str, list[dict[str, Any]]],
     doctor: dict[str, Any],
@@ -444,10 +636,21 @@ class ModelInspector:
                 "media": {},
                 "version": "",
                 "error": "",
+                "capabilities": {
+                    "probed": False,
+                    "flags": [],
+                    "version": "",
+                    "error": "Tela 能力尚未探测。",
+                },
             }
             tela = Path(settings["tela_path"])
             if not tela.is_file():
                 system["error"] = "找不到 Tela 可执行文件。"
+                system["capabilities"] = probe_tela_capabilities(
+                    tela,
+                    cwd=APP_ROOT,
+                    env=tela_environment(settings),
+                )
             else:
                 try:
                     parsed = run_doctor_json(tela, settings)
@@ -460,12 +663,24 @@ class ModelInspector:
                     system["error"] = str(error)
 
                 system["gpus"] = self._probe_gpus(tela, settings, system)
+                system["capabilities"] = probe_tela_capabilities(
+                    tela,
+                    cwd=APP_ROOT,
+                    env=tela_environment(settings),
+                )
+
+            validated = scan_and_validate_models(
+                Path(settings["models_dir"]),
+                scanned=models,
+            )
 
             self.cache_key = key
             self.cache_time = time.monotonic()
             self.cache_value = {
                 "system": system,
-                "models": models,
+                "models": validated["models"],
+                "invalid_models": validated["invalid_models"],
+                "model_readiness": validated["model_readiness"],
                 "checked_at": utc_now(),
             }
             return self.cache_value
@@ -553,6 +768,442 @@ def align_frames_up(value: int) -> int:
     return 17 * steps + 5
 
 
+H3_FPS = 24
+H3_MAX_SINGLE_PASS_FRAMES = 532
+H3_RECOMMENDED_WINDOW_FRAMES = 209
+H3_DEFAULT_WINDOW_OVERLAP = 39
+
+
+def count_prompt_window_beats(prompt: str) -> int:
+    if not prompt or "||" not in prompt:
+        return 1
+    beats = [part.strip() for part in prompt.split("||") if part.strip()]
+    return max(1, len(beats))
+
+
+def snap_h3_window_frames(raw_frames: int) -> int:
+    steps = max(4, int(round((int(raw_frames or 141) - 5) / 17.0)))
+    return 17 * steps + 5
+
+
+def snap_h3_window_overlap(raw_overlap: int, window_frames: int) -> int:
+    max_steps = max(1, (int(window_frames) - 5) // 17 - 1)
+    steps = max(1, min(max_steps, int(round((int(raw_overlap or 39) - 5) / 17.0))))
+    return 17 * steps + 5
+
+
+def count_h3_windows(frames: int, window_frames: int, window_overlap: int) -> int:
+    if frames <= window_frames:
+        return 1
+    stride = max(17, int(window_frames) - int(window_overlap))
+    return 1 + int(math.ceil((frames - window_frames) / float(stride)))
+
+
+def compute_window_for_beats(
+    frames: int,
+    beat_count: int,
+    default_overlap: int = H3_DEFAULT_WINDOW_OVERLAP,
+) -> tuple[int, int]:
+    if beat_count <= 1 or frames <= 73:
+        window_frames = snap_h3_window_frames(max(73, frames))
+        return window_frames, snap_h3_window_overlap(default_overlap, window_frames)
+
+    total_steps = max(4, (frames - 5) // 17)
+    preferred_overlap = max(
+        1,
+        (snap_h3_window_overlap(default_overlap, frames) - 5) // 17,
+    )
+    overlap_candidates = [preferred_overlap]
+    overlap_candidates.extend(
+        steps for steps in (2, 1, 3) if steps != preferred_overlap
+    )
+
+    for overlap_steps in overlap_candidates:
+        first_window = max(
+            4,
+            overlap_steps + 1,
+            int(math.ceil(
+                (total_steps + (beat_count - 1) * overlap_steps) / float(beat_count)
+            )),
+        )
+        for window_steps in (first_window, first_window - 1, first_window + 1):
+            if window_steps < max(4, overlap_steps + 1):
+                continue
+            window_frames = 17 * window_steps + 5
+            window_overlap = 17 * overlap_steps + 5
+            if count_h3_windows(frames, window_frames, window_overlap) == beat_count:
+                return window_frames, window_overlap
+
+    overlap_steps = 1
+    window_steps = max(
+        4,
+        int(math.ceil(
+            (total_steps + (beat_count - 1) * overlap_steps) / float(beat_count)
+        )),
+    )
+    window_frames = 17 * window_steps + 5
+    return window_frames, snap_h3_window_overlap(17 * overlap_steps + 5, window_frames)
+
+
+def recommend_long_video_beats(frames: int) -> int:
+    if frames <= H3_RECOMMENDED_WINDOW_FRAMES:
+        return 1
+    return max(
+        2,
+        count_h3_windows(
+            frames,
+            H3_RECOMMENDED_WINDOW_FRAMES,
+            H3_DEFAULT_WINDOW_OVERLAP,
+        ),
+    )
+
+
+def estimate_video_memory_gb(
+    width: int,
+    height: int,
+    frames: int,
+    *,
+    reference_count: int = 0,
+    has_video_reference: bool = False,
+    window_frames: int = 0,
+) -> float:
+    """Approximate Tela's single-window activation footprint in GiB."""
+    active_frames = min(max(73, int(frames)), int(window_frames)) if window_frames else max(73, int(frames))
+    megapixels = max(0.001, (int(width) * int(height)) / 1_000_000.0)
+    patch_per_step = max(16.0, megapixels * 977.0)
+    time_chunks = max(4, (active_frames - 5) // 17)
+    total_tokens = 5 * time_chunks + 2
+    video_tokens = (total_tokens + 1) * patch_per_step
+    ref_count = max(0, int(reference_count))
+    reference_tokens = (
+        ref_count * (760 if ref_count <= 1 else 620)
+        + (320 if has_video_reference else 0)
+        + 256
+    )
+    effective_tokens = video_tokens + 3.0 * reference_tokens
+    return round(2.91 + (effective_tokens * 79_872.0) / (1024.0 ** 3), 1)
+
+
+def _normalize_storyboard(value: Any) -> list[dict[str, Any]]:
+    if value in (None, "", []):
+        return []
+    if not isinstance(value, list):
+        raise ApiError("故事板格式无效，应为分镜数组。")
+    if len(value) > 64:
+        raise ApiError("故事板最多支持 64 个分镜。")
+    shots: list[dict[str, Any]] = []
+    for index, raw in enumerate(value, 1):
+        if not isinstance(raw, dict):
+            raise ApiError(f"第 {index} 镜格式无效。")
+        prompt = str(raw.get("prompt") or "").strip()
+        if not prompt:
+            raise ApiError(f"第 {index} 镜缺少提示词。")
+        if len(prompt) > 4000:
+            raise ApiError(f"第 {index} 镜提示词过长。")
+        raw_frames = raw.get("frames")
+        if raw_frames not in (None, ""):
+            try:
+                shot_frames = int(raw_frames)
+            except (TypeError, ValueError) as error:
+                raise ApiError(f"第 {index} 镜帧数无效。") from error
+        else:
+            try:
+                seconds = float(raw.get("seconds") or 5.0)
+            except (TypeError, ValueError) as error:
+                raise ApiError(f"第 {index} 镜时长无效。") from error
+            if not math.isfinite(seconds) or seconds <= 0 or seconds > 120:
+                raise ApiError(f"第 {index} 镜时长应在 0 到 120 秒之间。")
+            shot_frames = align_frames_up(round(seconds * H3_FPS))
+        if shot_frames < 5:
+            raise ApiError(f"第 {index} 镜帧数不能小于 5。")
+        shot: dict[str, Any] = {
+            "prompt": prompt,
+            "frames": shot_frames,
+            "chain": bool(raw.get("chain", index > 1)),
+        }
+        negative = str(raw.get("prompt_neg") or raw.get("negative_prompt") or "").strip()
+        if negative:
+            if len(negative) > 4000:
+                raise ApiError(f"第 {index} 镜负向提示词过长。")
+            shot["prompt_neg"] = negative
+        refmod = raw.get("refmod")
+        if isinstance(refmod, list):
+            clear_refmod = any(
+                str(item or "").strip().lower() in {"none", "off"}
+                for item in refmod
+            )
+            refmod_values = _normalize_refmod_specs(
+                refmod,
+                f"第 {index} 镜 RefMod",
+            )
+            if refmod_values:
+                shot["refmod"] = refmod_values
+            elif clear_refmod:
+                shot["refmod"] = "none"
+        elif refmod not in (None, ""):
+            if not isinstance(refmod, str):
+                raise ApiError(f"第 {index} 镜 RefMod 格式无效。")
+            refmod_text = refmod.strip()
+            if len(refmod_text) > 500:
+                raise ApiError(f"第 {index} 镜 RefMod 过长。")
+            if refmod_text.lower() in {"none", "off"}:
+                shot["refmod"] = "none"
+            elif refmod_text:
+                refmod_values = _normalize_refmod_specs(
+                    refmod_text,
+                    f"第 {index} 镜 RefMod",
+                )
+                if refmod_values:
+                    shot["refmod"] = refmod_values
+        for key in ("seed", "steps"):
+            if raw.get(key) in (None, ""):
+                continue
+            try:
+                number = int(raw[key])
+            except (TypeError, ValueError) as error:
+                raise ApiError(f"第 {index} 镜 {key} 无效。") from error
+            if key == "steps" and number < 1:
+                raise ApiError(f"第 {index} 镜步数必须大于 0。")
+            if key == "steps" and number > 200:
+                raise ApiError(f"第 {index} 镜步数不能超过 200。")
+            if key == "seed" and (number < -1 or number > 4294967295):
+                raise ApiError(f"第 {index} 镜种子应为 -1 或 0 到 4294967295。")
+            shot[key] = number
+        if raw.get("cfg") not in (None, ""):
+            try:
+                cfg_value = float(raw["cfg"])
+            except (TypeError, ValueError) as error:
+                raise ApiError(f"第 {index} 镜 CFG 无效。") from error
+            if not math.isfinite(cfg_value) or cfg_value < 0 or cfg_value > 20:
+                raise ApiError(f"第 {index} 镜 CFG 应在 0 到 20 之间。")
+            shot["cfg"] = cfg_value
+        shots.append(shot)
+    return shots
+
+
+def _write_storyboard_file(output_path: Path, shots: list[dict[str, Any]]) -> Path:
+    path = output_path.with_name(f"{output_path.stem}.storyboard.json")
+    write_json_atomic(path, {"shots": shots})
+    return path
+
+
+def estimate_render_metrics(normalized: dict[str, Any]) -> dict[str, Any]:
+    """Build the pre-flight estimate shown before a job is submitted."""
+    mode = str(normalized.get("mode") or "t2va")
+    width = int(normalized.get("width") or 0)
+    height = int(normalized.get("height") or 0)
+    frames = int(normalized.get("frames") or 1)
+    references = normalized.get("refs") or []
+    refmod_values = normalized.get("refmods") or []
+    refmod_count = (
+        len(
+            [
+                item
+                for item in refmod_values
+                if str(item).strip().lower() not in {"", "none", "off"}
+            ]
+        )
+        if isinstance(refmod_values, list)
+        else 0
+    )
+    ref_count = (len(references) if isinstance(references, list) else 0) + refmod_count
+    has_video_reference = any(
+        isinstance(item, dict) and item.get("kind") == "video"
+        for item in (references if isinstance(references, list) else [])
+    )
+    storyboard = normalized.get("storyboard") or []
+    window_frames = 0
+    try:
+        window_frames = int(normalized.get("window_frames") or 0)
+    except (TypeError, ValueError):
+        window_frames = 0
+
+    shot_frames: list[int] = []
+    if storyboard:
+        for shot in storyboard:
+            if not isinstance(shot, dict):
+                continue
+            try:
+                shot_frames.append(max(5, int(shot.get("frames") or 0)))
+            except (TypeError, ValueError):
+                continue
+    peak_shot_frames = max(shot_frames) if shot_frames else 0
+
+    if mode == "image":
+        windows = 1
+    elif storyboard:
+        windows = len(storyboard)
+    elif frames > H3_MAX_SINGLE_PASS_FRAMES and window_frames > 0:
+        try:
+            window_overlap = int(normalized.get("window_overlap") or 0)
+        except (TypeError, ValueError):
+            window_overlap = 0
+        windows = count_h3_windows(frames, window_frames, window_overlap)
+    else:
+        windows = 1
+
+    if storyboard:
+        memory_gb = estimate_video_memory_gb(
+            width,
+            height,
+            peak_shot_frames or frames,
+            reference_count=ref_count,
+            has_video_reference=has_video_reference,
+        )
+    else:
+        memory_gb = estimate_video_memory_gb(
+            width,
+            height,
+            frames,
+            reference_count=ref_count,
+            has_video_reference=has_video_reference,
+            window_frames=window_frames,
+        )
+    seconds = frames / H3_FPS if mode != "image" else 0.0
+    # A deliberately conservative relative estimate, not a benchmark claim.
+    pixel_factor = max(0.2, (width * height) / (1056 * 1888))
+    step_factor = max(0.35, int(normalized.get("steps") or 6) / 6.0)
+    beat_count = max(1, count_prompt_window_beats(str(normalized.get("prompt") or "")))
+    estimated_seconds = seconds * pixel_factor * step_factor * (1.0 + 0.08 * max(0, windows - 1))
+    if storyboard:
+        estimated_seconds *= 0.92
+    if storyboard:
+        window_seconds = round((peak_shot_frames or frames) / H3_FPS, 2)
+    elif window_frames:
+        window_seconds = round(window_frames / H3_FPS, 2)
+    else:
+        window_seconds = round(seconds, 2)
+    return {
+        "windows": windows,
+        "window_seconds": window_seconds,
+        "beat_count": beat_count,
+        "total_seconds": round(seconds, 2),
+        "estimated_vram_gb": memory_gb,
+        "estimated_seconds": max(1, int(round(estimated_seconds))),
+        "storyboard": bool(storyboard),
+        "extend": bool(normalized.get("extend_clip")),
+    }
+
+
+def _parse_extend_clip(value: Any) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    path = Path(text)
+    if not path.is_file():
+        raise ApiError(f"找不到前续视频：{text}")
+    if path.suffix.lower() not in {".mp4", ".mov", ".webm", ".mkv"}:
+        raise ApiError("视频续写仅支持 MP4、MOV、WEBM 或 MKV。")
+    return str(path.resolve())
+
+
+def _parse_nonnegative_int(value: Any, label: str) -> int:
+    if value in (None, ""):
+        return 0
+    try:
+        number = int(value)
+    except (TypeError, ValueError) as error:
+        raise ApiError(f"{label}必须为整数。") from error
+    if number < 0:
+        raise ApiError(f"{label}不能为负数。")
+    return number
+
+
+def build_extend_spec(
+    path: str,
+    *,
+    frames: int = 0,
+    at: int | None = None,
+    no_audio: bool = False,
+    soft: bool = False,
+) -> str:
+    if not path:
+        return ""
+    spec = path
+    if frames > 0:
+        spec += f":{frames}"
+    if at is not None:
+        spec += f":at={at}"
+    if no_audio:
+        spec += ":no-audio"
+    if soft:
+        spec += ":soft"
+    return spec
+
+
+def diagnose_job_error(job: dict[str, Any]) -> dict[str, str]:
+    status = str(job.get("status") or "")
+    if status == "canceled":
+        return {
+            "code": "canceled",
+            "label": "已取消",
+            "hint": "任务被手动停止，可直接重试或复用参数重新生成。",
+        }
+    if status == "interrupted":
+        return {
+            "code": "interrupted",
+            "label": "任务中断",
+            "hint": "WebUI 或渲染进程异常退出，建议检查日志后重试。",
+        }
+    if status != "failed":
+        return {"code": "", "label": "", "hint": ""}
+    text = f"{job.get('error') or ''}\n{job.get('error_detail') or ''}".lower()
+    patterns = [
+        (
+            "oom",
+            "显存不足",
+            "降低输出像素、缩短时长，或提高显存预算/开启换出后重试。",
+            (
+                "out of memory",
+                "cuda_error_out_of_memory",
+                "cublas_status_alloc_failed",
+                "allocation failed",
+                "显存不足",
+                "oom",
+            ),
+        ),
+        (
+            "model_missing",
+            "模型或权重缺失",
+            "检查主模型、文本编码器和 VAE 是否完整，损坏文件会被模型预检排除。",
+            ("not found", "找不到", "no such file", "missing", "无法打开"),
+        ),
+        (
+            "unsupported",
+            "参数或版本不兼容",
+            "当前 Tela 可能不支持该参数，请升级 Tela 或关闭对应高级选项。",
+            ("not supported", "unsupported", "unknown argument", "unrecognized", "不支持"),
+        ),
+        (
+            "window",
+            "长视频分窗错误",
+            "检查提示词 || 段数、窗口帧数和重叠是否匹配，建议恢复自动分窗。",
+            ("window", "phase", "分窗", "multi-diffusion", "multidiffusion"),
+        ),
+        (
+            "reference",
+            "参考素材错误",
+            "检查参考图/视频/音频是否存在、格式是否受支持，并减少多视频参考数量。",
+            ("reference", "ref:", "参考素材", "参考视频", "参考图"),
+        ),
+    ]
+    for code, label, hint, needles in patterns:
+        if any(
+            (
+                re.search(r"(?<![a-z0-9])oom(?![a-z0-9])", text)
+                if needle == "oom"
+                else needle in text
+            )
+            for needle in needles
+        ):
+            return {"code": code, "label": label, "hint": hint}
+    return {
+        "code": "unknown",
+        "label": "渲染失败",
+        "hint": "查看实时日志中的最后一条 Tela 错误；可一键重试或复用参数调整后重试。",
+    }
+
+
 def command_display(arguments: list[str]) -> str:
     return subprocess.list2cmdline(arguments) if os.name == "nt" else " ".join(
         subprocess.list2cmdline([argument]) for argument in arguments
@@ -624,8 +1275,10 @@ def _parse_shift(value: Any) -> str:
     text = str(value).strip().lower()
     if not text or text in {"none", "off"}:
         return ""
-    if text not in {"vid", "aud"}:
-        raise ApiError("偏移校正仅支持 vid 或 aud。")
+    if text in {"vid", "aud"}:
+        return text
+    if not re.fullmatch(r"\d+(?:\.\d+)?(?:/\d+(?:\.\d+)?)?", text):
+        raise ApiError("偏移校正需为数值或 vid/aud 比值（如 12/3）。")
     return text
 
 
@@ -722,14 +1375,262 @@ def _resolve_file_payload(value: Any, label: str) -> str:
     return str(path.resolve())
 
 
-def _resolve_upscaler(name: str, models_dir: Path) -> str | None:
-    if not name:
-        return None
-    candidate = Path(name)
-    if candidate.is_file():
-        return str(candidate.resolve())
-    match = _find_in_models(candidate.name, models_dir, ("upscale_models", "latent_upscale_models", "video_upscale_models", "upscalers"))
-    return match
+def _split_model_spec(value: str) -> tuple[str, str]:
+    """Split a model path from Tela's colon-separated modifiers.
+
+    The first colon of a Windows drive path is not a modifier separator.
+    """
+    text = str(value or "").strip()
+    start = 2 if len(text) >= 2 and text[1] == ":" and text[0].isalpha() else 0
+    index = text.find(":", start)
+    if index < 0:
+        return text, ""
+    return text[:index], text[index + 1 :]
+
+
+def _split_upscaler_modifiers(text: str) -> list[str]:
+    value = str(text or "").strip()
+    if not value:
+        return []
+
+    keys = tuple(key.lower() for key in UPSCALER_MODIFIER_KEYS)
+
+    def starts_modifier(raw: str) -> bool:
+        lowered = raw.lower()
+        if re.match(r"x\d+(?::|$)", lowered):
+            return True
+        return any(lowered.startswith(key + "=") for key in keys)
+
+    modifiers: list[str] = []
+    while value:
+        if value.startswith(":"):
+            value = value[1:]
+            continue
+        if value.lower().startswith("x") and re.match(r"x\d+", value, re.IGNORECASE):
+            match = re.match(r"(x\d+)(?::|$)", value, re.IGNORECASE)
+            if not match:
+                raise ApiError("超分缩放修饰符无效。")
+            modifiers.append(match.group(1).lower())
+            value = value[match.end() :]
+            continue
+        separator = value.find("=")
+        if separator <= 0:
+            raise ApiError(f"无法识别超分修饰符：{value[:40]}")
+        key = value[:separator].strip().lower()
+        if key not in keys:
+            raise ApiError(f"不支持的超分修饰符：{key}")
+        cursor = separator + 1
+        end = len(value)
+        while True:
+            index = value.find(":", cursor)
+            if index < 0:
+                break
+            if starts_modifier(value[index + 1 :]):
+                end = index
+                break
+            cursor = index + 1
+        modifiers.append(f"{key}={value[separator + 1 : end]}")
+        value = value[end:]
+    return modifiers
+
+
+def _upscaler_modifier_value(modifier: str) -> tuple[str, str]:
+    if modifier.lower().startswith("x") and "=" not in modifier:
+        return "x", modifier[1:]
+    key, _, value = modifier.partition("=")
+    return key.lower(), value
+
+
+def _validate_upscaler_modifiers(
+    modifiers: list[str],
+    *,
+    upscaler_family: str = "custom",
+) -> list[str]:
+    normalized: list[str] = []
+    seen: dict[str, int] = {}
+    common_keys = {"x", "quant", "seed", "vae"}
+    family_keys = {
+        "custom": set(UPSCALER_MODIFIER_KEYS),
+        "relayvsr": common_keys | {"detail", "interval"},
+        "seedvr2": common_keys
+        | {"color-fix", "batch", "overlap", "tile", "tile-overlap", "noise"},
+    }
+    allowed_keys = family_keys.get(upscaler_family, set(UPSCALER_MODIFIER_KEYS))
+    for modifier in modifiers:
+        key, value = _upscaler_modifier_value(modifier)
+        if key not in allowed_keys:
+            label = "RelayVSR" if upscaler_family == "relayvsr" else "SeedVR2"
+            raise ApiError(f"{label} 不支持超分修饰符：{key}。")
+        text = value.strip()
+        if key == "x":
+            try:
+                scale = int(text)
+            except ValueError as error:
+                raise ApiError("超分缩放倍数必须为整数。") from error
+            if scale < 1 or scale > 8:
+                raise ApiError("超分缩放倍数应在 1 到 8 之间。")
+            canonical = f"x{scale}"
+        elif key == "quant":
+            if text.lower() not in {"auto", "int8", "bf16"}:
+                raise ApiError("超分量仅支持 auto、int8 或 bf16。")
+            canonical = f"quant={text.lower()}"
+        elif key == "seed":
+            try:
+                seed = int(text)
+            except ValueError as error:
+                raise ApiError("超分种子必须为整数。") from error
+            if seed < -1 or seed > 4294967295:
+                raise ApiError("超分种子应为 -1 或 0 到 4294967295。")
+            canonical = f"seed={seed}"
+        elif key == "detail":
+            try:
+                detail = float(text)
+            except ValueError as error:
+                raise ApiError("RelayVSR 细节强度必须为数值。") from error
+            if not math.isfinite(detail) or detail < 0 or detail > 1:
+                raise ApiError("RelayVSR 细节强度应在 0 到 1 之间。")
+            canonical = f"detail={detail:g}"
+        elif key == "interval":
+            try:
+                interval = int(text)
+            except ValueError as error:
+                raise ApiError("RelayVSR 关键帧间隔必须为整数。") from error
+            if interval < 1 or interval > 1000:
+                raise ApiError("RelayVSR 关键帧间隔应在 1 到 1000 之间。")
+            canonical = f"interval={interval}"
+        elif key == "color-fix":
+            if text.lower() not in {"lab", "wavelet", "adain", "off"}:
+                raise ApiError("SeedVR2 校色仅支持 lab、wavelet、adain 或 off。")
+            canonical = f"color-fix={text.lower()}"
+        elif key == "batch":
+            try:
+                batch = int(text)
+            except ValueError as error:
+                raise ApiError("SeedVR2 批次必须为整数。") from error
+            if batch != 0 and (batch < 5 or (batch - 1) % 4 or batch > 257):
+                raise ApiError("SeedVR2 批次必须为 0 或 4k+1（例如 5、9、13）。")
+            canonical = f"batch={batch}"
+        elif key == "overlap":
+            try:
+                overlap = int(text)
+            except ValueError as error:
+                raise ApiError("SeedVR2 重叠帧必须为整数。") from error
+            if overlap < 0 or overlap > 64:
+                raise ApiError("SeedVR2 重叠帧应在 0 到 64 之间。")
+            canonical = f"overlap={overlap}"
+        elif key == "tile":
+            try:
+                tile = int(text)
+            except ValueError as error:
+                raise ApiError("SeedVR2 分块尺寸必须为整数。") from error
+            if tile != 0 and (tile < 64 or tile > 4096):
+                raise ApiError("SeedVR2 分块尺寸应为 0 或 64 到 4096 之间。")
+            canonical = f"tile={tile}"
+        elif key == "tile-overlap":
+            try:
+                overlap = int(text)
+            except ValueError as error:
+                raise ApiError("SeedVR2 分块重叠必须为整数。") from error
+            if overlap < 0 or overlap > 2048:
+                raise ApiError("SeedVR2 分块重叠应在 0 到 2048 之间。")
+            canonical = f"tile-overlap={overlap}"
+        elif key == "noise":
+            try:
+                noise = float(text)
+            except ValueError as error:
+                raise ApiError("SeedVR2 噪声强度必须为数值。") from error
+            if not math.isfinite(noise) or noise < 0 or noise > 10:
+                raise ApiError("SeedVR2 噪声强度应在 0 到 10 之间。")
+            canonical = f"noise={noise:g}"
+        elif key == "vae":
+            if not text or "\n" in text or "\r" in text:
+                raise ApiError("超分 VAE 路径无效。")
+            candidate = Path(text)
+            if candidate.is_file():
+                text = str(candidate.resolve())
+            canonical = f"vae={text}"
+        else:
+            raise ApiError(f"不支持的超分修饰符：{key}")
+
+        if key in seen:
+            normalized[seen[key]] = canonical
+        else:
+            seen[key] = len(normalized)
+            normalized.append(canonical)
+    return normalized
+
+
+def _structured_upscaler_modifiers(payload: dict[str, Any]) -> list[str]:
+    modifiers: list[str] = []
+    for key, item in (
+        ("x", payload.get("scale")),
+        ("quant", payload.get("upscaler_quant")),
+        ("seed", payload.get("upscaler_seed")),
+        ("detail", payload.get("upscaler_detail")),
+        ("interval", payload.get("upscaler_interval")),
+        ("color-fix", payload.get("upscaler_color_fix")),
+        ("batch", payload.get("upscaler_batch")),
+        ("overlap", payload.get("upscaler_overlap")),
+        ("tile", payload.get("upscaler_tile")),
+        ("tile-overlap", payload.get("upscaler_tile_overlap")),
+        ("noise", payload.get("upscaler_noise")),
+        ("vae", payload.get("upscaler_vae")),
+    ):
+        if item in (None, ""):
+            continue
+        text = str(item).strip()
+        if not text or text.lower() == "auto":
+            continue
+        if key == "x":
+            modifiers.append(f"x{text}")
+        else:
+            modifiers.append(f"{key}={text}")
+    return modifiers
+
+
+def _normalize_upscaler_spec(
+    value: Any,
+    models_dir: Path,
+    *,
+    allow_off: bool = False,
+    extra_modifiers: list[str] | None = None,
+) -> str:
+    raw = str(value or "").strip()
+    if not raw or raw.lower() in {"off", "none", "auto"}:
+        if allow_off:
+            return ""
+        raise ApiError("请选择超分模型或别名。")
+    base, suffix = _split_model_spec(raw)
+    base = base.strip()
+    lowered = base.lower()
+
+    if lowered in UPSCALER_ALIASES:
+        base = lowered
+    else:
+        candidate = Path(base)
+        if candidate.is_file():
+            base = str(candidate.resolve())
+        else:
+            match = _find_in_models(candidate.name, models_dir, UPSCALER_DIRECTORIES)
+            if match:
+                base = match
+            elif any(token in base for token in ("/", "\\")) or (
+                len(base) >= 2 and base[1] == ":"
+            ):
+                raise ApiError(f"找不到超分模型：{base}")
+            elif not lowered.endswith(".safetensors"):
+                raise ApiError(
+                    "超分模型请填写 relayvsr、seedvr2、seedvr2-7b，"
+                    "或模型目录中的 .safetensors 文件名。"
+                )
+
+    modifiers = list(extra_modifiers or [])
+    modifiers.extend(_split_upscaler_modifiers(suffix))
+    modifiers = _validate_upscaler_modifiers(
+        modifiers,
+        upscaler_family=_upscaler_family(base),
+    )
+    return base + (":" + ":".join(modifiers) if modifiers else "")
 
 
 def _find_in_models(name: str, models_dir: Path, directory_names: tuple[str, ...]) -> str | None:
@@ -989,6 +1890,65 @@ def _parse_repeatable(value: Any, label: str) -> list[str]:
     return result
 
 
+def _normalize_refmod_specs(value: Any, label: str = "RefMod") -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        raw_items = value.split()
+    elif isinstance(value, list):
+        raw_items = []
+        for item in value:
+            if isinstance(item, str):
+                raw_items.extend(item.split())
+            else:
+                raw_items.append(str(item).strip())
+    else:
+        raise ApiError(f"{label}格式无效。")
+
+    result: list[str] = []
+    for raw in raw_items:
+        text = str(raw or "").strip()
+        if not text or text.lower() in {"none", "off"}:
+            continue
+        if len(text) > 1000:
+            raise ApiError(f"{label}参数过长。")
+        base, suffix = _split_model_spec(text)
+        base = base.strip()
+        if not base:
+            raise ApiError(f"{label}名称不能为空。")
+        if not suffix:
+            result.append(base)
+            continue
+
+        parts = suffix.split(":")
+        if len(parts) > 2:
+            raise ApiError(f"{label}格式应为 name[:strength[:copies]]。")
+        strength_text = parts[0].strip() if parts else ""
+        copies_text = parts[1].strip() if len(parts) > 1 else ""
+        if not strength_text and copies_text:
+            raise ApiError(f"{label}设置 copies 前必须填写 strength。")
+
+        normalized = base
+        if strength_text:
+            try:
+                strength = float(strength_text)
+            except ValueError as error:
+                raise ApiError(f"{label} strength 必须是 0 到 1 的数值。") from error
+            if not math.isfinite(strength) or strength < 0 or strength > 1:
+                raise ApiError(f"{label} strength 应在 0 到 1 之间。")
+            normalized += f":{strength:g}"
+        if copies_text:
+            try:
+                copies = int(copies_text)
+            except ValueError as error:
+                raise ApiError(f"{label} copies 必须是 1 到 10 的整数。") from error
+            if copies < 1 or copies > 10:
+                raise ApiError(f"{label} copies 应在 1 到 10 之间。")
+            normalized += f":{copies}"
+        result.append(normalized)
+    return result
+
+
 def _parse_quant(value: Any) -> list[str]:
     parts = _parse_repeatable(value, "量化设置")
     allowed = {
@@ -1049,10 +2009,669 @@ def _validate_range(text: str, label: str) -> None:
     _validate_number(end, label)
 
 
+def _append_supported_flag(
+    command: list[str],
+    flag: str,
+    values: tuple[str, ...],
+    capabilities: dict[str, Any] | None,
+    warnings: list[str],
+    *,
+    critical: bool = False,
+) -> bool:
+    if supports_flag(capabilities, flag):
+        command.extend([flag, *values])
+        return True
+    if critical:
+        raise ApiError(
+            f"当前 Tela 不支持 {flag}，无法应用所选功能；请升级 Tela 或关闭该选项。",
+            409,
+        )
+    warnings.append(f"当前 Tela 不支持 {flag}，该参数已忽略。")
+    return False
+
+
+def _upscale_source_kind(path: Path) -> str:
+    suffix = path.suffix.lower()
+    if suffix in UPSCALE_IMAGE_EXTENSIONS:
+        return "image"
+    if suffix in UPSCALE_VIDEO_EXTENSIONS:
+        return "video"
+    raise ApiError("独立超分仅支持常见图片或视频文件。")
+
+
+def _upscale_output_extension(source: Path) -> str:
+    suffix = source.suffix.lower()
+    _upscale_source_kind(source)
+    if suffix in {".jpg", ".jpeg"}:
+        return ".jpg"
+    if suffix == ".webp":
+        return ".webp"
+    if suffix == ".png":
+        return ".png"
+    if suffix == ".bmp":
+        return ".png"
+    # Tela's standalone video upscaler writes MP4 and preserves FPS/audio.
+    return ".mp4"
+
+
+def build_upscale_command(
+    payload: dict[str, Any],
+    settings: dict[str, Any],
+    output_path: Path,
+    capabilities: dict[str, Any] | None = None,
+) -> tuple[list[str], dict[str, Any]]:
+    tela = Path(settings["tela_path"])
+    if not tela.is_file():
+        raise ApiError("找不到 Tela 可执行文件，请先在“模型路径”中配置。", 409)
+
+    source = _resolve_file_payload(
+        payload.get("source") or payload.get("input"),
+        "超分源文件",
+    )
+    if not source:
+        raise ApiError("请先选择要放大的图片或视频。")
+    source_path = Path(source)
+    source_kind = _upscale_source_kind(source_path)
+    extension = _upscale_output_extension(source_path)
+    if output_path.suffix.lower() != extension:
+        raise ApiError("超分输出扩展名与源文件类型不匹配。")
+
+    upscaler = _normalize_upscaler_spec(
+        payload.get("upscaler"),
+        Path(settings["models_dir"]),
+        extra_modifiers=_structured_upscaler_modifiers(payload),
+    )
+    warnings: list[str] = []
+    command = [
+        str(tela),
+        "render",
+        "--models",
+        settings["models_dir"],
+        "-i",
+        source,
+    ]
+    _append_supported_flag(
+        command,
+        "--upscaler",
+        (upscaler,),
+        capabilities,
+        warnings,
+        critical=True,
+    )
+
+    device = str(settings.get("device", "0"))
+    if device and device != "auto":
+        _append_supported_flag(
+            command,
+            "--device",
+            (device,),
+            capabilities,
+            warnings,
+            critical=True,
+        )
+    for flag, setting_key in (
+        ("--vram-budget", "vram_budget"),
+        ("--ram-budget", "ram_budget"),
+        ("--spill-dir", "spill_dir"),
+    ):
+        value = str(settings.get(setting_key) or "").strip()
+        if value:
+            _append_supported_flag(command, flag, (value,), capabilities, warnings)
+    if settings.get("offline"):
+        _append_supported_flag(command, "--offline", (), capabilities, warnings)
+    command.extend(["-o", str(output_path)])
+
+    upscaler_lower = upscaler.lower()
+    if "seedvr2" in upscaler_lower and "7b" in upscaler_lower:
+        warnings.append(
+            "SeedVR2 7B 质量最高，但在 8 GB 显存上风险较大；"
+            "建议先用短片段测试，或改用 RelayVSR。"
+        )
+    if source_kind == "video":
+        warnings.append("独立超分会保留原视频 FPS 与音轨，并输出 MP4。")
+
+    normalized: dict[str, Any] = {
+        "kind": "upscale",
+        "mode": "upscale",
+        "source": source,
+        "source_name": str(payload.get("source_name") or source_path.name),
+        "source_url": str(payload.get("source_url") or ""),
+        "source_kind": source_kind,
+        "upscaler": upscaler,
+        "upscaler_base": _split_model_spec(upscaler)[0],
+        "upscaler_modifiers": _split_model_spec(upscaler)[1],
+        "output_extension": extension,
+        "warnings": list(dict.fromkeys(warnings)),
+        "prompt": "",
+        "checkpoint": "",
+        "refs": [],
+        "frames": 0,
+        "width": 0,
+        "height": 0,
+    }
+    return command, normalized
+
+
+def preview_upscale_command(
+    payload: dict[str, Any],
+    settings: dict[str, Any],
+    capabilities: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    source = _resolve_file_payload(
+        payload.get("source") or payload.get("input"),
+        "超分源文件",
+    )
+    if not source:
+        raise ApiError("请先选择要放大的图片或视频。")
+    extension = _upscale_output_extension(Path(source))
+    output_path = Path(settings["output_dir"]) / f"tela-upscale-preview{extension}"
+    command, normalized = build_upscale_command(
+        payload,
+        settings,
+        output_path,
+        capabilities=capabilities,
+    )
+    return {
+        "command": command_display(command),
+        "arguments": command[1:],
+        "warnings": normalized.get("warnings", []),
+        "output_path": str(output_path),
+        "estimate": {},
+    }
+
+
+def refmods_directory(models_dir: Path) -> Path:
+    return models_dir / "refmods"
+
+
+def _read_safetensors_header(path: Path) -> dict[str, Any]:
+    with path.open("rb") as handle:
+        raw_length = handle.read(8)
+        if len(raw_length) != 8:
+            raise ValueError("文件头不完整。")
+        (length,) = struct.unpack("<Q", raw_length)
+        if length <= 0 or length > 32 * 1024 * 1024:
+            raise ValueError("文件头长度无效。")
+        raw_header = handle.read(length)
+        if len(raw_header) != length:
+            raise ValueError("文件头不完整。")
+    parsed = json.loads(raw_header.decode("utf-8"))
+    if not isinstance(parsed, dict):
+        raise ValueError("文件头不是对象。")
+    return parsed
+
+
+def _refmod_metadata(header: dict[str, Any]) -> dict[str, Any]:
+    metadata = header.get("__metadata__")
+    if not isinstance(metadata, dict):
+        metadata = {}
+    value = metadata.get("refmod_meta")
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            value = None
+    merged = dict(metadata) if isinstance(metadata, dict) else {}
+    if isinstance(value, dict):
+        merged.update(value)
+    if not str(merged.get("retention") or "").strip():
+        config = merged.get("refmod_config")
+        if isinstance(config, str):
+            try:
+                config = json.loads(config)
+            except ValueError:
+                config = {}
+        if isinstance(config, dict) and config.get("retention") is not None:
+            merged["retention"] = config["retention"]
+    return merged
+
+
+def _refmod_sidecar_metadata(path: Path) -> dict[str, Any]:
+    """Read ComfyUI-compatible RefMod sidecar JSON when present."""
+    candidates = (
+        path.with_name(f"{path.name}.json"),
+        path.with_suffix(".json"),
+    )
+    for candidate in candidates:
+        if not candidate.is_file():
+            continue
+        try:
+            value = json.loads(candidate.read_text(encoding="utf-8"))
+        except (OSError, ValueError, UnicodeError):
+            continue
+        if not isinstance(value, dict):
+            continue
+        if isinstance(value.get("__metadata__"), dict):
+            value = value["__metadata__"]
+        nested = value.get("refmod_meta")
+        if isinstance(nested, str):
+            try:
+                nested = json.loads(nested)
+            except ValueError:
+                nested = None
+        merged = dict(value)
+        merged.pop("refmod_meta", None)
+        if isinstance(nested, dict):
+            merged.update(nested)
+        return merged
+    return {}
+
+
+def _refmod_tensor_tokens(tensor: dict[str, Any]) -> int:
+    shape = tensor.get("shape")
+    if not isinstance(shape, list) or len(shape) < 4:
+        return 0
+    try:
+        if len(shape) >= 5:
+            _, _, frames, height, width = shape[-5:]
+            return max(0, int(frames)) * max(0, (int(height) + 1) // 2) * max(
+                0, (int(width) + 1) // 2
+            )
+        height, width = shape[-2:]
+        return max(0, (int(height) + 1) // 2) * max(0, (int(width) + 1) // 2)
+    except (TypeError, ValueError):
+        return 0
+
+
+def inspect_refmod(path: Path, models_dir: Path) -> dict[str, Any]:
+    result: dict[str, Any] = {
+        "name": path.stem,
+        "file": path.name,
+        "relative": f"refmods/{path.name}",
+        "size": 0,
+        "modified": "",
+        "valid": False,
+        "error": "",
+        "kind": "single",
+        "source_kind": "",
+        "format_version": 0,
+        "concept": "",
+        "description": "",
+        "label": "",
+        "retention": "",
+        "dtype": "",
+        "members": 0,
+        "tokens": 0,
+        "metadata_source": "none",
+        "thumb": "",
+    }
+    thumb_path = path.with_name(path.stem + ".thumb.png")
+    if thumb_path.is_file():
+        result["thumb"] = f"/api/refmods/thumb/{urllib.parse.quote(thumb_path.name)}"
+    try:
+        stat = path.stat()
+        result["size"] = stat.st_size
+        result["modified"] = datetime.fromtimestamp(
+            stat.st_mtime, tz=timezone.utc
+        ).isoformat(timespec="seconds")
+        header = _read_safetensors_header(path)
+    except (OSError, ValueError, json.JSONDecodeError) as error:
+        result["error"] = f"无法读取 RefMod：{error}"
+        return result
+
+    tensors = {
+        key: value
+        for key, value in header.items()
+        if key != "__metadata__" and isinstance(value, dict)
+    }
+    if not tensors:
+        result["error"] = "文件中没有 RefMod 张量。"
+        return result
+
+    embedded_meta = _refmod_metadata(header)
+    sidecar_meta = _refmod_sidecar_metadata(path)
+    meta = {**sidecar_meta, **embedded_meta}
+    if embedded_meta and sidecar_meta:
+        result["metadata_source"] = "embedded+sidecar"
+    elif embedded_meta:
+        result["metadata_source"] = "embedded"
+    elif sidecar_meta:
+        result["metadata_source"] = "sidecar"
+    label = meta.get("name") or meta.get("label") or meta.get("title")
+    if isinstance(label, str) and label.strip():
+        result["label"] = label.strip()[:160]
+    for key in ("concept", "concept_type", "description", "retention", "dtype"):
+        raw = meta.get(key)
+        if raw is not None and str(raw).strip():
+            target = "concept" if key == "concept_type" else key
+            result[target] = str(raw).strip()[:500]
+    format_version = meta.get("_format_version") or meta.get("format_version")
+    try:
+        result["format_version"] = int(format_version or 0)
+    except (TypeError, ValueError):
+        result["format_version"] = 0
+    members = meta.get("members")
+    if isinstance(members, list):
+        result["members"] = len(members)
+    elif isinstance(members, dict):
+        result["members"] = len(members)
+    kind = str(meta.get("kind") or "").strip().lower()
+    if kind in {"image", "video", "audio"}:
+        result["source_kind"] = kind
+    if kind == "bundle" or len(tensors) > 1 or result["members"] > 1:
+        result["kind"] = "bundle"
+        if not result["members"]:
+            result["members"] = len(tensors)
+    result["members"] = int(result["members"] or (1 if result["kind"] == "single" else 0))
+
+    primary = tensors.get("latent")
+    if not isinstance(primary, dict):
+        primary = next(iter(tensors.values()))
+    if isinstance(primary, dict):
+        dtype = str(primary.get("dtype") or "").upper()
+        if dtype:
+            result["dtype"] = dtype.lower() if not result["dtype"] else result["dtype"]
+        result["tokens"] = _refmod_tensor_tokens(primary)
+    result["valid"] = True
+    return result
+
+
+def rewrite_refmod_metadata(path: Path, updates: dict[str, Any]) -> dict[str, Any]:
+    """原地改写 RefMod 的 metadata，保留张量数据区与所有 tensor 定义。
+
+    safetensors 布局：8 字节小端 header 长度 + JSON header + 张量数据区。
+    tensor.data_offsets 相对数据区起点，因此 header 变长不影响数据。
+    写临时文件后原子替换，失败时原文件不受影响。
+    """
+    header = _read_safetensors_header(path)
+    metadata = header.get("__metadata__")
+    if not isinstance(metadata, dict):
+        metadata = {}
+    raw_meta = metadata.get("refmod_meta")
+    if isinstance(raw_meta, str):
+        try:
+            meta = json.loads(raw_meta)
+        except ValueError:
+            meta = {}
+    else:
+        meta = dict(raw_meta) if isinstance(raw_meta, dict) else {}
+
+    for key in ("name", "label", "description", "concept", "concept_type"):
+        if key in updates:
+            meta[key] = updates[key]
+    if "retention" in updates:
+        retention = updates["retention"]
+        config_raw = meta.get("refmod_config")
+        if isinstance(config_raw, str):
+            try:
+                config = json.loads(config_raw)
+            except ValueError:
+                config = {}
+        else:
+            config = dict(config_raw) if isinstance(config_raw, dict) else {}
+        if retention == "":
+            config.pop("retention", None)
+        else:
+            try:
+                config["retention"] = float(retention)
+            except (TypeError, ValueError):
+                config["retention"] = retention
+        meta["refmod_config"] = json.dumps(config, ensure_ascii=False)
+        meta["retention"] = retention
+
+    metadata["refmod_meta"] = json.dumps(meta, ensure_ascii=False)
+    header["__metadata__"] = metadata
+    encoded = json.dumps(header, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    if len(encoded) > 32 * 1024 * 1024:
+        raise ApiError("改写后的 RefMod 文件头过大。")
+    raw_length = struct.pack("<Q", len(encoded))
+
+    with path.open("rb") as handle:
+        old_length = struct.unpack("<Q", handle.read(8))[0]
+        handle.seek(8 + old_length)
+        tensor_data = handle.read()
+
+    temporary = path.with_name(path.name + ".tmp-meta")
+    try:
+        with temporary.open("wb") as handle:
+            handle.write(raw_length)
+            handle.write(encoded)
+            handle.write(tensor_data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    except OSError as error:
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise ApiError(f"无法写入 RefMod：{error}") from error
+    return inspect_refmod(path, path.parent.parent)
+
+
+def make_refmod_thumbnail(job: dict[str, Any]) -> None:
+    """烘焙成功后，用第一张图片参考生成一张列表缩略图。
+
+    缩略图与 safetensors 同名、后缀 .thumb.png，位于 refmods 目录。
+    依赖 Pillow，未安装时静默跳过，不影响烘焙主流程。
+    """
+    if job.get("kind") != "refmod":
+        return
+    output = Path(job.get("output_path") or "")
+    if not output.is_file():
+        return
+    thumb = output.with_name(output.stem + ".thumb.png")
+    references = job.get("params", {}).get("refs") or []
+    source: Path | None = None
+    for raw in references:
+        spec = str(raw).strip()
+        head, sep, tail = spec.rpartition(":")
+        if sep and re.fullmatch(r"(?:\d+(?:\.\d+)?mp|\d{2,5}x\d{2,5}|match|max)", tail, re.IGNORECASE):
+            spec = head
+        candidate = Path(spec)
+        if candidate.is_file() and candidate.suffix.lower() in UPSCALE_IMAGE_EXTENSIONS:
+            source = candidate
+            break
+    if source is None:
+        return
+    try:
+        from PIL import Image, ImageOps
+        with Image.open(source) as image:
+            image = ImageOps.exif_transpose(image).convert("RGB")
+            image.thumbnail((256, 256), Image.LANCZOS)
+            image.save(thumb, "PNG", optimize=True)
+    except Exception:
+        pass
+
+
+def scan_refmods(models_dir: Path) -> dict[str, Any]:
+    directory = refmods_directory(models_dir)
+    result = {
+        "directory": str(directory),
+        "exists": directory.is_dir(),
+        "refmods": [],
+    }
+    if not directory.is_dir():
+        return result
+    try:
+        candidates = sorted(directory.glob("*.safetensors"), key=lambda item: item.name.lower())
+    except OSError:
+        candidates = []
+    result["refmods"] = [inspect_refmod(path, models_dir) for path in candidates if path.is_file()]
+    return result
+
+
+def _refmod_ref_spec(raw: Any, index: int) -> tuple[str, str, str]:
+    if isinstance(raw, dict):
+        path_value = str(raw.get("path") or "").strip()
+        size_value = str(raw.get("size") or raw.get("sizeMode") or "").strip()
+    else:
+        path_value = str(raw or "").strip()
+        size_value = ""
+    if not path_value:
+        raise ApiError(f"第 {index} 个 RefMod 参考素材缺少路径。")
+    path = Path(path_value)
+    if not path.is_file():
+        raise ApiError(f"找不到 RefMod 参考素材：{path_value}")
+    suffix = path.suffix.lower()
+    size = size_value.lower()
+    if size in {"match", "max"}:
+        if suffix not in UPSCALE_IMAGE_EXTENSIONS:
+            raise ApiError(f"第 {index} 个参考素材不是图片，不能使用 :{size}。")
+    elif size:
+        if re.fullmatch(r"\d+(?:\.\d+)?mp", size):
+            pass
+        elif re.fullmatch(r"\d{2,5}x\d{2,5}", size):
+            width, height = (int(part) for part in size.split("x", 1))
+            if width < 64 or height < 64 or width > 16384 or height > 16384:
+                raise ApiError(f"第 {index} 个参考素材尺寸超出范围。")
+            size = f"{width}x{height}"
+        else:
+            raise ApiError(f"第 {index} 个参考素材尺寸格式无效。")
+        if suffix in {".wav", ".mp3", ".flac", ".ogg", ".m4a"}:
+            raise ApiError(f"第 {index} 个参考素材是音频，不能带尺寸修饰。")
+    resolved = str(path.resolve())
+    spec = resolved
+    if size:
+        spec += f":{size}"
+    return spec, resolved, suffix
+
+
+def _validate_refmod_name(name: str) -> str:
+    cleaned = str(name or "").strip()
+    if not REFMOD_NAME_RE.fullmatch(cleaned):
+        raise ApiError("RefMod 名称只能包含字母、数字、点、下划线和短横线，且不能以符号开头。")
+    return cleaned
+
+
+def _parse_retention(value: Any) -> str:
+    text = str(value or "").strip().lower()
+    if not text:
+        return ""
+    if text in REFMOD_RETENTION_PRESETS:
+        return text
+    try:
+        number = float(text)
+    except ValueError as error:
+        raise ApiError("RefMod 保留度必须是 0 到 1，或预设名称。") from error
+    if not math.isfinite(number) or number < 0 or number > 1:
+        raise ApiError("RefMod 保留度应在 0 到 1 之间。")
+    return f"{number:g}"
+
+
+def build_refmod_command(
+    payload: dict[str, Any],
+    settings: dict[str, Any],
+    output_path: Path,
+) -> tuple[list[str], dict[str, Any]]:
+    tela = Path(settings["tela_path"])
+    if not tela.is_file():
+        raise ApiError("找不到 Tela 可执行文件，请先在“模型路径”中配置。", 409)
+
+    raw_refs = payload.get("refs")
+    if not isinstance(raw_refs, list) or not raw_refs:
+        raise ApiError("烘焙 RefMod 至少需要一个参考图片、视频或音频。")
+    if len(raw_refs) > 256:
+        raise ApiError("一个 RefMod 最多支持 256 个参考素材。")
+    refs: list[dict[str, Any]] = []
+    for index, raw in enumerate(raw_refs, 1):
+        spec, resolved, suffix = _refmod_ref_spec(raw, index)
+        refs.append(
+            {
+                "path": resolved,
+                "spec": spec,
+                "suffix": suffix,
+            }
+        )
+
+    name = _validate_refmod_name(str(payload.get("name") or ""))
+    models_dir = Path(settings["models_dir"])
+    directory = refmods_directory(models_dir)
+    output_path = output_path.resolve()
+    if output_path.parent != directory.resolve() or output_path.suffix.lower() != ".safetensors":
+        raise ApiError("RefMod 输出必须位于模型目录的 refmods 文件夹内。")
+    if output_path.exists() and not bool(payload.get("overwrite")):
+        raise ApiError(
+            f"RefMod「{name}」已存在。请开启“覆盖同名 RefMod”、删除旧文件或换一个名称。",
+            409,
+        )
+
+    label = str(payload.get("label") or "").strip()
+    concept = str(payload.get("concept") or "").strip()
+    description = str(payload.get("description") or "").strip()
+    if len(label) > 160 or len(concept) > 40 or len(description) > 1000:
+        raise ApiError("RefMod 标签、概念或描述过长。")
+    retention = _parse_retention(payload.get("retention"))
+    dtype = str(payload.get("dtype") or "f32").strip().lower()
+    if dtype not in {"f32", "f16", "bf16"}:
+        raise ApiError("RefMod dtype 仅支持 f32、f16 或 bf16。")
+    mask = _resolve_file_payload(payload.get("mask"), "RefMod 遮罩")
+    max_seconds = payload.get("max_seconds")
+    frames = payload.get("frames")
+    size = str(payload.get("size") or "").strip()
+
+    command = [
+        str(tela),
+        "refmod",
+        "--models",
+        settings["models_dir"],
+    ]
+    for item in refs:
+        command.extend(["--ref", item["spec"]])
+    if label:
+        command.extend(["--name", label])
+    if concept:
+        command.extend(["--concept", concept])
+    if description:
+        command.extend(["--description", description])
+    if retention:
+        command.extend(["--retention", retention])
+    if mask:
+        command.extend(["--mask", mask])
+    if dtype != "f32":
+        command.extend(["--dtype", dtype])
+    if max_seconds not in (None, ""):
+        try:
+            max_seconds_value = float(max_seconds)
+        except (TypeError, ValueError) as error:
+            raise ApiError("RefMod 音频最长秒数无效。") from error
+        if not math.isfinite(max_seconds_value) or max_seconds_value <= 0 or max_seconds_value > 600:
+            raise ApiError("RefMod 音频最长秒数应在 0 到 600 之间。")
+        command.extend(["--max-seconds", f"{max_seconds_value:g}"])
+    if frames not in (None, ""):
+        try:
+            frames_value = int(frames)
+        except (TypeError, ValueError) as error:
+            raise ApiError("RefMod 视频帧数上限无效。") from error
+        if frames_value < 1 or frames_value > 10000:
+            raise ApiError("RefMod 视频帧数上限应在 1 到 10000 之间。")
+        command.extend(["--frames", str(frames_value)])
+    if size:
+        if not re.fullmatch(r"\d+(?:\.\d+)?mp|\d{2,5}x\d{2,5}", size.lower()):
+            raise ApiError("RefMod 烘焙尺寸格式无效，请使用 1.0mp 或 1024x1024。")
+        command.extend(["--size", size.lower()])
+    device = str(settings.get("device", "0"))
+    if device and device != "auto":
+        command.extend(["--device", device])
+    command.extend(["-o", str(output_path)])
+
+    normalized: dict[str, Any] = {
+        "kind": "refmod",
+        "mode": "refmod",
+        "name": name,
+        "label": label,
+        "concept": concept,
+        "description": description,
+        "retention": retention,
+        "dtype": dtype,
+        "mask": mask,
+        "refs": [item["spec"] for item in refs],
+        "max_seconds": max_seconds,
+        "frames": frames,
+        "size": size,
+        "output_file": output_path.name,
+        "warnings": [],
+        "prompt": "",
+        "checkpoint": "",
+    }
+    return command, normalized
+
+
 def build_render_command(
     payload: dict[str, Any],
     settings: dict[str, Any],
     output_path: Path,
+    capabilities: dict[str, Any] | None = None,
 ) -> tuple[list[str], dict[str, Any]]:
     tela = Path(settings["tela_path"])
     if not tela.is_file():
@@ -1062,7 +2681,13 @@ def build_render_command(
     if mode not in {"ref2va", "fl2va", "t2va", "image"}:
         raise ApiError("未知生成模式。")
 
+    storyboard = _normalize_storyboard(payload.get("storyboard") or payload.get("shots"))
+    if storyboard and mode == "image":
+        raise ApiError("H3-Image 模式不支持故事板分镜。")
+
     prompt = str(payload.get("prompt") or "").strip()
+    if not prompt and storyboard:
+        prompt = " || ".join(str(shot["prompt"]) for shot in storyboard)
     if not prompt:
         raise ApiError("请填写正向提示词。")
     if len(prompt) > 20000:
@@ -1104,8 +2729,18 @@ def build_render_command(
         seed = int(payload.get("seed") if payload.get("seed") is not None else -1)
     except (TypeError, ValueError) as error:
         raise ApiError("帧数、步数、CFG 或种子格式无效。") from error
+    if (
+        storyboard
+        and abs(cfg - 1.0) < 1e-9
+        and storyboard[0].get("cfg") is not None
+    ):
+        cfg = float(storyboard[0]["cfg"])
     if mode == "image":
         frames = 1
+    elif storyboard:
+        storyboard_frames = sum(int(shot["frames"]) for shot in storyboard)
+        if frames != storyboard_frames:
+            frames = storyboard_frames
     else:
         frames = align_frames_up(frames)
     if frames > 5000:
@@ -1149,8 +2784,12 @@ def build_render_command(
                     "url": str(raw.get("url") or ""),
                 }
             )
-    if mode == "ref2va" and not references:
-        raise ApiError("Ref2VA 模式至少需要一张参考图、一个视频或一段音频。")
+    refmods = _normalize_refmod_specs(payload.get("refmods"), "RefMod")
+    if mode == "ref2va" and not references and not refmods:
+        raise ApiError(
+            "Ref2VA 模式至少需要一张参考图、一个视频、一段音频，"
+            "或一个已烘焙的 RefMod。"
+        )
 
     first_frame = ""
     last_frame = ""
@@ -1169,6 +2808,7 @@ def build_render_command(
             raise ApiError("FL2VA 模式至少需要首帧或尾帧图片。")
 
     loras: list[dict[str, Any]] = []
+    prequantized_checkpoint = _is_prequantized_checkpoint(checkpoint)
     for raw in payload.get("loras") or []:
         if not isinstance(raw, dict):
             continue
@@ -1184,6 +2824,8 @@ def build_render_command(
         modifier = str(raw.get("modifier") or "").strip().lower()
         if modifier and modifier not in {"fold", "branch", "ref"}:
             raise ApiError("LoRA 修饰符仅支持 fold、branch 或 ref。")
+        if prequantized_checkpoint and modifier in {"", "fold"}:
+            modifier = "branch"
         loras.append(
             {
                 "path": str(path.resolve()),
@@ -1213,10 +2855,11 @@ def build_render_command(
 
     upscaler = str(payload.get("upscaler") or "").strip()
     if upscaler and upscaler.lower() not in {"off", "none"}:
-        upscaler_path = _resolve_upscaler(upscaler, Path(settings["models_dir"]))
-        if upscaler_path is None:
-            raise ApiError(f"找不到超分模型：{upscaler}")
-        upscaler = upscaler_path
+        upscaler = _normalize_upscaler_spec(
+            upscaler,
+            Path(settings["models_dir"]),
+            allow_off=True,
+        )
 
     canvas = _resolve_file_payload(payload.get("canvas"), "画布素材")
     mask = _parse_mask(payload.get("mask"))
@@ -1236,7 +2879,7 @@ def build_render_command(
     slg = _parse_slg(payload.get("slg"))
     spectral = _parse_spectral(payload.get("spectral"))
     dials = _parse_repeatable(payload.get("dials"), "方向调节")
-    refmods = _parse_repeatable(payload.get("refmods"), "参考修饰")
+
     quants = _parse_quant(payload.get("quant"))
     crf = _parse_crf(payload.get("crf"))
     pix_fmt = _parse_pix_fmt(payload.get("pix_fmt"))
@@ -1260,9 +2903,121 @@ def build_render_command(
     if refiner_residency and refiner_residency not in {"auto", "host"}:
         raise ApiError("Refiner 驻留仅支持 auto 或 host。")
     dub = _resolve_file_payload(payload.get("dub"), "配音视频")
+    extend_clip = _parse_extend_clip(payload.get("extend_clip"))
+    extend_frames = _parse_nonnegative_int(payload.get("extend_frames"), "续写帧数")
+    extend_at_raw = payload.get("extend_at")
+    extend_at = (
+        _parse_nonnegative_int(extend_at_raw, "续写衔接帧")
+        if extend_at_raw not in (None, "")
+        else None
+    )
+    extend_no_audio = bool(payload.get("extend_no_audio"))
+    extend_soft = bool(payload.get("extend_soft"))
+    if extend_clip and mode == "image":
+        raise ApiError("H3-Image 模式不支持视频续写。")
+    if extend_clip and storyboard:
+        raise ApiError("故事板分镜与视频续写暂不支持同时使用，请二选一。")
+    if extend_clip and dub:
+        raise ApiError("视频续写与配音视频不能同时使用。")
+    if extend_clip and canvas and not extend_soft:
+        raise ApiError("视频续写与画布重绘同时使用时，需要开启续写软引导（:soft）。")
+    if not extend_clip and any(
+        (extend_frames > 0, extend_at is not None, extend_no_audio, extend_soft)
+    ):
+        raise ApiError("已填写续写选项，但还没有选择前续视频。")
     remake = _parse_onoff(payload.get("remake"))
     plato_key = _parse_required_path(payload.get("plato_key"), "Plato 密钥")
     dwd_adapter = _parse_required_path(payload.get("dwd_adapter"), "DWD 适配器")
+
+    structural_warnings: list[str] = []
+    if storyboard:
+        if window_frames not in {"", "0"} or window_overlap not in {"", "0"}:
+            structural_warnings.append(
+                "故事板由 Tela 按分镜逐段渲染，已忽略手动窗口帧数/重叠设置。"
+            )
+        window_frames = ""
+        window_overlap = ""
+        window_rope = ""
+        window_blend = ""
+
+    long_video_warnings: list[str] = []
+    if mode != "image" and not storyboard and frames > H3_MAX_SINGLE_PASS_FRAMES:
+        beat_count = count_prompt_window_beats(prompt)
+        recommended_beats = recommend_long_video_beats(frames)
+        if beat_count < 2:
+            raise ApiError(
+                f"视频时长 {frames / H3_FPS:.1f} 秒，超过 Tela 约 22 秒的单次稳定上限。"
+                "请在正向提示词中用 || 拆成多个连续镜头段，"
+                f"当前时长建议至少 {recommended_beats} 段。"
+            )
+        if cfg > 1:
+            raise ApiError("长视频分窗模式不支持 CFG > 1.0，请将 CFG 调整为 1.0。")
+
+        frames_auto = window_frames in {"", "0"}
+        overlap_auto = window_overlap in {"", "0"}
+        if frames_auto != overlap_auto:
+            raise ApiError(
+                "长视频自动分窗需要将“窗口帧数”和“窗口重叠”同时留空，"
+                "或同时填写手动值。"
+            )
+        if frames_auto:
+            computed_frames, computed_overlap = compute_window_for_beats(
+                frames, beat_count
+            )
+            window_frames = str(computed_frames)
+            window_overlap = str(computed_overlap)
+            window_rope = window_rope or "local"
+            long_video_warnings.append(
+                f"已按提示词的 {beat_count} 段 || 自动设置长视频分窗："
+                f"{computed_frames} 帧/窗，重叠 {computed_overlap} 帧。"
+            )
+
+        window_frames_value = int(window_frames)
+        window_overlap_value = int(window_overlap)
+        if window_overlap_value >= window_frames_value:
+            raise ApiError("窗口重叠必须小于窗口帧数。")
+        if window_frames_value > H3_MAX_SINGLE_PASS_FRAMES:
+            raise ApiError(
+                f"当前 {beat_count} 段 || 会让单个窗口达到 "
+                f"{window_frames_value / H3_FPS:.1f} 秒，超过约 22 秒上限；"
+                f"建议至少拆为 {recommended_beats} 段。"
+            )
+        actual_windows = count_h3_windows(
+            frames,
+            window_frames_value,
+            window_overlap_value,
+        )
+        if actual_windows != beat_count:
+            raise ApiError(
+                f"提示词有 {beat_count} 段 ||，但当前分窗会生成 "
+                f"{actual_windows} 个窗口；请调整提示词分段或窗口参数。"
+            )
+        if beat_count < recommended_beats:
+            long_video_warnings.append(
+                f"当前 {beat_count} 段 || 偏少，建议扩展到约 "
+                f"{recommended_beats} 段（每段 8–10 秒），以减少单窗负担。"
+            )
+        if (window_frames_value - 5) % 17 or (window_overlap_value - 5) % 17:
+            long_video_warnings.append(
+                "手动窗口参数未落在 17k+5 相位网格上，Tela 可能自动校正；"
+                "建议窗口帧数使用 73/90/107…，重叠使用 22/39/56…。"
+            )
+        if sampler in {
+            "res_multistep",
+            "dpmpp_2m",
+            "dpmpp_2m_sde",
+            "er_sde",
+            "dpmpp_3m_sde",
+        }:
+            if not window_blend or window_blend == "auto":
+                window_blend = "pin"
+                long_video_warnings.append(
+                    "多步采样器在分窗模式下已自动使用 pin 接缝策略。"
+                )
+            elif not window_blend.startswith("pin"):
+                raise ApiError(
+                    "多步采样器在长视频分窗模式下需要使用 pin 接缝策略。"
+                )
 
     normalized: dict[str, Any] = {
         "mode": mode,
@@ -1323,11 +3078,80 @@ def build_render_command(
         "preload_codecs": preload_codecs,
         "refiner_residency": refiner_residency,
         "dub": dub,
+        "extend_clip": extend_clip,
+        "extend_frames": extend_frames,
+        "extend_at": extend_at,
+        "extend_no_audio": extend_no_audio,
+        "extend_soft": extend_soft,
         "remake": remake,
         "plato_key": plato_key,
         "dwd_adapter": dwd_adapter,
+        "storyboard": storyboard,
+        "storyboard_path": "",
     }
 
+    if storyboard:
+        storyboard_path = _write_storyboard_file(output_path, storyboard)
+        normalized["storyboard_path"] = str(storyboard_path)
+
+    prompt_warnings: list[str] = []
+    prompt_lower = prompt.lower()
+    if mode == "ref2va" and (refmods or references):
+        if len(prompt) < 80:
+            prompt_warnings.append(
+                "人物替换提示词偏短。Ref2VA 在 CFG=1.0 下容易直接复刻参考画面，"
+                "建议使用六段式模板补全主体、动作、镜头、环境与声音。"
+            )
+        if not re.search(r"<(?:picture|subject|video|audio)\s*1>", prompt, re.IGNORECASE):
+            prompt_warnings.append(
+                "提示词没有引用 <Picture 1>、<Subject 1> 或 <Video 1>，"
+                "纯 RefMod 也应至少用 <Subject 1> 明确角色身份。"
+            )
+        if not re.search(
+            r"retention|preserv|identity|same person|consistent|一致|保持|同一人物",
+            prompt_lower,
+        ):
+            prompt_warnings.append(
+                "提示词没有描述身份保持范围。建议写明 fully_preserved、"
+                "attribute_transfer 与允许变化的服装/表情/背景。"
+            )
+
+    speech_requested = bool(
+        re.search(
+            r"\b(?:say|says|said|speak|speaks|speaking|talk|talks|talking|"
+            r"whisper|whispers|whispering|shout|shouts|shouting|sing|sings|"
+            r"singing|dialogue|line)\b|对白|台词|说话|说道|耳语|低语|喊|唱",
+            prompt,
+            re.IGNORECASE,
+        )
+    )
+    has_dialogue_tag = bool(
+        re.search(r"<d>\s*\[[^\]]+\].*?</d>", prompt, re.IGNORECASE | re.DOTALL)
+    )
+    has_speaker_id = bool(re.search(r"\(S\d+\)", prompt, re.IGNORECASE))
+    if speech_requested and audio != "forced" and not has_dialogue_tag:
+        prompt_warnings.append(
+            "提示词提到说话、耳语或演唱，但没有 <d>[Language] 原文</d>。"
+            "这容易出现乱码音频或口型错误；请写出逐字台词并标注语言。"
+        )
+    if has_dialogue_tag and not has_speaker_id:
+        prompt_warnings.append(
+            "提示词包含 <d> 对白，但没有稳定的 (S1)/(S2) 说话人标记。"
+            "请给每个说话角色绑定固定 ID。"
+        )
+    if audio == "forced" and (has_dialogue_tag or has_speaker_id):
+        prompt_warnings.append(
+            "当前音频模式为“沿用参考音频”（--audio forced）。"
+            "该模式不要再写 (S1) 或 <d> 标签，应描述角色对 <Audio 1> 的对白口型同步。"
+        )
+
+    if mode == "ref2va" and any(item.get("kind") == "video" for item in references) and audio == "generate":
+        prompt_warnings.append(
+            "当前包含参考视频且音频模式为“自动生成”。如需沿用参考视频的声音，"
+            "请把音频模式改为“沿用参考音频”（--audio forced）。"
+        )
+
+    warnings: list[str] = [*structural_warnings, *long_video_warnings, *prompt_warnings]
     command = [
         str(tela),
         "render",
@@ -1347,140 +3171,390 @@ def build_render_command(
         str(cfg),
         "--seed",
         str(seed),
-        "--spark",
-        "on" if spark else "off",
-        "--preview",
-        "off",
     ]
+    _append_supported_flag(
+        command, "--spark", ("on" if spark else "off",), capabilities, warnings
+    )
+    # Tela 的采样预览是 ANSI 虚拟屏幕，只有强制开启才会往管道输出 HUD 帧。
+    _append_supported_flag(
+        command, "--preview", ("on",), capabilities, warnings
+    )
+
     device = str(settings.get("device", "0"))
     if device and device != "auto":
-        command.extend(["--device", device])
+        _append_supported_flag(
+            command,
+            "--device",
+            (device,),
+            capabilities,
+            warnings,
+            critical=True,
+        )
+    for flag, setting_key in (
+        ("--vram-budget", "vram_budget"),
+        ("--ram-budget", "ram_budget"),
+        ("--spill-dir", "spill_dir"),
+    ):
+        value = str(settings.get(setting_key) or "").strip()
+        if value:
+            _append_supported_flag(
+                command, flag, (value,), capabilities, warnings
+            )
     if preset:
-        command.extend(["--preset", preset])
+        _append_supported_flag(
+            command, "--preset", (preset,), capabilities, warnings, critical=True
+        )
     if checkpoint:
-        command.extend(["--checkpoint", checkpoint])
+        _append_supported_flag(
+            command,
+            "--checkpoint",
+            (checkpoint,),
+            capabilities,
+            warnings,
+            critical=True,
+        )
     if negative_prompt:
-        command.extend(["--prompt-neg", negative_prompt])
+        _append_supported_flag(
+            command,
+            "--prompt-neg",
+            (negative_prompt,),
+            capabilities,
+            warnings,
+            critical=True,
+        )
     if text_encoder:
-        command.extend(["--text-encoder", text_encoder])
+        _append_supported_flag(
+            command,
+            "--text-encoder",
+            (text_encoder,),
+            capabilities,
+            warnings,
+            critical=True,
+        )
     if mode == "image":
-        command.extend(["--image-vae", image_vae or "auto"])
-    if pins:
-        command.extend(["--pins", pins])
-    if keyframe_until:
-        command.extend(["--keyframe-until", keyframe_until])
-    if knots:
-        command.extend(["--knots", knots])
-    if shift:
-        command.extend(["--shift", shift])
+        _append_supported_flag(
+            command,
+            "--image-vae",
+            (image_vae or "auto",),
+            capabilities,
+            warnings,
+            critical=True,
+        )
+    for flag, value in (
+        ("--pins", pins),
+        ("--keyframe-until", keyframe_until),
+        ("--knots", knots),
+        ("--shift", shift),
+    ):
+        if value:
+            _append_supported_flag(
+                command, flag, (value,), capabilities, warnings
+            )
     if upscaler:
-        command.extend(["--upscaler", upscaler])
+        _append_supported_flag(
+            command,
+            "--upscaler",
+            (upscaler,),
+            capabilities,
+            warnings,
+            critical=True,
+        )
     if canvas:
-        command.extend(["--canvas", canvas])
+        _append_supported_flag(
+            command, "--canvas", (canvas,), capabilities, warnings, critical=True
+        )
     if mask:
-        command.extend(["--mask", mask])
+        _append_supported_flag(
+            command, "--mask", (mask,), capabilities, warnings, critical=True
+        )
     if denoise is not None:
-        command.extend(["--denoise", f"{denoise:g}"])
+        _append_supported_flag(
+            command,
+            "--denoise",
+            (f"{denoise:g}",),
+            capabilities,
+            warnings,
+            critical=True,
+        )
     if diff_diffusion:
-        command.extend(["--diff-diffusion", diff_diffusion])
+        _append_supported_flag(
+            command,
+            "--diff-diffusion",
+            (diff_diffusion,),
+            capabilities,
+            warnings,
+        )
     if facefix:
-        command.append("--facefix")
+        _append_supported_flag(
+            command, "--facefix", (), capabilities, warnings, critical=True
+        )
     if controlnet:
-        command.extend(["--controlnet", controlnet])
+        _append_supported_flag(
+            command,
+            "--controlnet",
+            (controlnet,),
+            capabilities,
+            warnings,
+            critical=True,
+        )
     if control:
-        command.extend(["--control", control])
+        _append_supported_flag(
+            command, "--control", (control,), capabilities, warnings, critical=True
+        )
     for reference in references:
-        command.extend(["--ref", reference["path"]])
+        _append_supported_flag(
+            command,
+            "--ref",
+            (reference["path"],),
+            capabilities,
+            warnings,
+            critical=True,
+        )
     if first_frame:
-        command.extend(["--first-frame", first_frame])
+        _append_supported_flag(
+            command,
+            "--first-frame",
+            (first_frame,),
+            capabilities,
+            warnings,
+            critical=True,
+        )
     if last_frame:
-        command.extend(["--last-frame", last_frame])
+        _append_supported_flag(
+            command,
+            "--last-frame",
+            (last_frame,),
+            capabilities,
+            warnings,
+            critical=True,
+        )
+    if normalized["storyboard_path"]:
+        _append_supported_flag(
+            command,
+            "--shots",
+            (f"@{normalized['storyboard_path']}",),
+            capabilities,
+            warnings,
+            critical=True,
+        )
+    if extend_clip:
+        extend_spec = build_extend_spec(
+            extend_clip,
+            frames=extend_frames,
+            at=extend_at,
+            no_audio=extend_no_audio,
+            soft=extend_soft,
+        )
+        _append_supported_flag(
+            command,
+            "--extend",
+            (extend_spec,),
+            capabilities,
+            warnings,
+            critical=True,
+        )
     if mode != "image":
-        command.extend(["--audio", audio])
+        _append_supported_flag(
+            command,
+            "--audio",
+            (audio,),
+            capabilities,
+            warnings,
+        )
     if loras:
         for lora in loras:
             strength = format(lora["strength"], ".6g")
             suffix = f"{strength}:{lora['modifier']}" if lora["modifier"] else strength
-            command.extend(["--lora", f"{lora['path']}:{suffix}"])
+            _append_supported_flag(
+                command,
+                "--lora",
+                (f"{lora['path']}:{suffix}",),
+                capabilities,
+                warnings,
+                critical=True,
+            )
     else:
-        command.extend(["--lora", "none"])
-    for dial in dials:
-        command.extend(["--dial", dial])
-    for refmod in refmods:
-        command.extend(["--refmod", refmod])
-    for quant in quants:
-        command.extend(["--quant", quant])
-    if guidance:
-        command.extend(["--guidance", guidance])
-    if slg:
-        command.extend(["--slg", slg])
-    if spectral:
-        command.extend(["--spectral", spectral])
-    if ref_tokens:
-        command.extend(["--ref-tokens", ref_tokens])
-    if ref_mask:
-        command.extend(["--ref-mask", ref_mask])
-    if ref_vlm_drop:
-        command.extend(["--ref-vlm-drop", ref_vlm_drop])
-    if ref_cache:
-        command.extend(["--ref-cache", ref_cache])
-    if crf:
-        command.extend(["--crf", crf])
-    if pix_fmt:
-        command.extend(["--pix-fmt", pix_fmt])
-    if metadata:
-        command.extend(["--metadata", metadata])
-    if name_template:
-        command.extend(["--name", name_template])
-    if window_frames:
-        command.extend(["--window-frames", window_frames])
-    if window_overlap:
-        command.extend(["--window-overlap", window_overlap])
-    if window_rope:
-        command.extend(["--window-rope", window_rope])
-    if window_blend:
-        command.extend(["--window-blend", window_blend])
-    if cuda_graph:
-        command.extend(["--cuda-graph", cuda_graph])
-    if swiglu:
-        command.extend(["--swiglu-quant", swiglu])
-    if spark_reblock:
-        command.extend(["--spark-reblock-reuse", spark_reblock])
-    if gpu_limit:
-        command.extend(["--gpu-limit", gpu_limit])
-    if qkv_chunk:
-        command.extend(["--qkv-chunk", qkv_chunk])
-    if preload_codecs:
-        command.extend(["--preload-codecs", preload_codecs])
-    if refiner_residency:
-        command.extend(["--refiner-residency", refiner_residency])
-    if dub:
-        command.extend(["--dub", dub])
-    if remake:
-        command.extend(["--remake", remake])
-    if plato_key:
-        command.extend(["--plato-key", plato_key])
-    if dwd_adapter:
-        command.extend(["--dwd-adapter", dwd_adapter])
+        _append_supported_flag(
+            command, "--lora", ("none",), capabilities, warnings
+        )
+    for flag, values in (
+        ("--dial", dials),
+        ("--refmod", refmods),
+        ("--quant", quants),
+    ):
+        for value in values:
+            _append_supported_flag(
+                command, flag, (value,), capabilities, warnings
+            )
+    for flag, value in (
+        ("--guidance", guidance),
+        ("--slg", slg),
+        ("--spectral", spectral),
+        ("--ref-tokens", ref_tokens),
+        ("--ref-mask", ref_mask),
+        ("--ref-vlm-drop", ref_vlm_drop),
+        ("--ref-cache", ref_cache),
+        ("--crf", crf),
+        ("--pix-fmt", pix_fmt),
+        ("--metadata", metadata),
+        ("--name", name_template),
+        ("--window-frames", window_frames),
+        ("--window-overlap", window_overlap),
+        ("--window-rope", window_rope),
+        ("--window-blend", window_blend),
+        ("--cuda-graph", cuda_graph),
+        ("--swiglu-quant", swiglu),
+        ("--spark-reblock-reuse", spark_reblock),
+        ("--gpu-limit", gpu_limit),
+        ("--qkv-chunk", qkv_chunk),
+        ("--preload-codecs", preload_codecs),
+        ("--refiner-residency", refiner_residency),
+        ("--dub", dub),
+        ("--remake", remake),
+        ("--plato-key", plato_key),
+        ("--dwd-adapter", dwd_adapter),
+    ):
+        if value:
+            _append_supported_flag(
+                command, flag, (value,), capabilities, warnings
+            )
     if settings.get("offline"):
-        command.append("--offline")
+        _append_supported_flag(
+            command, "--offline", (), capabilities, warnings
+        )
     command.extend(["-o", str(output_path)])
+    normalized["warnings"] = list(dict.fromkeys(warnings))
+    metrics = estimate_render_metrics(normalized)
+    normalized["estimate"] = metrics
+    normalized["estimated_vram_gb"] = metrics["estimated_vram_gb"]
+    normalized["estimated_seconds"] = metrics["estimated_seconds"]
+    normalized["window_count"] = metrics["windows"]
     return command, normalized
+
+
+def _is_prequantized_checkpoint(path: str) -> bool:
+    name = Path(path).name.lower()
+    return any(token in name for token in ("int4", "w4a4", "nvfp4"))
+
+
+def preview_render_command(
+    payload: dict[str, Any],
+    settings: dict[str, Any],
+    capabilities: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    if str(payload.get("kind") or "").strip().lower() == "upscale":
+        return preview_upscale_command(payload, settings, capabilities)
+    extension = ".png" if str(payload.get("mode") or "").lower() == "image" else ".mp4"
+    output_path = Path(settings["output_dir"]) / f"tela-preview{extension}"
+    command, normalized = build_render_command(
+        payload,
+        settings,
+        output_path,
+        capabilities=capabilities,
+    )
+    if normalized["checkpoint"]:
+        valid, message, _ = checkpoint_mode_check(
+            Path(normalized["checkpoint"]),
+            normalized["mode"],
+        )
+        if not valid:
+            raise ApiError(message)
+        if message:
+            normalized["warnings"].append(message)
+    return {
+        "command": command_display(command),
+        "arguments": command[1:],
+        "warnings": normalized.get("warnings", []),
+        "output_path": str(output_path),
+        "estimate": normalized.get("estimate") or {},
+    }
 
 
 def public_job(job: dict[str, Any]) -> dict[str, Any]:
     value = {
         key: item
         for key, item in job.items()
-        if key not in {"output_path", "log_path"}
+        if key not in {"output_path", "log_path", "hud_lines", "hud_status"}
     }
+    value["kind"] = job.get("kind") or "render"
     output_path = Path(job.get("output_path") or "")
     value["output_available"] = output_path.is_file()
-    if value["output_available"] and job.get("status") == "completed":
+    if (
+        value["output_available"]
+        and job.get("status") == "completed"
+        and job.get("expose_output", True)
+    ):
         value["output_url"] = f"/api/jobs/{job['id']}/output"
     else:
         value["output_url"] = ""
+    if job.get("status") == "running" and job.get("started_epoch"):
+        value["elapsed_s"] = round(max(0.0, time.time() - float(job["started_epoch"])), 2)
+    value["peak_vram_mb"] = int(job.get("peak_vram_mb") or 0)
+    value["diagnosis"] = diagnose_job_error(job)
     return value
+
+
+def _pid_alive(pid: Any) -> bool:
+    try:
+        value = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if value <= 0:
+        return False
+    if os.name == "nt":
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(0x1000, False, value)
+        if not handle:
+            return False
+        try:
+            exit_code = ctypes.c_ulong()
+            if kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+                return exit_code.value == 259
+            return False
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(value, 0)
+        return True
+    except OSError:
+        return False
+
+
+def _query_gpu_memory_used_mb(device: Any) -> int:
+    executable = shutil.which("nvidia-smi")
+    if not executable:
+        return 0
+    command = [
+        executable,
+        "--query-gpu=memory.used",
+        "--format=csv,noheader,nounits",
+    ]
+    device_text = str(device or "").strip()
+    if device_text and device_text != "auto":
+        command.extend(["-i", device_text])
+    try:
+        completed = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=3,
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return 0
+    if completed.returncode != 0:
+        return 0
+    values: list[int] = []
+    for line in completed.stdout.splitlines():
+        try:
+            values.append(int(line.strip()))
+        except ValueError:
+            continue
+    return max(values) if values else 0
 
 
 class JobManager:
@@ -1510,11 +3584,79 @@ class JobManager:
             if not isinstance(job, dict) or not job.get("id"):
                 continue
             if job.get("status") in {"queued", "running"}:
-                job["status"] = "interrupted"
-                job["error"] = "WebUI 上次关闭时任务尚未完成。"
-                job["finished_at"] = utc_now()
-                changed = True
+                output_path = Path(job.get("output_path") or "")
+                output_ready = output_path.is_file() and output_path.stat().st_size > 0
+                if job.get("status") == "running" and _pid_alive(job.get("pid")) and not output_ready:
+                    # 渲染进程在服务重启后仍在运行，保留 running 状态由 _reconcile_orphans 追踪
+                    pass
+                elif output_ready:
+                    job["status"] = "completed"
+                    job["progress"] = 100.0
+                    job["error"] = ""
+                    job["finished_at"] = job.get("finished_at") or utc_now()
+                    if job.get("started_epoch"):
+                        job["elapsed_s"] = round(
+                            max(0.0, time.time() - float(job["started_epoch"])), 2
+                        )
+                    changed = True
+                else:
+                    job["status"] = "interrupted"
+                    job["error"] = "WebUI 上次关闭时任务尚未完成。"
+                    job["finished_at"] = utc_now()
+                    changed = True
             self.jobs[str(job["id"])] = job
+        if changed:
+            self._persist()
+
+    def _reconcile_orphans(self) -> None:
+        """收尾服务重启后遗留的任务：进程已退出或输出文件已生成时更新状态。"""
+        changed = False
+        with self.lock:
+            for job in self.jobs.values():
+                if self.current_id and self.current_id == job.get("id"):
+                    # 本进程正在执行的任务由 worker 收尾
+                    continue
+                status = job.get("status")
+                if status not in {"running", "interrupted"}:
+                    continue
+                output_path = Path(job.get("output_path") or "")
+                output_ready = output_path.is_file() and output_path.stat().st_size > 0
+                if status == "running":
+                    if job.get("pid"):
+                        if _pid_alive(job["pid"]):
+                            continue
+                    else:
+                        started_epoch = job.get("started_epoch")
+                        if started_epoch and time.time() - float(started_epoch) < 30:
+                            continue
+                    if output_ready:
+                        job["status"] = "completed"
+                        job["progress"] = 100.0
+                        job["error"] = ""
+                        job["finished_at"] = job.get("finished_at") or utc_now()
+                        if job.get("started_epoch"):
+                            job["elapsed_s"] = round(
+                                max(0.0, time.time() - float(job["started_epoch"])), 2
+                            )
+                        self._append_log(job, f"[done] 输出完成：{output_path.name}")
+                        self._write_sidecar(job)
+                    else:
+                        job["status"] = "interrupted"
+                        job["error"] = job.get("error") or "渲染进程已退出，未生成输出。"
+                        job["finished_at"] = job.get("finished_at") or utc_now()
+                    changed = True
+                elif status == "interrupted" and output_ready:
+                    job["status"] = "completed"
+                    job["progress"] = 100.0
+                    job["error"] = ""
+                    job["finished_at"] = job.get("finished_at") or utc_now()
+                    if job.get("started_epoch"):
+                        job["elapsed_s"] = round(
+                            max(0.0, time.time() - float(job["started_epoch"])), 2
+                        )
+                    self._append_log(job, f"[done] 输出完成：{output_path.name}")
+                    self._write_sidecar(job)
+                    changed = True
         if changed:
             self._persist()
 
@@ -1525,33 +3667,243 @@ class JobManager:
                 key=lambda job: job.get("created_at") or "",
                 reverse=True,
             )
-            write_json_atomic(self.jobs_file, ordered)
+            persisted = [
+                {
+                    key: value
+                    for key, value in job.items()
+                    if key not in {"hud_lines", "hud_status"}
+                }
+                for job in ordered
+            ]
+            write_json_atomic(self.jobs_file, persisted)
 
-    def list_jobs(self) -> list[dict[str, Any]]:
+    def list_jobs(self, include_internal: bool = False) -> list[dict[str, Any]]:
+        self._reconcile_orphans()
         with self.lock:
             ordered = sorted(
-                self.jobs.values(),
+                (
+                    job
+                    for job in self.jobs.values()
+                    if include_internal or job.get("kind") != "refmod"
+                ),
                 key=lambda job: job.get("created_at") or "",
                 reverse=True,
             )
             return [public_job(job) for job in ordered[:200]]
 
     def get_job(self, job_id: str) -> dict[str, Any]:
+        self._reconcile_orphans()
         with self.lock:
             job = self.jobs.get(job_id)
             if not job:
                 raise ApiError("任务不存在。", 404)
             return public_job(job)
 
-    def create_job(self, payload: dict[str, Any]) -> dict[str, Any]:
+    def history_stats(self, mode: str) -> dict[str, Any]:
+        """Summarize recent jobs of the same mode for the pre-flight panel."""
+        with self.lock:
+            jobs = [
+                job
+                for job in self.jobs.values()
+                if job.get("kind") != "refmod"
+                and str((job.get("params") or {}).get("mode") or "") == mode
+            ]
+        jobs.sort(key=lambda job: job.get("created_at") or "", reverse=True)
+        recent = jobs[:20]
+        completed = [job for job in recent if job.get("status") == "completed"]
+        failed = [
+            job
+            for job in recent
+            if job.get("status") in {"failed", "interrupted"}
+        ]
+        durations = [
+            float(job.get("elapsed_s") or 0)
+            for job in completed
+            if float(job.get("elapsed_s") or 0) > 0
+        ]
+        last_failure = failed[0] if failed else None
+        return {
+            "total": len(recent),
+            "completed": len(completed),
+            "failed": len(failed),
+            "average_elapsed_s": round(sum(durations) / len(durations), 1)
+            if durations
+            else 0.0,
+            "last_error": str((last_failure or {}).get("error") or ""),
+        }
+
+    def _recent_log_tail(self, job: dict[str, Any], limit: int = 30) -> str:
+        try:
+            lines = Path(job["log_path"]).read_text(
+                encoding="utf-8", errors="replace"
+            ).splitlines()
+        except OSError:
+            return ""
+        return "\n".join(lines[-limit:])
+
+    def retry_job(
+        self,
+        job_id: str,
+        capabilities: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        with self.lock:
+            source = self.jobs.get(job_id)
+            if not source:
+                raise ApiError("任务不存在。", 404)
+            if source.get("status") in {"queued", "running"}:
+                raise ApiError("任务正在排队或运行中，无需重试。", 409)
+            params = json.loads(
+                json.dumps(source.get("params") or {}, ensure_ascii=False)
+            )
+        if not params:
+            raise ApiError("该任务没有可复用的参数快照。", 409)
+        return self.create_job(params, capabilities=capabilities)
+
+    @staticmethod
+    def _new_job_id() -> str:
+        return datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(3)
+
+    def _create_command_job(
+        self,
+        command: list[str],
+        normalized: dict[str, Any],
+        *,
+        title: str,
+        output_path: Path,
+        output_extension: str,
+        job_id: str | None = None,
+        delete_output: bool = True,
+        expose_output: bool = True,
+        write_sidecar: bool = True,
+    ) -> dict[str, Any]:
         settings = self.settings_store.snapshot()
-        job_id = datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(3)
+        output_dir = Path(settings["output_dir"])
+        output_dir.mkdir(parents=True, exist_ok=True)
+        job_id = job_id or self._new_job_id()
+        log_path = output_dir / f"{job_id}.log"
+        clean_title = str(title or "").replace("\n", " ").strip() or "Tela 任务"
+        if len(clean_title) > 72:
+            clean_title = clean_title[:71] + "…"
+        job: dict[str, Any] = {
+            "id": job_id,
+            "kind": str(normalized.get("kind") or "render"),
+            "title": clean_title,
+            "status": "queued",
+            "progress": 0,
+            "error": "",
+            "created_at": utc_now(),
+            "started_at": "",
+            "finished_at": "",
+            "elapsed_s": 0.0,
+            "params": normalized,
+            "command": command[1:],
+            "command_display": command_display(command),
+            "output_path": str(output_path),
+            "output_extension": output_extension,
+            "log_path": str(log_path),
+            "hud_lines": [],
+            "hud_status": "",
+            "delete_output": bool(delete_output),
+            "expose_output": bool(expose_output),
+            "write_sidecar": bool(write_sidecar),
+        }
+        log_lines = [
+            f"[queued] {datetime.now().strftime('%H:%M:%S')} 任务已加入队列",
+            f"[command] {job['command_display']}",
+        ]
+        log_lines.extend(f"[warning] {warning}" for warning in normalized.get("warnings", []))
+        log_path.write_text("\n".join(log_lines) + "\n\n", encoding="utf-8")
+        with self.lock:
+            self.jobs[job_id] = job
+        self._persist()
+        self.queue.put(job_id)
+        return public_job(job)
+
+    def create_upscale_job(
+        self,
+        payload: dict[str, Any],
+        capabilities: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        settings = self.settings_store.snapshot()
+        source = _resolve_file_payload(
+            payload.get("source") or payload.get("input"),
+            "超分源文件",
+        )
+        if not source:
+            raise ApiError("请先选择要放大的图片或视频。")
+        extension = _upscale_output_extension(Path(source))
+        job_id = self._new_job_id()
+        output_dir = Path(settings["output_dir"])
+        output_dir.mkdir(parents=True, exist_ok=True)
+        output_path = output_dir / f"{job_id}{extension}"
+        command, normalized = build_upscale_command(
+            payload,
+            settings,
+            output_path,
+            capabilities=capabilities,
+        )
+        title = f"超分 · {normalized.get('source_name') or Path(source).name}"
+        return self._create_command_job(
+            command,
+            normalized,
+            title=title,
+            output_path=output_path,
+            output_extension=extension,
+            job_id=job_id,
+        )
+
+    def create_refmod_job(self, payload: dict[str, Any]) -> dict[str, Any]:
+        settings = self.settings_store.snapshot()
+        models_dir = Path(settings["models_dir"])
+        name = _validate_refmod_name(str(payload.get("name") or ""))
+        directory = refmods_directory(models_dir)
+        directory.mkdir(parents=True, exist_ok=True)
+        output_path = (directory / f"{name}.safetensors").resolve()
+        command, normalized = build_refmod_command(payload, settings, output_path)
+        title = f"RefMod · {normalized.get('label') or name}"
+        return self._create_command_job(
+            command,
+            normalized,
+            title=title,
+            output_path=output_path,
+            output_extension=".safetensors",
+            delete_output=False,
+            expose_output=False,
+            write_sidecar=False,
+        )
+
+    def create_job(
+        self,
+        payload: dict[str, Any],
+        capabilities: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        kind = str(payload.get("kind") or "").strip().lower()
+        if kind == "upscale":
+            return self.create_upscale_job(payload, capabilities=capabilities)
+        if kind == "refmod":
+            return self.create_refmod_job(payload)
+        settings = self.settings_store.snapshot()
+        job_id = self._new_job_id()
         extension = ".png" if payload.get("mode") == "image" else ".mp4"
         output_dir = Path(settings["output_dir"])
         output_dir.mkdir(parents=True, exist_ok=True)
         output_path = output_dir / f"{job_id}{extension}"
         log_path = output_dir / f"{job_id}.log"
-        command, normalized = build_render_command(payload, settings, output_path)
+        command, normalized = build_render_command(
+            payload,
+            settings,
+            output_path,
+            capabilities=capabilities,
+        )
+        if normalized["checkpoint"]:
+            valid, message, _ = checkpoint_mode_check(
+                Path(normalized["checkpoint"]),
+                normalized["mode"],
+            )
+            if not valid:
+                raise ApiError(message, 409)
+            if message:
+                normalized["warnings"].append(message)
         title = normalized["prompt"].replace("\n", " ").strip()
         if len(title) > 72:
             title = title[:71] + "…"
@@ -1571,12 +3923,15 @@ class JobManager:
             "output_path": str(output_path),
             "output_extension": extension,
             "log_path": str(log_path),
+            "hud_lines": [],
+            "hud_status": "",
         }
-        log_path.write_text(
-            f"[queued] {datetime.now().strftime('%H:%M:%S')} 任务已加入队列\n"
-            f"[command] {job['command_display']}\n\n",
-            encoding="utf-8",
-        )
+        log_lines = [
+            f"[queued] {datetime.now().strftime('%H:%M:%S')} 任务已加入队列",
+            f"[command] {job['command_display']}",
+        ]
+        log_lines.extend(f"[warning] {warning}" for warning in normalized["warnings"])
+        log_path.write_text("\n".join(log_lines) + "\n\n", encoding="utf-8")
         with self.lock:
             self.jobs[job_id] = job
         self._persist()
@@ -1610,6 +3965,40 @@ class JobManager:
             threading.Timer(3.0, self._force_kill, args=(process,)).start()
         return self.get_job(job_id)
 
+    def delete_job(self, job_id: str) -> dict[str, Any]:
+        with self.lock:
+            job = self.jobs.get(job_id)
+            if not job:
+                raise ApiError("任务不存在。", 404)
+            if job["status"] in {"queued", "running"} or self.current_id == job_id:
+                raise ApiError("任务正在排队或运行中，请先停止后再删除。", 409)
+            self.jobs.pop(job_id, None)
+            candidates = [job.get("log_path")]
+            if job.get("delete_output", True):
+                candidates.append(job.get("output_path"))
+            output_path = job.get("output_path")
+            if output_path and job.get("delete_output", True):
+                candidates.append(str(Path(output_path).with_suffix(".meta.json")))
+                candidates.append(
+                    str(Path(output_path).with_name(f"{Path(output_path).stem}.storyboard.json"))
+                )
+            storyboard_path = (job.get("params") or {}).get("storyboard_path")
+            if storyboard_path:
+                candidates.append(str(storyboard_path))
+            removed: list[str] = []
+            for raw in candidates:
+                if not raw:
+                    continue
+                path = Path(raw)
+                try:
+                    if path.is_file():
+                        path.unlink()
+                        removed.append(str(path))
+                except OSError:
+                    pass
+            self._persist()
+        return {"ok": True, "id": job_id, "removed": removed}
+
     @staticmethod
     def _force_kill(process: subprocess.Popen[str]) -> None:
         try:
@@ -1627,6 +4016,32 @@ class JobManager:
         except OSError:
             pass
 
+    @staticmethod
+    def _write_sidecar(job: dict[str, Any]) -> None:
+        """在输出文件旁写入参数快照，便于脱离 jobs.json 复现。"""
+        if not job.get("write_sidecar", True):
+            return
+        output_path = Path(job["output_path"])
+        sidecar = output_path.with_suffix(".meta.json")
+        payload = {
+            "id": job["id"],
+            "title": job["title"],
+            "status": job["status"],
+            "created_at": job.get("created_at", ""),
+            "started_at": job.get("started_at", ""),
+            "finished_at": job.get("finished_at", ""),
+            "elapsed_s": job.get("elapsed_s", 0.0),
+            "peak_vram_mb": job.get("peak_vram_mb", 0),
+            "diagnosis": diagnose_job_error(job),
+            "output": output_path.name,
+            "params": job.get("params", {}),
+            "command": job.get("command", []),
+        }
+        try:
+            write_json_atomic(sidecar, payload)
+        except OSError:
+            pass
+
     def read_logs(self, job_id: str, tail: int = 300) -> dict[str, Any]:
         with self.lock:
             job = self.jobs.get(job_id)
@@ -1634,6 +4049,8 @@ class JobManager:
                 raise ApiError("任务不存在。", 404)
             log_path = Path(job["log_path"])
             status = job["status"]
+            hud_lines = list(job.get("hud_lines") or [])
+            hud_status = str(job.get("hud_status") or "")
         try:
             lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()
         except OSError:
@@ -1644,6 +4061,8 @@ class JobManager:
             "status": status,
             "text": "\n".join(lines[-tail:]),
             "line_count": len(lines),
+            "hud_lines": hud_lines,
+            "hud_status": hud_status,
         }
 
     def _update_progress(self, job: dict[str, Any], line: str) -> None:
@@ -1663,10 +4082,32 @@ class JobManager:
                 total = max(1, int(step_match.group(2)))
                 new_progress = min(96.0, current / total * 96.0)
         if new_progress is not None:
-            current_progress = float(job.get("progress") or 0)
-            job["progress"] = max(current_progress, min(96.0, new_progress))
-            if job.get("started_at") and not job.get("started_epoch"):
-                pass
+            self._apply_progress(job, new_progress)
+
+    @staticmethod
+    def _apply_progress(job: dict[str, Any], candidate: float) -> None:
+        current_progress = float(job.get("progress") or 0)
+        job["progress"] = max(current_progress, min(96.0, candidate))
+
+    def _update_hud_progress(self, job: dict[str, Any], rows: list[str]) -> None:
+        """Tela HUD reports `step N/M` plus a bar; it has no numeric percent.
+
+        Spark percentages and VRAM numbers also appear in the same frame, so a
+        generic `N%` scan would produce bogus values.  Only the stage label and
+        step counter are trustworthy here.
+        """
+        for row in rows:
+            plain = strip_ansi(row).replace("▀", "")
+            step_match = re.search(r"\bstep\s+(\d+)\s*/\s*(\d+)\b", plain, re.IGNORECASE)
+            if step_match:
+                current = int(step_match.group(1))
+                total = max(1, int(step_match.group(2)))
+                self._apply_progress(job, min(96.0, current / total * 96.0))
+                continue
+            if re.search(r"\bdone\s+\d+\s*/\s*\d+\b", plain, re.IGNORECASE):
+                self._apply_progress(job, 96.0)
+            elif re.search(r"\bdecode\b", plain, re.IGNORECASE):
+                self._apply_progress(job, 92.0)
 
     def _worker_loop(self) -> None:
         while not self.stop_event.is_set():
@@ -1685,12 +4126,25 @@ class JobManager:
                 job["started_at"] = utc_now()
                 job["started_epoch"] = time.time()
                 job["progress"] = 1.0
+                job["hud_lines"] = []
+                job["hud_status"] = ""
+                job["peak_vram_mb"] = 0
+                job["error_detail"] = ""
                 settings = self.settings_store.snapshot()
                 command = [settings["tela_path"], *job["command"]]
                 self._append_log(job, f"[start] {datetime.now().strftime('%H:%M:%S')} Tela 已启动")
                 self._persist()
             process: subprocess.Popen[str] | None = None
+            prepared = None
+            vram_stop = threading.Event()
+            vram_thread: threading.Thread | None = None
             try:
+                prepared = prepare_tela_command(command)
+                command = prepared.arguments
+                if prepared.warnings:
+                    with self.lock:
+                        for warning in prepared.warnings:
+                            self._append_log(job, f"[compat] {warning}")
                 process = subprocess.Popen(
                     command,
                     cwd=str(APP_ROOT),
@@ -1706,15 +4160,97 @@ class JobManager:
                 with self.lock:
                     self.current_process = process
                     self.current_id = job_id
+                    job["pid"] = process.pid
+                    self._persist()
+
+                def monitor_vram() -> None:
+                    while not vram_stop.is_set():
+                        used = _query_gpu_memory_used_mb(settings.get("device"))
+                        if used > 0:
+                            with self.lock:
+                                job["peak_vram_mb"] = max(
+                                    int(job.get("peak_vram_mb") or 0),
+                                    used,
+                                )
+                        vram_stop.wait(2.0)
+
+                if shutil.which("nvidia-smi"):
+                    vram_thread = threading.Thread(
+                        target=monitor_vram,
+                        name=f"vram-{job_id}",
+                        daemon=True,
+                    )
+                    vram_thread.start()
+                logged_hud_keys: set[str] = set()
+
+                def hud_log_key(text: str) -> str:
+                    match = re.search(r"\b(step|done)\s+\d+\s*/\s*\d+\b", text, re.IGNORECASE)
+                    if match:
+                        return match.group(0).lower()
+                    match = re.search(r"\b(encode|decode|calibrate|vram|compute)\b", text, re.IGNORECASE)
+                    if match:
+                        return match.group(1).lower()
+                    return text.split("(")[0].strip()[:80]
+
+                def on_hud(rows: list[str]) -> None:
+                    pictures: list[str] = []
+                    texts: list[str] = []
+                    for row in rows:
+                        picture, text = split_hud_row(row)
+                        pictures.append(picture)
+                        plain = strip_ansi(text).replace("▀", "").strip()
+                        if plain:
+                            texts.append(plain)
+                    with self.lock:
+                        # 预览区只保留半块采样画面；右侧状态列写进实时日志。
+                        # Tela 首帧是固定棋盘占位图，跳过直到第一张真实采样画面。
+                        if not is_placeholder_frame(pictures):
+                            job["hud_lines"] = pictures
+                        self._update_hud_progress(job, texts)
+                        for text in texts:
+                            key = hud_log_key(text)
+                            if key not in logged_hud_keys and len(logged_hud_keys) < 200:
+                                logged_hud_keys.add(key)
+                                self._append_log(job, f"[hud] {text}")
+
+                def on_hud_status(raw: str) -> None:
+                    plain = strip_ansi(raw).strip()[:200]
+                    with self.lock:
+                        job["hud_status"] = plain
+                        if plain:
+                            self._update_progress(job, plain)
+
+                def on_hud_log(raw: str) -> None:
+                    line = strip_ansi(raw).strip()
+                    if not line:
+                        return
+                    with self.lock:
+                        self._append_log(job, line)
+                        self._update_progress(job, line)
+
+                hud_parser = TelaHudParser(
+                    on_frame=on_hud,
+                    on_status=on_hud_status,
+                    on_log=on_hud_log,
+                )
                 if process.stdout is not None:
-                    for raw_line in iter(process.stdout.readline, ""):
-                        line = strip_ansi(raw_line).strip()
-                        if not line:
-                            continue
-                        with self.lock:
-                            self._append_log(job, line)
-                            self._update_progress(job, line)
+                    reader = process.stdout
+                    while True:
+                        chunk = reader.read1(8192) if hasattr(reader, "read1") else reader.read(1)
+                        if not chunk:
+                            break
+                        hud_parser.feed(chunk)
+                    hud_parser.flush()
                 return_code = process.wait()
+                vram_stop.set()
+                if vram_thread is not None:
+                    vram_thread.join(timeout=3)
+                output_error = ""
+                if return_code == 0:
+                    try:
+                        prepared.finalize()
+                    except OSError as error:
+                        output_error = str(error)
                 with self.lock:
                     canceled = bool(job.get("cancel_requested"))
                     output_exists = Path(job["output_path"]).is_file()
@@ -1728,33 +4264,70 @@ class JobManager:
                         job["progress"] = 100.0
                         job["finished_at"] = utc_now()
                         self._append_log(job, f"[done] 输出完成：{Path(job['output_path']).name}")
+                        if job.get("kind") == "refmod":
+                            make_refmod_thumbnail(job)
+                    elif output_error:
+                        job["status"] = "failed"
+                        job["error"] = f"输出文件写入失败：{output_error}"
+                        job["finished_at"] = utc_now()
+                        self._append_log(job, f"[error] {job['error']}")
                     elif return_code == 0:
                         job["status"] = "failed"
                         job["error"] = "Tela 已结束，但未找到输出文件。"
+                        job["error_detail"] = self._recent_log_tail(job)
                         job["finished_at"] = utc_now()
                         self._append_log(job, f"[error] {job['error']}")
                     else:
                         job["status"] = "failed"
                         job["error"] = f"Tela 退出码：{return_code}"
+                        job["error_detail"] = self._recent_log_tail(job)
                         job["finished_at"] = utc_now()
                         self._append_log(job, f"[error] {job['error']}")
                     if job["status"] != "completed":
                         job["finished_at"] = job.get("finished_at") or utc_now()
+                    self._write_sidecar(job)
                     self._persist()
             except OSError as error:
+                vram_stop.set()
+                if vram_thread is not None:
+                    vram_thread.join(timeout=2)
                 with self.lock:
                     job["status"] = "failed"
                     job["error"] = f"无法启动 Tela：{error}"
                     job["finished_at"] = utc_now()
                     self._append_log(job, f"[error] {job['error']}")
+                    job["error_detail"] = self._recent_log_tail(job)
+                    self._write_sidecar(job)
+                    self._persist()
+            except Exception as error:
+                vram_stop.set()
+                if vram_thread is not None:
+                    vram_thread.join(timeout=2)
+                if process is not None and process.poll() is None:
+                    try:
+                        process.terminate()
+                    except OSError:
+                        pass
+                with self.lock:
+                    job["status"] = "failed"
+                    job["error"] = f"渲染任务异常：{error}"
+                    job["finished_at"] = utc_now()
+                    self._append_log(job, f"[error] {job['error']}")
+                    job["error_detail"] = self._recent_log_tail(job)
+                    self._write_sidecar(job)
                     self._persist()
             finally:
+                vram_stop.set()
+                if vram_thread is not None and vram_thread.is_alive():
+                    vram_thread.join(timeout=2)
                 if process is not None:
                     try:
                         if process.stdout is not None:
                             process.stdout.close()
                     except OSError:
                         pass
+                if prepared is not None:
+                    prepared.cleanup()
                 with self.lock:
                     if self.current_id == job_id:
                         self.current_process = None
@@ -1785,7 +4358,211 @@ class App:
         self.settings.snapshot()
         self.inspector = ModelInspector(self.settings)
         self.jobs = JobManager(self.settings)
+        self.downloads = ModelDownloadManager(
+            self.settings,
+            DATA_DIR / "model_downloads.json",
+        )
         self.presets = parse_presets()
+
+    def capabilities(self) -> dict[str, Any]:
+        inspection = self.inspector.get()
+        capabilities = inspection.get("system", {}).get("capabilities")
+        return capabilities if isinstance(capabilities, dict) else {}
+
+    def create_job(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return self.jobs.create_job(payload, capabilities=self.capabilities())
+
+    def retry_job(self, job_id: str) -> dict[str, Any]:
+        return self.jobs.retry_job(job_id, capabilities=self.capabilities())
+
+    def start_model_download(self, payload: dict[str, Any]) -> dict[str, Any]:
+        try:
+            return self.downloads.start(payload)
+        except ValueError as error:
+            raise ApiError(str(error)) from error
+
+    def _referenced_uploads(self) -> set[str]:
+        names: set[str] = set()
+
+        def visit(value: Any) -> None:
+            if isinstance(value, str):
+                normalized = value.replace("\\", "/")
+                if "/uploads/" in normalized:
+                    names.add(Path(value).name)
+            elif isinstance(value, dict):
+                for item in value.values():
+                    visit(item)
+            elif isinstance(value, (list, tuple, set)):
+                for item in value:
+                    visit(item)
+
+        with self.jobs.lock:
+            visit(list(self.jobs.jobs.values()))
+        return names
+
+    def uploads_stats(self) -> dict[str, Any]:
+        used = self._referenced_uploads()
+        files = []
+        for path in sorted(UPLOADS_DIR.glob("*")):
+            if not path.is_file():
+                continue
+            files.append(
+                {
+                    "name": path.name,
+                    "size": path.stat().st_size,
+                    "used": path.name in used,
+                }
+            )
+        unused = [item for item in files if not item["used"]]
+        return {
+            "count": len(files),
+            "bytes": sum(item["size"] for item in files),
+            "used_count": len(files) - len(unused),
+            "unused_count": len(unused),
+            "unused_bytes": sum(item["size"] for item in unused),
+            "unused": unused[:200],
+        }
+
+    def cleanup_uploads(self, payload: dict[str, Any]) -> dict[str, Any]:
+        candidates = {item["name"] for item in self.uploads_stats()["unused"]}
+        requested = payload.get("names")
+        if requested is None:
+            targets = candidates
+        elif isinstance(requested, list):
+            targets = candidates.intersection({str(name) for name in requested})
+        else:
+            raise ApiError("文件列表格式无效。")
+        removed: list[str] = []
+        freed = 0
+        for name in sorted(targets):
+            path = (UPLOADS_DIR / name).resolve()
+            if UPLOADS_DIR not in path.parents or not path.is_file():
+                continue
+            size = path.stat().st_size
+            try:
+                path.unlink()
+            except OSError:
+                continue
+            removed.append(name)
+            freed += size
+        return {"removed": removed, "bytes": freed}
+
+    def engine_upgrade_info(self, force: bool = False) -> dict[str, Any]:
+        info = check_latest(force)
+        current = str(self.capabilities().get("version") or "").lstrip("v")
+        info.update(
+            {
+                "current_version": current,
+                "tela_path": self.settings.snapshot()["tela_path"],
+                "update_available": bool(info.get("ok") and compare(current, str(info.get("version") or ""))),
+                "busy": bool(self.jobs.current_process and self.jobs.current_process.poll() is None),
+                "progress": upgrade_status(),
+            }
+        )
+        return info
+
+    def start_engine_upgrade(self, payload: dict[str, Any]) -> dict[str, Any]:
+        with self.jobs.lock:
+            active = any(job.get("status") in {"queued", "running"} for job in self.jobs.jobs.values())
+            process_running = bool(self.jobs.current_process and self.jobs.current_process.poll() is None)
+        if active or process_running:
+            raise ApiError("请先停止正在生成或排队中的任务，再升级引擎。", 409)
+        try:
+            return start_upgrade(payload, str(self.settings.snapshot()["tela_path"]))
+        except RuntimeError as error:
+            raise ApiError(str(error), 409) from error
+
+    def preview_command(self, payload: dict[str, Any]) -> dict[str, Any]:
+        result = preview_render_command(
+            payload,
+            self.settings.snapshot(),
+            self.capabilities(),
+        )
+        mode = (
+            "upscale"
+            if str(payload.get("kind") or "").strip().lower() == "upscale"
+            else str(payload.get("mode") or "t2va")
+        )
+        history = self.jobs.history_stats(mode)
+        result["history"] = history
+        estimate = result.get("estimate")
+        if isinstance(estimate, dict):
+            average = float(history.get("average_elapsed_s") or 0)
+            if average > 0:
+                estimate["estimated_seconds"] = max(1, int(round(average)))
+                estimate["estimate_source"] = "history"
+            else:
+                estimate["estimate_source"] = "theoretical"
+        return result
+
+    def refmods_info(self) -> dict[str, Any]:
+        settings = self.settings.snapshot()
+        return scan_refmods(Path(settings["models_dir"]))
+
+    def delete_refmod(self, payload: dict[str, Any]) -> dict[str, Any]:
+        settings = self.settings.snapshot()
+        directory = refmods_directory(Path(settings["models_dir"])).resolve()
+        requested = str(payload.get("file") or payload.get("name") or "").strip()
+        if not requested:
+            raise ApiError("缺少要删除的 RefMod 名称。")
+        if requested.lower().endswith(".safetensors"):
+            filename = Path(requested).name
+        else:
+            filename = _validate_refmod_name(requested) + ".safetensors"
+        target = (directory / filename).resolve()
+        if target.parent != directory or target.suffix.lower() != ".safetensors":
+            raise ApiError("只能删除 refmods 目录内的 RefMod 文件。", 403)
+        if not target.is_file():
+            raise ApiError("RefMod 文件不存在。", 404)
+        try:
+            target.unlink()
+        except OSError as error:
+            raise ApiError(f"无法删除 RefMod：{error}") from error
+        return {"ok": True, "file": target.name, "name": target.stem}
+
+    def update_refmod(self, payload: dict[str, Any]) -> dict[str, Any]:
+        settings = self.settings.snapshot()
+        directory = refmods_directory(Path(settings["models_dir"])).resolve()
+        requested = str(payload.get("file") or payload.get("name") or "").strip()
+        if not requested:
+            raise ApiError("缺少要修改的 RefMod 名称。")
+        if requested.lower().endswith(".safetensors"):
+            filename = Path(requested).name
+        else:
+            filename = _validate_refmod_name(requested) + ".safetensors"
+        target = (directory / filename).resolve()
+        if target.parent != directory or target.suffix.lower() != ".safetensors":
+            raise ApiError("只能修改 refmods 目录内的 RefMod 文件。", 403)
+        if not target.is_file():
+            raise ApiError("RefMod 文件不存在。", 404)
+
+        before = inspect_refmod(target, Path(settings["models_dir"]))
+        if not before.get("valid"):
+            raise ApiError("该 RefMod 文件无效或已损坏，无法修改元数据。", 409)
+
+        updates: dict[str, Any] = {}
+        if "label" in payload:
+            label = str(payload.get("label") or "").strip()
+            if len(label) > 160:
+                raise ApiError("显示名称过长（最多 160 字）。")
+            updates["name"] = label
+        if "description" in payload:
+            description = str(payload.get("description") or "").strip()
+            if len(description) > 1000:
+                raise ApiError("描述过长（最多 1000 字）。")
+            updates["description"] = description
+        if "concept" in payload:
+            concept = str(payload.get("concept") or "").strip()
+            if len(concept) > 40:
+                raise ApiError("概念类型过长（最多 40 字）。")
+            updates["concept_type"] = concept
+        if "retention" in payload:
+            updates["retention"] = _parse_retention(payload.get("retention"))
+        if not updates:
+            raise ApiError("没有需要修改的字段。")
+
+        updated = rewrite_refmod_metadata(target, updates)
+        return {"ok": True, "refmod": updated}
 
     def bootstrap(self, force_scan: bool = False) -> dict[str, Any]:
         inspection = self.inspector.get(force=force_scan)
@@ -1794,10 +4571,14 @@ class App:
             "settings": self.settings.snapshot(),
             "system": inspection["system"],
             "models": inspection["models"],
+            "invalid_models": inspection.get("invalid_models", []),
+            "model_readiness": inspection.get("model_readiness", {}),
             "checked_at": inspection["checked_at"],
             "presets": self.presets,
             "jobs": self.jobs.list_jobs(),
+            "model_downloads": self.downloads.list(),
             "upload_url": "/api/upload",
+            **self.refmods_info(),
         }
 
 
@@ -1851,6 +4632,21 @@ class WebUIHandler(BaseHTTPRequestHandler):
         if not isinstance(parsed, dict):
             raise ApiError("JSON 顶层必须是对象。")
         return parsed
+
+    def _drain_body(self) -> None:
+        """消费未读取的请求体，避免污染 HTTP/1.1 长连接。"""
+        length = self._content_length()
+        if length <= 0:
+            return
+        if length > MAX_JSON_BYTES:
+            self.close_connection = True
+            return
+        remaining = length
+        while remaining > 0:
+            chunk = self.rfile.read(min(65536, remaining))
+            if not chunk:
+                break
+            remaining -= len(chunk)
 
     def _content_length(self) -> int:
         try:
@@ -1938,6 +4734,30 @@ class WebUIHandler(BaseHTTPRequestHandler):
         if path == "/api/jobs":
             self._send_json(200, {"jobs": self.app.jobs.list_jobs()})
             return
+        if path == "/api/model-downloads":
+            self._send_json(200, self.app.downloads.list())
+            return
+        if path == "/api/refmods":
+            self._send_json(200, self.app.refmods_info())
+            return
+        thumb_match = re.fullmatch(r"/api/refmods/thumb/([^/]+)", path)
+        if thumb_match:
+            name = Path(urllib.parse.unquote(thumb_match.group(1))).name
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*\.thumb\.png", name):
+                raise ApiError("无效的缩略图名称。", 400)
+            settings = self.app.settings.snapshot()
+            directory = refmods_directory(Path(settings["models_dir"])).resolve()
+            target = (directory / name).resolve()
+            if target.parent != directory or not target.is_file():
+                raise ApiError("缩略图不存在。", 404)
+            self._serve_path(target, cache_control="public, max-age=3600", head_only=head_only)
+            return
+        if path == "/api/engine/upgrade":
+            self._send_json(200, self.app.engine_upgrade_info(bool(query.get("refresh"))))
+            return
+        if path == "/api/uploads/stats":
+            self._send_json(200, self.app.uploads_stats())
+            return
         job_match = re.fullmatch(r"/api/jobs/([^/]+)", path)
         if job_match:
             self._send_json(200, self.app.jobs.get_job(job_match.group(1)))
@@ -1959,6 +4779,8 @@ class WebUIHandler(BaseHTTPRequestHandler):
                     raise ApiError("任务不存在。", 404)
                 if job.get("status") != "completed":
                     raise ApiError("任务尚未完成。", 409)
+                if not job.get("expose_output", True):
+                    raise ApiError("该任务没有可下载的输出。", 404)
                 output_path = Path(job["output_path"])
             download_name = f"tela-{job_id}{output_path.suffix}"
             self._serve_path(output_path, cache_control="private, max-age=3600", head_only=head_only)
@@ -2043,13 +4865,70 @@ class WebUIHandler(BaseHTTPRequestHandler):
         if path == "/api/upload":
             self._send_json(201, self._upload())
             return
+        if path == "/api/preview":
+            self._send_json(200, self.app.preview_command(self._read_json()))
+            return
+        if path == "/api/upscale/preview":
+            payload = self._read_json()
+            payload["kind"] = "upscale"
+            self._send_json(200, self.app.preview_command(payload))
+            return
+        if path == "/api/upscale":
+            payload = self._read_json()
+            payload["kind"] = "upscale"
+            job = self.app.jobs.create_job(payload, capabilities=self.app.capabilities())
+            self._send_json(202, job)
+            return
+        if path == "/api/refmods/bake":
+            payload = self._read_json()
+            payload["kind"] = "refmod"
+            self._send_json(202, self.app.jobs.create_job(payload))
+            return
+        if path == "/api/refmods/delete":
+            self._send_json(200, self.app.delete_refmod(self._read_json()))
+            return
+        if path == "/api/refmods/update":
+            self._send_json(200, self.app.update_refmod(self._read_json()))
+            return
         if path == "/api/jobs":
-            job = self.app.jobs.create_job(self._read_json())
+            job = self.app.create_job(self._read_json())
             self._send_json(202, job)
             return
         cancel_match = re.fullmatch(r"/api/jobs/([^/]+)/cancel", path)
         if cancel_match:
-            self._send_json(200, self.app.jobs.cancel_job(cancel_match.group(1)))
+            self._drain_body()
+            job_id = urllib.parse.unquote(cancel_match.group(1))
+            self._send_json(200, self.app.jobs.cancel_job(job_id))
+            return
+        retry_match = re.fullmatch(r"/api/jobs/([^/]+)/retry", path)
+        if retry_match:
+            self._drain_body()
+            job_id = urllib.parse.unquote(retry_match.group(1))
+            self._send_json(202, self.app.retry_job(job_id))
+            return
+        download_cancel_match = re.fullmatch(r"/api/model-downloads/([^/]+)/cancel", path)
+        if download_cancel_match:
+            self._drain_body()
+            download_id = urllib.parse.unquote(download_cancel_match.group(1))
+            try:
+                self._send_json(200, self.app.downloads.cancel(download_id))
+            except ValueError as error:
+                raise ApiError(str(error), 409) from error
+            return
+        if path == "/api/model-downloads":
+            self._send_json(202, self.app.start_model_download(self._read_json()))
+            return
+        if path == "/api/engine/upgrade":
+            self._send_json(202, self.app.start_engine_upgrade(self._read_json()))
+            return
+        if path == "/api/uploads/cleanup":
+            self._send_json(200, self.app.cleanup_uploads(self._read_json()))
+            return
+        delete_match = re.fullmatch(r"/api/jobs/([^/]+)/delete", path)
+        if delete_match:
+            self._drain_body()
+            job_id = urllib.parse.unquote(delete_match.group(1))
+            self._send_json(200, self.app.jobs.delete_job(job_id))
             return
         if path == "/api/settings":
             incoming = self._read_json()
@@ -2058,7 +4937,17 @@ class WebUIHandler(BaseHTTPRequestHandler):
             bootstrap = self.app.bootstrap()
             self._send_json(200, bootstrap)
             return
+        if path == "/api/browse-paths":
+            incoming = self._read_json()
+            listing = browse_paths(
+                str(incoming.get("path") or ""),
+                str(incoming.get("kind") or "directory"),
+                incoming.get("extensions"),
+            )
+            self._send_json(200, listing)
+            return
         if path == "/api/open-output":
+            self._drain_body()
             directory = Path(self.app.settings.snapshot()["output_dir"])
             directory.mkdir(parents=True, exist_ok=True)
             try:
@@ -2073,6 +4962,7 @@ class WebUIHandler(BaseHTTPRequestHandler):
             self._send_json(200, {"ok": True, "path": str(directory)})
             return
         if path == "/api/open-spill":
+            self._drain_body()
             snapshot = self.app.settings.snapshot()
             spill = snapshot.get("spill_dir") or str(
                 Path(os.environ.get("TELA_CACHE") or Path.home() / ".cache" / "tela") / "spill"
@@ -2096,10 +4986,30 @@ class WebUIHandler(BaseHTTPRequestHandler):
         try:
             self._handle_post()
         except ApiError as error:
+            self.close_connection = True
             self._send_json(error.status, {"error": error.message})
         except (BrokenPipeError, ConnectionResetError):
             pass
         except Exception as error:
+            self.close_connection = True
+            self._send_json(500, {"error": f"服务器内部错误：{error}"})
+
+    def do_DELETE(self) -> None:
+        try:
+            path = urllib.parse.urlsplit(self.path).path
+            delete_match = re.fullmatch(r"/api/jobs/([^/]+)(?:/delete)?", path)
+            if not delete_match:
+                raise ApiError("接口不存在。", 404)
+            self._drain_body()
+            job_id = urllib.parse.unquote(delete_match.group(1))
+            self._send_json(200, self.app.jobs.delete_job(job_id))
+        except ApiError as error:
+            self.close_connection = True
+            self._send_json(error.status, {"error": error.message})
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except Exception as error:
+            self.close_connection = True
             self._send_json(500, {"error": f"服务器内部错误：{error}"})
 
 
@@ -2148,6 +5058,7 @@ def main() -> int:
         server.shutdown()
         server.server_close()
         app.jobs.shutdown()
+        app.downloads.shutdown()
     return 0
 
 

@@ -1,6 +1,9 @@
 import React from "react";
 
-export function Topbar({ system, models, onRefresh, onOpenSettings }) {
+export function Topbar({
+  system, models, view = "create", onNavigate, jobCount = 0,
+  onRefresh, onOpenSettings, onUpgrade, updateAvailable = false, loading = false,
+}) {
   const gpu = system.gpu || {};
   const gpus = system.gpus || [];
   const telaOk = Boolean(system.version);
@@ -21,21 +24,48 @@ export function Topbar({ system, models, onRefresh, onOpenSettings }) {
           <div className="brand-sub">本地创作台 · 本地渲染引擎</div>
         </div>
       </div>
-      <div className="status-chips">
-        <span className="chip" data-state={telaOk && gpuOk ? "ok" : "error"}>
-          <span className="chip-dot" />{telaOk && gpuOk ? `引擎就绪 · v${system.version}` : "引擎异常"}
+      <nav className="top-nav" aria-label="主导航">
+        <button
+          type="button"
+          className={`top-nav-item${view === "create" ? " active" : ""}`}
+          onClick={() => onNavigate?.("create")}
+        >
+          创作台
+        </button>
+        <button
+          type="button"
+          className={`top-nav-item${view === "library" ? " active" : ""}`}
+          onClick={() => onNavigate?.("library")}
+        >
+          作品库
+          {jobCount > 0 && <span className="nav-count">{jobCount}</span>}
+        </button>
+      </nav>
+      <div className="topbar-spacer" />
+      <div className="status-chips" aria-busy={loading ? "true" : "false"}>
+        <span
+          className="chip"
+          data-state={loading ? "checking" : telaOk && gpuOk ? "ok" : "error"}
+          title={loading ? "正在检测引擎与显卡" : system.error || ""}
+        >
+          <span className="chip-dot" />
+          {loading ? "引擎检测中…" : telaOk && gpuOk ? `引擎就绪 · v${system.version}` : "引擎异常"}
         </span>
-        <span className="chip" data-state={gpuOk ? "ok" : "error"}>
-          <span className="chip-dot" />{gpuOk ? `${gpuLabel} · ${vram}` : "显卡不可用"}
+        <span className="chip" data-state={loading ? "checking" : gpuOk ? "ok" : "error"}>
+          <span className="chip-dot" />
+          {loading ? "显卡检测中…" : gpuOk ? `${gpuLabel} · ${vram}` : "显卡不可用"}
         </span>
-        <span className="chip" data-state={modelsOk ? "ok" : "warning"}>
-          <span className="chip-dot" />{modelsOk ? `${models.checkpoints.length} 个主模型` : "未发现模型"}
+        <span className="chip" data-state={loading ? "checking" : modelsOk ? "ok" : "warning"}>
+          <span className="chip-dot" />
+          {loading ? "模型检测中…" : modelsOk ? `${models.checkpoints.length} 个主模型` : "未发现模型"}
         </span>
       </div>
-      <div className="topbar-spacer" />
       <div className="topbar-actions">
         <button className="mini-button" onClick={onRefresh}>刷新检测</button>
         <button className="mini-button accent-outline" onClick={onOpenSettings}>模型路径</button>
+        <button className="mini-button upgrade-button" onClick={onUpgrade}>
+          升级引擎{updateAvailable && <span className="upgrade-dot" />}
+        </button>
       </div>
     </header>
   );
