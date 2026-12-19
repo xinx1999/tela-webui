@@ -2,13 +2,15 @@ import React from "react";
 
 export function Topbar({
   system, models, view = "create", onNavigate, jobCount = 0,
-  onRefresh, onOpenSettings, onUpgrade, updateAvailable = false, loading = false,
+  onRefresh, onOpenSettings, onUpgrade, onOpenAIConfig, settings,
+  updateAvailable = false, loading = false,
 }) {
   const gpu = system.gpu || {};
   const gpus = system.gpus || [];
   const telaOk = Boolean(system.version);
   const gpuOk = Boolean(gpu.ok);
   const modelsOk = models.checkpoints.length > 0;
+  const aiReady = Boolean(settings?.ai_base_url && settings?.ai_model);
 
   const gpuLabel = gpus.length > 1
     ? `${gpus.length} 张显卡 · ${gpu.name || ""}`.trim()
@@ -72,6 +74,9 @@ export function Topbar({
         <button className="mini-button accent-outline" onClick={onOpenSettings}>模型路径</button>
         <button className="mini-button upgrade-button" onClick={onUpgrade}>
           升级引擎{updateAvailable && <span className="upgrade-dot" />}
+        </button>
+        <button className="mini-button ai-config-button" onClick={onOpenAIConfig} title="配置提示词助手使用的 AI 模型">
+          AI 模型{aiReady && <span className="ai-ready-dot" />}
         </button>
       </div>
     </header>

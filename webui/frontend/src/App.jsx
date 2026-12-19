@@ -11,6 +11,7 @@ import { RecentTasksPanel } from "./RecentTasksPanel.jsx";
 import { LibraryPage } from "./LibraryPage.jsx";
 import { ExamplePage } from "./ExamplePage.jsx";
 import { SettingsModal } from "./SettingsModal.jsx";
+import { AIConfigModal } from "./AIConfigModal.jsx";
 import { ConfirmDialog } from "./ConfirmDialog.jsx";
 import { EngineUpgradeModal } from "./EngineUpgradeModal.jsx";
 import { RefModManager } from "./RefModManager.jsx";
@@ -19,7 +20,7 @@ import {
   resolveQuickPreset, QUICK_MODE_LABELS, loraVisibleFor,
   quantForPrecision, loraModifierForPrecision,
 } from "./ModelPanel.jsx";
-import { storyboardFrameCount } from "./storyboard.js";
+import { neutralizeTemplatePlaceholders, storyboardFrameCount } from "./storyboard.js";
 import { DEFAULT_WORKFLOW, getWorkflow, workflowForMode, workflowForParams } from "./workflows.js";
 
 const DEFAULTS = {
@@ -35,6 +36,10 @@ const DEFAULTS = {
   audio: "generate",
   spark: true,
   precision: "int4",
+  watermarkEnabled: true,
+  watermarkText: "xin",
+  watermarkImage: true,
+  watermarkVideo: true,
 };
 
 function workflowPatch(workflowId) {
@@ -195,6 +200,10 @@ export default function App() {
     cfg: DEFAULTS.cfg, seed: DEFAULTS.seed, audio: DEFAULTS.audio, spark: DEFAULTS.spark,
     precision: DEFAULTS.precision,
     prompt: "", negativePrompt: "",
+    watermarkEnabled: DEFAULTS.watermarkEnabled,
+    watermarkText: DEFAULTS.watermarkText,
+    watermarkImage: DEFAULTS.watermarkImage,
+    watermarkVideo: DEFAULTS.watermarkVideo,
     checkpoint: "", preset: "", textEncoder: "", imageVae: "", upscaler: "",
     customRes: false, customWidth: 1312, customHeight: 736,
     pins: "", keyframeUntil: "", knots: "", shift: "",
@@ -223,11 +232,19 @@ export default function App() {
   const [logs, setLogs] = useState({ text: "", hudLines: [], hudStatus: "", jobId: "" });
   const [submitting, setSubmitting] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [aiConfigOpen, setAiConfigOpen] = useState(false);
   const [refModManagerOpen, setRefModManagerOpen] = useState(false);
   const [upgradeOpen, setUpgradeOpen] = useState(false);
   const [upgradeInfo, setUpgradeInfo] = useState(null);
   const [step, setStep] = useState(1);
   const [view, setView] = useState("create");
+  const [promptLanguage, setPromptLanguage] = useState(() => {
+    try {
+      return localStorage.getItem("tela.promptLanguage") === "en" ? "en" : "zh";
+    } catch {
+      return "zh";
+    }
+  });
   const [confirmDialog, setConfirmDialog] = useState(null);
   const [recipes, setRecipes] = useState(() => readRecipes());
   const [previewState, setPreviewState] = useState({
@@ -243,6 +260,15 @@ export default function App() {
   const previewRequest = useRef(0);
 
   const set = (patch) => setCreative((prev) => ({ ...prev, ...patch }));
+  const changePromptLanguage = (value) => {
+    const next = value === "en" ? "en" : "zh";
+    setPromptLanguage(next);
+    try {
+      localStorage.setItem("tela.promptLanguage", next);
+    } catch {
+      // 本地存储不可用时只保留当前会话设置
+    }
+  };
   const refreshRefmods = useCallback(async () => {
     try {
       const payload = await api("/api/refmods");
@@ -517,6 +543,10 @@ export default function App() {
         upscaler_quant: creative.upscaleQuant || "auto",
         upscaler_seed: creative.upscaleSeed || "-1",
         upscaler_vae: creative.upscaleVae.trim(),
+        watermark_enabled: creative.watermarkEnabled !== false,
+        watermark_text: String(creative.watermarkText || "xin").trim() || "xin",
+        watermark_image: creative.watermarkImage !== false,
+        watermark_video: creative.watermarkVideo !== false,
         ...(family === "relayvsr" ? {
           upscaler_detail: creative.upscaleDetail,
           upscaler_interval: creative.upscaleInterval,
@@ -536,11 +566,13 @@ export default function App() {
       ...item,
       modifier: prequantized && (!item.modifier || item.modifier === "fold") ? "branch" : item.modifier,
     }));
+    const cleanPrompt = neutralizeTemplatePlaceholders(creative.prompt.trim());
+    const cleanNegativePrompt = neutralizeTemplatePlaceholders(creative.negativePrompt.trim());
     const payload = {
       mode,
       precision: creative.precision,
-      prompt: creative.prompt.trim(),
-      negative_prompt: creative.negativePrompt.trim(),
+      prompt: cleanPrompt,
+      negative_prompt: cleanNegativePrompt,
       checkpoint: creative.checkpoint,
       preset: creative.preset,
       text_encoder: creative.textEncoder,
@@ -599,7 +631,7 @@ export default function App() {
       dwd_adapter: creative.dwdAdapter.trim(),
       storyboard: creative.storyboardEnabled
         ? creative.storyboard.map((shot) => ({
-            prompt: String(shot.prompt || "").trim(),
+            prompt: neutralizeTemplatePlaceholders(String(shot.prompt || "").trim()),
             seconds: Number(shot.seconds) || 5,
             chain: Boolean(shot.chain),
             ...(shot.seed !== undefined && shot.seed !== "" ? { seed: shot.seed } : {}),
@@ -607,7 +639,7 @@ export default function App() {
             ...(shot.cfg !== undefined && shot.cfg !== "" ? { cfg: shot.cfg } : {}),
             ...(String(shot.refmod || "").trim() ? { refmod: String(shot.refmod).trim() } : {}),
             ...(String(shot.negativePrompt || "").trim()
-              ? { prompt_neg: String(shot.negativePrompt).trim() }
+              ? { prompt_neg: neutralizeTemplatePlaceholders(String(shot.negativePrompt).trim()) }
               : {}),
           }))
         : [],
@@ -616,6 +648,10 @@ export default function App() {
       extend_at: creative.extendAt === "" ? null : creative.extendAt,
       extend_no_audio: creative.extendNoAudio,
       extend_soft: creative.extendSoft,
+      watermark_enabled: creative.watermarkEnabled !== false,
+      watermark_text: String(creative.watermarkText || "xin").trim() || "xin",
+      watermark_image: creative.watermarkImage !== false,
+      watermark_video: creative.watermarkVideo !== false,
     };
     if (mode === "ref2va" || mode === "image") {
       payload.refs = refs.map((r) => ({ path: r.path, name: r.name, kind: r.kind }));
@@ -959,6 +995,10 @@ export default function App() {
         upscaleTile: modifierValue("tile", "0"),
         upscaleTileOverlap: modifierValue("tile-overlap", "64"),
         upscaleNoise: modifierValue("noise", "1"),
+        watermarkEnabled: params.watermark_enabled ?? params.watermark?.enabled ?? true,
+        watermarkText: params.watermark_text ?? params.watermark?.text ?? "xin",
+        watermarkImage: params.watermark_image ?? params.watermark?.image ?? true,
+        watermarkVideo: params.watermark_video ?? params.watermark?.video ?? true,
         checkpoint: "",
         prompt: "",
         negativePrompt: "",
@@ -1061,6 +1101,10 @@ export default function App() {
       extendAt: params.extend_at ?? "",
       extendNoAudio: Boolean(params.extend_no_audio),
       extendSoft: Boolean(params.extend_soft),
+      watermarkEnabled: params.watermark_enabled ?? params.watermark?.enabled ?? true,
+      watermarkText: params.watermark_text ?? params.watermark?.text ?? "xin",
+      watermarkImage: params.watermark_image ?? params.watermark?.image ?? true,
+      watermarkVideo: params.watermark_video ?? params.watermark?.video ?? true,
     }));
     if (mode === "ref2va" || mode === "image") {
       setRefs((params.refs || []).map((ref) => ({
@@ -1127,6 +1171,7 @@ export default function App() {
     <div className="app-shell">
       <Topbar system={system} models={models} settings={settings} view={view} onNavigate={setView} jobCount={jobs.length}
         onRefresh={() => refresh(true)} onOpenSettings={() => setSettingsOpen(true)}
+        onOpenAIConfig={() => setAiConfigOpen(true)}
         onUpgrade={() => { setUpgradeInfo(null); setUpgradeOpen(true); }}
         updateAvailable={Boolean(upgradeInfo?.update_available)} loading={loading} />
       {view === "library" ? (
@@ -1165,6 +1210,8 @@ export default function App() {
             onApplyRecipe={applyRecipe}
             onDeleteRecipe={deleteRecipe}
             loading={loading}
+            promptLanguage={promptLanguage}
+            onPromptLanguageChange={changePromptLanguage}
             step={step} setStep={setStep} />
           <OutputPanel selectedJobId={selectedJobId} setSelectedJobId={selectJob}
             logs={logs} logRef={logRef} selectedJob={selectedJob}
@@ -1176,6 +1223,16 @@ export default function App() {
         <SettingsModal settings={settings} system={system} models={models}
           onClose={() => setSettingsOpen(false)}
           onSaved={(payload) => { refresh(true); setSettingsOpen(false); toast("配置已保存，模型扫描完成。"); }} />
+      )}
+      {aiConfigOpen && (
+        <AIConfigModal
+          settings={settings}
+          onClose={() => setAiConfigOpen(false)}
+          onSaved={(nextSettings) => {
+            setData((previous) => (previous ? { ...previous, settings: nextSettings } : previous));
+            setAiConfigOpen(false);
+          }}
+        />
       )}
       {refModManagerOpen && (
         <RefModManager

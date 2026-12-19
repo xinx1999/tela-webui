@@ -59,6 +59,17 @@ DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8790
 MAX_JSON_BYTES = 2 * 1024 * 1024
 MAX_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024
+DEFAULT_AI_BASE_URL = "http://127.0.0.1:3425/v1"
+DEFAULT_AI_MODEL = "opencode-zen-free/deepseek-v4.1-flash-free"
+
+WATERMARK_FONT_CANDIDATES = (
+    Path("C:/Windows/Fonts/msyh.ttc"),
+    Path("C:/Windows/Fonts/simhei.ttf"),
+    Path("C:/Windows/Fonts/arial.ttf"),
+    Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+    Path("/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc"),
+)
+PROMPT_PLACEHOLDER_RE = re.compile(r"【[^】\n]{1,160}】")
 
 ALLOWED_EXTENSIONS = {
     ".png": "image",
@@ -190,6 +201,18 @@ def json_dumps(value: Any) -> bytes:
 
 BUDGET_RE = re.compile(r"^\d+(?:\.\d+)?(gb|mb)$", re.IGNORECASE)
 
+AI_WORKFLOW_LABELS = {
+    "text": "文生视频",
+    "frames": "首尾帧",
+    "character": "视频换人",
+    "reference": "参考生视频",
+    "storyboard": "短剧分镜 / 故事板",
+    "extend": "视频续写",
+    "dub": "配音重制",
+    "edit": "局部重绘",
+    "image": "图片创作",
+}
+
 
 def _validate_budget(value: str) -> bool:
     if value == "auto":
@@ -307,6 +330,9 @@ class SettingsStore:
             "vram_budget": os.environ.get("TELA_VRAM_BUDGET", ""),
             "ram_budget": os.environ.get("TELA_RAM_BUDGET", ""),
             "spill_dir": "",
+            "ai_base_url": os.environ.get("TELA_AI_BASE_URL", DEFAULT_AI_BASE_URL),
+            "ai_api_key": os.environ.get("TELA_AI_API_KEY", ""),
+            "ai_model": os.environ.get("TELA_AI_MODEL", DEFAULT_AI_MODEL),
         }
 
     def snapshot(self) -> dict[str, Any]:
@@ -397,6 +423,45 @@ class SettingsStore:
             return self.snapshot()
 
     @staticmethod
+    def _normalize_ai_base_url(value: Any) -> str:
+        text = str(value or "").strip()
+        if not text:
+            return ""
+        if "://" not in text:
+            text = f"http://{text}"
+        parsed = urllib.parse.urlsplit(text)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise ApiError("AI 接口地址无效，请填写 http:// 或 https:// 开头的完整地址。")
+        return text.rstrip("/")
+
+    @staticmethod
+    def _normalize_ai_model(value: Any) -> str:
+        text = str(value or "").strip()
+        if len(text) > 200:
+            raise ApiError("AI 模型名称过长（最多 200 字）。")
+        return text
+
+    def update_ai(self, incoming: dict[str, Any]) -> dict[str, Any]:
+        with self.lock:
+            candidate = dict(self.values)
+            if "ai_base_url" in incoming:
+                candidate["ai_base_url"] = self._normalize_ai_base_url(
+                    incoming.get("ai_base_url")
+                )
+            if "ai_api_key" in incoming:
+                api_key = str(incoming.get("ai_api_key") or "").strip()
+                if len(api_key) > 1000:
+                    raise ApiError("AI API Key 过长。")
+                candidate["ai_api_key"] = api_key
+            if "ai_model" in incoming:
+                candidate["ai_model"] = self._normalize_ai_model(
+                    incoming.get("ai_model")
+                )
+            self.values = candidate
+            write_json_atomic(SETTINGS_FILE, self.values)
+            return self.snapshot()
+
+    @staticmethod
     def _resolve(value: str) -> Path | None:
         if not value:
             return None
@@ -404,6 +469,280 @@ class SettingsStore:
             return Path(os.path.abspath(os.path.expanduser(value)))
         except (OSError, ValueError):
             return None
+
+
+def _ai_settings_from_payload(
+    payload: dict[str, Any],
+    fallback: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    fallback = fallback or {}
+
+    def pick(*names: str, default: Any = "") -> Any:
+        for name in names:
+            if name in payload:
+                return payload[name]
+            if name in fallback:
+                return fallback[name]
+        return default
+
+    return {
+        "ai_base_url": SettingsStore._normalize_ai_base_url(
+            pick("ai_base_url", "base_url")
+        ),
+        "ai_api_key": str(pick("ai_api_key", "api_key") or "").strip(),
+        "ai_model": SettingsStore._normalize_ai_model(
+            pick("ai_model", "model")
+        ),
+    }
+
+
+def _ai_chat_endpoint(base_url: str) -> str:
+    cleaned = str(base_url or "").strip().rstrip("/")
+    if cleaned.endswith("/chat/completions"):
+        return cleaned
+    return f"{cleaned}/chat/completions"
+
+
+def _ai_http_error_detail(error: urllib.error.HTTPError) -> str:
+    try:
+        raw = error.read()
+    except OSError:
+        raw = b""
+    text = ""
+    if raw:
+        try:
+            parsed = json.loads(raw.decode("utf-8", errors="replace"))
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, dict):
+            detail = parsed.get("error")
+            if isinstance(detail, dict):
+                text = str(detail.get("message") or detail.get("code") or "")
+            elif detail:
+                text = str(detail)
+            if not text:
+                text = str(parsed.get("message") or "")
+        if not text:
+            text = raw.decode("utf-8", errors="replace")
+    text = re.sub(r"\s+", " ", text).strip()
+    if len(text) > 600:
+        text = text[:600] + "…"
+    return text or "接口未返回错误详情"
+
+
+def _extract_ai_message(payload: dict[str, Any]) -> str:
+    choices = payload.get("choices")
+    if not isinstance(choices, list) or not choices:
+        return ""
+    first = choices[0] if isinstance(choices[0], dict) else {}
+    message = first.get("message") if isinstance(first.get("message"), dict) else {}
+    content = message.get("content")
+    if content is None:
+        content = first.get("text")
+    if isinstance(content, list):
+        parts: list[str] = []
+        for item in content:
+            if isinstance(item, dict):
+                parts.append(str(item.get("text") or item.get("content") or ""))
+            else:
+                parts.append(str(item))
+        content = "".join(parts)
+    return str(content or "").strip()
+
+
+def call_ai_chat(
+    settings: dict[str, Any],
+    messages: list[dict[str, str]],
+    *,
+    temperature: float = 0.6,
+    max_tokens: int = 1800,
+    timeout: int = 120,
+) -> tuple[str, dict[str, Any]]:
+    base_url = str(settings.get("ai_base_url") or "").strip()
+    model = str(settings.get("ai_model") or "").strip()
+    api_key = str(settings.get("ai_api_key") or "").strip()
+    if not base_url:
+        raise ApiError("尚未配置 AI 接口地址，请先在顶栏「AI 模型」中填写。", 409)
+    if not model:
+        raise ApiError("尚未配置 AI 模型名称，请先在顶栏「AI 模型」中填写。", 409)
+
+    request_body: dict[str, Any] = {
+        "model": model,
+        "messages": messages,
+        "temperature": max(0.0, min(float(temperature), 2.0)),
+        "stream": False,
+    }
+    if max_tokens > 0:
+        request_body["max_tokens"] = int(max_tokens)
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "User-Agent": "Tela-WebUI/1.0",
+    }
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    endpoint = _ai_chat_endpoint(base_url)
+    request = urllib.request.Request(
+        endpoint,
+        data=json_dumps(request_body),
+        headers=headers,
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            raw = response.read()
+    except urllib.error.HTTPError as error:
+        detail = _ai_http_error_detail(error)
+        raise ApiError(f"AI 接口返回 HTTP {error.code}：{detail}", 502) from error
+    except urllib.error.URLError as error:
+        reason = getattr(error, "reason", error)
+        raise ApiError(f"无法连接 AI 接口：{reason}", 502) from error
+    except (TimeoutError, OSError) as error:
+        raise ApiError(f"AI 接口请求失败：{error}", 502) from error
+
+    try:
+        parsed = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as error:
+        raise ApiError("AI 接口返回的不是有效 JSON。", 502) from error
+    if not isinstance(parsed, dict):
+        raise ApiError("AI 接口返回格式无效。", 502)
+    usage = parsed.get("usage") if isinstance(parsed.get("usage"), dict) else {}
+    return _extract_ai_message(parsed), usage
+
+
+def clean_ai_prompt(value: Any) -> str:
+    text = str(value or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+    if text.startswith("```"):
+        lines = text.split("\n")
+        if lines and lines[0].strip().startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+        text = "\n".join(lines).strip()
+    for prefix in (
+        "优化后的提示词：",
+        "优化后的提示词:",
+        "生成的提示词：",
+        "生成的提示词:",
+        "提示词：",
+        "提示词:",
+        "Prompt:",
+        "prompt:",
+    ):
+        if text.startswith(prefix):
+            text = text[len(prefix) :].lstrip(" \n：:")
+            break
+    quote_pairs = {'"': '"', "'": "'", "“": "”", "‘": "’"}
+    if len(text) >= 2 and quote_pairs.get(text[0]) == text[-1]:
+        text = text[1:-1].strip()
+    text = re.sub(r"\n{4,}", "\n\n\n", text)
+    return text.strip()
+
+
+def build_ai_prompt_messages(payload: dict[str, Any]) -> list[dict[str, str]]:
+    mode = str(payload.get("mode") or "optimize").strip().lower()
+    if mode not in {"optimize", "generate"}:
+        raise ApiError("AI 提示词模式无效。")
+    language = "en" if str(payload.get("language") or "").lower() == "en" else "zh"
+    language_label = "English" if language == "en" else "简体中文"
+    prompt = str(payload.get("prompt") or "").strip()
+    instruction = str(payload.get("instruction") or "").strip()
+    if len(prompt) > 20000:
+        raise ApiError("当前提示词过长，请控制在 20000 字以内。")
+    if len(instruction) > 4000:
+        raise ApiError("补充要求过长，请控制在 4000 字以内。")
+    if mode == "optimize" and not prompt:
+        raise ApiError("当前提示词为空，请先填写提示词，或改用“一句话生成”。")
+    if mode == "generate" and not instruction:
+        raise ApiError("请先写一句你想生成的画面或剧情。")
+
+    workflow = str(payload.get("workflow") or "text").strip()
+    workflow_label = AI_WORKFLOW_LABELS.get(workflow, workflow or "文生视频")
+    raw_context = payload.get("context")
+    context = raw_context if isinstance(raw_context, dict) else {}
+    context_lines = [f"工作流：{workflow_label}"]
+    if context.get("aspect"):
+        context_lines.append(f"画面比例：{context['aspect']}")
+    if context.get("frames"):
+        context_lines.append(f"计划时长：{context['frames']} 帧")
+    if context.get("seconds"):
+        try:
+            seconds = float(context["seconds"])
+        except (TypeError, ValueError):
+            seconds = 0
+        if seconds > 0:
+            context_lines.append(f"约 {seconds:.2f} 秒")
+    audio = str(context.get("audio") or "")
+    if audio:
+        context_lines.append(
+            "音频："
+            + {
+                "generate": "自动生成声音",
+                "forced": "沿用参考音频",
+                "none": "静音",
+            }.get(audio, audio)
+        )
+    reference_kinds = context.get("reference_kinds")
+    if isinstance(reference_kinds, dict):
+        labels = {"image": "图片", "video": "视频", "audio": "音频"}
+        parts: list[str] = []
+        for kind, count in reference_kinds.items():
+            try:
+                amount = int(count or 0)
+            except (TypeError, ValueError):
+                amount = 0
+            if amount > 0:
+                parts.append(f"{labels.get(str(kind), str(kind))} {amount} 个")
+        if parts:
+            context_lines.append("已提供素材：" + "、".join(parts))
+    if context.get("storyboard"):
+        context_lines.append("当前使用分段故事板，请保持分段结构与镜头连续性。")
+
+    rules = (
+        "你是一名 MiniMax H3 / Tela 视频与图片提示词专家。"
+        "只输出最终提示词正文，不要解释、不要标题、不要 Markdown 代码块、不要包在引号里。"
+        "保持所有参考语法原样：<Picture 1>、<Subject 1>、<Video 1>、<Audio 1>、"
+        "(S1)/(S2)、<d>[Chinese]...</d>。"
+        "保留用户原有的 || 分段数量和顺序；只有一段时不要擅自拆成多段。"
+        "提示词要具体、可拍摄：主体外观、动作因果、景别与机位、镜头运动、光线、环境、同步声音。"
+        "避免空泛形容词、互相冲突的描述，以及用户没有提供的新角色、品牌、文字或剧情。"
+        f"本次输出语言必须使用 {language_label}。"
+    )
+    if mode == "optimize":
+        system = (
+            f"{rules}"
+            "任务：在不改变用户创作意图的前提下优化给出的提示词。"
+            "补全缺失的视觉与声音信息，去掉重复和无效描述，让结果可以直接提交渲染。"
+            "优化后长度通常控制在原文的 1.5 倍以内，不要为了变长而堆砌形容词。"
+        )
+        user = "\n".join(
+            [
+                *context_lines,
+                f"补充优化要求：{instruction or '无'}",
+                "",
+                "待优化提示词：",
+                prompt,
+            ]
+        )
+    else:
+        system = (
+            f"{rules}"
+            "任务：根据用户的一句话创意，从零写一条可直接提交渲染的完整提示词。"
+            "先在内部确定主体、场景、动作、镜头、光线和声音，再输出成片所需的提示词。"
+            "不要输出分析过程，不要写“根据你的描述”等前言。"
+        )
+        user = "\n".join(
+            [
+                *context_lines,
+                f"一句话创意：{instruction}",
+                "",
+                "请直接输出最终提示词。",
+            ]
+        )
+    return [
+        {"role": "system", "content": system},
+        {"role": "user", "content": user},
+    ]
 
 
 def shutil_which(program: str) -> str | None:
@@ -1169,6 +1508,43 @@ def _parse_nonnegative_int(value: Any, label: str) -> int:
     if number < 0:
         raise ApiError(f"{label}不能为负数。")
     return number
+
+
+def _payload_bool(value: Any, default: bool = False) -> bool:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() not in {"", "0", "false", "off", "no", "none"}
+
+
+def strip_prompt_placeholder_labels(text: str) -> tuple[str, int]:
+    source = str(text or "")
+    cleaned, count = PROMPT_PLACEHOLDER_RE.subn("", source)
+    cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
+    cleaned = re.sub(r"\s+([,.;:!?，。；：])", r"\1", cleaned)
+    return cleaned.strip(), count
+
+
+def _parse_watermark_options(payload: dict[str, Any], media_kind: str) -> dict[str, Any]:
+    kind = "image" if media_kind == "image" else "video"
+    enabled = _payload_bool(payload.get("watermark_enabled"), default=True)
+    image_enabled = _payload_bool(payload.get("watermark_image"), default=True)
+    video_enabled = _payload_bool(payload.get("watermark_video"), default=True)
+    text = str(payload.get("watermark_text") or "xin").replace("\r", " ").replace("\n", " ").strip()
+    if len(text) > 40:
+        raise ApiError("水印文字过长，请控制在 40 字以内。")
+    if not text:
+        text = "xin"
+    applies = enabled and (image_enabled if kind == "image" else video_enabled)
+    return {
+        "enabled": enabled,
+        "text": text,
+        "image": image_enabled,
+        "video": video_enabled,
+        "media_kind": kind,
+        "applies": applies,
+    }
 
 
 def build_extend_spec(
@@ -2157,6 +2533,7 @@ def build_upscale_command(
         raise ApiError("请先选择要放大的图片或视频。")
     source_path = Path(source)
     source_kind = _upscale_source_kind(source_path)
+    watermark = _parse_watermark_options(payload, source_kind)
     extension = _upscale_output_extension(source_path)
     if output_path.suffix.lower() != extension:
         raise ApiError("超分输出扩展名与源文件类型不匹配。")
@@ -2214,6 +2591,10 @@ def build_upscale_command(
         )
     if source_kind == "video":
         warnings.append("独立超分会保留原视频 FPS 与音轨，并输出 MP4。")
+    if watermark["applies"]:
+        warnings.append(
+            f"水印将在超分完成后由 ffmpeg 叠加到右下角：{watermark['text']}"
+        )
 
     normalized: dict[str, Any] = {
         "kind": "upscale",
@@ -2233,6 +2614,11 @@ def build_upscale_command(
         "frames": 0,
         "width": 0,
         "height": 0,
+        "watermark": watermark,
+        "watermark_enabled": watermark["enabled"],
+        "watermark_text": watermark["text"],
+        "watermark_image": watermark["image"],
+        "watermark_video": watermark["video"],
     }
     return command, normalized
 
@@ -2770,16 +3156,29 @@ def build_render_command(
     if storyboard and mode == "image":
         raise ApiError("H3-Image 模式不支持故事板分镜。")
 
+    placeholder_removed = 0
+    for shot in storyboard:
+        shot["prompt"], removed = strip_prompt_placeholder_labels(shot["prompt"])
+        placeholder_removed += removed
+
     prompt = str(payload.get("prompt") or "").strip()
     if not prompt and storyboard:
         prompt = " || ".join(str(shot["prompt"]) for shot in storyboard)
+    prompt, removed = strip_prompt_placeholder_labels(prompt)
+    placeholder_removed += removed
     if not prompt:
-        raise ApiError("请填写正向提示词。")
+        raise ApiError("请填写正向提示词，不能只保留【…】占位标签。")
     if len(prompt) > 20000:
         raise ApiError("提示词过长，请控制在 20000 字以内。")
     negative_prompt = str(payload.get("negative_prompt") or "").strip()
+    negative_prompt, removed = strip_prompt_placeholder_labels(negative_prompt)
+    placeholder_removed += removed
     if len(negative_prompt) > 10000:
         raise ApiError("负向提示词过长。")
+    watermark = _parse_watermark_options(
+        payload,
+        "image" if mode == "image" else "video",
+    )
 
     checkpoint = str(payload.get("checkpoint") or "").strip()
     preset = str(payload.get("preset") or "").strip()
@@ -3185,6 +3584,11 @@ def build_render_command(
         "storyboard": storyboard,
         "storyboard_path": "",
         "auto_schedule": auto_schedule,
+        "watermark": watermark,
+        "watermark_enabled": watermark["enabled"],
+        "watermark_text": watermark["text"],
+        "watermark_image": watermark["image"],
+        "watermark_video": watermark["video"],
     }
 
     if storyboard:
@@ -3192,6 +3596,11 @@ def build_render_command(
         normalized["storyboard_path"] = str(storyboard_path)
 
     prompt_warnings: list[str] = []
+    if placeholder_removed:
+        prompt_warnings.append(
+            f"已自动移除提示词中的 {placeholder_removed} 处【…】占位标签，"
+            "避免模板说明被画进成片。"
+        )
     prompt_lower = prompt.lower()
     if mode == "ref2va" and (refmods or references):
         if len(prompt) < 80:
@@ -3249,6 +3658,10 @@ def build_render_command(
         )
 
     warnings: list[str] = [*structural_warnings, *long_video_warnings, *prompt_warnings]
+    if watermark["applies"]:
+        warnings.append(
+            f"水印将在 Tela 完成后由 ffmpeg 叠加到右下角：{watermark['text']}"
+        )
     command = [
         str(tela),
         "render",
@@ -3659,6 +4072,145 @@ def _query_gpu_memory_used_mb(device: Any) -> int:
     return max(values) if values else 0
 
 
+def _find_ffmpeg(settings: dict[str, Any]) -> str:
+    configured = shutil.which("ffmpeg")
+    if configured:
+        return configured
+    tela_path = str(settings.get("tela_path") or "").strip()
+    if not tela_path:
+        return ""
+    tela = Path(tela_path)
+    candidates = (
+        tela.with_name("ffmpeg.exe"),
+        tela.parent / "ffmpeg.exe",
+        tela.parent.parent / "ffmpeg.exe",
+    )
+    for candidate in candidates:
+        if candidate.is_file():
+            return str(candidate)
+    return ""
+
+
+def _find_watermark_font() -> Path | None:
+    for candidate in WATERMARK_FONT_CANDIDATES:
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _escape_ffmpeg_filter_path(path: Path) -> str:
+    return str(path.resolve()).replace("\\", "/").replace(":", r"\:").replace("'", r"\'")
+
+
+def build_watermark_filter(font_path: Path, text_path: Path) -> str:
+    font = _escape_ffmpeg_filter_path(font_path)
+    text = _escape_ffmpeg_filter_path(text_path)
+    return (
+        f"drawtext=fontfile='{font}':textfile='{text}':"
+        "fontcolor=0x9AA0A6@0.72:fontsize=32:"
+        "x=w-tw-24:y=h-th-24:"
+        "shadowcolor=black@0.40:shadowx=1:shadowy=1"
+    )
+
+
+def apply_watermark_to_file(
+    output_path: Path,
+    watermark: dict[str, Any],
+    settings: dict[str, Any],
+) -> tuple[bool, str]:
+    if not watermark.get("applies"):
+        return False, ""
+    if not output_path.is_file() or output_path.stat().st_size <= 0:
+        return False, "输出文件不存在或为空，水印未添加。"
+    ffmpeg = _find_ffmpeg(settings)
+    if not ffmpeg:
+        return False, "找不到 ffmpeg，水印未添加。"
+    font = _find_watermark_font()
+    if font is None:
+        return False, "找不到可用字体，水印未添加。"
+
+    token = secrets.token_hex(4)
+    text_path = output_path.with_name(f".{output_path.stem}.watermark-{token}.txt")
+    temporary = output_path.with_name(f"{output_path.stem}.watermark-{token}{output_path.suffix}")
+    try:
+        text_path.write_text(str(watermark.get("text") or "xin"), encoding="utf-8")
+        filter_value = build_watermark_filter(font, text_path)
+        media_kind = str(watermark.get("media_kind") or "video")
+        if media_kind == "image":
+            command = [
+                ffmpeg,
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-i",
+                str(output_path),
+                "-vf",
+                filter_value,
+                "-frames:v",
+                "1",
+                "-update",
+                "1",
+                str(temporary),
+            ]
+        else:
+            command = [
+                ffmpeg,
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-i",
+                str(output_path),
+                "-vf",
+                filter_value,
+                "-map",
+                "0:v:0",
+                "-map",
+                "0:a?",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-crf",
+                "18",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "copy",
+            ]
+            if output_path.suffix.lower() in {".mp4", ".mov"}:
+                command.extend(["-movflags", "+faststart"])
+            command.append(str(temporary))
+        completed = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=3600,
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+        )
+        if completed.returncode != 0:
+            detail = (completed.stderr or completed.stdout or "").strip()
+            if len(detail) > 500:
+                detail = detail[-500:]
+            return False, f"ffmpeg 水印处理失败：{detail or f'退出码 {completed.returncode}'}"
+        if not temporary.is_file() or temporary.stat().st_size <= 0:
+            return False, "ffmpeg 未生成水印输出文件。"
+        os.replace(temporary, output_path)
+        return True, ""
+    except (OSError, subprocess.SubprocessError, ValueError) as error:
+        return False, f"水印处理异常：{error}"
+    finally:
+        for path in (text_path, temporary):
+            try:
+                if path.is_file():
+                    path.unlink()
+            except OSError:
+                pass
+
+
 class JobManager:
     def __init__(
         self,
@@ -3905,6 +4457,9 @@ class JobManager:
             "log_path": str(log_path),
             "hud_lines": [],
             "hud_status": "",
+            "watermark": normalized.get("watermark") or {},
+            "watermark_applied": False,
+            "watermark_error": "",
             "delete_output": bool(delete_output),
             "expose_output": bool(expose_output),
             "write_sidecar": bool(write_sidecar),
@@ -4027,6 +4582,9 @@ class JobManager:
             "log_path": str(log_path),
             "hud_lines": [],
             "hud_status": "",
+            "watermark": normalized.get("watermark") or {},
+            "watermark_applied": False,
+            "watermark_error": "",
         }
         log_lines = [
             f"[queued] {datetime.now().strftime('%H:%M:%S')} 任务已加入队列",
@@ -4348,14 +4906,31 @@ class JobManager:
                 if vram_thread is not None:
                     vram_thread.join(timeout=3)
                 output_error = ""
+                watermark_applied = False
+                watermark_error = ""
                 if return_code == 0:
                     try:
                         prepared.finalize()
                     except OSError as error:
                         output_error = str(error)
+                if return_code == 0 and not output_error:
+                    watermark = (job.get("params") or {}).get("watermark") or {}
+                    with self.lock:
+                        canceled_before_watermark = bool(job.get("cancel_requested"))
+                    if watermark.get("applies") and not canceled_before_watermark:
+                        with self.lock:
+                            job["progress"] = max(float(job.get("progress") or 0), 98.0)
+                            self._append_log(job, "[watermark] 正在叠加右下角灰色水印…")
+                        watermark_applied, watermark_error = apply_watermark_to_file(
+                            Path(job["output_path"]),
+                            watermark,
+                            settings,
+                        )
                 with self.lock:
                     canceled = bool(job.get("cancel_requested"))
                     output_exists = Path(job["output_path"]).is_file()
+                    job["watermark_applied"] = watermark_applied
+                    job["watermark_error"] = watermark_error
                     job["elapsed_s"] = round(time.time() - float(job.get("started_epoch") or time.time()), 2)
                     if canceled:
                         job["status"] = "canceled"
@@ -4366,6 +4941,10 @@ class JobManager:
                         job["progress"] = 100.0
                         job["finished_at"] = utc_now()
                         self._append_log(job, f"[done] 输出完成：{Path(job['output_path']).name}")
+                        if watermark_applied:
+                            self._append_log(job, "[watermark] 已添加右下角灰色水印。")
+                        elif watermark_error:
+                            self._append_log(job, f"[warning] {watermark_error}")
                         if job.get("kind") == "refmod":
                             make_refmod_thumbnail(job)
                     elif output_error:
@@ -4596,6 +5175,69 @@ class App:
             else:
                 estimate["estimate_source"] = "theoretical"
         return result
+
+    def update_ai_config(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return {"settings": self.settings.update_ai(payload)}
+
+    def test_ai_config(self, payload: dict[str, Any]) -> dict[str, Any]:
+        fallback = self.settings.snapshot()
+        try:
+            candidate = _ai_settings_from_payload(payload, fallback)
+        except ApiError as error:
+            return {
+                "ok": False,
+                "error": error.message,
+                "model": str(fallback.get("ai_model") or ""),
+                "latency_ms": 0,
+            }
+        started = time.monotonic()
+        try:
+            content, _usage = call_ai_chat(
+                candidate,
+                [{"role": "user", "content": "只回复 OK"}],
+                temperature=0,
+                max_tokens=32,
+                timeout=60,
+            )
+            latency = int(round((time.monotonic() - started) * 1000))
+            return {
+                "ok": True,
+                "message": content or "接口已响应（模型返回了空内容）",
+                "model": candidate["ai_model"],
+                "latency_ms": latency,
+            }
+        except ApiError as error:
+            latency = int(round((time.monotonic() - started) * 1000))
+            return {
+                "ok": False,
+                "error": error.message,
+                "model": candidate["ai_model"],
+                "latency_ms": latency,
+            }
+
+    def ai_prompt(self, payload: dict[str, Any]) -> dict[str, Any]:
+        settings = self.settings.snapshot()
+        messages = build_ai_prompt_messages(payload)
+        content, usage = call_ai_chat(
+            settings,
+            messages,
+            temperature=0.55,
+            max_tokens=2200,
+            timeout=150,
+        )
+        prompt = clean_ai_prompt(content)
+        if not prompt:
+            raise ApiError(
+                "AI 模型返回了空提示词，请重试，或在「AI 模型」中更换模型。",
+                502,
+            )
+        if len(prompt) > 20000:
+            prompt = prompt[:20000].rstrip()
+        return {
+            "prompt": prompt,
+            "model": str(settings.get("ai_model") or ""),
+            "usage": usage,
+        }
 
     def refmods_info(self) -> dict[str, Any]:
         settings = self.settings.snapshot()
@@ -5025,6 +5667,15 @@ class WebUIHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/uploads/cleanup":
             self._send_json(200, self.app.cleanup_uploads(self._read_json()))
+            return
+        if path == "/api/ai/config":
+            self._send_json(200, self.app.update_ai_config(self._read_json()))
+            return
+        if path == "/api/ai/test":
+            self._send_json(200, self.app.test_ai_config(self._read_json()))
+            return
+        if path == "/api/prompt/assistant":
+            self._send_json(200, self.app.ai_prompt(self._read_json()))
             return
         delete_match = re.fullmatch(r"/api/jobs/([^/]+)/delete", path)
         if delete_match:

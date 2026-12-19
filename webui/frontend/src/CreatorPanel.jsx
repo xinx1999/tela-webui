@@ -10,6 +10,7 @@ import { RefModPicker } from "./RefModPicker.jsx";
 import { UpscaleModelStep, UpscaleOptions } from "./UpscalePanel.jsx";
 import { PromptViewer } from "./PromptViewer.jsx";
 import { PromptTemplatePicker } from "./PromptTemplatePicker.jsx";
+import { PromptAssistant } from "./PromptAssistant.jsx";
 import { RecipeManager } from "./RecipeManager.jsx";
 import {
   promptFromTemplate,
@@ -127,6 +128,85 @@ function WorkflowGuide({ workflow, onNext }) {
           下一步：{workflow.upscale ? "超分模型" : "模型与步数"}
         </button>
       </aside>
+    </div>
+  );
+}
+
+function WatermarkControls({ creative, set, mediaKind, note = "" }) {
+  const enabled = creative.watermarkEnabled !== false;
+  const text = String(creative.watermarkText || "xin").trim() || "xin";
+  const currentEnabled = mediaKind === "image"
+    ? creative.watermarkImage !== false
+    : creative.watermarkVideo !== false;
+  return (
+    <div className="section-card watermark-card">
+      <div className="section-title-row">
+        <div>
+          <h2>成片水印</h2>
+          <span className="section-meta">由 ffmpeg 在生成完成后叠加，不改写提示词</span>
+        </div>
+        <label className="switch-row inline watermark-master">
+          <span><strong>{enabled ? "已开启" : "已关闭"}</strong></span>
+          <input
+            type="checkbox"
+            checked={enabled}
+            onChange={(event) => set({ watermarkEnabled: event.target.checked })}
+          />
+          <span className="switch-track" />
+        </label>
+      </div>
+
+      {enabled && (
+        <div className="watermark-grid">
+          <div className="form-field compact">
+            <label>水印文字</label>
+            <input
+              value={creative.watermarkText}
+              maxLength="40"
+              placeholder="xin"
+              onChange={(event) => set({ watermarkText: event.target.value })}
+            />
+            <small>默认 `xin`，支持中文；留空时使用 `xin`。</small>
+          </div>
+
+          <div className="watermark-targets">
+            <span>应用范围</span>
+            <label className={`watermark-target${creative.watermarkImage !== false ? " active" : ""}`}>
+              <input
+                type="checkbox"
+                checked={creative.watermarkImage !== false}
+                onChange={(event) => set({ watermarkImage: event.target.checked })}
+              />
+              <span><strong>图片</strong><small>图片创作 / 图片超分</small></span>
+            </label>
+            <label className={`watermark-target${creative.watermarkVideo !== false ? " active" : ""}`}>
+              <input
+                type="checkbox"
+                checked={creative.watermarkVideo !== false}
+                onChange={(event) => set({ watermarkVideo: event.target.checked })}
+              />
+              <span><strong>视频</strong><small>视频生成 / 视频超分</small></span>
+            </label>
+          </div>
+
+          <div className="watermark-preview" aria-label="水印效果预览">
+            <span>右下角预览</span>
+            <div className="watermark-preview-stage">
+              <em>{text}</em>
+            </div>
+            <small>灰色 · 右下角{mediaKind === "image" ? " · 当前图片" : " · 当前视频"}</small>
+          </div>
+        </div>
+      )}
+
+      <small className={`workflow-help watermark-help${enabled && !currentEnabled ? " warn" : ""}`}>
+        {enabled
+          ? currentEnabled
+            ? `当前${mediaKind === "image" ? "图片" : "视频"}任务会添加「${text}」水印。`
+            : `当前${mediaKind === "image" ? "图片" : "视频"}任务未勾选，不会添加水印。`
+          : "已关闭；输出将保持无水印原片。"}
+        {note ? ` ${note}` : ""}
+      </small>
     </div>
   );
 }
@@ -384,7 +464,8 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
   onSubmit, submitting, jobs, onCancel,
   settings, system, models, onOpenSettings, onModeChange, onWorkflowChange,
   refmods = [], onOpenRefModManager, onUseRefmod, step = 1, setStep,
-  recipes = [], onSaveRecipe, onApplyRecipe, onDeleteRecipe, loading = false }) {
+  recipes = [], onSaveRecipe, onApplyRecipe, onDeleteRecipe, loading = false,
+  promptLanguage = "zh", onPromptLanguageChange }) {
   const hasLive = jobs.some((j) => ["queued", "running"].includes(j.status));
   const selectedLoraList = [...loras.entries()]
     .filter(([, value]) => value.checked)
@@ -396,6 +477,7 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
   const maskInputRef = useRef(null);
   const upscaleInputRef = useRef(null);
   const [previewRef, setPreviewRef] = useState(null);
+  const [promptAssistantOpen, setPromptAssistantOpen] = useState(false);
   const activeWorkflow = getWorkflow(creative.workflow || "text");
   const showReferences = activeWorkflow.mode === "ref2va" || activeWorkflow.mode === "image";
   const showFrames = activeWorkflow.mode === "fl2va";
@@ -405,11 +487,33 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
   const showLocalEdit = activeWorkflow.edit;
   const showDub = activeWorkflow.dub;
   const showUpscale = Boolean(activeWorkflow.upscale);
+  const watermarkMediaKind = showUpscale
+    ? (creative.upscaleSourceKind || "image")
+    : (creative.mode === "image" ? "image" : "video");
   const finalStep = showUpscale ? 4 : 5;
   const availablePromptTemplates = creative.storyboardEnabled
     ? []
     : templatesForWorkflow(activeWorkflow.id);
   const showPromptTemplates = availablePromptTemplates.length > 0 || showCharacter;
+  const clearPrompt = (field, label) => {
+    if (!String(creative[field] || "").trim()) return;
+    set({ [field]: "" });
+    toast(`已清空${label}。`, "success", 2600);
+  };
+  const referenceKinds = refs.reduce((counts, ref) => {
+    const kind = ref.kind === "image" || ref.kind === "video" || ref.kind === "audio"
+      ? ref.kind
+      : "image";
+    return { ...counts, [kind]: (counts[kind] || 0) + 1 };
+  }, {});
+  const assistantContext = {
+    aspect: creative.aspect,
+    frames: alignedFrames,
+    seconds: alignedFrames / 24,
+    audio: creative.audio,
+    storyboard: Boolean(creative.storyboardEnabled),
+    reference_kinds: referenceKinds,
+  };
   const wizardSteps = showUpscale ? UPSCALE_WIZARD_STEPS : WIZARD_STEPS;
   const goToStep = (next) => { if (typeof setStep === "function") setStep(next); };
   useEffect(() => {
@@ -521,6 +625,7 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
       hasPicture: hasPictureReference,
       hasVideo: hasVideoReference,
       audioMode: creative.audio,
+      language: promptLanguage,
     });
     set({ prompt: nextPrompt });
     const missing = missingTemplateRequirements(template, {
@@ -530,14 +635,17 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
       creative,
     });
     if (missing.length) {
+      const missingLabel = promptLanguage === "en" ? (template.labelEn || template.label) : template.label;
       toast(
-        `已填入「${template.label}」模板；还需要准备：${missing.join("、")}。`,
+        `已填入「${missingLabel}」模板；还需要准备：${missing.join("、")}。`,
         "warning",
         7200
       );
       return;
     }
-    toast(`已填入「${template.label}」模板：${template.hint}`, "success", 6200);
+    const templateLabel = promptLanguage === "en" ? (template.labelEn || template.label) : template.label;
+    const templateHint = promptLanguage === "en" ? (template.hintEn || template.hint) : template.hint;
+    toast(`已填入「${templateLabel}」模板：${templateHint}`, "success", 6200);
   };
 
   const resetAll = () => {
@@ -557,6 +665,7 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
       storyboardEnabled: false, storyboard: [],
       extendClip: "", extendClipName: "", extendClipUrl: "",
       extendFrames: "", extendAt: "", extendNoAudio: false, extendSoft: false,
+      watermarkEnabled: true, watermarkText: "xin", watermarkImage: true, watermarkVideo: true,
     });
     setRefs([]);
     setFirstFrame(null);
@@ -741,7 +850,15 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
         {step === 3 && (
           <div className="wizard-pane">
             {showUpscale ? (
-              <UpscaleOptions creative={creative} set={set} resolution={resolution} />
+              <>
+                <UpscaleOptions creative={creative} set={set} resolution={resolution} />
+                <WatermarkControls
+                  creative={creative}
+                  set={set}
+                  mediaKind={watermarkMediaKind}
+                  note="超分任务会在放大完成后叠加水印。"
+                />
+              </>
             ) : (
               <>
             {showExtend && (
@@ -984,12 +1101,31 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
               <div className="form-field">
                 <div className="prompt-field-head">
                   <label>{showDub ? "音频/对白提示词" : creative.storyboardEnabled ? "统一风格提示词（可选）" : "正向提示词"}</label>
-                  <PromptViewer
-                    label={showDub ? "音频/对白提示词" : creative.storyboardEnabled ? "统一风格提示词" : "正向提示词"}
-                    value={creative.prompt}
-                    onChange={(value) => set({ prompt: value })}
-                    placeholder="描述主体、动作、镜头、环境、光线与声音…"
-                  />
+                  <div className="prompt-head-tools">
+                    <button
+                      type="button"
+                      className="prompt-tool-button prompt-tool-ai"
+                      onClick={() => setPromptAssistantOpen(true)}
+                      title="优化当前提示词，或根据一句话生成提示词"
+                    >
+                      AI 优化
+                    </button>
+                    <button
+                      type="button"
+                      className="prompt-tool-button"
+                      onClick={() => clearPrompt("prompt", "提示词")}
+                      disabled={!String(creative.prompt || "").trim()}
+                      title="清空正向提示词"
+                    >
+                      清空
+                    </button>
+                    <PromptViewer
+                      label={showDub ? "音频/对白提示词" : creative.storyboardEnabled ? "统一风格提示词" : "正向提示词"}
+                      value={creative.prompt}
+                      onChange={(value) => set({ prompt: value })}
+                      placeholder="描述主体、动作、镜头、环境、光线与声音…"
+                    />
+                  </div>
                 </div>
                 <textarea rows="4" value={creative.prompt} onChange={(e) => set({ prompt: e.target.value })}
                   placeholder="描述主体、动作、镜头、环境、光线与声音…" />
@@ -998,29 +1134,52 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
                 <PromptTemplatePicker
                   templates={availablePromptTemplates}
                   onApply={applyPromptTemplate}
-                  hint="点击模板会重建提示词结构，并尽量保留你当前提示词里的主体描述；不会改动时长、比例与采样参数。"
+                  language={promptLanguage}
+                  onLanguageChange={onPromptLanguageChange}
+                  titleEn="Prompt templates"
+                  hint="点击模板会重建提示词结构，并尽量保留你当前提示词里的主体描述；【占位符】会自动换成可编辑的中性默认值，避免被画进成片，也不会改动时长、比例与采样参数。"
+                  hintEn="Applying a template rebuilds the prompt structure while keeping your current subject description where possible. 【Placeholders】 become editable neutral defaults so they are not rendered, and timing, aspect and sampling settings stay unchanged."
                 />
               )}
               <div className="form-field">
                 <div className="prompt-field-head">
                   <label>负向提示词</label>
-                  <PromptViewer
-                    label="负向提示词"
-                    value={creative.negativePrompt}
-                    onChange={(value) => set({ negativePrompt: value })}
-                    placeholder="描述不希望出现的画面元素、文字或瑕疵…"
-                  />
+                  <div className="prompt-head-tools">
+                    <button
+                      type="button"
+                      className="prompt-tool-button"
+                      onClick={() => clearPrompt("negativePrompt", "负向提示词")}
+                      disabled={!String(creative.negativePrompt || "").trim()}
+                      title="清空负向提示词"
+                    >
+                      清空
+                    </button>
+                    <PromptViewer
+                      label="负向提示词"
+                      value={creative.negativePrompt}
+                      onChange={(value) => set({ negativePrompt: value })}
+                      placeholder="描述不希望出现的画面元素、文字或瑕疵…"
+                    />
+                  </div>
                 </div>
                 <textarea rows="2" value={creative.negativePrompt} onChange={(e) => set({ negativePrompt: e.target.value })}
                   placeholder="描述不希望出现的画面元素、文字或瑕疵…" />
               </div>
             </div>
 
+            <WatermarkControls
+              creative={creative}
+              set={set}
+              mediaKind={watermarkMediaKind}
+            />
+
             {showStoryboard && (
               <StoryboardEditor
                 creative={creative}
                 set={set}
                 refmods={refmods}
+                promptLanguage={promptLanguage}
+                onPromptLanguageChange={onPromptLanguageChange}
                 targetSeconds={
                   creative.storyboardEnabled
                     ? storyboardSeconds(creative.storyboard)
@@ -1438,6 +1597,19 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
         </div>
       </div>
     ) : null}
+    <PromptAssistant
+      open={promptAssistantOpen}
+      onClose={() => setPromptAssistantOpen(false)}
+      currentPrompt={creative.prompt}
+      language={promptLanguage}
+      onLanguageChange={onPromptLanguageChange}
+      workflow={activeWorkflow.id}
+      context={assistantContext}
+      onApply={(value) => {
+        set({ prompt: value });
+        toast("已用 AI 结果替换当前提示词。", "success", 3600);
+      }}
+    />
     </>
   );
 }

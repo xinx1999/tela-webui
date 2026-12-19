@@ -1,21 +1,37 @@
 from __future__ import annotations
 
+import shutil
+import subprocess
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from webui.server import (
     ApiError,
     JobManager,
+    SettingsStore,
+    _ai_settings_from_payload,
+    _find_watermark_font,
     _parse_controlnet,
+    _parse_watermark_options,
     _validate_budget,
+    apply_watermark_to_file,
+    build_ai_prompt_messages,
     build_render_command,
+    build_watermark_filter,
+    clean_ai_prompt,
     estimate_render_metrics,
     parse_presets,
     scan_model_directory,
+    strip_prompt_placeholder_labels,
 )
 from webui.model_files import compute_model_readiness
+
+
+FFMPEG = shutil.which("ffmpeg")
+WATERMARK_FONT = _find_watermark_font()
 
 
 class MemorySettings:
@@ -191,9 +207,10 @@ class RenderCommandTests(unittest.TestCase):
     def test_image_mode_uses_auto_image_vae_and_no_audio(self) -> None:
         payload = {
             "mode": "image",
-            "prompt": "Still image.",
+            "prompt": "Still image in 【场景与背景】.",
             "width": 1024,
             "height": 1024,
+            "watermark_image": False,
         }
         command, normalized = build_render_command(
             payload, self.settings, self.output_dir / "still.png"
@@ -201,6 +218,10 @@ class RenderCommandTests(unittest.TestCase):
         self.assertEqual(argument_after(command, "--image-vae"), "auto")
         self.assertEqual(normalized["audio"], "none")
         self.assertNotIn("--audio", command)
+        self.assertNotIn("【", argument_after(command, "--prompt"))
+        self.assertNotIn("】", argument_after(command, "--prompt"))
+        self.assertEqual(normalized["watermark_text"], "xin")
+        self.assertFalse(normalized["watermark"]["applies"])
 
     def test_image_checkpoint_uses_builtin_schedule(self) -> None:
         image_checkpoint = self.root / "minimax-h3-image-int4.safetensors"
@@ -450,6 +471,69 @@ class ModelScanTests(unittest.TestCase):
         self.assertTrue(any("文本编码器" in reason for reason in readiness["t2va"]["reasons"]))
 
 
+class AIPromptTests(unittest.TestCase):
+    def test_generate_prompt_uses_requested_language(self) -> None:
+        chinese = build_ai_prompt_messages(
+            {
+                "mode": "generate",
+                "instruction": "雨夜街头，女孩撑伞回头",
+                "language": "zh",
+                "workflow": "text",
+                "context": {"aspect": "16:9", "frames": 124, "audio": "generate"},
+            }
+        )
+        english = build_ai_prompt_messages(
+            {
+                "mode": "generate",
+                "instruction": "A woman turns under a transparent umbrella",
+                "language": "en",
+                "workflow": "text",
+            }
+        )
+        self.assertIn("简体中文", chinese[0]["content"])
+        self.assertIn("English", english[0]["content"])
+        self.assertIn("雨夜街头", chinese[1]["content"])
+        self.assertIn("16:9", chinese[1]["content"])
+
+    def test_optimize_requires_existing_prompt(self) -> None:
+        with self.assertRaises(ApiError):
+            build_ai_prompt_messages(
+                {
+                    "mode": "optimize",
+                    "prompt": "",
+                    "language": "zh",
+                }
+            )
+        messages = build_ai_prompt_messages(
+            {
+                "mode": "optimize",
+                "prompt": "女孩回头看向镜头。",
+                "instruction": "补全光线和环境声",
+                "language": "zh",
+            }
+        )
+        self.assertIn("女孩回头看向镜头", messages[1]["content"])
+        self.assertIn("补全光线和环境声", messages[1]["content"])
+
+    def test_clean_ai_prompt_removes_fence_and_prefix(self) -> None:
+        self.assertEqual(clean_ai_prompt("```\n提示词：测试内容\n```"), "测试内容")
+        self.assertEqual(clean_ai_prompt('"A cinematic shot."'), "A cinematic shot.")
+
+    def test_ai_settings_normalize_base_url_and_aliases(self) -> None:
+        settings = _ai_settings_from_payload(
+            {
+                "base_url": "127.0.0.1:3425/v1/",
+                "api_key": "sk-test",
+                "model": "group/ds",
+            }
+        )
+        self.assertEqual(settings["ai_base_url"], "http://127.0.0.1:3425/v1")
+        self.assertEqual(settings["ai_api_key"], "sk-test")
+        self.assertEqual(settings["ai_model"], "group/ds")
+        with self.assertRaises(ApiError):
+            SettingsStore._normalize_ai_base_url("ftp://example.com")
+
+
 class PresetTests(unittest.TestCase):
     def test_presets_are_found_next_to_tela_executable(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -472,6 +556,186 @@ class PresetTests(unittest.TestCase):
             self.assertEqual(presets[0]["values"]["sampler"], "euler")
             self.assertEqual(presets[0]["values"]["steps"], "6")
             self.assertEqual(presets[0]["values"]["quality"], "high")
+
+
+class PromptAndWatermarkTests(unittest.TestCase):
+    def test_placeholder_labels_are_removed(self) -> None:
+        cleaned, count = strip_prompt_placeholder_labels(
+            "A portrait in 【场景与背景】, lit by 【光线方向与色调】."
+        )
+        self.assertEqual(count, 2)
+        self.assertNotIn("【", cleaned)
+        self.assertNotIn("】", cleaned)
+        self.assertEqual(cleaned, "A portrait in, lit by.")
+
+    def test_watermark_defaults_and_target_switches(self) -> None:
+        defaults = _parse_watermark_options({}, "image")
+        self.assertTrue(defaults["enabled"])
+        self.assertTrue(defaults["image"])
+        self.assertTrue(defaults["video"])
+        self.assertTrue(defaults["applies"])
+        self.assertEqual(defaults["text"], "xin")
+
+        image_off = _parse_watermark_options({"watermark_image": False}, "image")
+        self.assertFalse(image_off["applies"])
+        self.assertTrue(image_off["video"])
+
+        video_off = _parse_watermark_options(
+            {"watermark_image": True, "watermark_video": False},
+            "video",
+        )
+        self.assertFalse(video_off["applies"])
+        self.assertTrue(video_off["image"])
+
+        disabled = _parse_watermark_options({"watermark_enabled": False}, "video")
+        self.assertFalse(disabled["applies"])
+
+    def test_watermark_text_defaults_and_validation(self) -> None:
+        self.assertEqual(
+            _parse_watermark_options({"watermark_text": "  "}, "video")["text"],
+            "xin",
+        )
+        self.assertEqual(
+            _parse_watermark_options({"watermark_text": "测试 xin"}, "video")["text"],
+            "测试 xin",
+        )
+        with self.assertRaises(ApiError):
+            _parse_watermark_options({"watermark_text": "字" * 41}, "video")
+
+    def test_watermark_filter_uses_gray_bottom_right_text(self) -> None:
+        value = build_watermark_filter(
+            Path("C:/Windows/Fonts/msyh.ttc"),
+            Path("C:/temp/watermark.txt"),
+        )
+        self.assertIn("fontcolor=0x9AA0A6@0.72", value)
+        self.assertIn("x=w-tw-24", value)
+        self.assertIn("y=h-th-24", value)
+        self.assertIn("textfile=", value)
+
+    def test_missing_ffmpeg_returns_warning_without_failing(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / "image.png"
+            output.write_bytes(b"not-a-real-image")
+            watermark = _parse_watermark_options({}, "image")
+            with patch("webui.server._find_ffmpeg", return_value=""):
+                applied, error = apply_watermark_to_file(
+                    output,
+                    watermark,
+                    {"tela_path": ""},
+                )
+            self.assertFalse(applied)
+            self.assertIn("ffmpeg", error)
+            self.assertTrue(output.is_file())
+
+    @unittest.skipUnless(FFMPEG and WATERMARK_FONT, "ffmpeg and a watermark font are required")
+    def test_ffmpeg_applies_image_watermark(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "source.png"
+            subprocess.run(
+                [
+                    FFMPEG,
+                    "-y",
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "color=c=black:s=320x240",
+                    "-frames:v",
+                    "1",
+                    str(source),
+                ],
+                check=True,
+            )
+            before = self._raw_rgb(source)
+            applied, error = apply_watermark_to_file(
+                source,
+                _parse_watermark_options({"watermark_text": "测试 xin"}, "image"),
+                {"tela_path": ""},
+            )
+            self.assertTrue(applied, error)
+            after = self._raw_rgb(source)
+            self.assertEqual(len(before), len(after))
+            self.assertNotEqual(before, after)
+            changed_in_bottom_right = any(
+                after[(y * 320 + x) * 3] > 20
+                for y in range(180, 240)
+                for x in range(140, 320)
+            )
+            self.assertTrue(changed_in_bottom_right)
+
+    @unittest.skipUnless(FFMPEG and WATERMARK_FONT, "ffmpeg and a watermark font are required")
+    def test_ffmpeg_applies_video_watermark_and_preserves_audio(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "source.mp4"
+            subprocess.run(
+                [
+                    FFMPEG,
+                    "-y",
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "color=c=black:s=160x120:r=12:d=1",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "sine=frequency=440:sample_rate=44100:duration=1",
+                    "-shortest",
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "ultrafast",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-c:a",
+                    "aac",
+                    str(source),
+                ],
+                check=True,
+            )
+            applied, error = apply_watermark_to_file(
+                source,
+                _parse_watermark_options({"watermark_text": "xin"}, "video"),
+                {"tela_path": ""},
+            )
+            self.assertTrue(applied, error)
+            probe = subprocess.run(
+                [FFMPEG, "-hide_banner", "-i", str(source)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+            self.assertIn("Video:", probe.stderr)
+            self.assertIn("Audio:", probe.stderr)
+
+    @staticmethod
+    def _raw_rgb(path: Path) -> bytes:
+        completed = subprocess.run(
+            [
+                FFMPEG,
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-i",
+                str(path),
+                "-f",
+                "rawvideo",
+                "-pix_fmt",
+                "rgb24",
+                "-",
+            ],
+            capture_output=True,
+            check=True,
+        )
+        return completed.stdout
 
 
 class JobPipelineTests(unittest.TestCase):

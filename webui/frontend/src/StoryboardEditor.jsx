@@ -17,7 +17,14 @@ function updateShot(shots, index, patch) {
   ));
 }
 
-export function StoryboardEditor({ creative, set, targetSeconds, refmods = [] }) {
+export function StoryboardEditor({
+  creative,
+  set,
+  targetSeconds,
+  refmods = [],
+  promptLanguage = "zh",
+  onPromptLanguageChange,
+}) {
   const enabled = Boolean(creative.storyboardEnabled);
   const shots = Array.isArray(creative.storyboard) ? creative.storyboard : [];
   const totalSeconds = storyboardSeconds(shots);
@@ -53,6 +60,7 @@ export function StoryboardEditor({ creative, set, targetSeconds, refmods = [] })
       templateId,
       totalSeconds: planSeconds,
       basePrompt: creative.prompt,
+      language: promptLanguage,
     });
     set({
       ...parameterPatch,
@@ -61,8 +69,11 @@ export function StoryboardEditor({ creative, set, targetSeconds, refmods = [] })
       storyboard: built.shots,
     });
     const presetSummary = templatePresetSummary(templateId, { includeFrames: false });
+    const templateLabel = promptLanguage === "en"
+      ? (built.template.labelEn || built.template.label)
+      : built.template.label;
     toast(
-      `已套用「${built.template.label}」并设置 ${presetSummary}，生成 ${built.shots.length} 个分镜。`,
+      `已套用「${templateLabel}」并设置 ${presetSummary}，生成 ${built.shots.length} 个分镜。`,
       "success",
       6000
     );
@@ -70,7 +81,7 @@ export function StoryboardEditor({ creative, set, targetSeconds, refmods = [] })
 
   const splitCurrentPrompt = () => {
     const sourceBeats = countPromptBeats(creative.prompt);
-    const next = splitStoryboardFromPrompt(creative.prompt, planSeconds);
+    const next = splitStoryboardFromPrompt(creative.prompt, planSeconds, promptLanguage);
     set({ storyboardEnabled: true, storyboard: next });
     if (next.length > sourceBeats) {
       toast(
@@ -162,8 +173,12 @@ export function StoryboardEditor({ creative, set, targetSeconds, refmods = [] })
               compact
               templates={availableTemplates}
               onApply={(template) => applyTemplate(template.id)}
+              language={promptLanguage}
+              onLanguageChange={onPromptLanguageChange}
               title="故事板模板"
+              titleEn="Storyboard templates"
               hint="套用模板会按模板节奏生成固定镜头数，并把目标总时长平均分配；同时设置推荐画面比例、自动音频与 CFG 1.0。统一风格会写入每个镜头。"
+              hintEn="Applying a template generates a fixed shot count, splits the target duration evenly, and sets the recommended aspect, auto audio and CFG 1.0. The global style is written into every shot."
             />
           )}
 

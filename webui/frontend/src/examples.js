@@ -425,7 +425,7 @@ non_diegetic_music: N/A`,
       "当前是参考图整体重生成，不是像素级锁脸；换装后必须检查脸型、手指、衣领与鞋。",
     ],
     prompt: "Editorial full-body photograph of the person from <Picture 1> wearing the complete outfit from <Picture 2>. Keep the exact facial structure, eyes, eyebrows, nose, lips, skin tone, hairstyle, and natural body proportions from <Picture 1>. Transfer the exact top, bottom, shoes, color palette, fabric texture, layering, and visible accessories from <Picture 2>. Neutral standing pose with relaxed shoulders, photographed on a quiet grey studio backdrop. Flat cool overcast light from a large window at camera left, 35mm lens at chest height, honest skin texture and fabric weave, matte low-contrast color, full body visible head to toe.",
-    promptZh: "编辑风格全身照片：人物来自 <Picture 1>，穿着 <Picture 2> 中的完整服装。保持 <Picture 1> 的精确面部结构、眼睛、眉毛、鼻子、嘴唇、肤色、发型和自然身体比例。转移 <Picture 2> 中的上衣、下装、鞋、配色、面料质感、层次和可见配饰。人物以放松的站姿站在【场景与背景】中，由来自【光线方向与色调】的光线照明，使用【35mm/50mm/90mm】镜头、位于【机位】。全身从头到脚完整可见，真实的织物纹理与皮肤质感，无水印或多余人物。",
+    promptZh: "编辑风格全身照片：人物来自 <Picture 1>，穿着 <Picture 2> 中的完整服装。保持 <Picture 1> 的精确面部结构、眼睛、眉毛、鼻子、嘴唇、肤色、发型和自然身体比例。转移 <Picture 2> 中的上衣、下装、鞋、配色、面料质感、层次和可见配饰。人物以放松的站姿站在干净的浅灰色无缝影棚背景前，由左前方柔和的中性窗光照明，使用 50mm 镜头、平视机位。全身从头到脚完整可见，真实的织物纹理与皮肤质感，无水印或多余人物。",
     creative: {
       aspect: "3:4",
       megapixels: "1",
