@@ -54,6 +54,7 @@ DATA_DIR = WEBUI_DIR / "data"
 UPLOADS_DIR = DATA_DIR / "uploads"
 SETTINGS_FILE = DATA_DIR / "settings.json"
 JOBS_FILE = DATA_DIR / "jobs.json"
+DRAMA_PROJECTS_DIR = DATA_DIR / "drama_projects"
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8790
@@ -594,7 +595,7 @@ def call_ai_chat(
     temperature: float = 0.6,
     max_tokens: int = 1800,
     timeout: int = 120,
-) -> tuple[str, dict[str, Any]]:
+) -> tuple[str, dict[str, Any], str]:
     base_url = str(settings.get("ai_base_url") or "").strip()
     model = str(settings.get("ai_model") or "").strip()
     api_key = str(settings.get("ai_api_key") or "").strip()
@@ -644,7 +645,12 @@ def call_ai_chat(
     if not isinstance(parsed, dict):
         raise ApiError("AI 接口返回格式无效。", 502)
     usage = parsed.get("usage") if isinstance(parsed.get("usage"), dict) else {}
-    return _extract_ai_message(parsed), usage
+    choices = parsed.get("choices")
+    first = choices[0] if isinstance(choices, list) and choices else {}
+    finish_reason = str(
+        first.get("finish_reason") if isinstance(first, dict) else ""
+    ).strip()
+    return _extract_ai_message(parsed), usage, finish_reason
 
 
 def fetch_ai_models(
@@ -715,6 +721,92 @@ def clean_ai_prompt(value: Any) -> str:
     return text.strip()
 
 
+_CJK_PATTERN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]")
+_AI_DIALOGUE_TAG_PATTERN = re.compile(
+    r"<d>\s*\[(?P<language>Chinese|中文|English|英文)\][\s\S]*?</d>",
+    re.IGNORECASE,
+)
+_AI_SEGMENT_COUNT_WORDS = {
+    "一": 1,
+    "二": 2,
+    "两": 2,
+    "三": 3,
+    "四": 4,
+    "五": 5,
+    "六": 6,
+    "七": 7,
+    "八": 8,
+    "九": 9,
+    "十": 10,
+}
+
+
+def ai_prompt_segment_count(value: Any) -> int:
+    text = str(value or "")
+    return max(1, len([part for part in text.split("||") if part.strip()]))
+
+
+def requested_ai_segment_count(value: Any) -> int | None:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    match = re.search(
+        r"(?:分成|分为|拆成|拆为|划分成|划为|切成|切为)\s*"
+        r"([0-9]+|[一二两三四五六七八九十]+)\s*"
+        r"(?:个|段|镜|镜头|部分)",
+        text,
+    )
+    if not match:
+        match = re.search(
+            r"([0-9]+)\s*(?:shots?|segments?|parts?)",
+            text,
+            re.IGNORECASE,
+        )
+    if not match:
+        return None
+    raw = match.group(1)
+    if raw.isdigit():
+        count = int(raw)
+    else:
+        count = _AI_SEGMENT_COUNT_WORDS.get(raw, 0)
+    return count if 1 < count <= 20 else None
+
+
+def ai_output_language_ok(value: Any, language: str) -> bool:
+    text = str(value or "")
+    if not text.strip():
+        return True
+    if language == "en":
+        visible = _AI_DIALOGUE_TAG_PATTERN.sub(
+            lambda match: ""
+            if match.group("language").lower() in {"chinese", "中文"}
+            else match.group(0),
+            text,
+        )
+        return not _CJK_PATTERN.search(visible)
+    visible = _AI_DIALOGUE_TAG_PATTERN.sub(
+        lambda match: ""
+        if match.group("language").lower() in {"english", "英文"}
+        else match.group(0),
+        text,
+    )
+    return bool(_CJK_PATTERN.search(visible))
+
+
+def normalize_explicit_ai_segments(value: Any, count: int | None) -> str:
+    text = str(value or "").strip()
+    if not count or count < 2 or ai_prompt_segment_count(text) == count:
+        return text
+    blocks = [
+        re.sub(r"\s*\|+\s*", " ", block).strip()
+        for block in re.split(r"\n\s*\n+", text)
+        if block.strip()
+    ]
+    if len(blocks) != count:
+        return text
+    return " || ".join(blocks)
+
+
 def build_ai_prompt_messages(payload: dict[str, Any]) -> list[dict[str, str]]:
     mode = str(payload.get("mode") or "optimize").strip().lower()
     if mode not in {"optimize", "generate"}:
@@ -732,6 +824,7 @@ def build_ai_prompt_messages(payload: dict[str, Any]) -> list[dict[str, str]]:
         raise ApiError("当前提示词为空，请先填写提示词，或改用“一句话生成”。")
     if mode == "generate" and not instruction:
         raise ApiError("请先写一句你想生成的画面或剧情。")
+    source_segments = ai_prompt_segment_count(prompt)
 
     workflow = str(payload.get("workflow") or "text").strip()
     workflow_label = AI_WORKFLOW_LABELS.get(workflow, workflow or "文生视频")
@@ -785,10 +878,15 @@ def build_ai_prompt_messages(payload: dict[str, Any]) -> list[dict[str, str]]:
         "保留原提示词的结构、字段名和段落标签，例如 subject_definitions、summary、"
         "retention_analysis、detailed_description、integrated_multimodal_description、"
         "overall_soundscape、non_diegetic_music 以及 [Shot N] 编号。"
+        "字段之间只用换行分隔，不要把字段名或字段正文用 || 连接。"
         "保留用户原有的 || 分段数量和顺序；只有一段时不要擅自拆成多段。"
         "提示词要具体、可拍摄：主体外观、动作因果、景别与机位、镜头运动、光线、环境、同步声音。"
+        "优化时把“第一个动作、第二个动作、the first action beat、"
+        "the intended final state、a clear main action”等模板泛化词，"
+        "替换成与用户主体和场景一致的具体动作、对象、材质或运动，不要原样保留。"
         "避免空泛形容词、互相冲突的描述，以及用户没有提供的新角色、品牌、文字或剧情。"
-        f"本次输出语言必须使用 {language_label}。"
+        f"本次所有叙述性正文必须使用 {language_label}，即使原文是另一种语言也要完整改写；"
+        "参考标签、字段名、用户明确要求保留的台词不翻译。"
     )
     if mode == "optimize":
         system = (
@@ -796,6 +894,8 @@ def build_ai_prompt_messages(payload: dict[str, Any]) -> list[dict[str, str]]:
             "任务：在不改变用户创作意图的前提下优化给出的提示词。"
             "补全缺失的视觉与声音信息，去掉重复和无效描述，让结果可以直接提交渲染。"
             "优化后长度通常控制在原文的 1.5 倍以内，不要为了变长而堆砌形容词。"
+            f"原文共有 {source_segments} 段；输出必须保持完全相同的 || 分段数量，"
+            "单段原文不得新增 ||。"
         )
         user = "\n".join(
             [
@@ -807,11 +907,27 @@ def build_ai_prompt_messages(payload: dict[str, Any]) -> list[dict[str, str]]:
             ]
         )
     else:
+        requested_segments = requested_ai_segment_count(instruction)
+        segment_rule = (
+            f"用户明确要求输出 {requested_segments} 个镜头/分段。必须输出恰好 "
+            f"{requested_segments} 个非空分段，相邻分段之间只能使用 || 分隔；"
+            "不要用空行、[Shot N] 编号或 Markdown 标题代替 ||。"
+            "每个 || 分段内部保持一个连贯镜头，不要输出时间码或镜头清单。"
+            if requested_segments
+            else (
+                "默认只写一个连续镜头：主体、动作、镜头、光线、环境和声音要完整，"
+                "但不要输出 subject_definitions、retention_analysis 等分析字段，"
+                "不要输出时间码、镜头清单或多个 [Shot N]。"
+                "字段之间只用换行分隔，字段之间和单个镜头内都不要使用 ||。"
+                "中文通常控制在 280–700 字，英文通常控制在 700–1600 个字符。"
+            )
+        )
         system = (
             f"{rules}"
             "任务：根据用户的一句话创意，从零写一条可直接提交渲染的完整提示词。"
             "先在内部确定主体、场景、动作、镜头、光线和声音，再输出成片所需的提示词。"
             "不要输出分析过程，不要写“根据你的描述”等前言。"
+            f"{segment_rule}"
         )
         user = "\n".join(
             [
@@ -1412,6 +1528,34 @@ def _normalize_storyboard(value: Any) -> list[dict[str, Any]]:
                 )
                 if refmod_values:
                     shot["refmod"] = refmod_values
+        raw_refs = raw.get("ref", raw.get("refs"))
+        if raw_refs not in (None, ""):
+            ref_items = raw_refs if isinstance(raw_refs, list) else [raw_refs]
+            resolved_refs: list[str] = []
+            for item in ref_items[:16]:
+                value = item.get("path") if isinstance(item, dict) else item
+                text = str(value or "").strip()
+                if not text:
+                    continue
+                resolved = _resolve_file_payload(
+                    text,
+                    f"第 {index} 镜参考素材",
+                )
+                if resolved and resolved not in resolved_refs:
+                    resolved_refs.append(resolved)
+            if resolved_refs:
+                shot["ref"] = resolved_refs
+        for key in ("first_frame", "last_frame"):
+            value = str(raw.get(key) or "").strip()
+            if not value:
+                continue
+            if value.lower() in {"prev", "chain", "none", "off"}:
+                shot[key] = value.lower()
+            else:
+                shot[key] = _resolve_file_payload(
+                    value,
+                    f"第 {index} 镜{'首帧' if key == 'first_frame' else '尾帧'}",
+                )
         for key in ("seed", "steps"):
             if raw.get(key) in (None, ""):
                 continue
@@ -4293,6 +4437,255 @@ def apply_watermark_to_file(
                 pass
 
 
+def _drama_text(value: Any, limit: int = 4000) -> str:
+    text = str(value or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+    return text[:limit]
+
+
+def _drama_id(value: Any, prefix: str) -> str:
+    text = str(value or "").strip()
+    if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", text):
+        return text
+    return f"{prefix}-{secrets.token_hex(6)}"
+
+
+def _drama_asset(raw: Any, kind: str) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    prefix = "character" if kind == "character" else "scene"
+    asset = {
+        "id": _drama_id(raw.get("id"), prefix),
+        "name": _drama_text(raw.get("name"), 120) or ("未命名角色" if kind == "character" else "未命名场景"),
+        "description": _drama_text(raw.get("description"), 6000),
+        "style": _drama_text(raw.get("style"), 2000),
+        "ref_path": _drama_text(raw.get("ref_path"), 2000),
+        "ref_url": _drama_text(raw.get("ref_url"), 2000),
+        "refmod": _drama_text(raw.get("refmod"), 500),
+        "generation_job_id": _drama_text(raw.get("generation_job_id"), 120),
+        "source_job_id": _drama_text(raw.get("source_job_id"), 120),
+        "status": _drama_text(raw.get("status"), 40) or "draft",
+    }
+    if kind == "character":
+        asset["appearance"] = _drama_text(raw.get("appearance"), 3000)
+        asset["voice"] = _drama_text(raw.get("voice"), 1000)
+    return asset
+
+
+def _drama_shot(raw: Any, index: int) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    prompt = _drama_text(raw.get("prompt"), 4000)
+    try:
+        seconds = float(raw.get("seconds") or 5)
+    except (TypeError, ValueError):
+        seconds = 5.0
+    if not math.isfinite(seconds):
+        seconds = 5.0
+    seconds = min(120.0, max(0.2, seconds))
+    character_ids = raw.get("character_ids")
+    if not isinstance(character_ids, list):
+        character_ids = []
+    cleaned_ids: list[str] = []
+    for item in character_ids[:16]:
+        value = _drama_text(item, 80)
+        if value and value not in cleaned_ids:
+            cleaned_ids.append(value)
+    return {
+        "id": _drama_id(raw.get("id"), f"shot-{index + 1}"),
+        "prompt": prompt,
+        "seconds": round(seconds, 2),
+        "chain": bool(raw.get("chain", index > 0)),
+        "character_ids": cleaned_ids,
+        "scene_id": _drama_text(raw.get("scene_id"), 80),
+        "negative_prompt": _drama_text(raw.get("negative_prompt"), 4000),
+        "seed": raw.get("seed") if raw.get("seed") not in (None, "") else None,
+        "steps": raw.get("steps") if raw.get("steps") not in (None, "") else None,
+        "cfg": raw.get("cfg") if raw.get("cfg") not in (None, "") else None,
+        "status": _drama_text(raw.get("status"), 40) or "draft",
+        "job_id": _drama_text(raw.get("job_id"), 120),
+        "output_url": _drama_text(raw.get("output_url"), 2000),
+    }
+
+
+def _drama_extension(raw: Any, index: int) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    try:
+        seconds = float(raw.get("seconds") or 5)
+    except (TypeError, ValueError):
+        seconds = 5.0
+    if not math.isfinite(seconds):
+        seconds = 5.0
+    return {
+        "id": _drama_id(raw.get("id"), f"extension-{index + 1}"),
+        "source_path": _drama_text(raw.get("source_path"), 2000),
+        "source_name": _drama_text(raw.get("source_name"), 500),
+        "source_url": _drama_text(raw.get("source_url"), 2000),
+        "prompt": _drama_text(raw.get("prompt"), 4000),
+        "seconds": round(min(120.0, max(0.2, seconds)), 2),
+        "status": _drama_text(raw.get("status"), 40) or "draft",
+        "job_id": _drama_text(raw.get("job_id"), 120),
+        "output_url": _drama_text(raw.get("output_url"), 2000),
+        "output_path": _drama_text(raw.get("output_path"), 2000),
+        "output_name": _drama_text(raw.get("output_name"), 500),
+        "created_at": _drama_text(raw.get("created_at"), 80),
+    }
+
+
+def _normalize_drama_project(payload: dict[str, Any], project_id: str = "") -> dict[str, Any]:
+    now = utc_now()
+    characters = payload.get("characters")
+    scenes = payload.get("scenes")
+    shots = payload.get("shots")
+    extensions = payload.get("extensions")
+    model = payload.get("model") if isinstance(payload.get("model"), dict) else {}
+    model_loras: list[dict[str, Any]] = []
+    raw_loras = model.get("loras")
+    if isinstance(raw_loras, list):
+        for raw in raw_loras[:32]:
+            if not isinstance(raw, dict):
+                continue
+            path = _drama_text(raw.get("path"), 2000)
+            if not path:
+                continue
+            try:
+                strength = float(raw.get("strength", 1.0))
+            except (TypeError, ValueError):
+                strength = 1.0
+            if not math.isfinite(strength):
+                strength = 1.0
+            modifier = _drama_text(raw.get("modifier"), 20).lower()
+            if modifier not in {"", "fold", "branch", "ref"}:
+                modifier = ""
+            model_loras.append(
+                {
+                    "path": path,
+                    "strength": round(min(5.0, max(0.0, strength)), 3),
+                    "modifier": modifier,
+                }
+            )
+    quant_value = model.get("quant")
+    if isinstance(quant_value, list):
+        quant_text = " ".join(_drama_text(item, 80) for item in quant_value[:16])
+    else:
+        quant_text = _drama_text(quant_value, 500)
+    project = {
+        "id": _drama_id(project_id or payload.get("id"), "drama"),
+        "title": _drama_text(payload.get("title"), 120) or "未命名短剧",
+        "style": _drama_text(payload.get("style"), 6000),
+        "aspect": _drama_text(payload.get("aspect"), 20) or "16:9",
+        "megapixels": _drama_text(payload.get("megapixels"), 20) or "1",
+        "precision": _drama_text(payload.get("precision"), 20) or "int4",
+        "audio": _drama_text(payload.get("audio"), 40) or "generate",
+        "model": {
+            "checkpoint": _drama_text(model.get("checkpoint"), 2000),
+            "text_encoder": _drama_text(model.get("text_encoder"), 2000),
+            "sampler": _drama_text(model.get("sampler"), 60),
+            "steps": _drama_text(model.get("steps"), 20),
+            "cfg": _drama_text(model.get("cfg"), 20),
+            "preset": _drama_text(model.get("preset"), 500),
+            "knots": _drama_text(model.get("knots"), 2000),
+            "shift": _drama_text(model.get("shift"), 500),
+            "quant": quant_text,
+            "spark": bool(model.get("spark", True)),
+            "loras": model_loras,
+        },
+        "characters": [
+            item
+            for item in (
+                _drama_asset(raw, "character")
+                for raw in (characters if isinstance(characters, list) else [])[:64]
+            )
+            if item
+        ],
+        "scenes": [
+            item
+            for item in (
+                _drama_asset(raw, "scene")
+                for raw in (scenes if isinstance(scenes, list) else [])[:64]
+            )
+            if item
+        ],
+        "shots": [
+            item
+            for item in (
+                _drama_shot(raw, index)
+                for index, raw in enumerate((shots if isinstance(shots, list) else [])[:128])
+            )
+            if item
+        ],
+        "extensions": [
+            item
+            for item in (
+                _drama_extension(raw, index)
+                for index, raw in enumerate((extensions if isinstance(extensions, list) else [])[:64])
+            )
+            if item
+        ],
+        "render_job_id": _drama_text(payload.get("render_job_id"), 120),
+        "render_status": _drama_text(payload.get("render_status"), 40),
+        "render_output_url": _drama_text(payload.get("render_output_url"), 2000),
+        "created_at": _drama_text(payload.get("created_at"), 80) or now,
+        "updated_at": now,
+    }
+    return project
+
+
+class DramaProjectStore:
+    def __init__(self, directory: Path | None = None) -> None:
+        self.directory = directory or DRAMA_PROJECTS_DIR
+        self.directory.mkdir(parents=True, exist_ok=True)
+        self.lock = threading.RLock()
+
+    def _path(self, project_id: str) -> Path:
+        value = str(project_id or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", value):
+            raise ApiError("短剧项目 ID 无效。", 400)
+        path = (self.directory / f"{value}.json").resolve()
+        if path.parent != self.directory.resolve():
+            raise ApiError("短剧项目路径无效。", 403)
+        return path
+
+    def list(self) -> list[dict[str, Any]]:
+        with self.lock:
+            projects = []
+            for path in self.directory.glob("*.json"):
+                value = read_json(path, None)
+                if isinstance(value, dict) and value.get("id"):
+                    projects.append(value)
+            projects.sort(key=lambda item: item.get("updated_at") or "", reverse=True)
+            return projects
+
+    def get(self, project_id: str) -> dict[str, Any]:
+        path = self._path(project_id)
+        value = read_json(path, None)
+        if not isinstance(value, dict):
+            raise ApiError("短剧项目不存在。", 404)
+        return value
+
+    def create(self, payload: dict[str, Any]) -> dict[str, Any]:
+        project = _normalize_drama_project(payload)
+        with self.lock:
+            write_json_atomic(self._path(project["id"]), project)
+        return project
+
+    def update(self, project_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        existing = self.get(project_id)
+        merged = {**existing, **payload, "id": project_id, "created_at": existing.get("created_at")}
+        project = _normalize_drama_project(merged, project_id)
+        with self.lock:
+            write_json_atomic(self._path(project_id), project)
+        return project
+
+    def delete(self, project_id: str) -> dict[str, Any]:
+        path = self._path(project_id)
+        if not path.is_file():
+            raise ApiError("短剧项目不存在。", 404)
+        with self.lock:
+            path.unlink()
+        return {"ok": True, "id": project_id}
+
+
 class JobManager:
     def __init__(
         self,
@@ -5121,6 +5514,7 @@ class App:
         self.settings.snapshot()
         self.inspector = ModelInspector(self.settings)
         self.jobs = JobManager(self.settings)
+        self.drama = DramaProjectStore()
         self.downloads = ModelDownloadManager(
             self.settings,
             DATA_DIR / "model_downloads.json",
@@ -5161,6 +5555,7 @@ class App:
 
         with self.jobs.lock:
             visit(list(self.jobs.jobs.values()))
+        visit(self.drama.list())
         return names
 
     def uploads_stats(self) -> dict[str, Any]:
@@ -5274,7 +5669,7 @@ class App:
             }
         started = time.monotonic()
         try:
-            content, _usage = call_ai_chat(
+            content, _usage, _finish_reason = call_ai_chat(
                 candidate,
                 [{"role": "user", "content": "只回复 OK"}],
                 temperature=0,
@@ -5323,19 +5718,132 @@ class App:
     def ai_prompt(self, payload: dict[str, Any]) -> dict[str, Any]:
         settings = self.settings.snapshot()
         messages = build_ai_prompt_messages(payload)
-        content, usage = call_ai_chat(
+        mode = str(payload.get("mode") or "optimize").strip().lower()
+        language = "en" if str(payload.get("language") or "").lower() == "en" else "zh"
+        instruction = str(payload.get("instruction") or "")
+        explicit_segments = (
+            requested_ai_segment_count(instruction)
+            if mode == "generate"
+            else None
+        )
+        content, usage, finish_reason = call_ai_chat(
             settings,
             messages,
             temperature=0.55,
-            max_tokens=2200,
-            timeout=150,
+            max_tokens=4096,
+            timeout=180,
         )
         prompt = clean_ai_prompt(content)
+        if finish_reason == "length":
+            raise ApiError(
+                "AI 输出达到长度上限，提示词可能不完整。请重试，"
+                "或在「AI 模型」中更换支持更长输出的模型。",
+                502,
+            )
         if not prompt:
             raise ApiError(
                 "AI 模型返回了空提示词，请重试，或在「AI 模型」中更换模型。",
                 502,
             )
+        prompt = normalize_explicit_ai_segments(prompt, explicit_segments)
+        language_ok = ai_output_language_ok(prompt, language)
+        segments_ok = (
+            not explicit_segments
+            or ai_prompt_segment_count(prompt) == explicit_segments
+        )
+        if not language_ok or not segments_ok:
+            corrections: list[str] = []
+            if not language_ok:
+                language_label = "English" if language == "en" else "简体中文"
+                corrections.append(
+                    f"输出语言错误，除参考标签和明确保留的台词外必须全部使用 {language_label}"
+                )
+            if not segments_ok:
+                corrections.append(
+                    f"没有按要求输出 {explicit_segments} 个由 || 分隔的非空分段"
+                )
+            retry_messages = [
+                *messages,
+                {"role": "assistant", "content": content},
+                {
+                    "role": "user",
+                    "content": (
+                        "上一次输出不符合要求："
+                        + "；".join(corrections)
+                        + "。请只重新输出修正后的完整提示词，保留参考语法、"
+                        "字段名、用户原意和已有分段内容；不要解释，不要输出前言。"
+                    ),
+                },
+            ]
+            content, usage, finish_reason = call_ai_chat(
+                settings,
+                retry_messages,
+                temperature=0.35,
+                max_tokens=4096,
+                timeout=180,
+            )
+            prompt = clean_ai_prompt(content)
+            if finish_reason == "length":
+                raise ApiError(
+                    "AI 修正输出达到长度上限，提示词可能不完整。请重试，"
+                    "或在「AI 模型」中更换支持更长输出的模型。",
+                    502,
+                )
+            if not prompt:
+                raise ApiError(
+                    "AI 修正后返回了空提示词，请重试或更换模型。",
+                    502,
+                )
+            prompt = normalize_explicit_ai_segments(prompt, explicit_segments)
+            if not ai_output_language_ok(prompt, language):
+                raise ApiError(
+                    "AI 连续两次未按要求输出目标语言，请重试或更换模型。",
+                    502,
+                )
+            if (
+                explicit_segments
+                and ai_prompt_segment_count(prompt) != explicit_segments
+            ):
+                raise ApiError(
+                    f"AI 连续两次未按请求生成 {explicit_segments} 个 || 分段，"
+                    "请重试或更换模型。",
+                    502,
+                )
+        if mode == "optimize":
+            source_prompt = str(payload.get("prompt") or "")
+            section_pattern = re.compile(
+                r"\b(subject_definitions|summary|retention_analysis|"
+                r"detailed_description|integrated_multimodal_description|"
+                r"overall_soundscape|non_diegetic_music)\s*:"
+            )
+            expected_sections = set(section_pattern.findall(source_prompt))
+            actual_sections = set(section_pattern.findall(prompt))
+            missing_sections = sorted(expected_sections - actual_sections)
+            if missing_sections:
+                raise ApiError(
+                    "AI 返回的提示词结构不完整，缺少："
+                    + "、".join(missing_sections)
+                    + "。请重试或更换模型。",
+                    502,
+                )
+            source_segments = ai_prompt_segment_count(source_prompt)
+            output_segments = ai_prompt_segment_count(prompt)
+            if output_segments != source_segments:
+                raise ApiError(
+                    "AI 改变了提示词的 || 分段结构，"
+                    f"原文 {source_segments} 段，返回 {output_segments} 段。"
+                    "请重试或更换模型。",
+                    502,
+                )
+        else:
+            allows_segments = re.search(
+                r"分镜|分段|多段|多镜头|分成.{0,4}镜头|故事板|"
+                r"\b(?:storyboard|segments?|multiple shots|multi[- ]shot|shot list)\b",
+                instruction,
+                re.IGNORECASE,
+            )
+            if not allows_segments and "||" in prompt:
+                prompt = re.sub(r"\s*\|\|\s*", "\n\n", prompt).strip()
         if len(prompt) > 20000:
             prompt = prompt[:20000].rstrip()
         return {
@@ -5347,6 +5855,43 @@ class App:
     def refmods_info(self) -> dict[str, Any]:
         settings = self.settings.snapshot()
         return scan_refmods(Path(settings["models_dir"]))
+
+    def adopt_job_output(self, job_id: str) -> dict[str, Any]:
+        with self.jobs.lock:
+            job = self.jobs.jobs.get(job_id)
+            if not job:
+                raise ApiError("任务不存在。", 404)
+            if job.get("status") != "completed":
+                raise ApiError("任务尚未完成，暂时不能采用为素材。", 409)
+            source = Path(job.get("output_path") or "")
+            extension = str(job.get("output_extension") or source.suffix).lower()
+            delete_output = bool(job.get("delete_output", True))
+        if not source.is_file() or source.stat().st_size <= 0:
+            raise ApiError("任务输出文件不存在。", 404)
+        if not delete_output:
+            raise ApiError("该任务输出不是可复用的媒体素材。", 409)
+        kind = ALLOWED_EXTENSIONS.get(extension, "")
+        if not kind:
+            raise ApiError("该任务输出类型不能作为短剧素材。", 409)
+        target = UPLOADS_DIR / f"drama-{job_id}{extension}"
+        if not target.is_file():
+            temporary = target.with_suffix(target.suffix + ".tmp")
+            try:
+                shutil.copy2(source, temporary)
+                os.replace(temporary, target)
+            finally:
+                try:
+                    temporary.unlink(missing_ok=True)
+                except OSError:
+                    pass
+        return {
+            "name": target.name,
+            "path": str(target.resolve()),
+            "url": "/api/uploads/" + urllib.parse.quote(target.name),
+            "kind": kind,
+            "size": target.stat().st_size,
+            "source_job_id": job_id,
+        }
 
     def delete_refmod(self, payload: dict[str, Any]) -> dict[str, Any]:
         settings = self.settings.snapshot()
@@ -5583,6 +6128,14 @@ class WebUIHandler(BaseHTTPRequestHandler):
         if path == "/api/jobs":
             self._send_json(200, {"jobs": self.app.jobs.list_jobs()})
             return
+        if path == "/api/drama/projects":
+            self._send_json(200, {"projects": self.app.drama.list()})
+            return
+        drama_match = re.fullmatch(r"/api/drama/projects/([^/]+)", path)
+        if drama_match:
+            project_id = urllib.parse.unquote(drama_match.group(1))
+            self._send_json(200, self.app.drama.get(project_id))
+            return
         if path == "/api/model-downloads":
             self._send_json(200, self.app.downloads.list())
             return
@@ -5743,6 +6296,20 @@ class WebUIHandler(BaseHTTPRequestHandler):
             job = self.app.create_job(self._read_json())
             self._send_json(202, job)
             return
+        adopt_match = re.fullmatch(r"/api/jobs/([^/]+)/adopt", path)
+        if adopt_match:
+            self._drain_body()
+            job_id = urllib.parse.unquote(adopt_match.group(1))
+            self._send_json(201, self.app.adopt_job_output(job_id))
+            return
+        if path == "/api/drama/projects":
+            self._send_json(201, self.app.drama.create(self._read_json()))
+            return
+        drama_match = re.fullmatch(r"/api/drama/projects/([^/]+)", path)
+        if drama_match:
+            project_id = urllib.parse.unquote(drama_match.group(1))
+            self._send_json(200, self.app.drama.update(project_id, self._read_json()))
+            return
         cancel_match = re.fullmatch(r"/api/jobs/([^/]+)/cancel", path)
         if cancel_match:
             self._drain_body()
@@ -5859,6 +6426,12 @@ class WebUIHandler(BaseHTTPRequestHandler):
     def do_DELETE(self) -> None:
         try:
             path = urllib.parse.urlsplit(self.path).path
+            drama_match = re.fullmatch(r"/api/drama/projects/([^/]+)", path)
+            if drama_match:
+                self._drain_body()
+                project_id = urllib.parse.unquote(drama_match.group(1))
+                self._send_json(200, self.app.drama.delete(project_id))
+                return
             delete_match = re.fullmatch(r"/api/jobs/([^/]+)(?:/delete)?", path)
             if not delete_match:
                 raise ApiError("接口不存在。", 404)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 import tempfile
@@ -10,6 +11,7 @@ from unittest.mock import patch
 
 from webui.server import (
     ApiError,
+    DramaProjectStore,
     JobManager,
     SettingsStore,
     _ai_models_endpoint,
@@ -20,12 +22,16 @@ from webui.server import (
     _parse_watermark_options,
     _validate_budget,
     apply_watermark_to_file,
+    ai_output_language_ok,
+    ai_prompt_segment_count,
     build_ai_prompt_messages,
     build_render_command,
     build_watermark_filter,
     clean_ai_prompt,
     estimate_render_metrics,
+    normalize_explicit_ai_segments,
     parse_presets,
+    requested_ai_segment_count,
     scan_model_directory,
     strip_prompt_placeholder_labels,
 )
@@ -405,6 +411,132 @@ class RenderCommandTests(unittest.TestCase):
             with self.assertRaises(ApiError):
                 build_render_command({**base, key: value}, self.settings, self.output_dir / "x.mp4")
 
+    def test_storyboard_persists_per_shot_refs_and_chain(self) -> None:
+        payload = {
+            "mode": "t2va",
+            "prompt": "first shot || second shot",
+            "checkpoint": str(self.checkpoint),
+            "width": 1280,
+            "height": 736,
+            "frames": 124,
+            "sampler": "lcm",
+            "steps": 6,
+            "cfg": 1,
+            "storyboard": [
+                {
+                    "prompt": "first shot",
+                    "seconds": 3,
+                    "chain": False,
+                    "ref": [str(self.reference)],
+                },
+                {
+                    "prompt": "second shot",
+                    "seconds": 5,
+                    "chain": True,
+                    "seed": 42,
+                },
+            ],
+        }
+        output = self.output_dir / "drama.mp4"
+        command, normalized = build_render_command(payload, self.settings, output)
+
+        self.assertEqual(
+            argument_after(command, "--shots"),
+            f"@{output.with_name('drama.storyboard.json')}",
+        )
+        self.assertEqual(normalized["storyboard"][0]["ref"], [str(self.reference.resolve())])
+        self.assertFalse(normalized["storyboard"][0]["chain"])
+        self.assertTrue(normalized["storyboard"][1]["chain"])
+        self.assertEqual(normalized["storyboard"][1]["seed"], 42)
+        storyboard = json.loads(output.with_name("drama.storyboard.json").read_text(encoding="utf-8"))
+        self.assertEqual(storyboard["shots"][0]["ref"], [str(self.reference.resolve())])
+
+    def test_extension_uses_source_clip_and_anchor_frames(self) -> None:
+        source = self.root / "previous.mp4"
+        source.write_bytes(b"video")
+        payload = {
+            "mode": "t2va",
+            "prompt": "Continue from the final frame.",
+            "checkpoint": str(self.checkpoint),
+            "width": 1280,
+            "height": 736,
+            "frames": 124,
+            "sampler": "lcm",
+            "steps": 6,
+            "cfg": 1,
+            "extend_clip": str(source),
+            "extend_frames": 39,
+        }
+        command, normalized = build_render_command(
+            payload,
+            self.settings,
+            self.output_dir / "continuation.mp4",
+        )
+
+        self.assertEqual(normalized["extend_clip"], str(source.resolve()))
+        self.assertEqual(
+            argument_after(command, "--extend"),
+            f"{source.resolve()}:39",
+        )
+
+
+class DramaProjectTests(unittest.TestCase):
+    def test_project_store_round_trip_keeps_model_and_output_fields(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            store = DramaProjectStore(Path(temporary))
+            created = store.create(
+                {
+                    "title": "雨夜短剧",
+                    "style": "统一冷色雨夜风格",
+                    "precision": "int4",
+                    "model": {
+                        "checkpoint": "checkpoint.safetensors",
+                        "steps": "6",
+                        "sampler": "lcm",
+                        "knots": "1,0",
+                        "quant": ["dit=w4a8", "text=w4a8"],
+                        "loras": [
+                            {
+                                "path": "pika.safetensors",
+                                "strength": 1.2,
+                                "modifier": "branch",
+                            }
+                        ],
+                    },
+                    "characters": [{"name": "林夏", "status": "ready"}],
+                    "scenes": [{"name": "咖啡馆", "status": "ready"}],
+                    "shots": [
+                        {
+                            "prompt": "她推门进入咖啡馆。",
+                            "seconds": 5,
+                            "chain": False,
+                            "character_ids": ["character-1"],
+                        }
+                    ],
+                    "extensions": [
+                        {
+                            "source_path": "source.mp4",
+                            "source_url": "/api/uploads/source.mp4",
+                            "output_path": "result.mp4",
+                            "output_url": "/api/uploads/result.mp4",
+                        }
+                    ],
+                }
+            )
+
+            self.assertEqual(created["model"]["steps"], "6")
+            self.assertEqual(created["model"]["quant"], "dit=w4a8 text=w4a8")
+            self.assertEqual(created["model"]["loras"][0]["modifier"], "branch")
+            self.assertEqual(created["extensions"][0]["output_path"], "result.mp4")
+
+            loaded = store.get(created["id"])
+            loaded["title"] = "雨夜短剧 2"
+            updated = store.update(created["id"], loaded)
+            self.assertEqual(updated["title"], "雨夜短剧 2")
+            self.assertEqual(updated["created_at"], created["created_at"])
+            self.assertEqual([item["title"] for item in store.list()], ["雨夜短剧 2"])
+            self.assertTrue(store.delete(created["id"])["ok"])
+
 
 class ModelScanTests(unittest.TestCase):
     def test_scans_expected_model_directories(self) -> None:
@@ -498,6 +630,42 @@ class AIPromptTests(unittest.TestCase):
         self.assertIn("<d>[English]...", english[0]["content"])
         self.assertIn("雨夜街头", chinese[1]["content"])
         self.assertIn("16:9", chinese[1]["content"])
+
+    def test_generate_prompt_honors_requested_segment_count(self) -> None:
+        messages = build_ai_prompt_messages(
+            {
+                "mode": "generate",
+                "instruction": "请严格用 || 分成两个镜头：街头回头，推门进店",
+                "language": "zh",
+                "workflow": "text",
+            }
+        )
+        self.assertIn("恰好 2 个非空分段", messages[0]["content"])
+        self.assertIn("只能使用 || 分隔", messages[0]["content"])
+        self.assertEqual(requested_ai_segment_count("分成两个镜头"), 2)
+        self.assertEqual(requested_ai_segment_count("please use 3 segments"), 3)
+        self.assertIsNone(requested_ai_segment_count("一个连续长镜头"))
+
+    def test_ai_prompt_language_and_segment_normalization(self) -> None:
+        self.assertTrue(ai_output_language_ok("A cinematic street shot.", "en"))
+        self.assertFalse(ai_output_language_ok("一条电影感街头镜头。", "en"))
+        self.assertTrue(
+            ai_output_language_ok(
+                'Keep the line <d>[Chinese]我知道了</d> unchanged.',
+                "en",
+            )
+        )
+        self.assertTrue(ai_output_language_ok("一条电影感街头镜头。", "zh"))
+        self.assertFalse(ai_output_language_ok("A cinematic street shot.", "zh"))
+        self.assertEqual(ai_prompt_segment_count("first || second"), 2)
+        self.assertEqual(
+            normalize_explicit_ai_segments("first shot\n\nsecond shot", 2),
+            "first shot || second shot",
+        )
+        self.assertEqual(
+            normalize_explicit_ai_segments("first shot || second shot", 2),
+            "first shot || second shot",
+        )
 
     def test_ai_models_helpers_normalize_standard_responses(self) -> None:
         self.assertEqual(

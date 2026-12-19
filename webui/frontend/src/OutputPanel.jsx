@@ -56,6 +56,7 @@ function renderAnsiLine(raw, key) {
 }
 
 const PLACEHOLDER_COLORS = new Set(["31,27,24", "21,18,16"]);
+const LOG_VISIBILITY_KEY = "tela.live-logs-open";
 
 function isPlaceholderHudLine(line) {
   const pixels = [...line.matchAll(/\x1b\[38;2;(\d+);(\d+);(\d+)m\x1b\[48;2;(\d+);(\d+);(\d+)m▀/g)];
@@ -95,6 +96,13 @@ export function OutputPanel({
   onCancel, onReuse, onDelete, onRetry,
 }) {
   const isRunning = selectedJob && ["queued", "running"].includes(selectedJob.status);
+  const [logsOpen, setLogsOpen] = useState(() => {
+    try {
+      return window.localStorage.getItem(LOG_VISIBILITY_KEY) !== "0";
+    } catch {
+      return true;
+    }
+  });
   const hudLines = Array.isArray(logs?.hudLines) ? logs.hudLines : [];
   const hudStatus = String(logs?.hudStatus || "").replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").trim();
   const visibleHudLines = hudLines
@@ -135,6 +143,18 @@ export function OutputPanel({
     : selectedJob.status === "completed"
       ? 100
       : Math.max(0, Math.min(100, Math.round(Number(selectedJob.progress) || 0)));
+  const toggleLogs = () => {
+    const next = !logsOpen;
+    setLogsOpen(next);
+    try {
+      window.localStorage.setItem(LOG_VISIBILITY_KEY, next ? "1" : "0");
+    } catch {}
+    if (next) {
+      window.requestAnimationFrame(() => {
+        if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
+      });
+    }
+  };
   return (
     <aside className="monitor-column">
       <section className="panel stage-panel">
@@ -220,15 +240,33 @@ export function OutputPanel({
         ) : null}
       </section>
 
-      <section className="panel log-panel">
+      <section className={`panel log-panel${logsOpen ? "" : " collapsed"}`}>
         <div className="log-heading">
           <div className="log-title-group">
             <span className={`live-indicator${isRunning ? " live" : ""}`} />
             <h2>实时日志</h2>
             <span className="log-job-id">{selectedJob?.id || "尚无任务"}</span>
           </div>
+          <button
+            type="button"
+            className={`log-toggle-button${logsOpen ? " open" : ""}`}
+            onClick={toggleLogs}
+            aria-expanded={logsOpen}
+            aria-controls="live-log-output"
+            title={logsOpen ? "收起实时日志" : "打开实时日志"}
+          >
+            {logsOpen ? "收起" : "打开"}
+            <span className="log-toggle-chevron" aria-hidden="true" />
+          </button>
         </div>
-        <pre className="log-output" ref={logRef}>{logs.text || "等待任务启动…"}</pre>
+        <pre
+          className="log-output"
+          id="live-log-output"
+          ref={logRef}
+          hidden={!logsOpen}
+        >
+          {logs.text || "等待任务启动…"}
+        </pre>
       </section>
     </aside>
   );

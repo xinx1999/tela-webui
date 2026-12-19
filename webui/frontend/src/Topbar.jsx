@@ -36,6 +36,13 @@ export function Topbar({
         </button>
         <button
           type="button"
+          className={`top-nav-item${view === "drama" ? " active" : ""}`}
+          onClick={() => onNavigate?.("drama")}
+        >
+          短剧创作
+        </button>
+        <button
+          type="button"
           className={`top-nav-item${view === "library" ? " active" : ""}`}
           onClick={() => onNavigate?.("library")}
         >

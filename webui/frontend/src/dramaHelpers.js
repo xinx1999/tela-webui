@@ -1,0 +1,561 @@
+import { alignedResolution, alignFramesUp, basename } from "./api.js";
+import { resolveQuickPreset } from "./ModelPanel.jsx";
+
+export const DRAMA_TABS = [
+  ["characters", "角色"],
+  ["scenes", "场景"],
+  ["shots", "分镜"],
+  ["extensions", "续写"],
+];
+
+export function dramaId(prefix) {
+  const suffix = globalThis.crypto?.randomUUID?.().replaceAll("-", "").slice(0, 12)
+    || `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+  return `${prefix}-${suffix}`;
+}
+
+function text(value, limit = 6000) {
+  return String(value || "").trim().slice(0, limit);
+}
+
+function numberText(value, fallback) {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? String(parsed) : String(fallback);
+}
+
+export function quickVideoModel(models, precision = "int4", steps = 6) {
+  const preset = resolveQuickPreset("t2va", steps, models, precision);
+  const base = preset.base || models.checkpoints?.[0] || null;
+  return {
+    checkpoint: base?.path || "",
+    text_encoder: preset.textEncoder?.path || "",
+    sampler: preset.recipe?.sampler || "lcm",
+    steps: String(preset.steps || steps),
+    cfg: String(preset.recipe?.cfg ?? 1),
+    preset: "",
+    knots: preset.recipe?.knots || "",
+    shift: preset.recipe?.shift || "",
+    quant: preset.quant || "",
+    spark: true,
+    loras: preset.lora ? [{
+      path: preset.lora.path,
+      strength: 1,
+      modifier: precision === "int4" ? "branch" : "fold",
+    }] : [],
+  };
+}
+
+export function createDramaProject({
+  title = "未命名短剧",
+  models = { checkpoints: [], loras: [], text_encoders: [] },
+  precision = "int4",
+} = {}) {
+  return {
+    id: dramaId("drama"),
+    title,
+    style: "实拍电影短剧，统一人物身份与场景空间，自然表演，克制的手持镜头，真实皮肤与布料质感。",
+    aspect: "16:9",
+    megapixels: "1",
+    precision,
+    audio: "generate",
+    model: quickVideoModel(models, precision),
+    characters: [],
+    scenes: [],
+    shots: [],
+    extensions: [],
+    render_job_id: "",
+    render_status: "",
+    render_output_url: "",
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  };
+}
+
+export function createCharacter(name = "新角色") {
+  return {
+    id: dramaId("character"),
+    name,
+    description: "",
+    appearance: "",
+    voice: "",
+    style: "",
+    ref_path: "",
+    ref_url: "",
+    refmod: "",
+    generation_job_id: "",
+    source_job_id: "",
+    status: "draft",
+  };
+}
+
+export function createScene(name = "新场景") {
+  return {
+    id: dramaId("scene"),
+    name,
+    description: "",
+    style: "",
+    ref_path: "",
+    ref_url: "",
+    refmod: "",
+    generation_job_id: "",
+    source_job_id: "",
+    status: "draft",
+  };
+}
+
+export function createShot(previous = null) {
+  return {
+    id: dramaId("shot"),
+    prompt: "",
+    seconds: Number(previous?.seconds) || 5,
+    chain: Boolean(previous),
+    character_ids: [],
+    scene_id: "",
+    negative_prompt: "",
+    seed: null,
+    steps: null,
+    cfg: null,
+    status: "draft",
+    job_id: "",
+    output_url: "",
+  };
+}
+
+export function createExtension(source = null) {
+  return {
+    id: dramaId("extension"),
+    source_path: source?.path || "",
+    source_name: source?.name || (source?.path ? basename(source.path) : ""),
+    source_url: source?.url || "",
+    prompt: "",
+    seconds: 5,
+    status: source?.path ? "draft" : "missing-source",
+    job_id: "",
+    output_url: "",
+    output_path: "",
+    output_name: "",
+    created_at: new Date().toISOString(),
+  };
+}
+
+function ratioText(width, height) {
+  const w = Math.max(1, Math.round(Number(width) || 1));
+  const h = Math.max(1, Math.round(Number(height) || 1));
+  const gcd = (a, b) => (b ? gcd(b, a % b) : a);
+  const divisor = gcd(w, h);
+  return `${w / divisor}:${h / divisor}`;
+}
+
+function legacyShot(shot) {
+  return {
+    id: dramaId("shot"),
+    prompt: text(shot?.prompt, 4000),
+    seconds: Math.max(
+      0.2,
+      Number(shot?.seconds) || (Number(shot?.frames) || 120) / 24 || 5
+    ),
+    chain: shot?.chain !== false,
+    character_ids: [],
+    scene_id: "",
+    negative_prompt: text(shot?.prompt_neg || shot?.negative_prompt, 4000),
+    seed: shot?.seed ?? null,
+    steps: shot?.steps ?? null,
+    cfg: shot?.cfg ?? null,
+    status: "draft",
+    job_id: "",
+    output_url: "",
+  };
+}
+
+export function projectFromExample(example, models, precision = "int4") {
+  const creative = example?.creative || {};
+  const project = createDramaProject({
+    title: example?.title || "示例短剧",
+    models,
+    precision: creative.precision || precision,
+  });
+  project.style = example?.workflow === "extend"
+    ? ""
+    : text(example?.prompt || project.style);
+  project.aspect = creative.aspect || project.aspect;
+  project.megapixels = creative.megapixels || project.megapixels;
+  project.audio = creative.audio || project.audio;
+  project.model.sampler = creative.sampler || project.model.sampler;
+  project.model.steps = numberText(creative.steps, project.model.steps);
+  project.model.cfg = numberText(creative.cfg, project.model.cfg);
+
+  const sourceShots = Array.isArray(example?.storyboard)
+    ? example.storyboard
+    : Array.isArray(creative.storyboard) ? creative.storyboard : [];
+  project.shots = sourceShots.map(legacyShot);
+
+  if (example?.workflow === "extend" || creative.extendClip || creative.extendFrames) {
+    const frames = Number(creative.frames) || 124;
+    project.extensions = [{
+      ...createExtension(),
+      prompt: text(example?.prompt, 4000),
+      seconds: Math.max(0.2, frames / 24),
+      status: "draft",
+    }];
+  }
+
+  return {
+    project,
+    tab: example?.workflow === "extend" ? "extensions" : "shots",
+  };
+}
+
+export function isDramaJobParams(params = {}) {
+  return Boolean(
+    (Array.isArray(params.storyboard) && params.storyboard.length)
+    || params.extend_clip
+  );
+}
+
+export function projectFromJob(job, models, precision = "int4") {
+  const params = job?.params || {};
+  const width = Number(params.width) || 1280;
+  const height = Number(params.height) || 736;
+  const detectedPrecision = params.precision
+    || (/int4|w4a4|nvfp4/i.test(params.checkpoint || "") ? "int4" : precision);
+  const project = createDramaProject({
+    title: job?.title || "导入的短剧任务",
+    models,
+    precision: detectedPrecision,
+  });
+  project.style = params.extend_clip
+    ? ""
+    : text(params.prompt || project.style, 20000);
+  project.aspect = ratioText(width, height);
+  project.megapixels = numberText(((width * height) / 1_000_000).toFixed(2), "1");
+  project.audio = params.audio || project.audio;
+  project.model = {
+    ...project.model,
+    checkpoint: params.checkpoint || project.model.checkpoint,
+    text_encoder: params.text_encoder || project.model.text_encoder,
+    sampler: params.sampler || project.model.sampler,
+    steps: numberText(params.steps, project.model.steps),
+    cfg: numberText(params.cfg, project.model.cfg),
+    preset: params.preset || "",
+    knots: params.knots || "",
+    shift: params.shift || "",
+    quant: Array.isArray(params.quant) ? params.quant.join(" ") : (params.quant || ""),
+    spark: params.spark !== false,
+    loras: Array.isArray(params.loras) ? params.loras : [],
+  };
+
+  const referenceImages = (Array.isArray(params.refs) ? params.refs : [])
+    .filter((item) => item?.path && (item.kind || "image") === "image");
+  const refmods = Array.isArray(params.refmods)
+    ? params.refmods
+    : String(params.refmods || "").split(/\s+/).filter(Boolean);
+  let importedCharacter = null;
+  let importedScene = null;
+  if (referenceImages[0]) {
+    importedCharacter = createCharacter("导入角色参考");
+    importedCharacter.ref_path = referenceImages[0].path;
+    importedCharacter.ref_url = referenceImages[0].url || "";
+    importedCharacter.refmod = refmods.join(" ");
+    importedCharacter.status = "ready";
+    project.characters = [importedCharacter];
+  } else if (refmods.length) {
+    importedCharacter = createCharacter("导入 RefMod");
+    importedCharacter.refmod = refmods.join(" ");
+    importedCharacter.status = "ready";
+    project.characters = [importedCharacter];
+  }
+  if (referenceImages[1]) {
+    importedScene = createScene("导入场景参考");
+    importedScene.ref_path = referenceImages[1].path;
+    importedScene.ref_url = referenceImages[1].url || "";
+    importedScene.status = "ready";
+    project.scenes = [importedScene];
+  }
+
+  project.shots = (Array.isArray(params.storyboard) ? params.storyboard : [])
+    .map((shot) => {
+      const next = legacyShot(shot);
+      if (importedCharacter) next.character_ids = [importedCharacter.id];
+      if (importedScene) next.scene_id = importedScene.id;
+      return next;
+    });
+
+  if (params.extend_clip) {
+    project.extensions = [{
+      ...createExtension({
+        path: params.extend_clip,
+        name: params.extend_clip_name || basename(params.extend_clip),
+      }),
+      prompt: text(params.prompt, 4000),
+      seconds: Math.max(0.2, (Number(params.frames) || 124) / 24),
+      status: "draft",
+    }];
+  }
+
+  return {
+    project,
+    tab: params.extend_clip ? "extensions" : "shots",
+  };
+}
+
+function videoBasePayload(project) {
+  const model = project.model || {};
+  const { width, height } = alignedResolution(project.aspect, project.megapixels);
+  return {
+    mode: "t2va",
+    precision: project.precision || "int4",
+    prompt: "",
+    negative_prompt: "",
+    checkpoint: model.checkpoint || "",
+    preset: model.preset || "",
+    text_encoder: model.text_encoder || "",
+    image_vae: "",
+    width,
+    height,
+    frames: 124,
+    sampler: model.sampler || "lcm",
+    steps: Math.round(Number(model.steps) || 6),
+    cfg: Number(model.cfg) || 1,
+    seed: -1,
+    spark: model.spark !== false,
+    audio: project.audio || "generate",
+    refs: [],
+    first_frame: "",
+    last_frame: "",
+    loras: Array.isArray(model.loras) ? model.loras : [],
+    knots: model.knots || "",
+    shift: model.shift || "",
+    quant: String(model.quant || "").split(/\s+/).filter(Boolean),
+    storyboard: [],
+    extend_clip: "",
+    extend_frames: "",
+    extend_at: null,
+    extend_no_audio: false,
+    extend_soft: false,
+    watermark_enabled: true,
+    watermark_text: "xin",
+    watermark_image: true,
+    watermark_video: true,
+  };
+}
+
+function compact(value, limit) {
+  return text(value, limit);
+}
+
+function characterLine(character) {
+  return [
+    character.appearance,
+    character.description,
+    character.voice ? `声音：${character.voice}` : "",
+  ].filter(Boolean).join("；");
+}
+
+function sceneLine(scene) {
+  return [scene.description, scene.style].filter(Boolean).join("；");
+}
+
+export function composeShotPrompt(project, shot) {
+  const characters = (shot.character_ids || [])
+    .map((id) => project.characters.find((item) => item.id === id))
+    .filter(Boolean);
+  const scene = project.scenes.find((item) => item.id === shot.scene_id);
+  const prefix = [
+    project.style ? `统一风格：${compact(project.style, 600)}` : "",
+    ...characters.map((item) => (
+      `角色「${item.name}」：${compact(characterLine(item) || "保持参考图中的同一人物身份与外观", 520)}`
+    )),
+    scene
+      ? `场景「${scene.name}」：${compact(sceneLine(scene) || "保持参考图中的同一空间与光线", 520)}`
+      : "",
+  ].filter(Boolean).join("\n").slice(0, 1900);
+  const shotBudget = Math.max(700, 3900 - prefix.length - 8);
+  return `${prefix ? `${prefix}\n` : ""}本镜：${compact(shot.prompt, shotBudget)}`.slice(0, 3900);
+}
+
+export function composeExtensionPrompt(project, extension) {
+  return [
+    project.style ? `统一风格：${compact(project.style, 1200)}` : "",
+    "从上一段视频的结尾继续，保持人物、服装、场景、光线和动作方向连续，不重新交代已经发生的剧情。",
+    compact(extension.prompt, 2600),
+  ].filter(Boolean).join("\n");
+}
+
+export function buildAssetImagePayload(project, asset, kind, models) {
+  const preset = resolveQuickPreset("image", 6, models, project.precision || "int4");
+  const fallback = (models.checkpoints || []).find((item) => /image/i.test(item.name));
+  const checkpoint = preset.base?.path || fallback?.path || "";
+  if (!checkpoint) {
+    throw new Error("没有找到可用的 H3-Image 主模型，请先在模型路径中配置。");
+  }
+  const { width, height } = alignedResolution(project.aspect, project.megapixels);
+  const characterPrompt = [
+    project.style ? `统一风格：${compact(project.style, 1000)}` : "",
+    `电影短剧角色定妆参考图，角色名「${asset.name}」。`,
+    asset.appearance ? `外观：${compact(asset.appearance, 1200)}` : "",
+    asset.description ? `人物设定：${compact(asset.description, 1200)}` : "",
+    asset.style ? `造型风格：${compact(asset.style, 600)}` : "",
+    "单人清晰可见，正面或四分之三视角，自然站姿，面部、发型、年龄和服装细节明确，背景简洁，不出现文字与水印。",
+  ];
+  const scenePrompt = [
+    project.style ? `统一风格：${compact(project.style, 1000)}` : "",
+    `电影短剧场景概念图，场景名「${asset.name}」。`,
+    asset.description ? `空间与陈设：${compact(asset.description, 1400)}` : "",
+    asset.style ? `场景风格：${compact(asset.style, 800)}` : "",
+    "无主要人物，广角建立镜头，空间布局、光线方向、材质与时间氛围明确，不出现文字与水印。",
+  ];
+  return {
+    mode: "image",
+    precision: preset.precision,
+    prompt: (kind === "character" ? characterPrompt : scenePrompt).filter(Boolean).join("\n"),
+    negative_prompt: "低清晰度，畸形，多余肢体，错误手指，文字，字幕，标志，水印，模糊",
+    checkpoint,
+    preset: "",
+    text_encoder: preset.textEncoder?.path || "",
+    image_vae: "",
+    width,
+    height,
+    frames: 1,
+    sampler: preset.recipe?.sampler || "euler",
+    steps: Math.round(Number(preset.steps) || 6),
+    cfg: Number(preset.recipe?.cfg) || 1,
+    seed: -1,
+    spark: true,
+    audio: "none",
+    refs: asset.ref_path ? [{
+      path: asset.ref_path,
+      name: basename(asset.ref_path),
+      kind: "image",
+    }] : [],
+    loras: [],
+    quant: String(preset.quant || "").split(/\s+/).filter(Boolean),
+    watermark_enabled: false,
+  };
+}
+
+export function buildStoryboardPayload(project) {
+  const shots = Array.isArray(project.shots) ? project.shots : [];
+  if (!shots.length) throw new Error("至少添加一个分镜后才能生成。");
+  if (shots.some((shot) => !String(shot.prompt || "").trim())) {
+    throw new Error("还有分镜没有填写提示词。");
+  }
+  const base = videoBasePayload(project);
+  if (!base.checkpoint) throw new Error("请先选择视频主模型。");
+  const compiled = shots.map((shot, index) => {
+    const characters = (shot.character_ids || [])
+      .map((id) => project.characters.find((item) => item.id === id))
+      .filter(Boolean);
+    const scene = project.scenes.find((item) => item.id === shot.scene_id);
+    const refs = [...characters, scene]
+      .filter((item) => item?.ref_path)
+      .map((item) => item.ref_path)
+      .filter((path, pathIndex, list) => list.indexOf(path) === pathIndex);
+    const refmods = characters
+      .map((item) => String(item.refmod || "").trim())
+      .filter(Boolean);
+    return {
+      prompt: composeShotPrompt(project, shot),
+      seconds: Math.max(0.2, Number(shot.seconds) || 5),
+      chain: index > 0 && shot.chain !== false,
+      ...(refs.length ? { ref: refs } : {}),
+      ...(refmods.length ? { refmod: refmods } : {}),
+      ...(String(shot.negative_prompt || "").trim()
+        ? { prompt_neg: String(shot.negative_prompt).trim() }
+        : {}),
+      ...(shot.seed !== null && shot.seed !== "" ? { seed: Number(shot.seed) } : {}),
+      ...(shot.steps !== null && shot.steps !== "" ? { steps: Number(shot.steps) } : {}),
+      ...(shot.cfg !== null && shot.cfg !== "" ? { cfg: Number(shot.cfg) } : {}),
+    };
+  });
+  return {
+    ...base,
+    prompt: compiled.map((shot) => shot.prompt).join(" || ").slice(0, 19000),
+    frames: compiled.reduce(
+      (total, shot) => total + alignFramesUp(Math.round(shot.seconds * 24)),
+      0
+    ),
+    storyboard: compiled,
+  };
+}
+
+export function buildExtensionPayload(project, extension) {
+  if (!extension?.source_path) throw new Error("请先上传前续视频。");
+  if (Number(extension.seconds) < 2) throw new Error("续写时长建议至少 2 秒，以容纳 39 帧连续性锚点。");
+  const base = videoBasePayload(project);
+  if (!base.checkpoint) throw new Error("请先选择视频主模型。");
+  return {
+    ...base,
+    prompt: composeExtensionPrompt(project, extension),
+    frames: alignFramesUp(Math.round(Math.max(2, Number(extension.seconds) || 5) * 24)),
+    extend_clip: extension.source_path,
+    extend_frames: "39",
+    extend_at: null,
+    extend_no_audio: false,
+    extend_soft: false,
+  };
+}
+
+function jobTargetStatus(job) {
+  if (job?.status === "completed") return "ready";
+  if (job?.status === "failed") return "failed";
+  if (["canceled", "interrupted"].includes(job?.status)) return job.status;
+  return "generating";
+}
+
+export function patchDramaProjectForJob(project, watch, job, adopted = null) {
+  const status = jobTargetStatus(job);
+  if (watch.type === "asset") {
+    const key = watch.assetKind === "scene" ? "scenes" : "characters";
+    return {
+      ...project,
+      [key]: project[key].map((item) => (
+        item.id === watch.targetId
+          ? {
+              ...item,
+              status: status === "ready" ? "ready" : status,
+              generation_job_id: job.id,
+              ...(adopted ? {
+                ref_path: adopted.path,
+                ref_url: adopted.url,
+                source_job_id: job.id,
+              } : {}),
+            }
+          : item
+      )),
+      updated_at: new Date().toISOString(),
+    };
+  }
+  if (watch.type === "extension") {
+    return {
+      ...project,
+      extensions: project.extensions.map((item) => (
+        item.id === watch.targetId
+          ? {
+              ...item,
+              status: status === "ready" ? "completed" : status,
+              job_id: job.id,
+              ...(adopted ? {
+                output_url: adopted.url,
+                output_path: adopted.path,
+                output_name: adopted.name,
+              } : {}),
+            }
+          : item
+      )),
+      updated_at: new Date().toISOString(),
+    };
+  }
+  return {
+    ...project,
+    render_job_id: job.id,
+    render_status: status === "ready" ? "completed" : status,
+    ...(adopted ? { render_output_url: adopted.url } : {}),
+    shots: project.shots.map((shot) => ({
+      ...shot,
+      status: status === "ready" ? "rendered" : status,
+      job_id: job.id,
+      ...(adopted ? { output_url: adopted.url } : {}),
+    })),
+    updated_at: new Date().toISOString(),
+  };
+}

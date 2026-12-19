@@ -27,6 +27,7 @@ export function AIConfigModal({ settings, onClose, onSaved }) {
   );
   const [remoteModels, setRemoteModels] = useState([]);
   const [modelMessage, setModelMessage] = useState("");
+  const [modelMessageError, setModelMessageError] = useState(false);
   const [showKey, setShowKey] = useState(false);
   const [testing, setTesting] = useState(false);
   const [loadingModels, setLoadingModels] = useState(false);
@@ -44,6 +45,7 @@ export function AIConfigModal({ settings, onClose, onSaved }) {
     if (key === "ai_base_url" || key === "ai_api_key") {
       setRemoteModels([]);
       setModelMessage("");
+      setModelMessageError(false);
     }
   };
 
@@ -75,6 +77,7 @@ export function AIConfigModal({ settings, onClose, onSaved }) {
     }
     setLoadingModels(true);
     setModelMessage("");
+    setModelMessageError(false);
     try {
       const result = await postJson("/api/ai/models", draft);
       if (!result.ok) {
@@ -92,6 +95,7 @@ export function AIConfigModal({ settings, onClose, onSaved }) {
       }
     } catch (error) {
       setModelMessage(error.message);
+      setModelMessageError(true);
       toast(error.message, "error", 7000);
     } finally {
       setLoadingModels(false);
@@ -189,7 +193,7 @@ export function AIConfigModal({ settings, onClose, onSaved }) {
                   onChange={(event) => update("ai_base_url", event.target.value)}
                   placeholder={DEFAULT_BASE_URL}
                   spellCheck="false"
-                  autoFocus
+                  autoFocus={!customModel}
                 />
                 <small>
                   可填写 <code>/v1</code> 或完整的 <code>/v1/chat/completions</code>；
@@ -248,6 +252,9 @@ export function AIConfigModal({ settings, onClose, onSaved }) {
                     setTestResult(null);
                     if (value === CUSTOM_MODEL) {
                       setCustomModel(true);
+                      if (modelChoices.includes(draft.ai_model)) {
+                        update("ai_model", "");
+                      }
                       return;
                     }
                     setCustomModel(false);
@@ -273,7 +280,9 @@ export function AIConfigModal({ settings, onClose, onSaved }) {
                   />
                 ) : null}
 
-                <small className={modelMessage ? "ai-model-message" : ""}>
+                <small
+                  className={`${modelMessage ? "ai-model-message" : ""}${modelMessageError ? " error" : ""}`}
+                >
                   {modelMessage || (
                     <>
                       下拉框提供常用模型；也可读取接口 <code>/models</code>{" "}

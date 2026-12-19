@@ -245,7 +245,7 @@ function ExampleDetail({ example, onClose, onCopy, onApply }) {
             <button type="button" className="button secondary-button" onClick={onClose}>关闭</button>
             {hasPrompt && <button type="button" className="mini-button" onClick={() => onCopy(example, promptLanguage)}>{promptCopyLabel}</button>}
             <button type="button" className="button model-path-button" onClick={() => onApply(example)}>
-              套用并回创作台
+              套用并打开工作区
             </button>
           </div>
         </footer>

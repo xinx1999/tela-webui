@@ -341,7 +341,7 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
                   <a className="mini-button" href={previewJob.output_url} download>下载</a>
                 )}
                 <button type="button" className="mini-button accent-outline" onClick={() => { setPreviewId(null); onOpen?.(previewJob); }}>
-                  在创作台查看
+                  打开工作区
                 </button>
               </div>
             </div>

@@ -10,6 +10,7 @@ import { OutputPanel } from "./OutputPanel.jsx";
 import { RecentTasksPanel } from "./RecentTasksPanel.jsx";
 import { LibraryPage } from "./LibraryPage.jsx";
 import { ExamplePage } from "./ExamplePage.jsx";
+import { DramaStudio } from "./DramaStudio.jsx";
 import { SettingsModal } from "./SettingsModal.jsx";
 import { AIConfigModal } from "./AIConfigModal.jsx";
 import { ConfirmDialog } from "./ConfirmDialog.jsx";
@@ -22,6 +23,7 @@ import {
 } from "./ModelPanel.jsx";
 import { neutralizeTemplatePlaceholders, storyboardFrameCount } from "./storyboard.js";
 import { DEFAULT_WORKFLOW, getWorkflow, workflowForMode, workflowForParams } from "./workflows.js";
+import { isDramaJobParams } from "./dramaHelpers.js";
 
 const DEFAULTS = {
   mode: "t2va",
@@ -238,6 +240,7 @@ export default function App() {
   const [upgradeInfo, setUpgradeInfo] = useState(null);
   const [step, setStep] = useState(1);
   const [view, setView] = useState("create");
+  const [dramaImport, setDramaImport] = useState(null);
   const [promptLanguage, setPromptLanguage] = useState(() => {
     try {
       return localStorage.getItem("tela.promptLanguage") === "en" ? "en" : "zh";
@@ -391,6 +394,20 @@ export default function App() {
 
   const applyExample = useCallback((example) => {
     if (!example) return;
+    if (example.workflow === "storyboard" || example.workflow === "extend") {
+      setDramaImport({
+        kind: "example",
+        example,
+        token: `example-${example.id || example.workflow}-${Date.now()}`,
+      });
+      setView("drama");
+      toast(
+        `已在新短剧项目中导入「${example.title}」，可继续补充角色、场景与分镜。`,
+        "success",
+        6200
+      );
+      return;
+    }
     applyWorkflow(example.workflow || "text");
     setCreative((previous) => ({
       ...previous,
@@ -966,6 +983,22 @@ export default function App() {
       toast("该任务没有可复用的参数快照。", "warning");
       return;
     }
+    if (isDramaJobParams(params)) {
+      setDramaImport({
+        kind: "job",
+        job,
+        token: `job-${job.id}-${Date.now()}`,
+      });
+      setView("drama");
+      toast(
+        params.extend_clip
+          ? "已把续写任务导入短剧工作区。"
+          : "已把分镜任务导入短剧工作区。",
+        "success",
+        4600
+      );
+      return;
+    }
     if (params.kind === "upscale" || params.mode === "upscale") {
       const modifiers = String(params.upscaler_modifiers || "");
       const modifierValue = (key, fallback) => {
@@ -1180,6 +1213,15 @@ export default function App() {
           selectedJobId={selectedJobId}
           onOpen={(job) => {
             if (!job) { setView("create"); return; }
+            if (isDramaJobParams(job.params || {})) {
+              setDramaImport({
+                kind: "job",
+                job,
+                token: `job-open-${job.id}-${Date.now()}`,
+              });
+              setView("drama");
+              return;
+            }
             setSelectedJobId(job.id);
             loadLogs(job.id).catch(() => {});
             setView("create");
@@ -1191,6 +1233,19 @@ export default function App() {
         />
       ) : view === "examples" ? (
         <ExamplePage onApply={applyExample} />
+      ) : view === "drama" ? (
+        <DramaStudio
+          models={models}
+          refmods={refmods}
+          settings={settings}
+          initialImport={dramaImport}
+          onImportHandled={() => setDramaImport(null)}
+          onOpenJob={(jobId) => {
+            setSelectedJobId(jobId);
+            loadLogs(jobId).catch(() => {});
+            setView("library");
+          }}
+        />
       ) : (
         <div className="main-grid wizard-grid">
           <CreatorPanel creative={creative} set={set} resolution={resolution} alignedFrames={effectiveFrames}

@@ -39,6 +39,7 @@ export const WORKFLOWS = [
     icon: "▤",
     description: "把短剧拆成多个连续镜头，每镜独立提示词、时长与角色参考。",
     storyboard: true,
+    hidden: true,
   },
   {
     id: "extend",
@@ -48,6 +49,7 @@ export const WORKFLOWS = [
     icon: "↠",
     description: "上传前续视频，从上一段结尾继续生成下一段。",
     extend: true,
+    hidden: true,
   },
   {
     id: "dub",
