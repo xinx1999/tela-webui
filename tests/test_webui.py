@@ -12,7 +12,9 @@ from webui.server import (
     ApiError,
     JobManager,
     SettingsStore,
+    _ai_models_endpoint,
     _ai_settings_from_payload,
+    _extract_ai_models,
     _find_watermark_font,
     _parse_controlnet,
     _parse_watermark_options,
@@ -492,8 +494,38 @@ class AIPromptTests(unittest.TestCase):
         )
         self.assertIn("简体中文", chinese[0]["content"])
         self.assertIn("English", english[0]["content"])
+        self.assertIn("<d>[Chinese]...", chinese[0]["content"])
+        self.assertIn("<d>[English]...", english[0]["content"])
         self.assertIn("雨夜街头", chinese[1]["content"])
         self.assertIn("16:9", chinese[1]["content"])
+
+    def test_ai_models_helpers_normalize_standard_responses(self) -> None:
+        self.assertEqual(
+            _ai_models_endpoint("http://127.0.0.1:3425/v1"),
+            "http://127.0.0.1:3425/v1/models",
+        )
+        self.assertEqual(
+            _ai_models_endpoint("http://127.0.0.1:3425/v1/chat/completions"),
+            "http://127.0.0.1:3425/v1/models",
+        )
+        models = _extract_ai_models(
+            {
+                "data": [
+                    {"id": "group/ds", "owned_by": "gateway"},
+                    {"id": "group/ds"},
+                    {"name": "auto/glm"},
+                    "plain/model",
+                ]
+            }
+        )
+        self.assertEqual(
+            models,
+            [
+                {"id": "auto/glm", "owned_by": ""},
+                {"id": "group/ds", "owned_by": "gateway"},
+                {"id": "plain/model", "owned_by": ""},
+            ],
+        )
 
     def test_optimize_requires_existing_prompt(self) -> None:
         with self.assertRaises(ApiError):

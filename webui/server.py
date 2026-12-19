@@ -503,6 +503,13 @@ def _ai_chat_endpoint(base_url: str) -> str:
     return f"{cleaned}/chat/completions"
 
 
+def _ai_models_endpoint(base_url: str) -> str:
+    cleaned = str(base_url or "").strip().rstrip("/")
+    if cleaned.endswith("/chat/completions"):
+        cleaned = cleaned[: -len("/chat/completions")]
+    return f"{cleaned}/models"
+
+
 def _ai_http_error_detail(error: urllib.error.HTTPError) -> str:
     try:
         raw = error.read()
@@ -548,6 +555,36 @@ def _extract_ai_message(payload: dict[str, Any]) -> str:
                 parts.append(str(item))
         content = "".join(parts)
     return str(content or "").strip()
+
+
+def _extract_ai_models(payload: dict[str, Any]) -> list[dict[str, str]]:
+    raw = payload.get("data")
+    if isinstance(raw, dict):
+        raw = raw.get("models")
+    if not isinstance(raw, list):
+        raw = payload.get("models")
+    if not isinstance(raw, list):
+        return []
+
+    models: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for item in raw:
+        if isinstance(item, str):
+            model_id = item.strip()
+            owned_by = ""
+        elif isinstance(item, dict):
+            model_id = str(
+                item.get("id") or item.get("name") or item.get("model") or ""
+            ).strip()
+            owned_by = str(item.get("owned_by") or item.get("owner") or "").strip()
+        else:
+            continue
+        if not model_id or model_id in seen:
+            continue
+        seen.add(model_id)
+        models.append({"id": model_id, "owned_by": owned_by})
+    models.sort(key=lambda item: item["id"].lower())
+    return models
 
 
 def call_ai_chat(
@@ -610,6 +647,45 @@ def call_ai_chat(
     return _extract_ai_message(parsed), usage
 
 
+def fetch_ai_models(
+    settings: dict[str, Any],
+    *,
+    timeout: int = 30,
+) -> list[dict[str, str]]:
+    base_url = str(settings.get("ai_base_url") or "").strip()
+    api_key = str(settings.get("ai_api_key") or "").strip()
+    if not base_url:
+        raise ApiError("尚未配置 AI 接口地址，请先在顶栏「AI 模型」中填写。", 409)
+
+    headers = {
+        "Accept": "application/json",
+        "User-Agent": "Tela-WebUI/1.0",
+    }
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    endpoint = _ai_models_endpoint(base_url)
+    request = urllib.request.Request(endpoint, headers=headers, method="GET")
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            raw = response.read()
+    except urllib.error.HTTPError as error:
+        detail = _ai_http_error_detail(error)
+        raise ApiError(f"模型列表接口返回 HTTP {error.code}：{detail}", 502) from error
+    except urllib.error.URLError as error:
+        reason = getattr(error, "reason", error)
+        raise ApiError(f"无法连接 AI 接口：{reason}", 502) from error
+    except (TimeoutError, OSError) as error:
+        raise ApiError(f"读取模型列表失败：{error}", 502) from error
+
+    try:
+        parsed = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as error:
+        raise ApiError("模型列表接口返回的不是有效 JSON。", 502) from error
+    if not isinstance(parsed, dict):
+        raise ApiError("模型列表接口返回格式无效。", 502)
+    return _extract_ai_models(parsed)
+
+
 def clean_ai_prompt(value: Any) -> str:
     text = str(value or "").replace("\r\n", "\n").replace("\r", "\n").strip()
     if text.startswith("```"):
@@ -645,6 +721,7 @@ def build_ai_prompt_messages(payload: dict[str, Any]) -> list[dict[str, str]]:
         raise ApiError("AI 提示词模式无效。")
     language = "en" if str(payload.get("language") or "").lower() == "en" else "zh"
     language_label = "English" if language == "en" else "简体中文"
+    dialogue_language = "English" if language == "en" else "Chinese"
     prompt = str(payload.get("prompt") or "").strip()
     instruction = str(payload.get("instruction") or "").strip()
     if len(prompt) > 20000:
@@ -702,7 +779,12 @@ def build_ai_prompt_messages(payload: dict[str, Any]) -> list[dict[str, str]]:
         "你是一名 MiniMax H3 / Tela 视频与图片提示词专家。"
         "只输出最终提示词正文，不要解释、不要标题、不要 Markdown 代码块、不要包在引号里。"
         "保持所有参考语法原样：<Picture 1>、<Subject 1>、<Video 1>、<Audio 1>、"
-        "(S1)/(S2)、<d>[Chinese]...</d>。"
+        "(S1)/(S2)。"
+        f"新写对白时使用 <d>[{dialogue_language}]...</d>；"
+        "如果用户原文已经明确指定台词语种，则保留其指定。"
+        "保留原提示词的结构、字段名和段落标签，例如 subject_definitions、summary、"
+        "retention_analysis、detailed_description、integrated_multimodal_description、"
+        "overall_soundscape、non_diegetic_music 以及 [Shot N] 编号。"
         "保留用户原有的 || 分段数量和顺序；只有一段时不要擅自拆成多段。"
         "提示词要具体、可拍摄：主体外观、动作因果、景别与机位、镜头运动、光线、环境、同步声音。"
         "避免空泛形容词、互相冲突的描述，以及用户没有提供的新角色、品牌、文字或剧情。"
@@ -5215,6 +5297,29 @@ class App:
                 "latency_ms": latency,
             }
 
+    def list_ai_models(self, payload: dict[str, Any]) -> dict[str, Any]:
+        fallback = self.settings.snapshot()
+        try:
+            candidate = _ai_settings_from_payload(payload, fallback)
+        except ApiError as error:
+            return {"ok": False, "error": error.message, "models": []}
+        started = time.monotonic()
+        try:
+            models = fetch_ai_models(candidate)
+            return {
+                "ok": True,
+                "models": models,
+                "count": len(models),
+                "latency_ms": int(round((time.monotonic() - started) * 1000)),
+            }
+        except ApiError as error:
+            return {
+                "ok": False,
+                "error": error.message,
+                "models": [],
+                "latency_ms": int(round((time.monotonic() - started) * 1000)),
+            }
+
     def ai_prompt(self, payload: dict[str, Any]) -> dict[str, Any]:
         settings = self.settings.snapshot()
         messages = build_ai_prompt_messages(payload)
@@ -5673,6 +5778,9 @@ class WebUIHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/ai/test":
             self._send_json(200, self.app.test_ai_config(self._read_json()))
+            return
+        if path == "/api/ai/models":
+            self._send_json(200, self.app.list_ai_models(self._read_json()))
             return
         if path == "/api/prompt/assistant":
             self._send_json(200, self.app.ai_prompt(self._read_json()))

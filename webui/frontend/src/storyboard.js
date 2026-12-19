@@ -70,7 +70,7 @@ const PROMPT_PLACEHOLDER_DEFAULTS = {
   "年龄/性别/外观/发型/服装": "an adult person with a clear appearance, hairstyle and clothing",
   "年龄/性别/音色/语气/语速": "an adult speaker with a clear voice, tone and speaking pace",
   "配乐：乐器、速度与强弱变化；没有配乐写 N/A": "N/A",
-  "配色": "a restrained neutral color palette",
+  "配色": "neutral color palette",
   "起始构图": "a clean centered opening composition",
   "起始状态": "the starting state",
   "情绪与目的": "a clear emotion and intention",
@@ -368,7 +368,7 @@ retention_analysis:
 
 detailed_description:
 [Shot 1] ${sentence(content)}
-Use a smartphone or 35mm camera at eye level for a 【近景/半身】 composition, with 【固定/轻微手持】, flat or practical 【光线】, and deep enough focus to keep the room readable. <Subject 1> (S1), speaking in a 【语气、语速、音量】 voice close to the microphone, says: <d>[Chinese] 【逐字台词，控制在每秒 2–3 个词】</d>. After speaking, hold a short natural pause and blink once.
+Use a smartphone or 35mm camera at eye level for a 【近景/半身】 composition, with 【固定/轻微手持】, flat or practical 【光线】, and deep enough focus to keep the room readable. <Subject 1> (S1), speaking in a 【语气、语速、音量】 voice close to the microphone, says: <d>[English] 【逐字台词，控制在每秒 2–3 个词】</d>. After speaking, hold a short natural pause and blink once.
 
 overall_soundscape: 【室内底噪】, soft breathing, subtle clothing movement, close microphone proximity.
 
@@ -496,7 +496,7 @@ The new spoken voice is newly_generated and must remain stable throughout the sh
 
 detailed_description:
 [Shot 1] ${sentence(content)}
-<Subject 1> (S1), speaking in a 【语气、语速、年龄感】 voice close to the microphone, says: <d>[Chinese] 【逐字台词，按每秒 2–3 个词控制】</d>. Match lip movement, breathing and small facial reactions to the new line. Preserve the guide video's scene layout and camera movement.
+<Subject 1> (S1), speaking in a 【语气、语速、年龄感】 voice close to the microphone, says: <d>[English] 【逐字台词，按每秒 2–3 个词控制】</d>. Match lip movement, breathing and small facial reactions to the new line. Preserve the guide video's scene layout and camera movement.
 
 overall_soundscape: 【场景底噪】 plus natural breathing, cloth movement and synchronized action sounds.
 
@@ -542,7 +542,7 @@ Keep eyelines, screen direction and distance between the two people consistent.
 
 detailed_description:
 [Shot 1] ${sentence(content)}
-<Subject 1> (S1), speaking in a 【语气】 voice, says: <d>[Chinese] 【第一句台词】</d>. <Subject 2> (S2) reacts, then replies in a 【语气】 voice: <d>[Chinese] 【第二句台词】</d>. Keep the exchange within the shot duration and preserve natural pauses, breathing and hand gestures.
+<Subject 1> (S1), speaking in a 【语气】 voice, says: <d>[English] 【第一句台词】</d>. <Subject 2> (S2) reacts, then replies in a 【语气】 voice: <d>[English] 【第二句台词】</d>. Keep the exchange within the shot duration and preserve natural pauses, breathing and hand gestures.
 
 overall_soundscape: 【室内底噪、衣物摩擦、杯子/桌面等轻微道具声】
 
@@ -612,7 +612,7 @@ retention_analysis:
 
 detailed_description:
 [Shot 1] ${sentence(content)}
-<Subject 1> (S1), speaking in a voice matching <Audio 1>, says: <d>[Chinese] 【逐字台词】</d>. Use a 【近景/半身】 framing, natural blinking and small hand gestures. Lip movement, breathing and pauses must match the spoken line.
+<Subject 1> (S1), speaking in a voice matching <Audio 1>, says: <d>[English] 【逐字台词】</d>. Use a 【近景/半身】 framing, natural blinking and small hand gestures. Lip movement, breathing and pauses must match the spoken line.
 
 overall_soundscape: 【场景底噪与轻微动作声】
 
@@ -657,7 +657,7 @@ function buildExtendDialoguePrompt({ base = "", beat = "" } = {}) {
   const content = joinPromptParts([base, beat])
     || "【the main character】 continues speaking from the previous clip's final frame, keeping action, eyeline and breathing continuous";
   return `integrated_multimodal_description: [Shot 1] Continue directly from the final frame of the source clip. ${sentence(content)}
-Keep the subject's face, wardrobe, scene layout, camera angle and light direction unchanged. <Subject 1> (S1), speaking in a 【语气与语速】 voice, says: <d>[Chinese] 【逐字台词】</d>. Match lip movement, breathing and hand gestures to the new line, then settle into a stable final pose.
+Keep the subject's face, wardrobe, scene layout, camera angle and light direction unchanged. <Subject 1> (S1), speaking in a 【语气与语速】 voice, says: <d>[English] 【逐字台词】</d>. Match lip movement, breathing and hand gestures to the new line, then settle into a stable final pose.
 
 overall_soundscape: Continue the existing room tone without a reset, plus close breathing, cloth movement and synchronized action sounds.
 
@@ -677,7 +677,7 @@ non_diegetic_music: N/A`;
 
 function buildDubPrompt({ base = "", beat = "" } = {}) {
   const content = joinPromptParts([base, beat])
-    || "【an adult speaker with a clear voice, tone and speaking pace】 says: <d>[Chinese] 【replace this with the exact spoken line】</d>, then closes their mouth";
+    || "【an adult speaker with a clear voice, tone and speaking pace】 says: <d>[English] 【replace this with the exact spoken line】</d>, then closes their mouth";
   return `integrated_multimodal_description: [Shot 1] Keep the original video picture unchanged and regenerate only the audio. ${sentence(content)} 【action sounds and ambience】 stay synchronized with the picture.
 
 overall_soundscape: 【indoor room tone, footsteps, fabric movement and breathing】
@@ -1126,7 +1126,7 @@ const STORYBOARD_DRAMA_BEATS_ZH = [
 
 const STORYBOARD_DIALOGUE_BEATS = [
   "Shot 1 — Two-shot: establish both characters, their distance, eyelines and the room layout. Keep speaker positions consistent.",
-  "Shot 2 — Speaker A: medium close-up on the first character. Use a stable angle, natural breathing and one short spoken line with (S1) and <d>[Chinese]...</d>.",
+  "Shot 2 — Speaker A: medium close-up on the first character. Use a stable angle, natural breathing and one short spoken line with (S1) and <d>[English] Replace with a short spoken line.</d>.",
   "Shot 3 — Listener reaction: show the second character listening, reacting and preparing to answer; no rushed cutaway.",
   "Shot 4 — Speaker B: reverse angle on the second character with a matched lens and light direction. Use (S2) and a short spoken reply.",
   "Shot 5 — Shared reaction: return to a two-shot or over-the-shoulder framing as the emotional consequence lands.",
@@ -1540,7 +1540,7 @@ export const WORKFLOW_PROMPT_TEMPLATES = [
     label: "对白续写",
     labelEn: "Dialogue continuation",
     hint: "从上一段结尾继续说话，带 (S1) 与 <d>[Chinese] 台词</d>，注意口型和停顿。",
-    hintEn: "Continue speaking from the previous clip with (S1) and <d>[Chinese] line</d>; watch lip-sync and pauses.",
+    hintEn: "Continue speaking from the previous clip with (S1) and <d>[English] line</d>; watch lip-sync and pauses.",
     assetHint: "前续视频",
     assetHintEn: "Previous clip",
     requires: ["extendClip"],
