@@ -42,7 +42,11 @@ export function UpscaleModelStep({ creative, set, models, system, settings }) {
         hint: item.relative || item.path,
         family: selectedFamily(item.name),
       })),
-  ];
+  ].filter((item) => !(
+    item.value === "seedvr2-7b"
+    && vramGb > 0
+    && vramGb <= 8
+  ));
 
   return (
     <div className="section-card upscale-model-card">
@@ -75,7 +79,7 @@ export function UpscaleModelStep({ creative, set, models, system, settings }) {
       </div>
 
       <div className="form-field">
-        <label>模型或 .safetensors 文件名</label>
+        <label>模型别名或模型文件名</label>
         <input
           value={selected}
           onChange={(event) => set({ upscaler: event.target.value })}
@@ -83,7 +87,7 @@ export function UpscaleModelStep({ creative, set, models, system, settings }) {
             const scale = detectedScale(event.target.value);
             if (scale) set({ upscaleScale: scale });
           }}
-          placeholder="relayvsr / seedvr2 / seedvr2-7b"
+          placeholder="relayvsr / seedvr2"
           spellCheck="false"
         />
         <small>

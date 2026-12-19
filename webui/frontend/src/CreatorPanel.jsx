@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   SAMPLERS, ASPECTS, MEGAPIXELS, basename, shortName, toast,
   H3_MAX_SINGLE_PASS_FRAMES, countPromptBeats, recommendedLongVideoBeats,
@@ -9,25 +9,23 @@ import { StoryboardEditor } from "./StoryboardEditor.jsx";
 import { RefModPicker } from "./RefModPicker.jsx";
 import { UpscaleModelStep, UpscaleOptions } from "./UpscalePanel.jsx";
 import { PromptViewer } from "./PromptViewer.jsx";
+import { PromptTemplatePicker } from "./PromptTemplatePicker.jsx";
 import { RecipeManager } from "./RecipeManager.jsx";
 import {
-  hasDialogueSyntax,
   promptFromTemplate,
-  refmodPromptFromTemplate,
-  speechPromptFromTemplate,
   storyboardMaxShotFrames,
   storyboardSeconds,
-  templateParameterPatch,
-  templatePresetSummary,
   templatesForWorkflow,
 } from "./storyboard.js";
+import { WORKFLOW_GUIDES } from "./workflowGuides.js";
 import { WORKFLOWS, getWorkflow } from "./workflows.js";
 
 const WIZARD_STEPS = [
-  { id: 1, title: "工作流与素材", hint: "选择创作页面并添加对应素材" },
+  { id: 1, title: "工作流与素材", hint: "选择创作页面" },
   { id: 2, title: "模型与步数", hint: "主模型、加速 LoRA 与步数预设" },
-  { id: 3, title: "提示词与参数", hint: "提示词、输出规格与采样参数" },
-  { id: 4, title: "检查与生成", hint: "运行前检查并提交任务" },
+  { id: 3, title: "提示词与素材", hint: "上传素材并填写提示词" },
+  { id: 4, title: "输出与参数", hint: "输出规格与采样参数" },
+  { id: 5, title: "检查与生成", hint: "运行前检查并提交任务" },
 ];
 const UPSCALE_WIZARD_STEPS = [
   { id: 1, title: "工作流与素材", hint: "选择独立超分并上传源图片或视频" },
@@ -46,6 +44,92 @@ const DURATION_PRESETS = [
   ["1450", "60 秒"],
 ];
 const AUDIO_LABELS = { generate: "自动生成", forced: "沿用参考", none: "静音" };
+
+const TEMPLATE_REQUIREMENT_LABELS = {
+  anyFrame: "至少 1 张首帧或尾帧",
+  firstFrame: "首帧图片",
+  lastFrame: "尾帧图片",
+  picture: "图片参考",
+  picture2: "至少 2 张图片",
+  video: "视频参考",
+  audio: "音频参考",
+  audio2: "至少 2 段音频",
+  extendClip: "前续视频",
+  refmod: "角色 RefMod",
+};
+
+function missingTemplateRequirements(template, { firstFrame, lastFrame, refs, creative }) {
+  const requirements = Array.isArray(template.requires) ? template.requires : [];
+  const refsList = Array.isArray(refs) ? refs : [];
+  return requirements
+    .filter((requirement) => {
+      if (requirement === "anyFrame") return !firstFrame && !lastFrame;
+      if (requirement === "firstFrame") return !firstFrame;
+      if (requirement === "lastFrame") return !lastFrame;
+      if (requirement === "picture") return !refsList.some((ref) => ref.kind === "image");
+      if (requirement === "picture2") return refsList.filter((ref) => ref.kind === "image").length < 2;
+      if (requirement === "video") return !refsList.some((ref) => ref.kind === "video");
+      if (requirement === "audio") return !refsList.some((ref) => ref.kind === "audio");
+      if (requirement === "audio2") return refsList.filter((ref) => ref.kind === "audio").length < 2;
+      if (requirement === "extendClip") return !String(creative.extendClip || "").trim();
+      if (requirement === "refmod") return !String(creative.refmods || "").trim();
+      return false;
+    })
+    .map((requirement) => TEMPLATE_REQUIREMENT_LABELS[requirement] || requirement);
+}
+
+function WorkflowGuide({ workflow, onNext }) {
+  const guide = WORKFLOW_GUIDES[workflow.id];
+  if (!guide) return null;
+  return (
+    <div className="workflow-guide">
+      <div className="workflow-guide-main">
+        <div className="workflow-guide-head">
+          <div>
+            <span className="eyebrow">WORKFLOW GUIDE</span>
+            <h2>{workflow.icon} {workflow.title} · 操作步骤</h2>
+          </div>
+          <span>{guide.steps.length} 步</span>
+        </div>
+        <p className="workflow-guide-summary">{guide.summary}</p>
+        <ol className="workflow-guide-steps">
+          {guide.steps.map((item) => (
+            <li key={item.title}>
+              <div>
+                <strong>{item.title}</strong>
+                <span>{item.detail}</span>
+              </div>
+            </li>
+          ))}
+        </ol>
+      </div>
+      <aside className="workflow-guide-aside">
+        <div className="workflow-guide-materials">
+          <span className="eyebrow">MATERIALS</span>
+          <h3>准备素材</h3>
+          <ul>
+            {guide.materials.map((item) => (
+              <li key={item.name}>
+                <div>
+                  <strong>{item.name}</strong>
+                  <span>{item.hint}</span>
+                </div>
+                <em className={item.optional ? "optional" : ""}>{item.optional ? "可选" : "需要"}</em>
+              </li>
+            ))}
+          </ul>
+        </div>
+        <div className="workflow-guide-tip">
+          <strong>推荐做法</strong>
+          {guide.tips.map((tip) => <span key={tip}>{tip}</span>)}
+        </div>
+        <button type="button" className="button model-path-button workflow-guide-next" onClick={onNext}>
+          下一步：{workflow.upscale ? "超分模型" : "模型与步数"}
+        </button>
+      </aside>
+    </div>
+  );
+}
 
 function durationRisk(frames) {
   const value = Number(frames) || 0;
@@ -154,7 +238,7 @@ function PreflightPanel({
   if (creative.workflow === "character" && creative.mode === "ref2va") {
     const promptText = String(creative.prompt || "").trim();
     if (promptText.length > 0 && promptText.length < 80) {
-      add("warning", "人物替换提示词偏短。CFG=1.0 时 Ref2VA 容易直接复刻参考画面，建议使用六段式模板补全动作、镜头、环境与声音。");
+      add("warning", "人物替换提示词偏短。CFG=1.0 时 Ref2VA 容易直接复刻参考画面，建议点击“人物替换”工作流模板补全动作、镜头、环境与声音。");
     }
     if (promptText && !/<(?:picture|subject|video|audio)\s*1>/i.test(promptText)) {
       add("warning", "提示词没有引用 <Picture 1>、<Subject 1> 或 <Video 1>，RefMod 的身份绑定可能不够明确。");
@@ -321,13 +405,18 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
   const showLocalEdit = activeWorkflow.edit;
   const showDub = activeWorkflow.dub;
   const showUpscale = Boolean(activeWorkflow.upscale);
+  const finalStep = showUpscale ? 4 : 5;
   const availablePromptTemplates = creative.storyboardEnabled
     ? []
     : templatesForWorkflow(activeWorkflow.id);
-  const showStoryboardTemplates = availablePromptTemplates.length > 0;
-  const showPromptTemplates = showStoryboardTemplates || showCharacter;
+  const showPromptTemplates = availablePromptTemplates.length > 0 || showCharacter;
   const wizardSteps = showUpscale ? UPSCALE_WIZARD_STEPS : WIZARD_STEPS;
   const goToStep = (next) => { if (typeof setStep === "function") setStep(next); };
+  useEffect(() => {
+    if (step > wizardSteps.length && typeof setStep === "function") {
+      setStep(wizardSteps.length);
+    }
+  }, [step, wizardSteps.length, setStep]);
   const promptBeats = countPromptBeats(creative.prompt);
   const recommendedBeats = recommendedLongVideoBeats(alignedFrames);
   const isLongVideo = creative.mode !== "image"
@@ -423,6 +512,34 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
     }
   };
 
+  const applyPromptTemplate = (template) => {
+    const nextPrompt = promptFromTemplate(template.id, creative.prompt, {
+      frames: alignedFrames,
+      seconds: alignedFrames / 24,
+      hasFirstFrame: Boolean(firstFrame),
+      hasLastFrame: Boolean(lastFrame),
+      hasPicture: hasPictureReference,
+      hasVideo: hasVideoReference,
+      audioMode: creative.audio,
+    });
+    set({ prompt: nextPrompt });
+    const missing = missingTemplateRequirements(template, {
+      firstFrame,
+      lastFrame,
+      refs,
+      creative,
+    });
+    if (missing.length) {
+      toast(
+        `已填入「${template.label}」模板；还需要准备：${missing.join("、")}。`,
+        "warning",
+        7200
+      );
+      return;
+    }
+    toast(`已填入「${template.label}」模板：${template.hint}`, "success", 6200);
+  };
+
   const resetAll = () => {
     set({
       mode: "t2va", workflow: "text", aspect: "16:9", megapixels: "1", frames: 124, sampler: "lcm",
@@ -467,7 +584,7 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
         </div>
       </div>
 
-      <div className="wizard-steps">
+      <div className={`wizard-steps wizard-steps-${wizardSteps.length}`}>
         {wizardSteps.map((item) => (
           <button
             key={item.id}
@@ -488,7 +605,7 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
         {step === 1 && (
           <div className="wizard-pane">
             <div className="workflow-grid" role="tablist" aria-label="创作工作流">
-              {WORKFLOWS.map((flow) => (
+              {WORKFLOWS.filter((flow) => !flow.hidden).map((flow) => (
                 <button
                   key={flow.id}
                   type="button"
@@ -519,12 +636,7 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
               <span>{activeWorkflow.description}</span>
             </div>
 
-            {activeWorkflow.id === "text" && (
-              <div className="wizard-info-card">
-                <strong>文生视频</strong>
-                <span>无需上传素材；下一步选择模型与步数后，在提示词页填写镜头描述。</span>
-              </div>
-            )}
+            <WorkflowGuide workflow={activeWorkflow} onNext={() => goToStep(2)} />
 
             {showUpscale && (
               <div className="section-card upscale-source-upload">
@@ -595,10 +707,43 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
             {showStoryboard && (
               <div className="wizard-info-card workflow-info">
                 <strong>分段故事板</strong>
-                <span>在下一步的「分段故事板」编辑器里逐镜填写提示词、时长、承接关系、seed 与 RefMod；每镜会通过 <code>--shots</code> 连续渲染。</span>
+                <span>在「提示词与素材」的「分段故事板」编辑器里逐镜填写提示词、时长、承接关系、seed 与 RefMod；每镜会通过 <code>--shots</code> 连续渲染。</span>
               </div>
             )}
 
+          </div>
+        )}
+
+        {step === 2 && (
+          <div className="wizard-pane">
+            {showUpscale ? (
+              <UpscaleModelStep
+                creative={creative}
+                set={set}
+                models={models}
+                system={system}
+                settings={settings}
+              />
+            ) : (
+              <ModelStep
+                models={models}
+                settings={settings}
+                creative={creative}
+                set={set}
+                loras={loras}
+                setLoras={setLoras}
+                onOpenSettings={onOpenSettings}
+              />
+            )}
+          </div>
+        )}
+
+        {step === 3 && (
+          <div className="wizard-pane">
+            {showUpscale ? (
+              <UpscaleOptions creative={creative} set={set} resolution={resolution} />
+            ) : (
+              <>
             {showExtend && (
               <div className="section-card extend-card">
                 <div className="section-title-row">
@@ -724,6 +869,11 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
                     accept={activeWorkflow.mode === "image" ? "image/*" : "image/*,video/*,audio/*"}
                     onChange={(e) => { onFiles(e.target.files); e.target.value = ""; }} />
                 </div>
+                {activeWorkflow.mode === "image" && (
+                  <small className="workflow-help">
+                    人物换脸/换装建议上传两张图：第 1 张人物，第 2 张服装或造型；提示词中用 <code>&lt;Picture 1&gt;</code>、<code>&lt;Picture 2&gt;</code> 明确引用。
+                  </small>
+                )}
 
                 {refs.length > 0 && (
                   <div className="ref-grid">
@@ -780,85 +930,8 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
                 />
                 <div className="character-recipe">
                   <strong>推荐用法</strong>
-                  <span>保持角色：RefMod 可单独使用，也可叠加参考图；局部换装/换人：到「局部重绘」页配合画布、遮罩与重绘强度。</span>
+                  <span>保持角色：RefMod 可单独使用，也可叠加参考图；图片换脸/换装请使用「图片创作」上传人物图与服装图。</span>
                 </div>
-              </div>
-            )}
-
-            {showLocalEdit && (
-              <div className="section-card local-edit-card">
-                <div className="section-title-row">
-                  <div>
-                    <h2>局部重绘素材</h2>
-                    <span className="section-meta">画布 + 遮罩 + 重绘强度；高级组里还能接 ControlNet</span>
-                  </div>
-                  <span className="workflow-badge">Canvas</span>
-                </div>
-                <div className="local-asset-grid">
-                  <div className={`local-asset${creative.canvas ? " selected" : ""}`}>
-                    <div className="local-asset-head">
-                      <strong>画布素材</strong>
-                      {creative.canvas ? (
-                        <button type="button" className="mini-button danger-button"
-                          onClick={() => set({ canvas: "" })}>移除</button>
-                      ) : null}
-                    </div>
-                    {creative.canvas ? (
-                      <span className="local-asset-path" title={creative.canvas}>{basename(creative.canvas)}</span>
-                    ) : (
-                      <div
-                        className="drop-zone compact-drop"
-                        onDragOver={(event) => event.preventDefault()}
-                        onDrop={(event) => {
-                          event.preventDefault();
-                          onLocalAsset(event.dataTransfer.files?.[0], "canvas");
-                        }}
-                        onClick={() => canvasInputRef.current?.click()}
-                      >
-                        <strong>添加原图或原视频</strong>
-                        <span>拖拽或点击上传</span>
-                        <input ref={canvasInputRef} type="file" accept="image/*,video/*" hidden
-                          onChange={(event) => {
-                            onLocalAsset(event.target.files?.[0], "canvas");
-                            event.target.value = "";
-                          }} />
-                      </div>
-                    )}
-                  </div>
-                  <div className={`local-asset${creative.mask ? " selected" : ""}`}>
-                    <div className="local-asset-head">
-                      <strong>遮罩</strong>
-                      {creative.mask ? (
-                        <button type="button" className="mini-button danger-button"
-                          onClick={() => set({ mask: "" })}>移除</button>
-                      ) : null}
-                    </div>
-                    {creative.mask ? (
-                      <span className="local-asset-path" title={creative.mask}>{basename(creative.mask)}</span>
-                    ) : (
-                      <div
-                        className="drop-zone compact-drop"
-                        onDragOver={(event) => event.preventDefault()}
-                        onDrop={(event) => {
-                          event.preventDefault();
-                          onLocalAsset(event.dataTransfer.files?.[0], "mask");
-                        }}
-                        onClick={() => maskInputRef.current?.click()}
-                      >
-                        <strong>添加黑白遮罩</strong>
-                        <span>白色区域会被重绘</span>
-                        <input ref={maskInputRef} type="file" accept="image/*" hidden
-                          onChange={(event) => {
-                            onLocalAsset(event.target.files?.[0], "mask");
-                            event.target.value = "";
-                          }} />
-                      </div>
-                    )}
-                  </div>
-                </div>
-                <small className="workflow-help">
-                  也可在下一步的「局部编辑」高级组直接填写路径、重绘强度、ControlNet 与人脸修复。
-                </small>
               </div>
             )}
 
@@ -894,39 +967,7 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
                 <input ref={fileInputRef} type="file" accept="image/*" hidden onChange={(e) => { onFiles(e.target.files); e.target.value = ""; }} />
               </div>
             )}
-          </div>
-        )}
 
-        {step === 2 && (
-          <div className="wizard-pane">
-            {showUpscale ? (
-              <UpscaleModelStep
-                creative={creative}
-                set={set}
-                models={models}
-                system={system}
-                settings={settings}
-              />
-            ) : (
-              <ModelStep
-                models={models}
-                settings={settings}
-                creative={creative}
-                set={set}
-                loras={loras}
-                setLoras={setLoras}
-                onOpenSettings={onOpenSettings}
-              />
-            )}
-          </div>
-        )}
-
-        {step === 3 && (
-          <div className="wizard-pane">
-            {showUpscale ? (
-              <UpscaleOptions creative={creative} set={set} resolution={resolution} />
-            ) : (
-              <>
             <div className="section-card">
               <div className="section-title-row">
                 <div>
@@ -954,95 +995,11 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
                   placeholder="描述主体、动作、镜头、环境、光线与声音…" />
               </div>
               {showPromptTemplates && (
-                <div className="template-chip-row prompt-template-row">
-                  <span>本地模板</span>
-                  {availablePromptTemplates.map((template) => (
-                    <button
-                      type="button"
-                      key={template.id}
-                      className="chip-button"
-                      onClick={() => {
-                        const parameterPatch = templateParameterPatch(template.id);
-                        const targetFrames = Number(parameterPatch.frames) || alignedFrames;
-                        const nextPrompt = promptFromTemplate(
-                          template.id,
-                          creative.prompt,
-                          { frames: targetFrames }
-                        );
-                        set({ ...parameterPatch, prompt: nextPrompt });
-                        const segmentCount = countPromptBeats(nextPrompt);
-                        const presetSummary = templatePresetSummary(template.id);
-                        if (isLongVideo && segmentCount > 1) {
-                          toast(
-                            `已套用「${template.label}」并设置 ${presetSummary}，按长视频拆成 ${segmentCount} 段 || 提示词。`,
-                            "success",
-                            5200
-                          );
-                        } else if (template.id === "dialogue") {
-                          toast(
-                            `已套用双人对话模板并设置 ${presetSummary}；模板中的逐字台词是占位符，请替换后再生成。`,
-                            "success",
-                            6800
-                          );
-                        } else {
-                          toast(
-                            `已套用「${template.label}」并设置 ${presetSummary}。`,
-                            "success",
-                            4200
-                          );
-                        }
-                      }}
-                      title={`${template.global}\n推荐参数：${templatePresetSummary(template.id)}`}
-                    >
-                      {template.label}
-                    </button>
-                  ))}
-                  {showCharacter && (
-                    <>
-                      <button
-                        type="button"
-                        className="chip-button prompt-template-special"
-                        onClick={() => {
-                          set({
-                            prompt: refmodPromptFromTemplate(creative.prompt, {
-                              hasPicture: hasPictureReference,
-                              hasVideo: hasVideoReference,
-                              audioMode: creative.audio,
-                            }),
-                          });
-                          toast("已套用人物替换六段式模板，请替换其中的占位描述。", "success", 5200);
-                        }}
-                        title="包含 subject_definitions / summary / retention_analysis / detailed_description / overall_soundscape / non_diegetic_music"
-                      >
-                        人物替换六段式
-                      </button>
-                      <button
-                        type="button"
-                        className="chip-button"
-                        onClick={() => {
-                          if (creative.audio === "forced") {
-                            toast("沿用参考音频时不要添加 (S1) 或 <d> 对白标签。", "warning", 5600);
-                            return;
-                          }
-                          if (hasDialogueSyntax(creative.prompt)) {
-                            toast("提示词里已经有 <d> 对白，避免了重复插入。", "warning", 4800);
-                            return;
-                          }
-                          set({ prompt: speechPromptFromTemplate(creative.prompt) });
-                          toast("已在详细描述段添加对白语法，请把语言和逐字台词改成实际内容。", "success", 5200);
-                        }}
-                        title="仅在自动生成音频且角色说话时使用：(S1) + <d>[Language] 逐字台词</d>"
-                      >
-                        对白语法
-                      </button>
-                    </>
-                  )}
-                </div>
-              )}
-              {showStoryboardTemplates && (
-                <small className="workflow-help">
-                  点击叙事模板会同时设置推荐时长、画面比例、自动音频与 CFG 1.0；不会改动主模型、采样器、步数或已上传素材。
-                </small>
+                <PromptTemplatePicker
+                  templates={availablePromptTemplates}
+                  onApply={applyPromptTemplate}
+                  hint="点击模板会重建提示词结构，并尽量保留你当前提示词里的主体描述；不会改动时长、比例与采样参数。"
+                />
               )}
               <div className="form-field">
                 <div className="prompt-field-head">
@@ -1072,6 +1029,13 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
               />
             )}
 
+            </>
+            )}
+          </div>
+        )}
+
+        {step === 4 && !showUpscale && (
+          <div className="wizard-pane">
             <div className="section-card">
               <div className="section-title-row">
                 <h2>输出规格</h2>
@@ -1166,6 +1130,11 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
 
             <div className="section-card sampling-card">
               <div className="section-title-row"><h2>采样参数</h2><span className="section-meta">决定速度、稳定性与画面细节</span></div>
+              {creative.mode === "image" && (
+                <small className="workflow-help">
+                  H3-Image 主模型会自动使用 checkpoint 内置的 6 步 PDD Euler；下面的采样器与步数只对非 Image 主模型生效。
+                </small>
+              )}
               <div className="sampling-grid">
                 <Select label="采样器" value={creative.sampler} onChange={(v) => set({ sampler: v })} options={SAMPLERS} />
                 <div className="form-field compact"><label>步数</label>
@@ -1193,14 +1162,86 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
               </div>
             </div>
 
-            <AdvancedPanel creative={creative} set={set} system={system} workflow={activeWorkflow}
-              loras={loras} setLoras={setLoras} />
-              </>
+            {showLocalEdit && (
+              <div className="section-card local-edit-card">
+                <div className="section-title-row">
+                  <div>
+                    <h2>局部重绘素材</h2>
+                    <span className="section-meta">画布 + 遮罩 + 重绘强度；ControlNet 可在下方高级组接入</span>
+                  </div>
+                  <span className="workflow-badge">Canvas</span>
+                </div>
+                <div className="local-asset-grid">
+                  <div className={`local-asset${creative.canvas ? " selected" : ""}`}>
+                    <div className="local-asset-head">
+                      <strong>画布素材</strong>
+                      {creative.canvas ? (
+                        <button type="button" className="mini-button danger-button"
+                          onClick={() => set({ canvas: "" })}>移除</button>
+                      ) : null}
+                    </div>
+                    {creative.canvas ? (
+                      <span className="local-asset-path" title={creative.canvas}>{basename(creative.canvas)}</span>
+                    ) : (
+                      <div
+                        className="drop-zone compact-drop"
+                        onDragOver={(event) => event.preventDefault()}
+                        onDrop={(event) => {
+                          event.preventDefault();
+                          onLocalAsset(event.dataTransfer.files?.[0], "canvas");
+                        }}
+                        onClick={() => canvasInputRef.current?.click()}
+                      >
+                        <strong>添加原图或原视频</strong>
+                        <span>拖拽或点击上传</span>
+                        <input ref={canvasInputRef} type="file" accept="image/*,video/*" hidden
+                          onChange={(event) => {
+                            onLocalAsset(event.target.files?.[0], "canvas");
+                            event.target.value = "";
+                          }} />
+                      </div>
+                    )}
+                  </div>
+                  <div className={`local-asset${creative.mask ? " selected" : ""}`}>
+                    <div className="local-asset-head">
+                      <strong>遮罩</strong>
+                      {creative.mask ? (
+                        <button type="button" className="mini-button danger-button"
+                          onClick={() => set({ mask: "" })}>移除</button>
+                      ) : null}
+                    </div>
+                    {creative.mask ? (
+                      <span className="local-asset-path" title={creative.mask}>{basename(creative.mask)}</span>
+                    ) : (
+                      <div
+                        className="drop-zone compact-drop"
+                        onDragOver={(event) => event.preventDefault()}
+                        onDrop={(event) => {
+                          event.preventDefault();
+                          onLocalAsset(event.dataTransfer.files?.[0], "mask");
+                        }}
+                        onClick={() => maskInputRef.current?.click()}
+                      >
+                        <strong>添加黑白遮罩</strong>
+                        <span>白色区域会被重绘</span>
+                        <input ref={maskInputRef} type="file" accept="image/*" hidden
+                          onChange={(event) => {
+                            onLocalAsset(event.target.files?.[0], "mask");
+                            event.target.value = "";
+                          }} />
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
             )}
+
+            <AdvancedPanel creative={creative} set={set} system={system} workflow={activeWorkflow} models={models}
+              loras={loras} setLoras={setLoras} />
           </div>
         )}
 
-        {step === 4 && (
+        {step === finalStep && (
           <div className="wizard-pane">
             <RecipeManager
               recipes={recipes}
@@ -1231,7 +1272,7 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
               <div><span>工作流</span><strong>{activeWorkflow.title}</strong></div>
               <div><span>主模型</span><strong title={creative.checkpoint}>{creative.checkpoint ? shortName(creative.checkpoint, 28) : "未选择"}</strong></div>
               <div><span>精度 / 量化</span><strong>{String(creative.precision || "int4").toUpperCase()} · {creative.quant || "自动"}</strong></div>
-              <div><span>步数 / 采样器</span><strong>{creative.steps} 步 · {creative.sampler}</strong></div>
+              <div><span>步数 / 采样器</span><strong>{creative.mode === "image" ? "自动 PDD · 6 步" : `${creative.steps} 步 · ${creative.sampler}`}</strong></div>
               <div><span>CFG / SEED</span><strong>{creative.cfg} · {Number(creative.seed) === -1 ? "随机" : creative.seed}</strong></div>
               <div><span>音频 / Spark</span><strong>{AUDIO_LABELS[creative.audio] || creative.audio} · {creative.spark ? "开" : "关"}</strong></div>
               <div><span>文本编码器</span><strong title={creative.textEncoder}>{creative.textEncoder ? shortName(creative.textEncoder, 28) : "自动匹配"}</strong></div>
@@ -1351,10 +1392,10 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
           ) : (
             <span className="wizard-footer-hint">按步骤完成配置，最后一步检查并生成。</span>
           )}
-          {step === 4 ? <span className="queue-hint">任务会按顺序执行，避免多个渲染同时争抢显存。</span> : null}
+          {step === finalStep ? <span className="queue-hint">任务会按顺序执行，避免多个渲染同时争抢显存。</span> : null}
         </div>
         <div className="wizard-footer-right">
-          {step < 4 ? (
+          {step < finalStep ? (
             <button type="button" className="button model-path-button" onClick={() => goToStep(step + 1)}>下一步 →</button>
           ) : (
             <button type="button" className="generate-button" onClick={onSubmit} disabled={submitting}>

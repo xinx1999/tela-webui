@@ -9,6 +9,7 @@ import { CreatorPanel } from "./CreatorPanel.jsx";
 import { OutputPanel } from "./OutputPanel.jsx";
 import { RecentTasksPanel } from "./RecentTasksPanel.jsx";
 import { LibraryPage } from "./LibraryPage.jsx";
+import { ExamplePage } from "./ExamplePage.jsx";
 import { SettingsModal } from "./SettingsModal.jsx";
 import { ConfirmDialog } from "./ConfirmDialog.jsx";
 import { EngineUpgradeModal } from "./EngineUpgradeModal.jsx";
@@ -78,6 +79,35 @@ function workflowPatch(workflowId) {
     } : {}),
   };
 }
+
+const EXAMPLE_MEDIA_RESET = {
+  canvas: "",
+  mask: "",
+  denoise: "",
+  diffDiffusion: "",
+  controlnet: "",
+  control: "",
+  facefix: false,
+  refmods: "",
+  dub: "",
+  dubName: "",
+  dubUrl: "",
+  extendClip: "",
+  extendClipName: "",
+  extendClipUrl: "",
+  extendFrames: "",
+  extendAt: "",
+  extendNoAudio: false,
+  extendSoft: false,
+  upscaleSource: "",
+  upscaleSourceName: "",
+  upscaleSourceKind: "",
+  upscaleSourceUrl: "",
+  upscaleSourceSize: 0,
+  storyboardEnabled: false,
+  storyboard: [],
+  name: "",
+};
 
 function useBootstrap() {
   const [data, setData] = useState(null);
@@ -153,7 +183,7 @@ export default function App() {
   const { data, loading, refresh, setData } = useBootstrap();
   const settings = data?.settings || null;
   const system = data?.system || {};
-  const models = useMemo(() => data?.models || { checkpoints: [], loras: [], text_encoders: [], vaes: [], upscalers: [] }, [data]);
+  const models = useMemo(() => data?.models || { checkpoints: [], loras: [], text_encoders: [], vaes: [], upscalers: [], controlnet: [] }, [data]);
   const invalidModels = data?.invalid_models || [];
   const modelReadiness = data?.model_readiness || {};
   const refmods = data?.refmods || [];
@@ -257,7 +287,7 @@ export default function App() {
         ...(mode === "image" ? { storyboard: [] } : {}),
       }));
       if (notify) {
-        toast(`当前模型目录没有适合「${QUICK_MODE_LABELS[mode] || mode}」的 ${precision.toUpperCase()} 4 步主模型，请手动选择。`, "warning", 5000);
+        toast(`当前模型目录没有适合「${QUICK_MODE_LABELS[mode] || mode}」的 ${precision.toUpperCase()} 预设主模型，请手动选择。`, "warning", 5000);
       }
       return false;
     }
@@ -268,7 +298,7 @@ export default function App() {
       preset: "",
       precision,
       sampler: preset.recipe.sampler,
-      steps: "4",
+      steps: String(preset.steps || 4),
       cfg: String(preset.recipe.cfg),
       spark: true,
       knots: preset.recipe.knots,
@@ -332,6 +362,31 @@ export default function App() {
       setCreative((prev) => ({ ...prev, upscaler: "" }));
     }
   }, [applyModeDefault, creative.mode, creative.workflow, models]);
+
+  const applyExample = useCallback((example) => {
+    if (!example) return;
+    applyWorkflow(example.workflow || "text");
+    setCreative((previous) => ({
+      ...previous,
+      ...EXAMPLE_MEDIA_RESET,
+      ...(example.creative || {}),
+      prompt: example.prompt || "",
+      negativePrompt: "",
+    }));
+    setRefs([]);
+    setFirstFrame(null);
+    setLastFrame(null);
+    setStep(1);
+    setView("create");
+    toast(
+      `已套用「${example.title}」。请按示例清单上传本机素材，主模型与采样预设保持你当前的选择。`,
+      "success",
+      6200
+    );
+    window.setTimeout(() => {
+      document.querySelector(".creator-panel")?.scrollTo({ top: 0, behavior: "smooth" });
+    }, 0);
+  }, [applyWorkflow]);
 
   const modeInitialized = useRef(false);
   useEffect(() => {
@@ -426,7 +481,7 @@ export default function App() {
     })));
     setFirstFrame(recipe.firstFrame ? { ...recipe.firstFrame } : null);
     setLastFrame(recipe.lastFrame ? { ...recipe.lastFrame } : null);
-    setStep(4);
+    setStep(5);
     setView("create");
     toast(
       missing
@@ -588,7 +643,7 @@ export default function App() {
   }, [creative, refs, firstFrame, lastFrame]);
 
   useEffect(() => {
-    if (!settings || step !== 4) return undefined;
+    if (!settings || step !== 5) return undefined;
     if (!previewReady) {
       setPreviewState({
         command: "", warnings: [], estimate: null, history: null, error: "", loading: false,
@@ -1089,6 +1144,8 @@ export default function App() {
           onCancel={onCancel}
           onRetry={onRetry}
         />
+      ) : view === "examples" ? (
+        <ExamplePage onApply={applyExample} />
       ) : (
         <div className="main-grid wizard-grid">
           <CreatorPanel creative={creative} set={set} resolution={resolution} alignedFrames={effectiveFrames}

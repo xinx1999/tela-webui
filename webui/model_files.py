@@ -29,6 +29,7 @@ ROLE_LABELS = {
     "vae_video": "视频 VAE",
     "vae_audio": "音频 VAE",
     "upscaler": "超分模型",
+    "controlnet": "ControlNet",
     "lora": "LoRA",
     "unknown": "未识别",
 }
@@ -270,6 +271,40 @@ def inspect_model_entry(
         )
         return item
 
+    if path.suffix.lower() != ".safetensors":
+        if path.suffix.lower() not in {".pth", ".pt", ".gguf"}:
+            item["reason"] = "不支持的模型格式。"
+            return item
+        if size <= 0:
+            item["reason"] = "模型文件为空或无法读取。"
+            return item
+        item["valid"] = True
+        item["verified"] = False
+        item["precision"] = _precision_from(path.name, set(), {})
+        if category == "upscalers":
+            role = "upscaler"
+            compatible_modes = ["upscale"]
+        elif category == "controlnet":
+            role = "controlnet"
+            compatible_modes = ["t2va", "fl2va", "ref2va"]
+        elif category == "checkpoints":
+            role = _checkpoint_role(path.name)
+            compatible_modes = _compatible_modes(category, role, "")
+        elif category == "text_encoders":
+            role = "text_encoder"
+            compatible_modes = ["t2va", "fl2va", "ref2va", "image"]
+        else:
+            role = "unknown"
+            compatible_modes = []
+        item.update(
+            {
+                "role": role,
+                "role_label": ROLE_LABELS.get(role, ROLE_LABELS["unknown"]),
+                "compatible_modes": compatible_modes,
+            }
+        )
+        return item
+
     inspected = read_safetensors_header(path)
     item["precision"] = _precision_from(
         path.name,
@@ -332,6 +367,14 @@ def inspect_model_entry(
                 "compatible_modes": ["upscale"],
             }
         )
+    elif category == "controlnet":
+        item.update(
+            {
+                "role": "controlnet",
+                "role_label": ROLE_LABELS["controlnet"],
+                "compatible_modes": ["t2va", "fl2va", "ref2va"],
+            }
+        )
     return item
 
 
@@ -375,12 +418,18 @@ def compute_model_readiness(models: dict[str, Any]) -> dict[str, Any]:
     ]
     has_image_vae = any(item.get("kind") == "image" for item in vaes)
     has_video_vae = any(item.get("kind") in {"video", "unknown"} for item in vaes)
+    has_audio_vae = any(item.get("kind") == "audio" for item in vaes)
 
     readiness: dict[str, Any] = {}
     for mode in ("t2va", "fl2va", "ref2va", "image"):
         candidates = [
             item
             for item in checkpoints
+            if mode in (item.get("compatible_modes") or [])
+        ]
+        encoders = [
+            item
+            for item in text_encoders
             if mode in (item.get("compatible_modes") or [])
         ]
         reasons: list[str] = []
@@ -391,12 +440,18 @@ def compute_model_readiness(models: dict[str, Any]) -> dict[str, Any]:
                 if checkpoints
                 else "模型目录中没有有效的主模型文件。"
             )
-        if not text_encoders:
-            warnings.append("未扫描到文本编码器；若 Tela 无法自动匹配，提交后会失败。")
+        if not encoders:
+            reasons.append(
+                f"未发现适用于 {mode} 模式的有效文本编码器。"
+                if text_encoders
+                else "模型目录中没有有效的文本编码器。"
+            )
         if mode == "image" and not has_image_vae:
-            warnings.append("未扫描到明确的图像 VAE，将依赖 Tela 的 auto 匹配。")
+            reasons.append("未发现图像 VAE；H3-Image 无法解码 PNG。")
         if mode != "image" and not has_video_vae:
-            warnings.append("未扫描到明确的视频 VAE，将依赖 Tela 的 auto 匹配。")
+            reasons.append("未发现视频 VAE；视频生成无法解码。")
+        if mode != "image" and not has_audio_vae:
+            warnings.append("未发现音频 VAE；静音模式可运行，自动音频/沿用原声会失败。")
         readiness[mode] = {
             "ready": not reasons,
             "reasons": reasons,

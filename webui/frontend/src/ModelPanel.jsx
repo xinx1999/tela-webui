@@ -7,7 +7,15 @@ const QUICK_RECIPES = {
   6: { label: "均衡", sampler: "lcm", cfg: 1, shift: "", knots: "1.0,0.972973,0.923077,0.8,0.571429,0.333333,0.0" },
   8: { label: "画质", sampler: "euler", cfg: 1, shift: "12/3", knots: "" },
 };
-export const QUICK_MODE_LABELS = { t2va: "文本生视频", fl2va: "首尾帧", ref2va: "参考驱动", image: "H3 生图" };
+const FL2VA_8STEP_RECIPE = {
+  label: "画质",
+  sampler: "euler",
+  cfg: 1,
+  shift: "6/3",
+  knots: "1.0,0.976744,0.947368,0.909091,0.857143,0.782609,0.666667,0.461538,0.0",
+};
+const IMAGE_RECIPE = { label: "PDD 自动", sampler: "euler", cfg: 1, shift: "", knots: "" };
+export const QUICK_MODE_LABELS = { t2va: "文本生视频", fl2va: "首尾帧", ref2va: "参考视频", image: "图片创作" };
 const BASE_PATTERNS = {
   int8: {
     ref2va: [/ref2va.*pruned.*int8/i, /singularity.*ref2va.*int8/i, /minimax_h3_ref2va.*int8/i],
@@ -118,14 +126,19 @@ function firstMatch(items, patterns) {
 export function resolveQuickPreset(mode, steps, models, precision = "int4") {
   const normalizedMode = BASE_PATTERNS.int8[mode] ? mode : "t2va";
   const normalizedPrecision = precision === "int4" ? "int4" : "int8";
-  const recipe = QUICK_RECIPES[steps] || QUICK_RECIPES[6];
+  const recipe = normalizedMode === "image"
+    ? IMAGE_RECIPE
+    : steps === 8 && normalizedMode !== "ref2va"
+      ? FL2VA_8STEP_RECIPE
+      : QUICK_RECIPES[steps] || QUICK_RECIPES[6];
+  const effectiveSteps = normalizedMode === "image" ? 6 : steps;
   const base = firstMatch(models.checkpoints || [], BASE_PATTERNS[normalizedPrecision][normalizedMode]);
   const lora = firstMatch(models.loras || [], LORA_PATTERNS[normalizedMode]?.[steps]);
   const textEncoder = firstMatch(models.text_encoders || [], TEXT_ENCODER_PATTERNS[normalizedPrecision]);
   return {
-    steps,
+    steps: effectiveSteps,
     precision: normalizedPrecision,
-    recipe: normalizedMode === "image" ? { ...recipe, sampler: "lcm", shift: "", knots: "" } : recipe,
+    recipe,
     base,
     lora,
     textEncoder,
@@ -164,7 +177,7 @@ export function ModelStep({
       preset: "",
       precision,
       sampler: preset.recipe.sampler,
-      steps: String(steps),
+      steps: String(preset.steps),
       cfg: String(preset.recipe.cfg),
       spark: true,
       knots: preset.recipe.knots,
@@ -175,16 +188,16 @@ export function ModelStep({
     });
     const label = precision === "int4" ? "INT4 低显存" : "INT8 高画质";
     if (preset.lora) {
-      toast(`已应用 ${label} · ${steps} 步${preset.recipe.label}：${preset.base.name} + ${preset.lora.name}`, "success", 5500);
+      toast(`已应用 ${label} · ${preset.steps} 步${preset.recipe.label}：${preset.base.name} + ${preset.lora.name}`, "success", 5500);
     } else if (creative.mode === "image") {
-      toast(`已应用 ${label} · ${steps} 步预设：${preset.base.name}`, "success", 5000);
+      toast(`已应用 ${label} · ${preset.recipe.label}：${preset.base.name}`, "success", 5000);
     } else {
-      toast(`已切换 ${label} 主模型与 ${steps} 步参数，但未找到匹配的加速 LoRA。`, "warning", 5500);
+      toast(`已切换 ${label} 主模型与 ${preset.steps} 步参数，但未找到匹配的加速 LoRA。`, "warning", 5500);
     }
   };
 
   const choosePrecision = (precision) => {
-    const steps = Number(creative.steps) || 6;
+    const steps = creative.mode === "image" ? 6 : Number(creative.steps) || 6;
     const probe = resolveQuickPreset(creative.mode, steps, models, precision);
     if (!probe.base) {
       toast(`当前模型目录没有适合「${QUICK_MODE_LABELS[creative.mode] || creative.mode}」的 ${precision.toUpperCase()} 主模型。`, "warning", 5000);
@@ -193,12 +206,13 @@ export function ModelStep({
     applyQuickPreset(steps, precision);
   };
 
-  const quickPresets = QUICK_STEPS.map((steps) => {
+  const quickSteps = creative.mode === "image" ? [6] : QUICK_STEPS;
+  const quickPresets = quickSteps.map((steps) => {
     const preset = resolveQuickPreset(creative.mode, steps, models, creative.precision);
     const active = Boolean(preset.base)
       && creative.checkpoint === preset.base.path
       && creative.precision === preset.precision
-      && Number(creative.steps) === steps
+      && Number(creative.steps) === preset.steps
       && (preset.lora ? Boolean(loras.get(preset.lora.path)?.checked) : true);
     return { ...preset, active };
   });
@@ -214,8 +228,7 @@ export function ModelStep({
     (fields.checkpoint ? models.checkpoints.length : 0) +
     visibleLoras.length +
     (fields.textEncoder ? models.text_encoders.length : 0) +
-    (fields.imageVae ? imageVaes.length : 0) +
-    (fields.upscaler ? (models.upscalers?.length || 0) : 0);
+    (fields.imageVae ? imageVaes.length : 0);
 
   const updateLora = (path, patch) => {
     const next = new Map(loras);
@@ -316,17 +329,6 @@ export function ModelStep({
                 <option value="">自动匹配（推荐）</option>
                 {imageVaes.map((item) => <option key={item.path} value={item.path} title={item.path}>{shortName(item.name)}</option>)}
               </select>
-            </div>
-          )}
-
-          {fields.upscaler && (
-            <div className="form-field">
-              <label>管线超分</label>
-              <select value={creative.upscaler} onChange={(e) => set({ upscaler: e.target.value })}>
-                <option value="">{models.upscalers?.length ? "不启用超分" : "无可用超分模型"}</option>
-                {(models.upscalers || []).map((item) => <option key={item.path} value={item.path} title={item.path}>{shortName(item.name)}</option>)}
-              </select>
-              <small>在输出后追加超分，支持 RelayVSR / SeedVR2 等模型。</small>
             </div>
           )}
 

@@ -26,6 +26,8 @@ CATEGORY_DIRS = {
     "text_encoders": "text_encoders",
     "vaes": "vae",
     "upscalers": "upscale_models",
+    "latent_upscalers": "latent_upscale_models",
+    "model_patches": "model_patches",
 }
 
 CATEGORY_LABELS = {
@@ -34,10 +36,13 @@ CATEGORY_LABELS = {
     "text_encoders": "文本编码器",
     "vaes": "VAE",
     "upscalers": "超分模型",
+    "latent_upscalers": "潜空间超分",
+    "model_patches": "ControlNet / 补丁",
 }
 
 MAX_DOWNLOAD_BYTES = 64 * 1024 * 1024 * 1024
 CHUNK_BYTES = 1024 * 1024
+ALLOWED_MODEL_SUFFIXES = {".safetensors", ".pth", ".pt", ".gguf"}
 
 
 class ModelDownloadError(ValueError):
@@ -74,8 +79,10 @@ def _safe_filename(raw: str) -> str:
     if len(name) > 160:
         stem, suffix = Path(name).stem[:140], Path(name).suffix[:20]
         name = f"{stem}{suffix}"
-    if Path(name).suffix.lower() != ".safetensors":
-        raise ModelDownloadError("在线下载目前仅支持 .safetensors 模型文件。")
+    if Path(name).suffix.lower() not in ALLOWED_MODEL_SUFFIXES:
+        raise ModelDownloadError(
+            "在线下载仅支持 .safetensors、.pth、.pt 或 .gguf 模型文件。"
+        )
     return name
 
 
@@ -286,12 +293,16 @@ class ModelDownloadManager:
             target_path = Path(job["target_path"])
         self._persist()
         part_path.parent.mkdir(parents=True, exist_ok=True)
+        headers = {
+            "User-Agent": "Tela-WebUI/1.0 model-downloader",
+            "Accept": "application/octet-stream,*/*",
+        }
+        hf_token = os.environ.get("HF_TOKEN", "").strip()
+        if hf_token:
+            headers["Authorization"] = f"Bearer {hf_token}"
         request = urllib.request.Request(
             url,
-            headers={
-                "User-Agent": "Tela-WebUI/1.0 model-downloader",
-                "Accept": "application/octet-stream,*/*",
-            },
+            headers=headers,
         )
         try:
             with urllib.request.urlopen(request, timeout=45) as response:
@@ -357,11 +368,14 @@ class ModelDownloadManager:
                     },
                 )
                 self._persist()
-                inspected = read_safetensors_header(part_path)
-                if not inspected.get("valid"):
-                    raise ModelDownloadError(
-                        f"文件校验失败：{inspected.get('reason') or '不是有效的 safetensors 文件。'}"
-                    )
+                if target_path.suffix.lower() == ".safetensors":
+                    inspected = read_safetensors_header(part_path)
+                    if not inspected.get("valid"):
+                        raise ModelDownloadError(
+                            f"文件校验失败：{inspected.get('reason') or '不是有效的 safetensors 文件。'}"
+                        )
+                elif received <= 0:
+                    raise ModelDownloadError("文件校验失败：下载内容为空。")
                 os.replace(part_path, target_path)
                 self._update(
                     job_id,

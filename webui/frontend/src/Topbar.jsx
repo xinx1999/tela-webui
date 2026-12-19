@@ -40,6 +40,13 @@ export function Topbar({
           作品库
           {jobCount > 0 && <span className="nav-count">{jobCount}</span>}
         </button>
+        <button
+          type="button"
+          className={`top-nav-item${view === "examples" ? " active" : ""}`}
+          onClick={() => onNavigate?.("examples")}
+        >
+          示例
+        </button>
       </nav>
       <div className="topbar-spacer" />
       <div className="status-chips" aria-busy={loading ? "true" : "false"}>

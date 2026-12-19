@@ -96,7 +96,10 @@ MODEL_DIRECTORIES = {
     "text_encoders": ("text_encoders", "text_encoder", "clip"),
     "vaes": ("vae",),
     "upscalers": ("upscale_models", "latent_upscale_models", "video_upscale_models", "upscalers"),
+    "controlnet": ("model_patches",),
 }
+
+MODEL_FILE_EXTENSIONS = {".safetensors", ".pth", ".pt", ".gguf"}
 
 UPSCALER_DIRECTORIES = (
     "upscale_models",
@@ -446,12 +449,17 @@ def scan_model_directory(models_dir: Path) -> dict[str, list[dict[str, Any]]]:
             if not directory.is_dir():
                 continue
             try:
-                candidates = list(directory.rglob("*.safetensors"))
+                candidates = [
+                    candidate
+                    for candidate in directory.rglob("*")
+                    if candidate.is_file()
+                    and candidate.suffix.lower() in MODEL_FILE_EXTENSIONS
+                ]
             except OSError:
                 continue
             for candidate in candidates:
                 key = str(candidate).lower()
-                if key in seen or not candidate.is_file():
+                if key in seen:
                     continue
                 seen.add(key)
                 try:
@@ -728,36 +736,60 @@ def _gpu_entry(gpu: dict[str, Any], index: int) -> dict[str, Any]:
     }
 
 
-def parse_presets() -> list[dict[str, Any]]:
-    presets: list[dict[str, Any]] = []
-    presets_dir = APP_ROOT / "presets"
-    if not presets_dir.is_dir():
-        return presets
-    for path in sorted(presets_dir.glob("*.txt")):
-        values: dict[str, Any] = {}
-        try:
-            lines = path.read_text(encoding="utf-8").splitlines()
-        except OSError:
+def preset_directories(settings: dict[str, Any] | None = None) -> list[Path]:
+    directories = [APP_ROOT / "presets"]
+    if settings:
+        tela_path = Path(str(settings.get("tela_path") or "")).expanduser()
+        if tela_path.name:
+            directories.append(tela_path.resolve().parent.parent / "presets")
+        models_dir = Path(str(settings.get("models_dir") or "")).expanduser()
+        if models_dir.name:
+            directories.append(models_dir.resolve().parent / "presets")
+    unique: list[Path] = []
+    seen: set[str] = set()
+    for directory in directories:
+        key = str(directory).lower()
+        if key in seen:
             continue
-        for raw_line in lines:
-            line = raw_line.strip()
-            if not line or line.startswith("#"):
+        seen.add(key)
+        unique.append(directory)
+    return unique
+
+
+def parse_presets(settings: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    presets: list[dict[str, Any]] = []
+    seen_names: set[str] = set()
+    for presets_dir in preset_directories(settings):
+        if not presets_dir.is_dir():
+            continue
+        for path in sorted(presets_dir.glob("*.txt")):
+            if path.stem in seen_names:
                 continue
-            if line.startswith("--"):
-                parts = line[2:].split(None, 1)
-                if len(parts) == 2:
-                    values[parts[0]] = parts[1].strip()
+            values: dict[str, Any] = {}
+            try:
+                lines = path.read_text(encoding="utf-8").splitlines()
+            except OSError:
                 continue
-            if "=" in line:
-                key, value = line.split("=", 1)
-                values[key.strip()] = value.strip()
-        presets.append(
-            {
-                "name": path.stem,
-                "label": path.name,
-                "values": values,
-            }
-        )
+            for raw_line in lines:
+                line = raw_line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                if line.startswith("--"):
+                    parts = line[2:].split(None, 1)
+                    if len(parts) == 2:
+                        values[parts[0]] = parts[1].strip()
+                    continue
+                if "=" in line:
+                    key, value = line.split("=", 1)
+                    values[key.strip()] = value.strip()
+            seen_names.add(path.stem)
+            presets.append(
+                {
+                    "name": path.stem,
+                    "label": path.name,
+                    "values": values,
+                }
+            )
     return presets
 
 
@@ -772,6 +804,10 @@ H3_FPS = 24
 H3_MAX_SINGLE_PASS_FRAMES = 532
 H3_RECOMMENDED_WINDOW_FRAMES = 209
 H3_DEFAULT_WINDOW_OVERLAP = 39
+H3_VIDEO_SECONDS_PER_FRAME_MP_STEP = 0.55
+H3_IMAGE_SECONDS_PER_MP_STEP = 5.0
+H3_INT4_SPEED_FACTOR = 0.65
+H3_NVFP4_SPEED_FACTOR = 0.55
 
 
 def count_prompt_window_beats(prompt: str) -> int:
@@ -1060,13 +1096,39 @@ def estimate_render_metrics(normalized: dict[str, Any]) -> dict[str, Any]:
             window_frames=window_frames,
         )
     seconds = frames / H3_FPS if mode != "image" else 0.0
-    # A deliberately conservative relative estimate, not a benchmark claim.
-    pixel_factor = max(0.2, (width * height) / (1056 * 1888))
-    step_factor = max(0.35, int(normalized.get("steps") or 6) / 6.0)
+    effective_steps = max(1, int(normalized.get("steps") or 6))
+    precision_text = " ".join(
+        [
+            str(normalized.get("checkpoint") or ""),
+            *[str(item) for item in (normalized.get("quant") or [])],
+        ]
+    ).lower()
+    if "int4" in precision_text or "w4a8" in precision_text:
+        precision_factor = H3_INT4_SPEED_FACTOR
+    elif "nvfp4" in precision_text:
+        precision_factor = H3_NVFP4_SPEED_FACTOR
+    else:
+        precision_factor = 1.0
+    megapixels = max(0.05, (width * height) / 1_000_000)
     beat_count = max(1, count_prompt_window_beats(str(normalized.get("prompt") or "")))
-    estimated_seconds = seconds * pixel_factor * step_factor * (1.0 + 0.08 * max(0, windows - 1))
-    if storyboard:
-        estimated_seconds *= 0.92
+    if mode == "image":
+        estimated_seconds = (
+            megapixels
+            * effective_steps
+            * H3_IMAGE_SECONDS_PER_MP_STEP
+            * precision_factor
+        )
+    else:
+        estimated_seconds = (
+            frames
+            * megapixels
+            * effective_steps
+            * H3_VIDEO_SECONDS_PER_FRAME_MP_STEP
+            * precision_factor
+            * (1.0 + 0.08 * max(0, windows - 1))
+        )
+        if storyboard:
+            estimated_seconds *= 0.92
     if storyboard:
         window_seconds = round((peak_shot_frames or frames) / H3_FPS, 2)
     elif window_frames:
@@ -1348,19 +1410,42 @@ def _parse_controlnet(value: Any) -> str:
     text = str(value).strip()
     if not text or text.lower() in {"none", "off"}:
         return ""
-    path = Path(text)
+    path_text, modifier_text = _split_model_spec(text)
+    path = Path(path_text)
     if not path.is_file():
-        raise ApiError(f"找不到 ControlNet 模型：{text}")
+        raise ApiError(f"找不到 ControlNet 模型：{path_text}")
     strength = 1.0
-    parts = text.split(":")
-    if len(parts) >= 2:
+    start = 0.0
+    end = 1.0
+    parts = [part for part in modifier_text.split(":") if part != ""]
+    if len(parts) > 3:
+        raise ApiError("ControlNet 修饰符最多为 强度:起始:结束。")
+    if parts:
         try:
-            strength = float(parts[1])
+            strength = float(parts[0])
         except ValueError as error:
             raise ApiError("ControlNet 强度无效。") from error
         if strength < 0 or strength > 5:
             raise ApiError("ControlNet 强度应在 0 到 5 之间。")
-    return f"{path.resolve()}:{strength:g}"
+    if len(parts) >= 2:
+        try:
+            start = float(parts[1])
+        except ValueError as error:
+            raise ApiError("ControlNet 起始比例无效。") from error
+        if start < 0 or start > 1:
+            raise ApiError("ControlNet 起始比例应在 0 到 1 之间。")
+    if len(parts) >= 3:
+        try:
+            end = float(parts[2])
+        except ValueError as error:
+            raise ApiError("ControlNet 结束比例无效。") from error
+        if end < 0 or end > 1:
+            raise ApiError("ControlNet 结束比例应在 0 到 1 之间。")
+    if start > end:
+        raise ApiError("ControlNet 起始比例不能大于结束比例。")
+    if parts:
+        return f"{path.resolve()}:{strength:g}:{start:g}:{end:g}"
+    return str(path.resolve())
 
 
 def _resolve_file_payload(value: Any, label: str) -> str:
@@ -2698,7 +2783,7 @@ def build_render_command(
 
     checkpoint = str(payload.get("checkpoint") or "").strip()
     preset = str(payload.get("preset") or "").strip()
-    preset_names = {item["name"] for item in parse_presets()}
+    preset_names = {item["name"] for item in parse_presets(settings)}
     if preset and preset not in preset_names:
         raise ApiError("未知预设。")
     if checkpoint:
@@ -2706,6 +2791,17 @@ def build_render_command(
         if not checkpoint_path.is_file():
             raise ApiError(f"找不到模型文件：{checkpoint}")
         checkpoint = str(checkpoint_path.resolve())
+
+    auto_schedule = payload.get("auto_schedule")
+    if auto_schedule is None:
+        checkpoint_name = Path(checkpoint).name.lower() if checkpoint else ""
+        auto_schedule = (
+            mode == "image"
+            and not preset
+            and ("image" in checkpoint_name or "ideogram" in checkpoint_name)
+        )
+    else:
+        auto_schedule = bool(auto_schedule) and mode == "image"
 
     try:
         width = int(payload.get("width") or 0)
@@ -3088,6 +3184,7 @@ def build_render_command(
         "dwd_adapter": dwd_adapter,
         "storyboard": storyboard,
         "storyboard_path": "",
+        "auto_schedule": auto_schedule,
     }
 
     if storyboard:
@@ -3163,15 +3260,13 @@ def build_render_command(
         f"{width}x{height}",
         "--frames",
         str(frames),
-        "--sampler",
-        sampler,
-        "--steps",
-        str(steps),
         "--cfg",
         str(cfg),
         "--seed",
         str(seed),
     ]
+    if not auto_schedule:
+        command.extend(["--sampler", sampler, "--steps", str(steps)])
     _append_supported_flag(
         command, "--spark", ("on" if spark else "off",), capabilities, warnings
     )
@@ -3243,13 +3338,20 @@ def build_render_command(
     for flag, value in (
         ("--pins", pins),
         ("--keyframe-until", keyframe_until),
-        ("--knots", knots),
-        ("--shift", shift),
     ):
         if value:
             _append_supported_flag(
                 command, flag, (value,), capabilities, warnings
             )
+    if not auto_schedule:
+        for flag, value in (
+            ("--knots", knots),
+            ("--shift", shift),
+        ):
+            if value:
+                _append_supported_flag(
+                    command, flag, (value,), capabilities, warnings
+                )
     if upscaler:
         _append_supported_flag(
             command,
@@ -4362,7 +4464,7 @@ class App:
             self.settings,
             DATA_DIR / "model_downloads.json",
         )
-        self.presets = parse_presets()
+        self.presets = parse_presets(self.settings.snapshot())
 
     def capabilities(self) -> dict[str, Any]:
         inspection = self.inspector.get()
@@ -4933,6 +5035,7 @@ class WebUIHandler(BaseHTTPRequestHandler):
         if path == "/api/settings":
             incoming = self._read_json()
             updated = self.app.settings.update(incoming)
+            self.app.presets = parse_presets(updated)
             self.app.inspector.get(force=True)
             bootstrap = self.app.bootstrap()
             self._send_json(200, bootstrap)

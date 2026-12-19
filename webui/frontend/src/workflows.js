@@ -18,26 +18,26 @@ export const WORKFLOWS = [
   {
     id: "character",
     mode: "ref2va",
-    title: "人物替换",
-    shortTitle: "人物替换",
+    title: "视频换人",
+    shortTitle: "视频换人",
     icon: "◉",
-    description: "用角色参考图或 RefMod 固定人物，适合换角、换装与角色延续。",
+    description: "上传人物参考图或视频，替换视频中的角色，保持人物身份与动作连续。",
   },
   {
     id: "reference",
     mode: "ref2va",
-    title: "参考驱动",
-    shortTitle: "参考驱动",
+    title: "参考生视频",
+    shortTitle: "参考生视频",
     icon: "▣",
-    description: "用图片、视频或音频作为参考，保持主体、风格或声音。",
+    description: "用图片、视频或音频作为参考，生成新的视频并保持主体、风格或声音。",
   },
   {
     id: "storyboard",
     mode: "t2va",
-    title: "分段故事板",
-    shortTitle: "故事板",
+    title: "短剧分镜",
+    shortTitle: "短剧分镜",
     icon: "▤",
-    description: "把长视频拆成多个连续镜头，每镜独立提示词、时长与采样参数。",
+    description: "把短剧拆成多个连续镜头，每镜独立提示词、时长与角色参考。",
     storyboard: true,
   },
   {
@@ -52,28 +52,30 @@ export const WORKFLOWS = [
   {
     id: "dub",
     mode: "t2va",
-    title: "配音重制",
-    shortTitle: "配音",
+    title: "配音重制（兼容）",
+    shortTitle: "配音重制",
     icon: "♫",
     description: "锁定原视频画面，只重新生成对白、音效与环境声并回封装。",
+    hidden: true,
     dub: true,
   },
   {
     id: "edit",
     mode: "t2va",
-    title: "局部重绘",
+    title: "局部重绘（兼容）",
     shortTitle: "局部重绘",
     icon: "◌",
     description: "用画布、遮罩与重绘强度修复画面或替换局部区域。",
+    hidden: true,
     edit: true,
   },
   {
     id: "image",
     mode: "image",
-    title: "H3 生图",
-    shortTitle: "H3 生图",
+    title: "图片创作",
+    shortTitle: "图片创作",
     icon: "▧",
-    description: "生成单张 PNG，可附加参考图片引导构图与风格。",
+    description: "生成单张图片；上传人物图和服装图，可做换脸、换装与多参考合成。",
   },
   {
     id: "upscale",
@@ -112,6 +114,7 @@ export function workflowForParams(params = {}) {
   if (params.dub) return "dub";
   if (params.canvas) return "edit";
   if (mode === "ref2va" && refmods.length > 0) return "character";
+  if (mode === "ref2va") return "reference";
   return workflowForMode(mode);
 }
 

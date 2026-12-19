@@ -9,6 +9,7 @@ import {
   templatePresetSummary,
   templatesForWorkflow,
 } from "./storyboard.js";
+import { PromptTemplatePicker } from "./PromptTemplatePicker.jsx";
 
 function updateShot(shots, index, patch) {
   return shots.map((shot, current) => (
@@ -52,7 +53,6 @@ export function StoryboardEditor({ creative, set, targetSeconds, refmods = [] })
       templateId,
       totalSeconds: planSeconds,
       basePrompt: creative.prompt,
-      shotCount: Math.max(2, Math.ceil(planSeconds / 8)),
     });
     set({
       ...parameterPatch,
@@ -157,23 +157,15 @@ export function StoryboardEditor({ creative, set, targetSeconds, refmods = [] })
             </div>
           </div>
 
-          <div className="template-chip-row">
-            <span>本地提示词模板</span>
-            {availableTemplates.map((template) => (
-              <button
-                type="button"
-                key={template.id}
-                className="chip-button"
-                onClick={() => applyTemplate(template.id)}
-                title={`${template.global}\n推荐参数：${templatePresetSummary(template.id, { includeFrames: false })}`}
-              >
-                {template.label}
-              </button>
-            ))}
-          </div>
-          <small className="workflow-help">
-            套用模板会设置推荐画面比例、自动音频与 CFG 1.0，并把统一风格写入每个镜头；分镜数量仍按上方目标总时长生成。
-          </small>
+          {availableTemplates.length > 0 && (
+            <PromptTemplatePicker
+              compact
+              templates={availableTemplates}
+              onApply={(template) => applyTemplate(template.id)}
+              title="故事板模板"
+              hint="套用模板会按模板节奏生成固定镜头数，并把目标总时长平均分配；同时设置推荐画面比例、自动音频与 CFG 1.0。统一风格会写入每个镜头。"
+            />
+          )}
 
           {shots.length === 0 ? (
             <div className="storyboard-empty">
