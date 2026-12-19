@@ -36,7 +36,7 @@ const PROMPT_PLACEHOLDER_DEFAULTS = {
   "方向": "a soft side direction",
   "服装、道具、空间关系": "clothing, props and spatial relationships",
   "高度与距离": "eye level at a natural distance",
-  "固定/轻微手持": "a lightly handheld camera",
+  "固定/轻微手持": "lightly handheld camera movement",
   "固定/轻微推进/跟随": "a slow follow with a gentle push-in",
   "固定/轻微推进/拉远": "a slow push-in or pull-back",
   "固定/推近/拉远/跟随/环绕": "a slow controlled camera move",
@@ -49,7 +49,7 @@ const PROMPT_PLACEHOLDER_DEFAULTS = {
   "环境底噪": "natural room tone",
   "环境底噪与动作音效：室内底噪、脚步、衣物摩擦、呼吸等": "indoor room tone, footsteps, fabric movement and breathing",
   "环境继续变化：雨势、风、烟雾、灯光、交通或人群": "subtle continuing environmental change such as rain, wind, smoke, light, traffic or a crowd",
-  "缓慢推近/横移/俯拍/环绕": "a slow push-in with a gentle lateral move",
+  "缓慢推近/横移/俯拍/环绕": "slow push-in with a gentle lateral move",
   "机位": "eye level",
   "机位与距离": "eye level at a natural distance",
   "角色": "the main character",
@@ -57,7 +57,7 @@ const PROMPT_PLACEHOLDER_DEFAULTS = {
   "角色外观与服装": "a distinctive appearance and clothing",
   "接触/反应/落定状态": "contact, reaction and settling",
   "结束状态": "the ending state",
-  "近景/半身": "a medium close-up or half-body framing",
+  "近景/半身": "medium close-up or half-body framing",
   "景别与构图": "a clean medium-full composition",
   "景别与机位": "a clean medium shot at eye level",
   "景深": "a shallow but readable depth of field",
@@ -98,10 +98,10 @@ const PROMPT_PLACEHOLDER_DEFAULTS = {
   "与动作同步的环境声与音效": "environment and action sounds synchronized with the movement",
   "与动作同步的脚步、衣物、道具、呼吸或交通声": "footsteps, fabric, props, breathing or distant traffic synchronized with the movement",
   "与画面同步的环境声与动作音效": "environment and action sounds synchronized with the image",
-  "语气、语速、年龄感": "a natural, measured and age-appropriate voice",
-  "语气、语速、音量": "a natural, measured and conversational voice",
-  "语气": "a natural voice",
-  "语气与语速": "a natural, measured voice",
+  "语气、语速、年龄感": "natural, measured and age-appropriate",
+  "语气、语速、音量": "natural, measured and conversational",
+  "语气": "natural",
+  "语气与语速": "natural and measured",
   "原状态": "its current state",
   "中间动作与环境变化": "intermediate action and environmental change",
   "中间过程与环境变化": "intermediate process and environmental change",
@@ -175,7 +175,7 @@ const PROMPT_PLACEHOLDER_DEFAULTS_ZH = {
   "速度与幅度": "缓慢而克制的幅度",
   "光源方向、色温与明暗反差": "柔和侧光，中性色温，明暗过渡自然",
   "光源方向、色温与明暗反差": "柔和侧光，中性色温，明暗过渡自然",
-  "服装、道具、空间关系": "服装、道具与空间关系保持连贯",
+  "服装、道具、空间关系": "服装、道具与空间关系",
   "与动作同步的脚步、衣物、道具、呼吸或交通声": "与动作同步的脚步、衣物摩擦、呼吸和远处交通声",
   "主体、场景与起始动作": "主体、场景与起始动作清晰可辨",
   "主体起始姿态与构图": "主体位于画面中央，姿态自然",
@@ -226,7 +226,13 @@ export function neutralizeTemplatePlaceholders(text, language = "en") {
     if (language === "zh") {
       return PROMPT_PLACEHOLDER_DEFAULTS_ZH[label] || label || "一个清晰可辨的视觉细节";
     }
-    return PROMPT_PLACEHOLDER_DEFAULTS[label] || "a clearly described visual detail";
+    if (PROMPT_PLACEHOLDER_DEFAULTS[label]) {
+      return PROMPT_PLACEHOLDER_DEFAULTS[label];
+    }
+    if (!/[\u3400-\u9fff]/.test(label)) {
+      return label;
+    }
+    return "a clearly described visual detail";
   });
   return replaced
     .replace(/[ \t]{2,}/g, " ")
@@ -362,7 +368,7 @@ retention_analysis:
 
 detailed_description:
 [Shot 1] ${sentence(content)}
-Use a 【近景/半身】 smartphone or 35mm framing at eye level, 【固定/轻微手持】 camera, flat or practical 【光线】, and deep enough focus to keep the room readable. <Subject 1> (S1), speaking in a 【语气、语速、音量】 close to the microphone, says: <d>[Chinese] 【逐字台词，控制在每秒 2–3 个词】</d>. After speaking, hold a short natural pause and blink once.
+Use a smartphone or 35mm camera at eye level for a 【近景/半身】 composition, with 【固定/轻微手持】, flat or practical 【光线】, and deep enough focus to keep the room readable. <Subject 1> (S1), speaking in a 【语气、语速、音量】 voice close to the microphone, says: <d>[Chinese] 【逐字台词，控制在每秒 2–3 个词】</d>. After speaking, hold a short natural pause and blink once.
 
 overall_soundscape: 【室内底噪】, soft breathing, subtle clothing movement, close microphone proximity.
 
@@ -547,7 +553,7 @@ function buildReferenceImagePrompt({ base = "", beat = "", frames } = {}) {
   const content = joinPromptParts([base, beat])
     || "Place the subject in a new scene and perform 【主要动作】.";
   return `subject_definitions:
-<Subject 1>: The 【主体 / 场景 / 风格】 shown in <Picture 1>, keeping 【需要保留的外观、材质、配色或风格特征】.
+<Subject 1>: 【主体 / 场景 / 风格】 shown in <Picture 1>, keeping 【需要保留的外观、材质、配色或风格特征】.
 
 summary:
 [reference generation] A ${frameSecondsLabel(frames)}-second cinematic shot of <Subject 1> in 【新场景】, using <Picture 1> only for 【角色外观 / 场景 / 风格 / 构图】.
