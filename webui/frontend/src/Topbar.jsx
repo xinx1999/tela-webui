@@ -1,8 +1,8 @@
-import React from "react";
+import React, { useEffect, useRef, useState } from "react";
 
 export function Topbar({
   system, models, view = "create", onNavigate, jobCount = 0,
-  onRefresh, onOpenSettings, onUpgrade, onOpenAIConfig, settings,
+  onRefresh, onOpenSettings, onUpgrade, onOpenAIConfig, onCleanupUploads, settings,
   updateAvailable = false, loading = false,
 }) {
   const gpu = system.gpu || {};
@@ -11,11 +11,46 @@ export function Topbar({
   const gpuOk = Boolean(gpu.ok);
   const modelsOk = models.checkpoints.length > 0;
   const aiReady = Boolean(settings?.ai_base_url && settings?.ai_model);
+  const [openMenu, setOpenMenu] = useState(null);
+  const wrapRef = useRef(null);
 
   const gpuLabel = gpus.length > 1
     ? `${gpus.length} 张显卡 · ${gpu.name || ""}`.trim()
     : gpu.name || "NVIDIA GPU";
   const vram = gpu.vram_total_mb ? `${Math.max(1, Math.round(gpu.vram_total_mb / 1024))} GB` : "显存未知";
+
+  const statusState = loading
+    ? "checking"
+    : telaOk && gpuOk
+      ? (modelsOk ? "ok" : "warning")
+      : "error";
+  const statusLabel = loading
+    ? "环境检测中…"
+    : telaOk && gpuOk
+      ? (modelsOk ? "环境就绪" : "未发现模型")
+      : "引擎异常";
+
+  useEffect(() => {
+    if (!openMenu) return undefined;
+    const onPointerDown = (event) => {
+      if (wrapRef.current && !wrapRef.current.contains(event.target)) setOpenMenu(null);
+    };
+    const onKeyDown = (event) => {
+      if (event.key === "Escape") setOpenMenu(null);
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [openMenu]);
+
+  const toggle = (name) => setOpenMenu((current) => (current === name ? null : name));
+  const runAction = (action) => {
+    setOpenMenu(null);
+    action?.();
+  };
 
   return (
     <header className="topbar">
@@ -58,33 +93,97 @@ export function Topbar({
         </button>
       </nav>
       <div className="topbar-spacer" />
-      <div className="status-chips" aria-busy={loading ? "true" : "false"}>
-        <span
-          className="chip"
-          data-state={loading ? "checking" : telaOk && gpuOk ? "ok" : "error"}
-          title={loading ? "正在检测引擎与显卡" : system.error || ""}
+      <div className="topbar-tools" ref={wrapRef}>
+        <div className="topbar-status-wrap">
+        <button
+          type="button"
+          className={`status-pill${openMenu === "status" ? " open" : ""}`}
+          data-state={loading ? "checking" : statusState}
+          aria-expanded={openMenu === "status"}
+          aria-haspopup="true"
+          aria-busy={loading ? "true" : "false"}
+          title={loading ? "正在检测引擎与显卡" : system.error || "查看环境状态"}
+          onClick={() => toggle("status")}
         >
           <span className="chip-dot" />
-          {loading ? "引擎检测中…" : telaOk && gpuOk ? `引擎就绪 · v${system.version}` : "引擎异常"}
-        </span>
-        <span className="chip" data-state={loading ? "checking" : gpuOk ? "ok" : "error"}>
-          <span className="chip-dot" />
-          {loading ? "显卡检测中…" : gpuOk ? `${gpuLabel} · ${vram}` : "显卡不可用"}
-        </span>
-        <span className="chip" data-state={loading ? "checking" : modelsOk ? "ok" : "warning"}>
-          <span className="chip-dot" />
-          {loading ? "模型检测中…" : modelsOk ? `${models.checkpoints.length} 个主模型` : "未发现模型"}
-        </span>
-      </div>
-      <div className="topbar-actions">
-        <button className="mini-button" onClick={onRefresh}>刷新检测</button>
-        <button className="mini-button accent-outline" onClick={onOpenSettings}>模型路径</button>
-        <button className="mini-button upgrade-button" onClick={onUpgrade}>
-          升级引擎{updateAvailable && <span className="upgrade-dot" />}
+          <span>{statusLabel}</span>
+          {telaOk ? <em>v{system.version}</em> : null}
+          <span className="caret" aria-hidden="true">▾</span>
         </button>
-        <button className="mini-button ai-config-button" onClick={onOpenAIConfig} title="配置提示词助手使用的 AI 模型">
-          AI 模型{aiReady && <span className="ai-ready-dot" />}
-        </button>
+        {openMenu === "status" ? (
+          <div className="topbar-popover status-popover" role="dialog" aria-label="环境状态">
+            <div className="popover-title">运行环境</div>
+            <dl className="status-list">
+              <div>
+                <dt>渲染引擎</dt>
+                <dd data-state={loading ? "checking" : telaOk && gpuOk ? "ok" : "error"}>
+                  {loading ? "检测中…" : telaOk && gpuOk ? `Tela v${system.version}` : (system.error || "引擎异常")}
+                </dd>
+              </div>
+              <div>
+                <dt>显卡</dt>
+                <dd data-state={loading ? "checking" : gpuOk ? "ok" : "error"}>
+                  {loading ? "检测中…" : gpuOk ? `${gpuLabel} · ${vram}` : "显卡不可用"}
+                </dd>
+              </div>
+              <div>
+                <dt>主模型</dt>
+                <dd data-state={loading ? "checking" : modelsOk ? "ok" : "warning"}>
+                  {loading ? "检测中…" : modelsOk ? `${models.checkpoints.length} 个主模型` : "未发现模型"}
+                </dd>
+              </div>
+              <div>
+                <dt>提示词助手</dt>
+                <dd data-state={aiReady ? "ok" : "idle"}>{aiReady ? "AI 模型已配置" : "未配置"}</dd>
+              </div>
+            </dl>
+            <button type="button" className="popover-action" onClick={() => runAction(onRefresh)}>
+              重新检测
+            </button>
+          </div>
+        ) : null}
+        </div>
+
+        <div className="topbar-menu-wrap">
+          <button
+            type="button"
+            className={`topbar-gear${openMenu === "settings" ? " open" : ""}`}
+            aria-expanded={openMenu === "settings"}
+            aria-haspopup="true"
+            title="设置与模型"
+            onClick={() => toggle("settings")}
+          >
+            <span aria-hidden="true">⚙</span>
+            <span>设置</span>
+            {(updateAvailable || aiReady) ? <span className="gear-dot" aria-hidden="true" /> : null}
+          </button>
+          {openMenu === "settings" ? (
+            <div className="topbar-popover menu-popover" role="menu" aria-label="设置与模型">
+              <button type="button" role="menuitem" onClick={() => runAction(onOpenSettings)}>
+                <strong>模型路径</strong>
+                <small>设置模型目录与输出目录</small>
+              </button>
+              <button type="button" role="menuitem" onClick={() => runAction(onUpgrade)}>
+                <strong>
+                  升级引擎
+                  {updateAvailable ? <span className="menu-badge">有更新</span> : null}
+                </strong>
+                <small>检查并安装新版 Tela 引擎</small>
+              </button>
+              <button type="button" role="menuitem" onClick={() => runAction(onOpenAIConfig)}>
+                <strong>
+                  AI 模型
+                  {aiReady ? <span className="menu-badge ok">已配置</span> : null}
+                </strong>
+                <small>配置提示词助手使用的模型</small>
+              </button>
+              <button type="button" role="menuitem" onClick={() => runAction(onCleanupUploads)}>
+                <strong>清理素材缓存</strong>
+                <small>删除未被任务引用的上传素材</small>
+              </button>
+            </div>
+          ) : null}
+        </div>
       </div>
     </header>
   );

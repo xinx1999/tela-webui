@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { STATUS_LABELS } from "./api.js";
 import { workflowLabel, workflowForParams } from "./workflows.js";
 
@@ -15,6 +15,31 @@ function formatDate(value) {
   return `${month}-${day} ${hour}:${minute}`;
 }
 
+function formatElapsed(seconds) {
+  const total = Math.max(0, Math.floor(Number(seconds) || 0));
+  if (!total) return "";
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
+  const mm = String(minutes).padStart(2, "0");
+  const ss = String(secs).padStart(2, "0");
+  return hours > 0 ? `${hours}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
+function useLiveElapsed(job) {
+  const running = Boolean(job && job.status === "running" && job.started_epoch);
+  const [now, setNow] = useState(() => Date.now() / 1000);
+  useEffect(() => {
+    if (!running) return undefined;
+    setNow(Date.now() / 1000);
+    const timer = window.setInterval(() => setNow(Date.now() / 1000), 1000);
+    return () => window.clearInterval(timer);
+  }, [running, job?.id, job?.started_epoch]);
+  if (!job) return 0;
+  if (running) return Math.max(0, now - Number(job.started_epoch));
+  return Number(job.elapsed_s || 0);
+}
+
 function isVideo(job) {
   if (job?.output_extension) return !IMAGE_EXTS.includes(job.output_extension);
   return job?.params?.mode !== "image";
@@ -29,6 +54,33 @@ function MiniThumb({ job }) {
     : <img src={job.output_url} alt="" loading="lazy" />;
 }
 
+function RecentTaskRow({ job, selected, onSelect }) {
+  const elapsedSeconds = useLiveElapsed(job);
+  const duration = formatElapsed(elapsedSeconds);
+  return (
+    <button
+      type="button"
+      className={`recent-task-row${selected ? " selected" : ""}`}
+      onClick={() => onSelect?.(job.id)}
+    >
+      <span className="recent-task-thumb"><MiniThumb job={job} /></span>
+      <span className="recent-task-copy">
+        <strong title={job.title || job.id}>{job.title || job.id}</strong>
+        <small>
+          {workflowLabel(workflowForParams(job.params))} · {STATUS_LABELS[job.status] || job.status}
+          {formatDate(job.created_at) ? ` · ${formatDate(job.created_at)}` : ""}
+        </small>
+      </span>
+      {duration ? (
+        <span className="recent-task-duration" data-active={job.status === "running" ? "true" : undefined}>
+          {duration}
+        </span>
+      ) : null}
+      <span className={`recent-dot ${job.status}`} />
+    </button>
+  );
+}
+
 export function RecentTasksPanel({ jobs = [], selectedJobId, onSelect, onNavigate }) {
   const recentJobs = jobs.slice(0, 10);
 
@@ -41,22 +93,12 @@ export function RecentTasksPanel({ jobs = [], selectedJobId, onSelect, onNavigat
         </div>
         <div className="recent-tasks-list">
           {recentJobs.length ? recentJobs.map((job) => (
-            <button
+            <RecentTaskRow
               key={job.id}
-              type="button"
-              className={`recent-task-row${job.id === selectedJobId ? " selected" : ""}`}
-              onClick={() => onSelect?.(job.id)}
-            >
-              <span className="recent-task-thumb"><MiniThumb job={job} /></span>
-              <span className="recent-task-copy">
-                <strong title={job.title || job.id}>{job.title || job.id}</strong>
-                <small>
-                  {workflowLabel(workflowForParams(job.params))} · {STATUS_LABELS[job.status] || job.status}
-                  {formatDate(job.created_at) ? ` · ${formatDate(job.created_at)}` : ""}
-                </small>
-              </span>
-              <span className={`recent-dot ${job.status}`} />
-            </button>
+              job={job}
+              selected={job.id === selectedJobId}
+              onSelect={onSelect}
+            />
           )) : (
             <div className="recent-tasks-empty">还没有任务记录，生成后会显示在这里。</div>
           )}

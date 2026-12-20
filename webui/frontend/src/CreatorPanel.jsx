@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   SAMPLERS, ASPECTS, MEGAPIXELS, basename, shortName, toast,
   alignedResolution, nearestAlignedFrames,
@@ -597,6 +598,8 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
   const [promptAssistantOpen, setPromptAssistantOpen] = useState(false);
   const refSort = useDragSort((from, to) => setRefs((prev) => moveItem(prev, from, to)));
   const appliedPromptTemplateRef = useRef(null);
+  const creatorPanelRef = useRef(null);
+  const [submitRect, setSubmitRect] = useState(null);
   const activeWorkflow = getWorkflow(creative.workflow || "text");
   const showReferences = activeWorkflow.mode === "ref2va" || activeWorkflow.mode === "image";
   const showFrames = activeWorkflow.mode === "fl2va";
@@ -644,6 +647,22 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
       setStep(wizardSteps.length);
     }
   }, [step, wizardSteps.length, setStep]);
+  // 创作面板自身是滚动容器，绝对定位遮罩会随内容滚走；改用 fixed 覆盖它当前的可见区域。
+  useEffect(() => {
+    if (!submitting) {
+      setSubmitRect(null);
+      return undefined;
+    }
+    const update = () => {
+      const node = creatorPanelRef.current;
+      if (!node) return;
+      const { top, left, width, height } = node.getBoundingClientRect();
+      setSubmitRect({ top, left, width, height });
+    };
+    update();
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, [submitting]);
   const promptBeats = countPromptBeats(creative.prompt);
   const recommendedBeats = recommendedLongVideoBeats(alignedFrames);
   const isLongVideo = creative.mode !== "image"
@@ -785,6 +804,16 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
     .map((token) => token.split(":")[0])
     .filter((name) => name && name !== "none");
   const hasActiveRefmod = activeRefmodNames.length > 0;
+  const activeRefmodEntries = activeRefmodNames.map((name) => (
+    (refmods || []).find((item) => item?.name === name) || null
+  ));
+  const refmodDescription = activeRefmodEntries
+    .map((item) => String(item?.description || "").trim())
+    .filter(Boolean)
+    .join("; ");
+  const refmodMissingDescription = hasActiveRefmod && activeRefmodEntries.some(
+    (item) => !String(item?.description || "").trim()
+  );
 
   const buildPromptFromTemplate = (template, language, audioMode = creative.audio) => (
     promptFromTemplate(template.id, "", {
@@ -794,6 +823,7 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
       hasLastFrame: Boolean(lastFrame),
       hasPicture: hasPictureReference,
       hasRefmod: hasActiveRefmod,
+      refmodDescription,
       hasVideo: hasVideoReference,
       audioMode,
       language,
@@ -823,15 +853,18 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
       refs,
       creative,
     });
+    const refmodNotice = refmodMissingDescription && /character/.test(template.workflow || "")
+      ? " 所选 RefMod 没有填写 description，脸部替换效果会变弱，建议在 RefMod 管理器补全发色、发型和服装描述。"
+      : "";
     if (missing.length) {
       toast(
-        `已清空原提示词并填入「${template.label}」模板；还需要准备：${missing.join("、")}。${audioNotice}${appearanceNotice}`,
+        `已清空原提示词并填入「${template.label}」模板；还需要准备：${missing.join("、")}。${audioNotice}${appearanceNotice}${refmodNotice}`,
         "warning",
         7200
       );
       return;
     }
-    toast(`已清空原提示词并填入「${template.label}」模板：${template.hint}${audioNotice}${appearanceNotice}`, "success", 6200);
+    toast(`已清空原提示词并填入「${template.label}」模板：${template.hint}${audioNotice}${appearanceNotice}${refmodNotice}`, refmodNotice ? "warning" : "success", 7200);
   };
 
   const changePromptLanguage = (nextLanguage) => {
@@ -870,7 +903,7 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
       pins: "", keyframeUntil: "", knots: "", shift: "",
       canvas: "", mask: "", denoise: "", diffDiffusion: "", controlnet: "", control: "", facefix: false,
       guidance: "", slg: "", spectral: "", dials: "", refmods: "", quant: "",
-      crf: "", pixFmt: "", metadata: "", name: "",
+      crf: "", pixFmt: "", videoCodec: "", stepCache: "", metadata: "", name: "",
       refTokens: "", refMask: "", refVlmDrop: "", refCache: "",
       windowFrames: "", windowOverlap: "", windowRope: "", windowBlend: "",
       cudaGraph: "", swiglu: "", sparkReblock: "", gpuLimit: "", qkvChunk: "", preloadCodecs: "",
@@ -893,7 +926,7 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
 
   return (
     <>
-    <section className="panel creator-panel wizard-panel">
+    <section className="panel creator-panel wizard-panel" ref={creatorPanelRef}>
       <div className="creator-heading wizard-heading">
         <div>
           <span className="eyebrow">CREATE</span>
@@ -1275,14 +1308,18 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
             )}
 
             {showCharacter && (
-              <div className="section-card character-card">
-                <div className="section-title-row">
+              <details className="section-card character-card">
+                <summary className="section-title-row character-card-summary">
                   <div>
                     <h2>角色一致性</h2>
                     <span className="section-meta">参考图负责外观，RefMod 负责可复用的角色身份</span>
                   </div>
-                  <span className="workflow-badge">RefMod</span>
-                </div>
+                  <span className="character-card-summary-right">
+                    <span className="workflow-badge">RefMod</span>
+                    <span className="character-card-chevron" aria-hidden="true">⌄</span>
+                  </span>
+                </summary>
+                <div className="character-card-body">
                 <RefModPicker
                   value={creative.refmods}
                   onChange={(value) => set({ refmods: value })}
@@ -1311,7 +1348,8 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
                   <strong>推荐用法</strong>
                   <span>换人时参考视频请选原片：人物图或 RefMod 负责身份，视频负责动作、机位与场景；输出画幅会按视频自动匹配到约 0.57 MP。</span>
                 </div>
-              </div>
+                </div>
+              </details>
             )}
 
             {showFrames && (
@@ -1831,6 +1869,18 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
         </div>
       </div>
     </section>
+    {submitting && submitRect
+      ? createPortal(
+        <div className="creator-submit-overlay" style={submitRect} role="status" aria-live="polite">
+          <div className="creator-submit-card">
+            <span className="drama-spinner" />
+            <strong>正在提交任务…</strong>
+            <span>提交成功后会立即返回，任务在后台排队执行。</span>
+          </div>
+        </div>,
+        document.body
+      )
+      : null}
     {previewRef ? (
       <div className="modal-backdrop ref-preview-modal-backdrop" onClick={() => setPreviewRef(null)}>
         <div className="ref-preview-modal" onClick={(event) => event.stopPropagation()}>

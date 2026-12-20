@@ -116,7 +116,7 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
           <Group title="引导与扩散">
             <Field label="引导模式 guidance" value={creative.guidance} onChange={(v) => set({ guidance: v })} placeholder="apg:0.5" hint="off/linear/apg/tcfg/zero-star/norm=。" disabled={!supports("--guidance")} />
             <Field label="SLG 块" value={creative.slg} onChange={(v) => set({ slg: v })} placeholder="off" hint="off 或 blocks:scale=。" disabled={!supports("--slg")} />
-            <Field label="Spectral" value={creative.spectral} onChange={(v) => set({ spectral: v })} placeholder="on" hint="on / off / fixed:0.65@0,1.0@2。" disabled={!supports("--spectral")} />
+            <Field label="Spectral" value={creative.spectral} onChange={(v) => set({ spectral: v })} placeholder="on" hint="on / speed / off / fixed:0.65@0,1.0@2；speed 粗到细加速，会缩小密集参考。" disabled={!supports("--spectral")} />
             <Choice label="差分扩散" value={creative.diffDiffusion} onChange={(v) => set({ diffDiffusion: v })} options={[["on", "on"], ["off", "off"]]} disabled={!supports("--diff-diffusion")} />
             <Field label="方向调节 dial" value={creative.dials} onChange={(v) => set({ dials: v })} placeholder="name:1.0" hint="空格分隔多个。" disabled={!supports("--dial")} />
           </Group>
@@ -171,6 +171,7 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
             <Field label="量化 quant" value={creative.quant} onChange={(v) => set({ quant: v })} placeholder="dit=int8" hint="空格分隔，如 dit=int8 attn=fp8。" disabled={!supports("--quant")} />
             <Field label="CRF" value={creative.crf} onChange={(v) => set({ crf: v })} type="number" hint="0–51，越小越清晰。" disabled={!supports("--crf")} />
             <Choice label="像素格式" value={creative.pixFmt} onChange={(v) => set({ pixFmt: v })} options={[["yuv420p", "yuv420p"], ["yuv444p", "yuv444p"]]} disabled={!supports("--pix-fmt")} />
+            <Choice label="视频编码器" value={creative.videoCodec} onChange={(v) => set({ videoCodec: v })} options={[["auto", "auto（默认）"], ["libx264", "libx264（CPU）"], ["h264_nvenc", "h264_nvenc（显卡）"]]} disabled={!supports("--video-codec")} />
             <Choice label="元数据" value={creative.metadata} onChange={(v) => set({ metadata: v })} options={[["embed", "embed"], ["sidecar", "sidecar"], ["none", "none"]]} disabled={!supports("--metadata")} />
             <Field label="输出命名" value={creative.name} onChange={(v) => set({ name: v })} placeholder="job-{seed}" hint="文件名模板。" disabled={!supports("--name")} />
         </Group>
@@ -192,6 +193,7 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
               <span className="switch-track" />
             </label>
             <Choice label="CUDA Graph" value={creative.cudaGraph} onChange={(v) => set({ cudaGraph: v })} options={[["on", "on"], ["off", "off"]]} disabled={!supports("--cuda-graph")} />
+            <Choice label="Step Cache" value={creative.stepCache} onChange={(v) => set({ stepCache: v })} options={[["auto", "auto（默认关）"], ["reuse", "reuse"], ["tea", "tea"], ["taylor", "taylor"], ["reuse+tea", "reuse+tea"], ["reuse+taylor", "reuse+taylor"], ["liteca", "liteca（≥10 步 euler）"]]} disabled={!supports("--step-cache")} />
             <Choice label="SwiGLU 量化" value={creative.swiglu} onChange={(v) => set({ swiglu: v })} options={[["on", "on"], ["off", "off"]]} disabled={!supports("--swiglu-quant")} />
             <Choice label="Spark 重块复用" value={creative.sparkReblock} onChange={(v) => set({ sparkReblock: v })} options={[["on", "on"], ["off", "off"]]} disabled={!supports("--spark-reblock-reuse")} />
             <Field label="显存占用上限" value={creative.gpuLimit} onChange={(v) => set({ gpuLimit: v })} placeholder="85" hint="10–100 或带 %。" disabled={!supports("--gpu-limit")} />

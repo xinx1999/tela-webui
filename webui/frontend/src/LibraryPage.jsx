@@ -72,24 +72,37 @@ function useLiveElapsed(job) {
 function JobMeta({ job }) {
   const params = job.params || {};
   const elapsedSeconds = useLiveElapsed(job);
-  const parts = [];
-  parts.push(workflowLabel(workflowForParams(params)));
-  if (params.mode && params.mode !== "t2va") parts.push(MODE_LABELS[params.mode] || params.mode);
+  const details = [];
+  const visible = [];
+  details.push(workflowLabel(workflowForParams(params)));
+  if (params.mode && params.mode !== "t2va") details.push(MODE_LABELS[params.mode] || params.mode);
   if (params.kind === "upscale" || params.mode === "upscale") {
-    if (params.upscaler) parts.push(params.upscaler);
-    if (params.source_name) parts.push(params.source_name);
+    if (params.upscaler) {
+      details.push(params.upscaler);
+      visible.push(params.upscaler);
+    }
+    if (params.source_name) details.push(params.source_name);
   } else if (params.width && params.height) {
-    parts.push(`${params.width}×${params.height}`);
+    const size = `${params.width}×${params.height}`;
+    details.push(size);
+    visible.push(size);
   }
-  if (params.steps) parts.push(`${params.steps}步`);
-  if (job.peak_vram_mb) parts.push(`峰值 ${Math.round(job.peak_vram_mb / 1024 * 10) / 10}GB`);
+  if (params.steps) details.push(`${params.steps}步`);
+  if (job.peak_vram_mb) details.push(`峰值 ${Math.round(job.peak_vram_mb / 1024 * 10) / 10}GB`);
   const elapsed = formatElapsed(elapsedSeconds);
-  if (elapsed) parts.push(elapsed);
+  if (elapsed) {
+    details.push(elapsed);
+    visible.push(elapsed);
+  }
   const date = formatDate(job.created_at);
-  if (date) parts.push(date);
+  if (date) {
+    details.push(date);
+    visible.push(date);
+  }
+  const tags = visible.length ? visible : details;
   return (
-    <div className="library-tags">
-      {parts.map((part) => <span key={part}>{part}</span>)}
+    <div className="library-tags" title={details.join(" · ")}>
+      {tags.map((part) => <span key={part}>{part}</span>)}
     </div>
   );
 }
@@ -125,6 +138,7 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
   const [checkpointFilter, setCheckpointFilter] = useState("");
   const [loraFilter, setLoraFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [previewId, setPreviewId] = useState(null);
   const [manualOrder, setManualOrder] = useState(readSavedOrder);
 
@@ -140,9 +154,11 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
     const savedRank = new Map(manualOrder.map((id, index) => [id, index]));
     const baseRank = new Map(jobs.map((job, index) => [job.id, index]));
     return [...jobs].sort((a, b) => {
-      const aRank = savedRank.has(a.id) ? savedRank.get(a.id) : Number.MAX_SAFE_INTEGER;
-      const bRank = savedRank.has(b.id) ? savedRank.get(b.id) : Number.MAX_SAFE_INTEGER;
-      if (aRank !== bRank) return aRank - bRank;
+      const aSaved = savedRank.has(a.id);
+      const bSaved = savedRank.has(b.id);
+      // 新生成（尚未记录在手动排序里）的作品始终排在最前，按任务列表顺序（从新到旧）。
+      if (aSaved !== bSaved) return aSaved ? 1 : -1;
+      if (aSaved && bSaved) return savedRank.get(a.id) - savedRank.get(b.id);
       return (baseRank.get(a.id) || 0) - (baseRank.get(b.id) || 0);
     });
   }, [jobs, manualOrder]);
@@ -178,6 +194,7 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
   }, [jobs]);
 
   const hasAdvancedFilters = Boolean(workflowFilter || checkpointFilter || loraFilter || statusFilter);
+  const activeFilterCount = [workflowFilter, checkpointFilter, loraFilter, statusFilter].filter(Boolean).length;
 
   const filtered = useMemo(() => orderedJobs.filter((job) => {
     if (filter === "video" && isImageJob(job)) return false;
@@ -223,9 +240,19 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
                 </button>
               ))}
             </div>
+            <button
+              type="button"
+              className={`library-filter library-filter-toggle${filtersOpen || hasAdvancedFilters ? " active" : ""}`}
+              aria-expanded={filtersOpen || hasAdvancedFilters}
+              onClick={() => setFiltersOpen((open) => !open)}
+            >
+              筛选{activeFilterCount ? <span>{activeFilterCount}</span> : null}
+              <em aria-hidden="true">{filtersOpen || hasAdvancedFilters ? "▴" : "▾"}</em>
+            </button>
           </div>
         </div>
 
+        {(filtersOpen || hasAdvancedFilters) && (
         <div className="library-filter-bar">
           <label>
             <span>工作流</span>
@@ -272,12 +299,15 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
             </button>
           )}
         </div>
+        )}
 
         {filtered.length > 0 ? (
           <div className="library-grid">
             {filtered.map((job, index) => {
               const active = ["queued", "running"].includes(job.status);
               const imageJob = isImageJob(job);
+              const workflow = workflowForParams(job.params || {});
+              const workflowName = workflowLabel(workflow);
               return (
                 <article
                   key={job.id}
@@ -296,6 +326,9 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
                     <div className="library-badges">
                       <span className="library-kind-badge" data-kind={imageJob ? "image" : "video"}>
                         {imageJob ? "图片" : "视频"}
+                      </span>
+                      <span className="library-workflow-badge" data-workflow={workflow} title={`工作流：${workflowName}`}>
+                        {workflowName}
                       </span>
                       <span className="library-status" data-status={job.status}>
                         {STATUS_LABELS[job.status] || job.status}
@@ -318,7 +351,7 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
                     <div className="library-actions">
                       <button
                         type="button"
-                        className="mini-button"
+                        className="mini-button library-primary-action"
                         onClick={() => {
                           if (job.output_available) setPreviewId(job.id);
                           else if (active) onOpen?.(job);
@@ -327,20 +360,52 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
                       >
                         {active ? "查看进度" : "预览"}
                       </button>
-                      {job.params && (
-                        <button type="button" className="mini-button" onClick={() => onReuse?.(job)}>复用参数</button>
-                      )}
-                      {!active && job.params && onRetry && (
-                        <button type="button" className="mini-button accent-outline" onClick={() => onRetry(job)}>重试</button>
-                      )}
-                      {job.output_available && (
-                        <a className="mini-button" href={job.output_url} download>下载</a>
-                      )}
-                      {active ? (
-                        <button type="button" className="mini-button" onClick={() => onCancel?.(job.id)}>停止</button>
-                      ) : onDelete && (
-                        <button type="button" className="mini-button danger-button" onClick={() => onDelete(job)}>删除</button>
-                      )}
+                      <div className="library-secondary-actions">
+                        {job.params && (
+                          <button
+                            type="button"
+                            className="library-icon-button"
+                            title="复用参数"
+                            aria-label="复用参数"
+                            onClick={() => onReuse?.(job)}
+                          >⧉</button>
+                        )}
+                        {!active && job.params && onRetry && (
+                          <button
+                            type="button"
+                            className="library-icon-button accent"
+                            title="重试"
+                            aria-label="重试"
+                            onClick={() => onRetry(job)}
+                          >↻</button>
+                        )}
+                        {job.output_available && (
+                          <a
+                            className="library-icon-button"
+                            href={job.output_url}
+                            download
+                            title="下载"
+                            aria-label="下载"
+                          >↓</a>
+                        )}
+                        {active ? (
+                          <button
+                            type="button"
+                            className="library-icon-button"
+                            title="停止"
+                            aria-label="停止"
+                            onClick={() => onCancel?.(job.id)}
+                          >■</button>
+                        ) : onDelete && (
+                          <button
+                            type="button"
+                            className="library-icon-button danger"
+                            title="删除"
+                            aria-label="删除"
+                            onClick={() => onDelete(job)}
+                          >✕</button>
+                        )}
+                      </div>
                     </div>
                   </div>
                 </article>

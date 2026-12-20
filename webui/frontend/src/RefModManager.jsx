@@ -530,12 +530,12 @@ export function RefModManager({ modelsDir, jobs = [], onClose, onChanged, onUse 
               </div>
 
               <label className="settings-field">
-                <span>描述</span>
+                <span>外观描述（换人时会写进提示词）</span>
                 <textarea
                   rows="2"
                   value={form.description}
                   onChange={(event) => setForm((previous) => ({ ...previous, description: event.target.value }))}
-                  placeholder="角色外观、服装、标志性细节…"
+                  placeholder="发色、发型、体型、服装、鞋与配饰…（留空时换人可能只换衣服不换脸）"
                 />
               </label>
 

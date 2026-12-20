@@ -1,16 +1,8 @@
 import React, { useEffect, useState } from "react";
-import { api, postJson, toast } from "./api.js";
+import { postJson, toast } from "./api.js";
 import { Select } from "./Select.jsx";
 
 const BUDGET_STEPS = [6, 8, 12, 16, 24, 32];
-
-function formatBytes(value) {
-  const bytes = Number(value) || 0;
-  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`;
-  if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-  if (bytes >= 1024) return `${(bytes / 1024).toFixed(0)} KB`;
-  return `${bytes} B`;
-}
 
 function recommendedBudget(gpu) {
   if (!gpu?.vram_total_mb) return "";
@@ -150,28 +142,6 @@ export function SettingsModal({ settings, system, models, onClose, onSaved }) {
   });
   const [saving, setSaving] = useState(false);
   const [pickingSpill, setPickingSpill] = useState(false);
-  const [uploadStats, setUploadStats] = useState(null);
-  const [confirmClean, setConfirmClean] = useState(false);
-  const [cleaning, setCleaning] = useState(false);
-
-  useEffect(() => {
-    api("/api/uploads/stats").then(setUploadStats).catch(() => setUploadStats(null));
-  }, []);
-
-  const cleanUploads = async () => {
-    if (!confirmClean) { setConfirmClean(true); return; }
-    setCleaning(true);
-    try {
-      const result = await postJson("/api/uploads/cleanup", {});
-      toast(`已清理 ${result.removed.length} 个未引用文件，释放 ${formatBytes(result.bytes)}。`, "success");
-      setUploadStats(await api("/api/uploads/stats"));
-    } catch (error) {
-      toast(error.message, "error");
-    } finally {
-      setConfirmClean(false);
-      setCleaning(false);
-    }
-  };
 
   const save = async (e) => {
     e.preventDefault();
@@ -299,22 +269,6 @@ export function SettingsModal({ settings, system, models, onClose, onSaved }) {
             <input type="checkbox" checked={draft.offline} onChange={(e) => setDraft({ ...draft, offline: e.target.checked })} />
             <span className="switch-track" />
           </label>
-          <div className="settings-field upload-cleanup">
-            <label>上传素材缓存</label>
-            <small>
-              共 {uploadStats?.count ?? "--"} 个文件（{formatBytes(uploadStats?.bytes)}），其中未被任务引用 {uploadStats?.unused_count ?? "--"} 个，可释放 {formatBytes(uploadStats?.unused_bytes)}。
-              清理只删除未引用文件，历史任务仍在用的素材会保留。
-            </small>
-            <button
-              type="button"
-              className={`mini-button${confirmClean ? " danger-button" : ""}`}
-              onClick={cleanUploads}
-              disabled={cleaning || !uploadStats?.unused_count}
-            >
-              {cleaning ? "清理中…" : confirmClean ? `确认清理 ${uploadStats?.unused_count ?? 0} 个` : "清理未引用素材"}
-            </button>
-            {confirmClean && <small className="budget-warning">再次点击确认删除，此操作不可撤销。</small>}
-          </div>
           <div className="scan-summary">{summary}</div>
           <div className="modal-actions">
             <button type="button" className="button secondary-button" onClick={onClose}>取消</button>

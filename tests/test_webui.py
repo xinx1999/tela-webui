@@ -12,6 +12,7 @@ from unittest.mock import patch
 from webui.server import (
     ApiError,
     DramaProjectStore,
+    DramaSeriesStore,
     JobManager,
     SettingsStore,
     _ai_models_endpoint,
@@ -534,6 +535,149 @@ class DramaProjectTests(unittest.TestCase):
             self.assertEqual(updated["created_at"], created["created_at"])
             self.assertEqual([item["title"] for item in store.list()], ["雨夜短剧 2"])
             self.assertTrue(store.delete(created["id"])["ok"])
+
+
+class DramaSeriesTests(unittest.TestCase):
+    def test_series_store_round_trip_and_asset_normalization(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            store = DramaSeriesStore(Path(temporary))
+            created = store.create(
+                {
+                    "title": "她的规则",
+                    "style": "3DCG 精致动画短剧",
+                    "aspect": "9:16",
+                    "model": {
+                        "checkpoint": "checkpoint.safetensors",
+                        "steps": "6",
+                        "quant": ["dit=w4a8"],
+                        "loras": [{"path": "pika.safetensors", "strength": 1.2, "modifier": "branch"}],
+                    },
+                    "characters": [
+                        {
+                            "name": "凌霜",
+                            "appearance": "黑长直红唇",
+                            "ref_path": "/uploads/ling.png",
+                            "refmod": "/mods/ling.refmod",
+                            "status": "ready",
+                        }
+                    ],
+                    "scenes": [{"name": "办公室", "ref_path": "/uploads/office.png"}],
+                }
+            )
+            self.assertEqual(created["style"], "3DCG 精致动画短剧")
+            self.assertEqual(created["aspect"], "9:16")
+            self.assertEqual(created["model"]["quant"], "dit=w4a8")
+            self.assertEqual(created["model"]["loras"][0]["modifier"], "branch")
+            self.assertEqual(created["characters"][0]["ref_path"], "/uploads/ling.png")
+            self.assertEqual(created["characters"][0]["refmod"], "/mods/ling.refmod")
+            self.assertEqual(created["characters"][0]["appearance"], "黑长直红唇")
+            self.assertEqual(created["scenes"][0]["ref_path"], "/uploads/office.png")
+
+            loaded = store.get(created["id"])
+            loaded["title"] = "她的规则（改）"
+            updated = store.update(created["id"], loaded)
+            self.assertEqual(updated["title"], "她的规则（改）")
+            self.assertEqual(updated["created_at"], created["created_at"])
+            self.assertEqual([item["title"] for item in store.list()], ["她的规则（改）"])
+            self.assertTrue(store.delete(created["id"])["ok"])
+
+    def test_project_normalize_accepts_series_id_and_legacy_without_it(self) -> None:
+        from webui.server import _normalize_drama_project, _normalize_drama_series
+
+        series = _normalize_drama_series({"title": "剧名"})
+        linked = _normalize_drama_project({"title": "剧名·第一集", "series_id": series["id"]})
+        self.assertEqual(linked["series_id"], series["id"])
+
+        legacy = _normalize_drama_project({"title": "旧短剧"})
+        self.assertEqual(legacy["series_id"], "")
+
+    def test_series_store_rejects_invalid_id(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            store = DramaSeriesStore(Path(temporary))
+            with self.assertRaises(Exception):
+                store.get("../escape")
+
+
+class PreflightAggregationTests(unittest.TestCase):
+    def test_missing_refs_are_aggregated_not_repeated_per_shot(self) -> None:
+        from webui.server import validate_drama_project
+
+        project = {
+            "model": {"checkpoint": "m.safetensors"},
+            "style": "统一风格",
+            "characters": [
+                {"id": "c1", "name": "凌霜", "ref_path": ""},
+                {"id": "c2", "name": "苏屿", "ref_path": ""},
+            ],
+            "scenes": [{"id": "s1", "name": "办公室", "ref_path": ""}],
+            "shots": [
+                {"prompt": "镜1", "character_ids": ["c1", "c2"], "scene_id": "s1"}
+                for _ in range(14)
+            ],
+            "extensions": [],
+        }
+        result = validate_drama_project(project)
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(len(result["errors"]), 2)
+        self.assertIn("凌霜", result["errors"][0])
+        self.assertIn("苏屿", result["errors"][0])
+        self.assertIn("办公室", result["errors"][1])
+
+
+class KeyframeFieldTests(unittest.TestCase):
+    def test_project_store_keeps_keyframe_fields(self) -> None:
+        from webui.server import _drama_shot
+
+        shot = _drama_shot({
+            "prompt": "特写",
+            "keyframe_url": "/api/uploads/kf.png",
+            "keyframe_path": "/uploads/kf.png",
+            "keyframe_job_id": "job-1",
+            "keyframe_status": "completed",
+        }, 0)
+        self.assertEqual(shot["keyframe_url"], "/api/uploads/kf.png")
+        self.assertEqual(shot["keyframe_job_id"], "job-1")
+        self.assertEqual(shot["keyframe_status"], "completed")
+
+
+class AiStoryboardTests(unittest.TestCase):
+    def test_extract_json_array_tolerates_code_fence(self) -> None:
+        from webui.server import _extract_json_array
+
+        self.assertEqual(_extract_json_array('```json\n[{"prompt":"a"}]\n```'), [{"prompt": "a"}])
+        self.assertEqual(_extract_json_array('前置说明\n[{"prompt":"a"}]\n后置'), [{"prompt": "a"}])
+        with self.assertRaises(Exception):
+            _extract_json_array("没有数组")
+
+    def test_normalize_ai_storyboard_maps_names_and_fields(self) -> None:
+        from webui.server import _normalize_ai_storyboard
+
+        characters = [{"id": "character-ling", "name": "凌霜"}, {"id": "character-su", "name": "苏屿"}]
+        scenes = [{"id": "scene-office", "name": "顶层办公室"}]
+        raw = [
+            {
+                "prompt": "她蹲下与他平视",
+                "dialogue": "胆子不小",
+                "characters": ["凌霜", "苏屿"],
+                "scene": "顶层办公室",
+                "seconds": 6,
+            },
+            {
+                "画面": "电梯门合拢",
+                "台词": "别让我等",
+                "角色": "凌霜",
+                "场景": "办公室",
+                "时长": 30,
+            },
+        ]
+        shots = _normalize_ai_storyboard(raw, characters, scenes, max_shots=5)
+        self.assertEqual(len(shots), 2)
+        self.assertEqual(shots[0]["character_ids"], ["character-ling", "character-su"])
+        self.assertEqual(shots[0]["scene_id"], "scene-office")
+        self.assertIn("胆子不小", shots[0]["prompt"])
+        self.assertEqual(shots[1]["character_ids"], ["character-ling"])
+        self.assertEqual(shots[1]["scene_id"], "scene-office")
+        self.assertEqual(shots[1]["seconds"], 15.0)
 
 
 class ModelScanTests(unittest.TestCase):

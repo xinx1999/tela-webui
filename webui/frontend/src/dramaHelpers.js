@@ -75,6 +75,39 @@ export function createDramaProject({
   };
 }
 
+/**
+ * Create a new episode from an existing one, reusing its assets (characters, scenes,
+ * style, aspect, audio and model config) while starting with empty shots/extensions.
+ * Reference images and RefMods are shared by file path, not duplicated on disk.
+ */
+export function createEpisodeFromProject(source, title = "新分集") {
+  const base = createDramaProject({
+    title,
+    precision: source?.precision || "int4",
+  });
+  if (!source) return base;
+  const clone = (value) => JSON.parse(JSON.stringify(value ?? null));
+  return {
+    ...base,
+    style: String(source.style || ""),
+    aspect: String(source.aspect || base.aspect),
+    megapixels: String(source.megapixels || base.megapixels),
+    audio: String(source.audio || base.audio),
+    model: source.model ? clone(source.model) : base.model,
+    script: "",
+    characters: (Array.isArray(source.characters) ? source.characters : []).map((item) => ({
+      ...clone(item),
+      id: dramaId("character"),
+    })),
+    scenes: (Array.isArray(source.scenes) ? source.scenes : []).map((item) => ({
+      ...clone(item),
+      id: dramaId("scene"),
+    })),
+    shots: [],
+    extensions: [],
+  };
+}
+
 export function createCharacter(name = "新角色") {
   return {
     id: dramaId("character"),
@@ -125,6 +158,10 @@ export function createShot(previous = null) {
     output_path: "",
     output_name: "",
     source_job_id: "",
+    keyframe_url: "",
+    keyframe_path: "",
+    keyframe_job_id: "",
+    keyframe_status: "",
   };
 }
 
@@ -399,6 +436,7 @@ export function composeShotPrompt(project, shot) {
   const scene = project.scenes.find((item) => item.id === shot.scene_id);
   const prefix = [
     project.style ? `统一风格：${compact(project.style, 600)}` : "",
+    project.state_carry ? `剧情状态承接：${compact(project.state_carry, 400)}` : "",
     ...characters.map((item) => (
       `角色「${item.name}」：${compact(characterLine(item) || "保持参考图中的同一人物身份与外观", 520)}`
     )),
@@ -417,6 +455,7 @@ export function composeExtensionPrompt(project, extension) {
   const scene = (project.scenes || []).find((item) => item.id === extension.scene_id);
   return [
     project.style ? `统一风格：${compact(project.style, 1200)}` : "",
+    project.state_carry ? `剧情状态承接：${compact(project.state_carry, 600)}` : "",
     "从上一段视频的结尾继续，保持人物、服装、场景、光线和动作方向连续，不重新交代已经发生的剧情。",
     ...characters.map((item) => (
       `角色「${item.name}」：${compact(characterLine(item) || "保持参考图中的同一人物身份与外观", 520)}`
@@ -553,6 +592,50 @@ export function buildSingleShotPayload(project, shot) {
   return buildStoryboardPayload({ ...project, shots: [shot] });
 }
 
+/** Build a low-cost still-frame job for a shot, used as a pre-render consistency check. */
+export function buildKeyframePayload(project, shot, models) {
+  const preset = resolveQuickPreset("image", 6, models, project.precision || "int4");
+  const fallback = (models.checkpoints || []).find((item) => /image/i.test(item.name));
+  const checkpoint = preset.base?.path || fallback?.path || "";
+  if (!checkpoint) {
+    throw new Error("没有找到可用的 H3-Image 主模型，无法试拍关键帧。");
+  }
+  const { width, height } = alignedResolution(project.aspect, project.megapixels);
+  const characters = (shot.character_ids || [])
+    .map((id) => project.characters.find((item) => item.id === id))
+    .filter(Boolean);
+  const scene = project.scenes.find((item) => item.id === shot.scene_id);
+  const refs = [...characters, scene]
+    .filter((item) => item?.ref_path)
+    .map((item) => item.ref_path)
+    .filter((path, index, list) => list.indexOf(path) === index)
+    .slice(0, 8)
+    .map((path) => ({ path, name: basename(path), kind: "image" }));
+  return {
+    mode: "image",
+    precision: preset.precision,
+    prompt: composeShotPrompt(project, shot),
+    negative_prompt: "低清晰度，畸形，多余肢体，错误手指，文字，字幕，标志，水印，模糊",
+    checkpoint,
+    preset: "",
+    text_encoder: preset.textEncoder?.path || "",
+    image_vae: "",
+    width,
+    height,
+    frames: 1,
+    sampler: preset.recipe?.sampler || "euler",
+    steps: Math.round(Number(preset.steps) || 6),
+    cfg: Number(preset.recipe?.cfg) || 1,
+    seed: shot.seed ?? -1,
+    spark: true,
+    audio: "none",
+    refs,
+    loras: [],
+    quant: String(preset.quant || "").split(/\s+/).filter(Boolean),
+    watermark_enabled: false,
+  };
+}
+
 export function buildExtensionPayload(project, extension) {
   if (!extension?.source_path) throw new Error("请先上传前续视频。");
   if (Number(extension.seconds) < 2) throw new Error("续写时长建议至少 2 秒，以容纳 39 帧连续性锚点。");
@@ -603,6 +686,25 @@ export function patchDramaProjectForJob(project, watch, job, adopted = null) {
                 output_path: adopted.path,
                 output_name: adopted.name,
                 source_job_id: job.id,
+              } : {}),
+            }
+          : item
+      )),
+      updated_at: new Date().toISOString(),
+    };
+  }
+  if (watch.type === "keyframe") {
+    return {
+      ...project,
+      shots: project.shots.map((item) => (
+        item.id === watch.targetId
+          ? {
+              ...item,
+              keyframe_status: status,
+              keyframe_job_id: job.id,
+              ...(adopted ? {
+                keyframe_url: adopted.url,
+                keyframe_path: adopted.path,
               } : {}),
             }
           : item

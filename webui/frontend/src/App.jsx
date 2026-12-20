@@ -167,6 +167,14 @@ function pipelineLoraMap(models, patch) {
   return next;
 }
 
+function formatCacheBytes(value) {
+  const bytes = Number(value) || 0;
+  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`;
+  if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${bytes} B`;
+}
+
 const EXAMPLE_MEDIA_RESET = {
   canvas: "",
   mask: "",
@@ -291,7 +299,7 @@ export default function App() {
     pins: "", keyframeUntil: "", knots: "", shift: "",
     canvas: "", mask: "", denoise: "", diffDiffusion: "", controlnet: "", control: "", facefix: false,
     guidance: "", slg: "", spectral: "", dials: "", refmods: "", quant: "",
-    crf: "", pixFmt: "", metadata: "", name: "",
+    crf: "", pixFmt: "", videoCodec: "", stepCache: "", metadata: "", name: "",
     refTokens: "", refMask: "", refVlmDrop: "", refCache: "",
     windowFrames: "", windowOverlap: "", windowRope: "", windowBlend: "",
     cudaGraph: "", swiglu: "", sparkReblock: "", gpuLimit: "", qkvChunk: "", preloadCodecs: "",
@@ -360,6 +368,36 @@ export default function App() {
       toast(error.message, "error", 5000);
     }
   }, []);
+
+  const cleanupUploads = async () => {
+    try {
+      const stats = await api("/api/uploads/stats");
+      const unused = Number(stats?.unused_count) || 0;
+      if (!unused) {
+        toast("没有可清理的未引用素材。", "success", 3200);
+        return;
+      }
+      setConfirmDialog({
+        title: "清理素材缓存",
+        message: `确定清理 ${unused} 个未引用素材吗？`,
+        detail: `可释放约 ${formatCacheBytes(stats?.unused_bytes)}。历史任务仍在使用的素材会保留，此操作不可恢复。`,
+        confirmLabel: "确认清理",
+        cancelLabel: "取消",
+        tone: "danger",
+        onConfirm: async () => {
+          try {
+            const result = await postJson("/api/uploads/cleanup", {});
+            setConfirmDialog(null);
+            toast(`已清理 ${result.removed.length} 个未引用文件，释放 ${formatCacheBytes(result.bytes)}。`, "success", 5000);
+          } catch (error) {
+            toast(error.message, "error", 6000);
+          }
+        },
+      });
+    } catch (error) {
+      toast(error.message, "error", 5000);
+    }
+  };
 
   useEffect(() => {
     const next = new Map();
@@ -762,6 +800,8 @@ export default function App() {
       quant: creative.quant.split(/\s+/).filter(Boolean),
       crf: creative.crf.trim(),
       pix_fmt: creative.pixFmt,
+      video_codec: creative.videoCodec,
+      step_cache: creative.stepCache,
       metadata: creative.metadata,
       name: creative.name.trim(),
       ref_tokens: creative.refTokens.trim(),
@@ -1098,9 +1138,10 @@ export default function App() {
     try {
       const job = await postJson("/api/jobs", payload);
       setSelectedJobId(job.id);
-      await refreshJobs();
-      await loadLogs(job.id);
       toast(`任务 ${job.id} 已加入队列。`, "success");
+      // 提交成功后立即释放页面；刷新列表与日志放到后台，避免阻塞按钮和遮罩。
+      refreshJobs().catch(() => {});
+      loadLogs(job.id).catch(() => {});
     } catch (error) {
       toast(error.message, "error", 6500);
     } finally {
@@ -1271,6 +1312,8 @@ export default function App() {
       quant: Array.isArray(params.quant) ? params.quant.join(" ") : (params.quant || ""),
       crf: params.crf || "",
       pixFmt: params.pix_fmt || "",
+      videoCodec: params.video_codec || "",
+      stepCache: params.step_cache || "",
       metadata: params.metadata || "",
       name: params.name || "",
       refTokens: params.ref_tokens || "",
@@ -1399,7 +1442,7 @@ export default function App() {
     <div className="app-shell">
       <Topbar system={system} models={models} settings={settings} view={view} onNavigate={setView} jobCount={jobs.length}
         onRefresh={() => refresh(true)} onOpenSettings={() => setSettingsOpen(true)}
-        onOpenAIConfig={() => setAiConfigOpen(true)}
+        onOpenAIConfig={() => setAiConfigOpen(true)} onCleanupUploads={cleanupUploads}
         onUpgrade={() => { setUpgradeInfo(null); setUpgradeOpen(true); }}
         updateAvailable={Boolean(upgradeInfo?.update_available)} loading={loading} />
       {view === "library" ? (

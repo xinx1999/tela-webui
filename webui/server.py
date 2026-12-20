@@ -55,6 +55,7 @@ UPLOADS_DIR = DATA_DIR / "uploads"
 SETTINGS_FILE = DATA_DIR / "settings.json"
 JOBS_FILE = DATA_DIR / "jobs.json"
 DRAMA_PROJECTS_DIR = DATA_DIR / "drama_projects"
+DRAMA_SERIES_DIR = DATA_DIR / "drama_series"
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8790
@@ -2420,6 +2421,36 @@ def _parse_pix_fmt(value: Any) -> str:
     return text
 
 
+def _parse_video_codec(value: Any) -> str:
+    if value is None:
+        return ""
+    text = str(value).strip().lower()
+    if not text or text == "auto":
+        return ""
+    if text not in {"libx264", "h264_nvenc"}:
+        raise ApiError("视频编码器仅支持 libx264、h264_nvenc 或 auto。")
+    return text
+
+
+def _parse_step_cache(value: Any) -> str:
+    if value is None:
+        return ""
+    text = str(value).strip().lower()
+    if not text or text == "auto":
+        return ""
+    if text not in {
+        "off",
+        "reuse",
+        "tea",
+        "taylor",
+        "reuse+tea",
+        "reuse+taylor",
+        "liteca",
+    }:
+        raise ApiError("Step cache 取值无效。")
+    return text
+
+
 def _parse_crf(value: Any) -> str:
     if value is None or value == "":
         return ""
@@ -2497,7 +2528,7 @@ def _parse_spectral(value: Any) -> str:
     if text == "off":
         return text
     tokens = text.split(":")
-    if tokens[0] == "on":
+    if tokens[0] in {"on", "speed"}:
         for token in tokens[1:]:
             _validate_number(token, "Spectral 参数")
         return text
@@ -3693,6 +3724,8 @@ def build_render_command(
     )
     crf = _parse_crf(payload.get("crf"))
     pix_fmt = _parse_pix_fmt(payload.get("pix_fmt"))
+    video_codec = _parse_video_codec(payload.get("video_codec"))
+    step_cache = _parse_step_cache(payload.get("step_cache"))
     metadata = _parse_metadata(payload.get("metadata"))
     name_template = str(payload.get("name") or "").strip()
     ref_tokens = _parse_ref_tokens(payload.get("ref_tokens"))
@@ -3893,6 +3926,8 @@ def build_render_command(
         "quant": quants,
         "crf": crf,
         "pix_fmt": pix_fmt,
+        "video_codec": video_codec,
+        "step_cache": step_cache,
         "metadata": metadata,
         "name": name_template,
         "ref_tokens": ref_tokens,
@@ -4269,6 +4304,8 @@ def build_render_command(
         ("--ref-cache", ref_cache),
         ("--crf", crf),
         ("--pix-fmt", pix_fmt),
+        ("--video-codec", video_codec),
+        ("--step-cache", step_cache),
         ("--metadata", metadata),
         ("--name", name_template),
         ("--window-frames", window_frames),
@@ -4682,6 +4719,10 @@ def _drama_shot(raw: Any, index: int) -> dict[str, Any] | None:
         "output_path": _drama_text(raw.get("output_path"), 2000),
         "output_name": _drama_text(raw.get("output_name"), 500),
         "source_job_id": _drama_text(raw.get("source_job_id"), 120),
+        "keyframe_url": _drama_text(raw.get("keyframe_url"), 2000),
+        "keyframe_path": _drama_text(raw.get("keyframe_path"), 2000),
+        "keyframe_job_id": _drama_text(raw.get("keyframe_job_id"), 120),
+        "keyframe_status": _drama_text(raw.get("keyframe_status"), 40),
     }
 
 
@@ -4710,13 +4751,8 @@ def _drama_extension(raw: Any, index: int) -> dict[str, Any] | None:
     }
 
 
-def _normalize_drama_project(payload: dict[str, Any], project_id: str = "") -> dict[str, Any]:
-    now = utc_now()
-    characters = payload.get("characters")
-    scenes = payload.get("scenes")
-    shots = payload.get("shots")
-    extensions = payload.get("extensions")
-    model = payload.get("model") if isinstance(payload.get("model"), dict) else {}
+def _normalize_drama_model(model: Any) -> dict[str, Any]:
+    model = model if isinstance(model, dict) else {}
     model_loras: list[dict[str, Any]] = []
     raw_loras = model.get("loras")
     if isinstance(raw_loras, list):
@@ -4747,8 +4783,66 @@ def _normalize_drama_project(payload: dict[str, Any], project_id: str = "") -> d
         quant_text = " ".join(_drama_text(item, 80) for item in quant_value[:16])
     else:
         quant_text = _drama_text(quant_value, 500)
+    return {
+        "checkpoint": _drama_text(model.get("checkpoint"), 2000),
+        "text_encoder": _drama_text(model.get("text_encoder"), 2000),
+        "sampler": _drama_text(model.get("sampler"), 60),
+        "steps": _drama_text(model.get("steps"), 20),
+        "cfg": _drama_text(model.get("cfg"), 20),
+        "preset": _drama_text(model.get("preset"), 500),
+        "knots": _drama_text(model.get("knots"), 2000),
+        "shift": _drama_text(model.get("shift"), 500),
+        "quant": quant_text,
+        "spark": bool(model.get("spark", True)),
+        "loras": model_loras,
+    }
+
+
+def _normalize_drama_series(payload: dict[str, Any], series_id: str = "") -> dict[str, Any]:
+    now = utc_now()
+    characters = payload.get("characters")
+    scenes = payload.get("scenes")
+    return {
+        "id": _drama_id(series_id or payload.get("id"), "series"),
+        "title": _drama_text(payload.get("title"), 120) or "未命名短剧",
+        "style": _drama_text(payload.get("style"), 6000),
+        "aspect": _drama_text(payload.get("aspect"), 20) or "16:9",
+        "megapixels": _drama_text(payload.get("megapixels"), 20) or "1",
+        "precision": _drama_text(payload.get("precision"), 20) or "int4",
+        "audio": _drama_text(payload.get("audio"), 40) or "generate",
+        "state_carry": _drama_text(payload.get("state_carry"), 4000),
+        "model": _normalize_drama_model(payload.get("model")),
+        "characters": [
+            item
+            for item in (
+                _drama_asset(raw, "character")
+                for raw in (characters if isinstance(characters, list) else [])[:64]
+            )
+            if item
+        ],
+        "scenes": [
+            item
+            for item in (
+                _drama_asset(raw, "scene")
+                for raw in (scenes if isinstance(scenes, list) else [])[:64]
+            )
+            if item
+        ],
+        "created_at": _drama_text(payload.get("created_at"), 80) or now,
+        "updated_at": now,
+    }
+
+
+def _normalize_drama_project(payload: dict[str, Any], project_id: str = "") -> dict[str, Any]:
+    now = utc_now()
+    characters = payload.get("characters")
+    scenes = payload.get("scenes")
+    shots = payload.get("shots")
+    extensions = payload.get("extensions")
+    model = payload.get("model")
     project = {
         "id": _drama_id(project_id or payload.get("id"), "drama"),
+        "series_id": _drama_id(payload.get("series_id"), "series") if payload.get("series_id") else "",
         "title": _drama_text(payload.get("title"), 120) or "未命名短剧",
         "script": _drama_text(payload.get("script"), 12000),
         "style": _drama_text(payload.get("style"), 6000),
@@ -4756,19 +4850,7 @@ def _normalize_drama_project(payload: dict[str, Any], project_id: str = "") -> d
         "megapixels": _drama_text(payload.get("megapixels"), 20) or "1",
         "precision": _drama_text(payload.get("precision"), 20) or "int4",
         "audio": _drama_text(payload.get("audio"), 40) or "generate",
-        "model": {
-            "checkpoint": _drama_text(model.get("checkpoint"), 2000),
-            "text_encoder": _drama_text(model.get("text_encoder"), 2000),
-            "sampler": _drama_text(model.get("sampler"), 60),
-            "steps": _drama_text(model.get("steps"), 20),
-            "cfg": _drama_text(model.get("cfg"), 20),
-            "preset": _drama_text(model.get("preset"), 500),
-            "knots": _drama_text(model.get("knots"), 2000),
-            "shift": _drama_text(model.get("shift"), 500),
-            "quant": quant_text,
-            "spark": bool(model.get("spark", True)),
-            "loras": model_loras,
-        },
+        "model": _normalize_drama_model(model),
         "characters": [
             item
             for item in (
@@ -4828,23 +4910,38 @@ def validate_drama_project(project: dict[str, Any]) -> dict[str, Any]:
     if shots:
         if not project.get("style"):
             warnings.append("未填写统一影像风格，各镜头的视觉一致性可能不足。")
+        missing_characters: list[str] = []
+        missing_scenes: list[str] = []
+        promptless_shots: list[int] = []
         for index, shot in enumerate(shots, 1):
             if not shot.get("prompt"):
-                errors.append(f"第 {index} 镜缺少提示词。")
+                promptless_shots.append(index)
             for character_id in shot.get("character_ids") or []:
                 character = next(
                     (item for item in characters if item.get("id") == character_id),
                     None,
                 )
                 if character and not character.get("ref_path"):
-                    errors.append(f"第 {index} 镜引用的角色「{character.get('name') or '未命名角色'}」还没有参考图。")
+                    name = character.get("name") or "未命名角色"
+                    if name not in missing_characters:
+                        missing_characters.append(name)
             if shot.get("scene_id"):
                 scene = next(
                     (item for item in scenes if item.get("id") == shot.get("scene_id")),
                     None,
                 )
                 if scene and not scene.get("ref_path"):
-                    errors.append(f"第 {index} 镜引用的场景「{scene.get('name') or '未命名场景'}」还没有参考图。")
+                    name = scene.get("name") or "未命名场景"
+                    if name not in missing_scenes:
+                        missing_scenes.append(name)
+        if promptless_shots:
+            preview = "、".join(f"第 {i} 镜" for i in promptless_shots[:6])
+            more = f" 等 {len(promptless_shots)} 镜" if len(promptless_shots) > 6 else ""
+            errors.append(f"{preview}{more}缺少提示词。")
+        if missing_characters:
+            errors.append(f"以下角色还没有参考图：{'、'.join(missing_characters)}。请在「角色」页补齐。")
+        if missing_scenes:
+            errors.append(f"以下场景还没有参考图：{'、'.join(missing_scenes)}。请在「场景」页补齐。")
         if not characters:
             warnings.append("尚未创建角色，人物身份连续性会依赖提示词描述。")
         if not scenes:
@@ -4871,6 +4968,82 @@ def validate_drama_project(project: dict[str, Any]) -> dict[str, Any]:
             "extensions": len(extensions),
         },
     }
+
+
+def _extract_json_array(content: str) -> list[Any]:
+    """Extract the first JSON array from an AI response, tolerating code fences."""
+    text = str(content or "").strip()
+    if text.startswith("```"):
+        text = text[3:]
+        if text.lower().startswith("json"):
+            text = text[4:]
+        text = text.strip()
+        if text.endswith("```"):
+            text = text[:-3].strip()
+    start = text.find("[")
+    end = text.rfind("]")
+    if start < 0 or end <= start:
+        raise ApiError("AI 没有返回分镜列表（JSON 数组）。", 502)
+    try:
+        parsed = json.loads(text[start:end + 1])
+    except (ValueError, UnicodeDecodeError) as error:
+        raise ApiError("AI 返回的分镜格式无效，请重试。", 502) from error
+    return parsed if isinstance(parsed, list) else []
+
+
+def _normalize_ai_storyboard(
+    raw_shots: list[Any],
+    characters: list[dict[str, Any]],
+    scenes: list[dict[str, Any]],
+    max_shots: int = 24,
+) -> list[dict[str, Any]]:
+    """Turn AI-returned shot dicts into editable shot payloads, mapping names to ids."""
+    char_by_name = {
+        str(item.get("name", "")).strip(): str(item.get("id", ""))
+        for item in characters if isinstance(item, dict) and item.get("id")
+    }
+    scene_by_name = {
+        str(item.get("name", "")).strip(): str(item.get("id", ""))
+        for item in scenes if isinstance(item, dict) and item.get("id")
+    }
+    result: list[dict[str, Any]] = []
+    for raw in raw_shots[:max_shots]:
+        if not isinstance(raw, dict):
+            continue
+        prompt = _drama_text(raw.get("prompt") or raw.get("画面") or raw.get("shot"), 4000)
+        if not prompt:
+            continue
+        dialogue = _drama_text(raw.get("dialogue") or raw.get("台词"), 1200)
+        if dialogue and dialogue not in prompt:
+            prompt = f"{prompt}\n台词：{dialogue}"
+        raw_chars = raw.get("characters") or raw.get("角色") or []
+        if isinstance(raw_chars, str):
+            raw_chars = [part for part in re.split(r"[、,，/]", raw_chars) if part.strip()]
+        char_ids: list[str] = []
+        for name in raw_chars if isinstance(raw_chars, list) else []:
+            key = str(name).strip()
+            matched = char_by_name.get(key)
+            if not matched:
+                matched = next((cid for cname, cid in char_by_name.items() if key and (key in cname or cname in key)), "")
+            if matched and matched not in char_ids:
+                char_ids.append(matched)
+        scene_name = _drama_text(raw.get("scene") or raw.get("场景"), 120)
+        scene_id = scene_by_name.get(scene_name, "")
+        if not scene_id and scene_name:
+            scene_id = next((sid for sname, sid in scene_by_name.items() if scene_name in sname or sname in scene_name), "")
+        try:
+            seconds = float(raw.get("seconds") or raw.get("时长") or 5)
+        except (TypeError, ValueError):
+            seconds = 5.0
+        if not math.isfinite(seconds):
+            seconds = 5.0
+        result.append({
+            "prompt": prompt,
+            "seconds": round(min(15.0, max(1.0, seconds)), 2),
+            "character_ids": char_ids,
+            "scene_id": scene_id,
+        })
+    return result
 
 
 class DramaProjectStore:
@@ -4932,6 +5105,67 @@ class DramaProjectStore:
         validation = validate_drama_project(project)
         validation["project"] = project
         return validation
+
+
+class DramaSeriesStore:
+    """Shared asset library for a drama series (characters, scenes, style and model).
+
+    An episode project references a series by id; the series is the single source of
+    truth for reusable assets, so editing a character once updates every episode.
+    """
+
+    def __init__(self, directory: Path | None = None) -> None:
+        self.directory = directory or DRAMA_SERIES_DIR
+        self.directory.mkdir(parents=True, exist_ok=True)
+        self.lock = threading.RLock()
+
+    def _path(self, series_id: str) -> Path:
+        value = str(series_id or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", value):
+            raise ApiError("短剧系列 ID 无效。", 400)
+        path = (self.directory / f"{value}.json").resolve()
+        if path.parent != self.directory.resolve():
+            raise ApiError("短剧系列路径无效。", 403)
+        return path
+
+    def list(self) -> list[dict[str, Any]]:
+        with self.lock:
+            series = []
+            for path in self.directory.glob("*.json"):
+                value = read_json(path, None)
+                if isinstance(value, dict) and value.get("id"):
+                    series.append(value)
+            series.sort(key=lambda item: item.get("updated_at") or "", reverse=True)
+            return series
+
+    def get(self, series_id: str) -> dict[str, Any]:
+        path = self._path(series_id)
+        value = read_json(path, None)
+        if not isinstance(value, dict):
+            raise ApiError("短剧系列不存在。", 404)
+        return value
+
+    def create(self, payload: dict[str, Any]) -> dict[str, Any]:
+        series = _normalize_drama_series(payload)
+        with self.lock:
+            write_json_atomic(self._path(series["id"]), series)
+        return series
+
+    def update(self, series_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        existing = self.get(series_id)
+        merged = {**existing, **payload, "id": series_id, "created_at": existing.get("created_at")}
+        series = _normalize_drama_series(merged, series_id)
+        with self.lock:
+            write_json_atomic(self._path(series_id), series)
+        return series
+
+    def delete(self, series_id: str) -> dict[str, Any]:
+        path = self._path(series_id)
+        if not path.is_file():
+            raise ApiError("短剧系列不存在。", 404)
+        with self.lock:
+            path.unlink()
+        return {"ok": True, "id": series_id}
 
 
 class JobManager:
@@ -5763,6 +5997,7 @@ class App:
         self.inspector = ModelInspector(self.settings)
         self.jobs = JobManager(self.settings)
         self.drama = DramaProjectStore()
+        self.drama_series = DramaSeriesStore()
         self.downloads = ModelDownloadManager(
             self.settings,
             DATA_DIR / "model_downloads.json",
@@ -5804,6 +6039,7 @@ class App:
         with self.jobs.lock:
             visit(list(self.jobs.jobs.values()))
         visit(self.drama.list())
+        visit(self.drama_series.list())
         return names
 
     def uploads_stats(self) -> dict[str, Any]:
@@ -6099,6 +6335,61 @@ class App:
             prompt = prompt[:20000].rstrip()
         return {
             "prompt": prompt,
+            "model": str(settings.get("ai_model") or ""),
+            "usage": usage,
+        }
+
+    def ai_storyboard(self, payload: dict[str, Any]) -> dict[str, Any]:
+        script = _drama_text(payload.get("script"), 12000)
+        if not script:
+            raise ApiError("剧本内容为空，无法拆解。", 400)
+        try:
+            shot_count = int(payload.get("shot_count") or 8)
+        except (TypeError, ValueError):
+            shot_count = 8
+        shot_count = min(24, max(1, shot_count))
+        characters = payload.get("characters") if isinstance(payload.get("characters"), list) else []
+        scenes = payload.get("scenes") if isinstance(payload.get("scenes"), list) else []
+        char_names = [
+            str(item.get("name", "")).strip()
+            for item in characters if isinstance(item, dict) and item.get("name")
+        ]
+        scene_names = [
+            str(item.get("name", "")).strip()
+            for item in scenes if isinstance(item, dict) and item.get("name")
+        ]
+        style = _drama_text(payload.get("style"), 2000)
+        system = (
+            "你是短剧分镜师。把剧本拆成可生成的镜头列表，只输出 JSON 数组，不要任何解释文字。"
+            "每个元素字段：prompt（画面描述，含动作/景别/光线/氛围，不含角色外貌，因为外貌由参考图提供）、"
+            "dialogue（该镜台词，没有则空字符串）、characters（出场角色名数组，只能从给定角色名单里选）、"
+            "scene（场景名，只能从给定场景名单里选，没有则空字符串）、seconds（镜头时长，数字，2-8）。"
+            "镜头之间要能连成连贯剧情，节奏紧凑。"
+        )
+        context_lines = [f"目标镜头数：{shot_count} 个。"]
+        if style:
+            context_lines.append(f"统一影像风格：{style}")
+        if char_names:
+            context_lines.append("可用角色名单：" + "、".join(char_names))
+        if scene_names:
+            context_lines.append("可用场景名单：" + "、".join(scene_names))
+        context_lines.append("只使用上面名单里的角色名和场景名，不要自造新名字。")
+        messages = [
+            {"role": "system", "content": system},
+            {"role": "user", "content": "\n".join(context_lines) + "\n\n剧本：\n" + script},
+        ]
+        settings = self.settings.snapshot()
+        content, usage, finish_reason = call_ai_chat(
+            settings, messages, temperature=0.4, max_tokens=6000, timeout=240,
+        )
+        if finish_reason == "length":
+            raise ApiError("AI 输出达到长度上限，请减少镜头数后重试。", 502)
+        raw_shots = _extract_json_array(content)
+        shots = _normalize_ai_storyboard(raw_shots, characters, scenes, max_shots=shot_count)
+        if not shots:
+            raise ApiError("AI 没有返回可用的分镜，请重试或换模型。", 502)
+        return {
+            "shots": shots,
             "model": str(settings.get("ai_model") or ""),
             "usage": usage,
         }
@@ -6412,6 +6703,14 @@ class WebUIHandler(BaseHTTPRequestHandler):
         if path == "/api/drama/projects":
             self._send_json(200, {"projects": self.app.drama.list()})
             return
+        if path == "/api/drama/series":
+            self._send_json(200, {"series": self.app.drama_series.list()})
+            return
+        series_match = re.fullmatch(r"/api/drama/series/([^/]+)", path)
+        if series_match:
+            series_id = urllib.parse.unquote(series_match.group(1))
+            self._send_json(200, self.app.drama_series.get(series_id))
+            return
         drama_match = re.fullmatch(r"/api/drama/projects/([^/]+)", path)
         if drama_match:
             project_id = urllib.parse.unquote(drama_match.group(1))
@@ -6586,6 +6885,14 @@ class WebUIHandler(BaseHTTPRequestHandler):
         if path == "/api/drama/projects":
             self._send_json(201, self.app.drama.create(self._read_json()))
             return
+        if path == "/api/drama/series":
+            self._send_json(201, self.app.drama_series.create(self._read_json()))
+            return
+        series_match = re.fullmatch(r"/api/drama/series/([^/]+)", path)
+        if series_match:
+            series_id = urllib.parse.unquote(series_match.group(1))
+            self._send_json(200, self.app.drama_series.update(series_id, self._read_json()))
+            return
         drama_match = re.fullmatch(r"/api/drama/projects/([^/]+)", path)
         if drama_match:
             project_id = urllib.parse.unquote(drama_match.group(1))
@@ -6632,6 +6939,9 @@ class WebUIHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/prompt/assistant":
             self._send_json(200, self.app.ai_prompt(self._read_json()))
+            return
+        if path == "/api/drama/ai-storyboard":
+            self._send_json(200, self.app.ai_storyboard(self._read_json()))
             return
         delete_match = re.fullmatch(r"/api/jobs/([^/]+)/delete", path)
         if delete_match:
@@ -6718,6 +7028,12 @@ class WebUIHandler(BaseHTTPRequestHandler):
                 self._drain_body()
                 project_id = urllib.parse.unquote(drama_match.group(1))
                 self._send_json(200, self.app.drama.delete(project_id))
+                return
+            series_match = re.fullmatch(r"/api/drama/series/([^/]+)", path)
+            if series_match:
+                self._drain_body()
+                series_id = urllib.parse.unquote(series_match.group(1))
+                self._send_json(200, self.app.drama_series.delete(series_id))
                 return
             delete_match = re.fullmatch(r"/api/jobs/([^/]+)(?:/delete)?", path)
             if not delete_match:
