@@ -106,18 +106,52 @@ function hydrateProjectFromSeries(project, seriesList) {
 }
 
 const DRAMA_TAB_KEY = "tela.drama.tab";
-const EPISODE_CN_NUMBERS = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十"];
+const EPISODE_CN_DIGITS = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九"];
+
+function parseEpisodeNumberToken(token) {
+  const raw = String(token || "").trim();
+  if (/^\d+$/.test(raw)) return Number(raw) || 0;
+  const digits = { 零: 0, 〇: 0, 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+  const units = { 十: 10, 百: 100, 千: 1000 };
+  let total = 0;
+  let section = 0;
+  let digit = 0;
+  for (const char of raw) {
+    if (char in digits) {
+      digit = digits[char];
+      continue;
+    }
+    if (char in units) {
+      section += (digit || 1) * units[char];
+      digit = 0;
+      continue;
+    }
+    return 0;
+  }
+  total += section + digit;
+  return total || 0;
+}
+
+function formatEpisodeNumber(value) {
+  const number = Math.max(0, Math.round(Number(value) || 0));
+  if (number < 10) return EPISODE_CN_DIGITS[number];
+  if (number === 10) return "十";
+  if (number < 20) return `十${EPISODE_CN_DIGITS[number % 10]}`;
+  if (number < 100) {
+    const ones = number % 10;
+    return `${EPISODE_CN_DIGITS[Math.floor(number / 10)]}十${ones ? EPISODE_CN_DIGITS[ones] : ""}`;
+  }
+  return String(number);
+}
 
 /** 解析“第一集 / 第12集 / EP.3 / 正片”里的集数序号，用于生成不重复的下一集名称。 */
 function episodeNumber(label) {
   const raw = String(label || "").trim();
   if (!raw) return 1;
   if (raw === "正片") return 1;
-  const match = raw.match(/第([一二三四五六七八九十\d]+)集/);
+  const match = raw.match(/第([零〇一二三四五六七八九十百千\d]+)集/);
   if (match) {
-    const token = match[1];
-    if (/^\d+$/.test(token)) return Number(token) || 0;
-    return EPISODE_CN_NUMBERS.indexOf(token);
+    return parseEpisodeNumberToken(match[1]);
   }
   const ep = raw.match(/^EP\.?(\d+)$/i);
   return ep ? Number(ep[1]) || 0 : 0;
@@ -126,7 +160,7 @@ function episodeNumber(label) {
 function nextEpisodeLabel(episodes = []) {
   const max = episodes.reduce((value, item) => Math.max(value, episodeNumber(item.episodeLabel)), 0);
   const next = max + 1;
-  return `第${EPISODE_CN_NUMBERS[next] || next}集`;
+  return `第${formatEpisodeNumber(next)}集`;
 }
 
 function forgetDramaTabs(ids = []) {
@@ -177,6 +211,10 @@ function statusTone(status) {
 
 function assetName(kind) {
   return kind === "character" ? "角色" : "场景";
+}
+
+function assetProgressKey(projectId, assetId) {
+  return `${projectId}:${assetId}`;
 }
 
 const PREFLIGHT_STATUS_TEXT = {
@@ -671,16 +709,9 @@ function EpisodeCard({ project, onOpen, onDelete }) {
 }
 
 function DramaEpisodes({ seriesName, episodes, onOpen, onBack, onCreateEpisode, onDelete, onRefresh, refreshing }) {
-  const ordered = [...episodes].sort((a, b) => {
-    const num = (label) => {
-      const cn = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
-      const m = String(label).match(/第([一二三四五六七八九十\d]+)集/);
-      if (!m) return 999;
-      const raw = m[1];
-      return cn[raw] || Number(raw) || 999;
-    };
-    return num(a.episodeLabel) - num(b.episodeLabel);
-  });
+  const ordered = [...episodes].sort(
+    (a, b) => episodeNumber(a.episodeLabel) - episodeNumber(b.episodeLabel)
+  );
   return (
     <>
       <header className="drama-list-head drama-episodes-head">
@@ -768,10 +799,36 @@ function DramaHeadMoreMenu({ saving, dirty, onSave, onDelete }) {
 }
 
 function AssetCard({
-  kind, asset, refmods, busy, onChange, onDelete, onUpload, onGenerate,
+  kind, asset, refmods, busy, progress, onChange, onDelete, onUpload, onGenerate, onPreview,
 }) {
   const isCharacter = kind === "character";
   const label = assetName(kind);
+  const progressStatus = progress?.status || "";
+  const progressPercent = !progress
+    ? 0
+    : progressStatus === "completed"
+      ? 100
+      : Math.max(0, Math.min(100, Math.round(Number(progress.progress) || 0)));
+  const progressTone = ["failed", "canceled", "interrupted"].includes(progressStatus)
+    ? "is-error"
+    : progressStatus === "completed"
+      ? "is-complete"
+      : "is-active";
+  const progressLabel = progressStatus === "completed"
+    ? "生成完成"
+    : progressStatus === "failed"
+      ? "生成失败"
+      : progressStatus === "canceled"
+        ? "已取消"
+        : progressStatus === "interrupted"
+          ? "已中断"
+          : progressStatus === "queued"
+            ? "排队中"
+            : progressStatus === "submitting"
+              ? "提交中"
+              : progressPercent >= 96
+                ? "正在收尾"
+                : "生成中";
   const validRefmods = (Array.isArray(refmods) ? refmods : []).filter((item) => item.valid);
   const currentRefmod = String(asset.refmod || "").trim();
   const refmodKnown = !currentRefmod || validRefmods.some((item) => item.name === currentRefmod);
@@ -779,7 +836,15 @@ function AssetCard({
     <article className="drama-asset-card">
       <div className="drama-asset-preview">
         {asset.ref_url ? (
-          <img src={asset.ref_url} alt={asset.name} loading="lazy" />
+          <button
+            type="button"
+            className="drama-asset-image-button"
+            onClick={() => onPreview?.({ asset, kind })}
+            aria-label={`预览${asset.name}${label}参考图`}
+          >
+            <img src={asset.ref_url} alt={asset.name} loading="lazy" />
+            <span className="drama-asset-preview-hint" aria-hidden="true">点击放大预览</span>
+          </button>
         ) : (
           <div className="drama-asset-placeholder">
             <span>{isCharacter ? "◉" : "▧"}</span>
@@ -793,6 +858,25 @@ function AssetCard({
           {asset.ref_path ? <span className="drama-status ok">已就绪</span> : <span className="drama-status">缺参考</span>}
         </div>
       </div>
+
+      {progress ? (
+        <div className={`drama-asset-progress ${progressTone}`}>
+          <div className="drama-asset-progress-copy">
+            <span>{progressLabel}</span>
+            <strong>{progressPercent}%</strong>
+          </div>
+          <div
+            className="drama-asset-progress-track"
+            role="progressbar"
+            aria-label={`${asset.name}${label}参考图生成进度`}
+            aria-valuemin="0"
+            aria-valuemax="100"
+            aria-valuenow={progressPercent}
+          >
+            <span style={{ width: `${progressPercent}%` }} />
+          </div>
+        </div>
+      ) : null}
 
       <div className="drama-asset-body">
         <div className="drama-asset-title">
@@ -857,11 +941,71 @@ function AssetCard({
             disabled={busy || asset.status === "generating"}
             onClick={onGenerate}
           >
-            {asset.status === "generating" ? "生成中…" : `生成${label}图`}
+            {asset.status === "generating"
+              ? `生成中${progress ? ` ${progressPercent}%` : "…"}`
+              : `生成${label}图`}
           </button>
         </div>
       </div>
     </article>
+  );
+}
+
+function AssetPreviewModal({ preview, onClose }) {
+  const closeRef = useRef(null);
+
+  useEffect(() => {
+    const previousOverflow = document.body.style.overflow;
+    const onKeyDown = (event) => {
+      if (event.key === "Escape") onClose();
+    };
+    document.body.style.overflow = "hidden";
+    window.addEventListener("keydown", onKeyDown);
+    closeRef.current?.focus();
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [onClose]);
+
+  const asset = preview?.asset;
+  if (!asset?.ref_url) return null;
+  const label = assetName(preview.kind);
+
+  return (
+    <div
+      className="drama-asset-preview-backdrop"
+      role="presentation"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <section
+        className="drama-asset-preview-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label={`${asset.name}${label}参考图预览`}
+      >
+        <header className="drama-asset-preview-modal-head">
+          <div>
+            <span className="eyebrow">{label}参考图</span>
+            <h3>{asset.name}</h3>
+          </div>
+          <button
+            ref={closeRef}
+            type="button"
+            className="icon-button"
+            onClick={onClose}
+            aria-label="关闭预览"
+          >
+            ×
+          </button>
+        </header>
+        <div className="drama-asset-preview-modal-body">
+          <img src={asset.ref_url} alt={`${asset.name}${label}参考图`} />
+        </div>
+      </section>
+    </div>
   );
 }
 
@@ -1247,6 +1391,8 @@ export function DramaStudio({
   const [newProjectBusy, setNewProjectBusy] = useState(false);
   const [inheritAssets, setInheritAssets] = useState(true);
   const [inheritSource, setInheritSource] = useState(null);
+  const [assetPreview, setAssetPreview] = useState(null);
+  const [assetProgress, setAssetProgress] = useState({});
   const [confirmDialog, setConfirmDialog] = useState(null);
   const [view, setView] = useState("list");
   const [activeSeries, setActiveSeries] = useState("");
@@ -1260,6 +1406,10 @@ export function DramaStudio({
   const handlingRef = useRef(new Set());
   const processedImportRef = useRef("");
   const dirtyRef = useRef(false);
+
+  const closeAssetPreview = useCallback(() => {
+    setAssetPreview(null);
+  }, []);
 
   useEffect(() => {
     const currentId = projectRef.current?.id;
@@ -1532,6 +1682,9 @@ export function DramaStudio({
   const finishWatcher = useCallback(async (watch, job) => {
     const finalStatus = ["completed", "failed", "canceled", "interrupted"].includes(job.status);
     if (!finalStatus || handlingRef.current.has(watch.key)) return;
+    const progressKey = watch.type === "asset"
+      ? assetProgressKey(watch.projectId, watch.targetId)
+      : "";
     handlingRef.current.add(watch.key);
     try {
       const adopted = job.status === "completed"
@@ -1559,6 +1712,16 @@ export function DramaStudio({
       if (projectRef.current?.id === watch.projectId && revisionRef.current === revision) {
         setDirty(false);
       }
+      if (progressKey) {
+        setAssetProgress((previous) => ({
+          ...previous,
+          [progressKey]: {
+            ...previous[progressKey],
+            progress: job.status === "completed" ? 100 : Number(job.progress) || 0,
+            status: job.status,
+          },
+        }));
+      }
       setWatchers((previous) => previous.filter((item) => item.key !== watch.key));
       if (job.status === "completed") {
         const shotIndex = watch.type === "shot"
@@ -1575,6 +1738,16 @@ export function DramaStudio({
         toast(`短剧任务${statusText(job.status)}：${job.error || job.id}`, "error", 7000);
       }
     } catch (error) {
+      if (progressKey) {
+        setAssetProgress((previous) => ({
+          ...previous,
+          [progressKey]: {
+            ...previous[progressKey],
+            progress: Number(job.progress) || 0,
+            status: "failed",
+          },
+        }));
+      }
       setWatchers((previous) => previous.filter((item) => item.key !== watch.key));
       toast(error.message, "error", 6500);
     } finally {
@@ -1594,7 +1767,28 @@ export function DramaStudio({
         const jobs = Array.isArray(payload.jobs) ? payload.jobs : [];
         for (const watch of watchersRef.current) {
           const job = jobs.find((item) => item.id === watch.jobId);
-          if (job) await finishWatcher(watch, job);
+          if (!job) continue;
+          if (watch.type === "asset") {
+            const key = assetProgressKey(watch.projectId, watch.targetId);
+            setAssetProgress((previous) => {
+              const finalStatuses = ["completed", "failed", "canceled", "interrupted"];
+              if (
+                finalStatuses.includes(previous[key]?.status)
+                && !finalStatuses.includes(job.status)
+              ) {
+                return previous;
+              }
+              return {
+                ...previous,
+                [key]: {
+                  ...previous[key],
+                  progress: Math.max(0, Math.min(100, Number(job.progress) || 0)),
+                  status: job.status || "running",
+                },
+              };
+            });
+          }
+          await finishWatcher(watch, job);
         }
       } catch {
         // 网络短暂不可用时下一轮继续轮询
@@ -1603,12 +1797,34 @@ export function DramaStudio({
       }
     };
     tick();
-    const timer = window.setInterval(tick, 2400);
+    const timer = window.setInterval(tick, 1500);
     return () => {
       stopped = true;
       window.clearInterval(timer);
     };
   }, [watchers.length, finishWatcher]);
+
+  useEffect(() => {
+    const finishedStatuses = ["completed", "failed", "canceled", "interrupted"];
+    const finishedKeys = Object.entries(assetProgress)
+      .filter(([, item]) => finishedStatuses.includes(item?.status))
+      .map(([key]) => key);
+    if (!finishedKeys.length) return undefined;
+    const timer = window.setTimeout(() => {
+      setAssetProgress((previous) => {
+        const next = { ...previous };
+        let changed = false;
+        for (const key of finishedKeys) {
+          if (finishedStatuses.includes(next[key]?.status)) {
+            delete next[key];
+            changed = true;
+          }
+        }
+        return changed ? next : previous;
+      });
+    }, 6000);
+    return () => window.clearTimeout(timer);
+  }, [assetProgress]);
 
   const openNewSeriesDialog = useCallback(() => {
     setNewDialogMode("series");
@@ -1908,8 +2124,30 @@ export function DramaStudio({
       const asset = current[key].find((item) => item.id === id);
       if (!asset) throw new Error("没有找到要生成的素材。");
       const payload = buildAssetImagePayload(current, asset, kind, models);
-      const job = await postJson("/api/jobs", payload);
+      const progressKey = assetProgressKey(current.id, id);
+      setAssetProgress((previous) => ({
+        ...previous,
+        [progressKey]: { progress: 0, status: "submitting" },
+      }));
+      let job;
+      try {
+        job = await postJson("/api/jobs", payload);
+      } catch (error) {
+        setAssetProgress((previous) => {
+          const next = { ...previous };
+          delete next[progressKey];
+          return next;
+        });
+        throw error;
+      }
       const latest = projectRef.current;
+      setAssetProgress((previous) => ({
+        ...previous,
+        [progressKey]: {
+          progress: 0,
+          status: job.status || "queued",
+        },
+      }));
       const next = {
         ...latest,
         [key]: latest[key].map((item) => (
@@ -2368,6 +2606,10 @@ export function DramaStudio({
           <Select className="drama-head-select" value={project.id} onChange={(event) => switchProject(event.target.value)} aria-label="切换分集">
             {projects
               .filter((item) => parseDramaTitle(item.title).series === parseDramaTitle(project.title).series)
+              .sort((a, b) => (
+                episodeNumber(parseDramaTitle(a.title).episode)
+                - episodeNumber(parseDramaTitle(b.title).episode)
+              ))
               .map((item) => <option key={item.id} value={item.id}>{parseDramaTitle(item.title).episode || item.title}</option>)}
           </Select>
           <button type="button" className="mini-button" onClick={() => openNewEpisodeDialog(parseDramaTitle(project.title).series)}>＋ 新建一集</button>
@@ -2569,10 +2811,12 @@ export function DramaStudio({
                     asset={character}
                     refmods={refmods}
                     busy={Boolean(busy[`asset-upload-${character.id}`] || busy[`asset-generate-${character.id}`])}
+                    progress={assetProgress[assetProgressKey(project.id, character.id)]}
                     onChange={(patch) => updateAsset("character", character.id, patch)}
                     onDelete={() => deleteAsset("character", character.id)}
                     onUpload={(file) => uploadAssetImage("character", character.id, file)}
                     onGenerate={() => generateAssetImage("character", character.id)}
+                    onPreview={setAssetPreview}
                   />
                 ))}
               </div>
@@ -2613,10 +2857,12 @@ export function DramaStudio({
                     asset={scene}
                     refmods={refmods}
                     busy={Boolean(busy[`asset-upload-${scene.id}`] || busy[`asset-generate-${scene.id}`])}
+                    progress={assetProgress[assetProgressKey(project.id, scene.id)]}
                     onChange={(patch) => updateAsset("scene", scene.id, patch)}
                     onDelete={() => deleteAsset("scene", scene.id)}
                     onUpload={(file) => uploadAssetImage("scene", scene.id, file)}
                     onGenerate={() => generateAssetImage("scene", scene.id)}
+                    onPreview={setAssetPreview}
                   />
                 ))}
               </div>
@@ -2761,6 +3007,9 @@ export function DramaStudio({
           </section>
         ) : null}
       </main>
+      {assetPreview ? (
+        <AssetPreviewModal preview={assetPreview} onClose={closeAssetPreview} />
+      ) : null}
       <NamePromptDialog
         open={newProjectOpen}
         title={newDialogMode === "episode" ? `新建分集 · ${activeSeries}` : "新建短剧"}
