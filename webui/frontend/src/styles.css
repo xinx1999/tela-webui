@@ -767,7 +767,7 @@ input, select, textarea { font-family: inherit; }
 .loading-ring.small { width: 62px; height: 62px; box-shadow: none; }
 .loading-ring.small::before { inset: 5px; }
 .loading-ring.small strong { font-size: 13px; }
-.library-loading { width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--faint); font-size: 11px; background: radial-gradient(circle at 50% 45%, rgba(63,224,180,.07), transparent 65%); }
+.library-loading { width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding-top: 32px; color: var(--faint); font-size: 11px; background: radial-gradient(circle at 50% 56%, rgba(63,224,180,.07), transparent 65%); }
 .stage-progress { padding: 12px 16px; }
 .stage-timer { display: flex; align-items: center; gap: 6px; flex: none; padding: 3px 9px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg-soft); color: var(--faint); font-size: 10.5px; white-space: nowrap; }
 .stage-timer strong { color: var(--text-soft); font-family: var(--mono); font-size: 11.5px; font-variant-numeric: tabular-nums; }

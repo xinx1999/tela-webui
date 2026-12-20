@@ -16,6 +16,12 @@ const FL2VA_8STEP_RECIPE = {
   knots: "1.0,0.976744,0.947368,0.909091,0.857143,0.782609,0.666667,0.461538,0.0",
 };
 const IMAGE_RECIPE = { label: "PDD 自动", sampler: "euler", cfg: 1, shift: "", knots: "" };
+const ANYFLOW2_RECIPE = { label: "AnyFlow2 4步", sampler: "euler", cfg: 1, shift: "12/3", knots: "" };
+const REF2VA_8STEP_RECIPE = { label: "实验性·无官方配方", sampler: "euler", cfg: 1, shift: "12/3", knots: "" };
+const ANYFLOW2_LORA_PATTERNS = {
+  ref2va: /anyflow2_h3_ref2va.*4step/i,
+  t2va: /anyflow2_h3_t2va.*4step/i,
+};
 const H3_REF2VA_SWAP_RECIPE = {
   label: "H3 参考换人",
   sampler: "lcm",
@@ -35,7 +41,7 @@ const BASE_PATTERNS = {
     ref2va: [/^minimax-h3-ref2va-int4/i],
     fl2va: [/^minimax-h3-fl2va-int4/i],
     t2va: [/^minimax-h3-fl2va-int4/i],
-    image: [/^minimax-h3-image-int4/i],
+    image: [],
   },
 };
 const TEXT_ENCODER_PATTERNS = {
@@ -94,11 +100,9 @@ export function resolveH3Ref2vaSwapPreset(models, precision = "auto") {
     lora: firstMatch(models?.loras || [], [/pika.*ref2va/i, /pika.*ref2v/i]),
     textEncoder: firstMatch(
       models?.text_encoders || [],
-      modelPrecision === "int8"
-        ? [/qwen3vl.*int4/i, /qwen3vl.*int8/i]
-        : (TEXT_ENCODER_PATTERNS[modelPrecision] || TEXT_ENCODER_PATTERNS.int4)
+      TEXT_ENCODER_PATTERNS[modelPrecision] || TEXT_ENCODER_PATTERNS.int4
     ),
-    quant: modelPrecision === "int8" ? "dit=int8 text=w4a8" : quantForPrecision(modelPrecision),
+    quant: quantForPrecision(modelPrecision),
     preset: "",
     audio: "forced",
   };
@@ -141,10 +145,17 @@ export function loraVisibleFor(target, name) {
   const workflowId = typeof target === "string" ? target : (target?.workflow || "");
   const mode = typeof target === "string" ? "" : (target?.mode || "");
   const value = String(name || "");
+  const videoMode = mode === "t2va" || mode === "fl2va" || mode === "ref2va";
+  // 图片创作 / 超分不使用 LoRA（官方图片配方为 --lora none）。
+  if (mode === "image" || mode === "upscale" || workflowId === "upscale") return false;
   if (/codecopsd/i.test(value)) return mode === "ref2va";
   if (/pi_h3.*dwd_adapter/i.test(value)) return workflowId === "text" || workflowId === "frames";
+  if (/anyflow2_h3_ref2va/i.test(value)) return mode === "ref2va";
+  if (/anyflow2_h3_t2va/i.test(value)) return mode === "t2va" || mode === "fl2va";
   if (/ref2v/i.test(value)) return mode === "ref2va";
   if (/fl2v/i.test(value)) return mode === "t2va" || mode === "fl2va";
+  // 带明确工作流标记的 LoRA 不再向无关模式泄漏；无标记的统一视为通用 LoRA。
+  if (/ref2v/i.test(value) || /fl2v/i.test(value) || /anyflow/i.test(value)) return videoMode;
   return true;
 }
 
@@ -161,6 +172,8 @@ export function loraUsageHint(name) {
   if (/pi_h3.*dwd_adapter/i.test(value)) return "pi-H3 DWD：仅文生视频/首尾帧，推荐填到高级参数的 DWD 适配器，不要当普通 LoRA。";
   const steps = loraSteps(value);
   const stepText = steps.length ? ` ${steps.join("、")} 步` : "";
+  if (/anyflow2_h3_ref2va/i.test(value)) return `Ref2VA${stepText}官方配方（AnyFlow2）。`;
+  if (/anyflow2_h3_t2va/i.test(value)) return `文生视频 / 首尾帧${stepText}官方配方（AnyFlow2）。`;
   if (/ref2v/i.test(value)) return `Ref2VA${stepText}自动配方。`;
   if (/fl2v/i.test(value)) return `文生视频 / 首尾帧${stepText}自动配方。`;
   return "通用 LoRA，可手动挂载。";
@@ -171,8 +184,8 @@ export function loraTags(name) {
   const tags = [];
   if (/codecopsd|dwd_adapter/i.test(value)) tags.push("特殊");
   for (const step of loraSteps(value)) tags.push(`${step}步`);
-  if (/ref2v/i.test(value)) tags.push("Ref2VA");
-  if (/fl2v/i.test(value)) tags.push("FL2VA");
+  if (/anyflow2_h3_ref2va/i.test(value) || /ref2v/i.test(value)) tags.push("Ref2VA");
+  else if (/anyflow2_h3_t2va/i.test(value) || /fl2v/i.test(value)) tags.push("FL2VA");
   if (/int4|w4a8/i.test(value)) tags.push("INT4");
   else if (/int8/i.test(value)) tags.push("INT8");
   return [...new Set(tags)].slice(0, 4);
@@ -191,15 +204,29 @@ export function resolveQuickPreset(mode, steps, models, precision = "int4", work
     return resolveH3Ref2vaSwapPreset(models, precision);
   }
   const normalizedMode = BASE_PATTERNS.int8[mode] ? mode : "t2va";
-  const normalizedPrecision = precision === "int4" ? "int4" : "int8";
-  const recipe = normalizedMode === "image"
-    ? IMAGE_RECIPE
-    : steps === 8 && normalizedMode !== "ref2va"
-      ? FL2VA_8STEP_RECIPE
-      : QUICK_RECIPES[steps] || QUICK_RECIPES[6];
+  const loras = models.loras || [];
+  const anyflow2Lora = steps === 4 && normalizedMode !== "image"
+    ? firstMatch(loras, [ANYFLOW2_LORA_PATTERNS[normalizedMode === "ref2va" ? "ref2va" : "t2va"]])
+    : null;
+  const useAnyFlow2 = Boolean(anyflow2Lora);
+  // 图片创作固定使用 INT8 主模型，不受全局精度切换影响。
+  const normalizedPrecision = normalizedMode === "image" || useAnyFlow2
+    ? "int8"
+    : (precision === "int4" ? "int4" : "int8");
+  const recipe = useAnyFlow2
+    ? ANYFLOW2_RECIPE
+    : normalizedMode === "image"
+      ? IMAGE_RECIPE
+      : steps === 8 && normalizedMode === "ref2va"
+        ? REF2VA_8STEP_RECIPE
+        : steps === 8
+          ? FL2VA_8STEP_RECIPE
+          : QUICK_RECIPES[steps] || QUICK_RECIPES[6];
   const effectiveSteps = normalizedMode === "image" ? 6 : steps;
   const base = firstMatch(models.checkpoints || [], BASE_PATTERNS[normalizedPrecision][normalizedMode]);
-  const lora = firstMatch(models.loras || [], LORA_PATTERNS[normalizedMode]?.[steps]);
+  const lora = useAnyFlow2
+    ? anyflow2Lora
+    : firstMatch(loras, LORA_PATTERNS[normalizedMode]?.[steps]);
   const textEncoder = firstMatch(models.text_encoders || [], TEXT_ENCODER_PATTERNS[normalizedPrecision]);
   return {
     steps: effectiveSteps,
@@ -209,6 +236,9 @@ export function resolveQuickPreset(mode, steps, models, precision = "int4", work
     lora,
     textEncoder,
     quant: quantForPrecision(normalizedPrecision),
+    preset: useAnyFlow2
+      ? (normalizedMode === "ref2va" ? "anyflow2-ref2va" : "anyflow2-t2va")
+      : "",
   };
 }
 
@@ -268,8 +298,15 @@ export function ModelStep({
         : {}),
     });
     const label = resolvedPrecision === "int4" ? "INT4 低显存" : "INT8 高画质";
+    const forcedInt8Note = preset.preset && precision === "int4"
+      ? "（AnyFlow2 官方配方，已自动切到 INT8）"
+      : "";
     if (creative.workflow === "character") {
       toast(`已应用 H3 Ref2VA 换人管线：${preset.base.name}`, "success", 6000);
+    } else if (preset.preset) {
+      toast(`已应用官方 ${preset.preset} 配方 · ${label} · ${preset.steps} 步${forcedInt8Note}：${preset.base.name} + ${preset.lora?.name || "preset 内置 LoRA"}`, "success", 6000);
+    } else if (steps === 8 && creative.mode === "ref2va") {
+      toast(`已应用 8 步实验性配方${label}（Tela 无官方 Ref2VA 8 步配方）：${preset.base.name} + ${preset.lora?.name || "无匹配 LoRA"}`, "warning", 6000);
     } else if (preset.lora) {
       toast(`已应用 ${label} · ${preset.steps} 步${preset.recipe.label}：${preset.base.name} + ${preset.lora.name}`, "success", 5500);
     } else if (creative.mode === "image") {
@@ -359,22 +396,28 @@ export function ModelStep({
             {[
               ["int4", "INT4", "低显存"],
               ["int8", "INT8", "高画质"],
-            ].map(([value, short, hint]) => (
-              <button
-                key={value}
-                type="button"
-                className={`precision-segment-button${creative.precision === value ? " active" : ""}`}
-                onClick={() => choosePrecision(value)}
-                title={`切换到 ${short}（${hint}），并重新应用当前步数预设`}
-              >
-                <strong>{short}</strong>
-                <small>{hint}</small>
-              </button>
-            ))}
+            ]
+              .filter(([value]) => !(creative.mode === "image" && value === "int4"))
+              .map(([value, short, hint]) => (
+                <button
+                  key={value}
+                  type="button"
+                  className={`precision-segment-button${creative.precision === value ? " active" : ""}`}
+                  onClick={() => choosePrecision(value)}
+                  title={`切换到 ${short}（${hint}），并重新应用当前步数预设`}
+                >
+                  <strong>{short}</strong>
+                  <small>{hint}</small>
+                </button>
+              ))}
           </div>
         </div>
         <div className="precision-hint">
-          视频换人固定使用 H3 Ref2VA；优先 INT8 Singularity + Pika 6 步。切换会重新匹配主模型、文本编码器与量化参数。
+          {creative.mode === "image"
+            ? "图片创作固定使用 INT8 PDD 配方，不支持 INT4。"
+            : creative.workflow === "character"
+              ? "视频换人固定使用 H3 Ref2VA + Pika 6 步（官方唯一换人配方，4/8 步无官方换人方案）；可切 INT4，LoRA 会自动用 branch。切换会重新匹配主模型、文本编码器与量化参数。"
+              : "切换精度会重新匹配主模型、文本编码器与量化参数。"}
           <span>当前 quant：{creative.quant || "自动"}</span>
         </div>
         <div className="quick-preset-grid">

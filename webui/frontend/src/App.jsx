@@ -434,7 +434,10 @@ export default function App() {
         ...patch,
       }));
       setLoras(pipelineLoraMap(models, patch));
-      if (!patch.checkpoint && notify) {
+      // 模型列表尚未加载完成时，checkpoints 为空属于正常加载中状态，
+      // 此时不弹"找不到主模型"的误报；模型就绪后 videoSwapPipeline effect 会自动补应用管线。
+      const modelsReady = Array.isArray(models?.checkpoints) && models.checkpoints.length > 0;
+      if (!patch.checkpoint && notify && modelsReady) {
         toast(
           "未找到可用于视频换人的 H3 Ref2VA / Singularity 主模型。",
           "warning",
@@ -451,7 +454,10 @@ export default function App() {
         ...(mode === "image" ? { storyboard: [] } : {}),
       }));
       if (notify) {
-        toast(`当前模型目录没有适合「${QUICK_MODE_LABELS[mode] || mode}」的 ${precision.toUpperCase()} 预设主模型，请手动选择。`, "warning", 5000);
+        const label = mode === "image"
+          ? "INT8 图片主模型（minimax_h3_image_pruned_int8）"
+          : `${precision.toUpperCase()} 预设主模型`;
+        toast(`当前模型目录没有适合「${QUICK_MODE_LABELS[mode] || mode}」的 ${label}，请手动选择。`, "warning", 5000);
       }
       return false;
     }
@@ -460,7 +466,7 @@ export default function App() {
       ...workflowPatch(flow.id),
       checkpoint: preset.base.path,
       preset: "",
-      precision,
+      precision: preset.precision,
       sampler: preset.recipe.sampler,
       steps: String(preset.steps || 4),
       cfg: String(preset.recipe.cfg),
@@ -480,7 +486,7 @@ export default function App() {
       next.set(preset.lora.path, {
         checked: true,
         strength: 1,
-        modifier: loraModifierForPrecision(precision),
+        modifier: loraModifierForPrecision(preset.precision),
       });
     }
     setLoras(next);

@@ -128,8 +128,20 @@ non_diegetic_music: N/A`,
       "提示词只写运动过程、镜头和环境声，不要写 <Picture 1>，首尾帧没有图片编号。",
       "如果人物服装或发型不一致，先统一参考图；关键帧本身的差异无法靠提示词完全修掉。",
     ],
-    prompt: "A continuous single take from the opening window-side framing to the final rain-street framing. The woman pushes herself away from the windowsill, picks up a folded umbrella, crosses the room toward the door, and steps outside as the camera follows with a smooth handheld move. Keep her face, dark hair, clothing and body proportions identical throughout; rain, coat fabric and loose hair react naturally as she moves. End exactly on the closing frame's position, posture and light direction. Ambient room tone transitions into steady rain and distant traffic.",
-    promptZh: "一镜到底：从开场窗边的构图连续运动到尾帧的雨中街道构图。女人离开窗台，拿起一把折叠伞，穿过房间走向门口，并在镜头平稳的手持跟拍中走到室外。全程保持她的脸、深色头发、服装和身体比例完全一致；雨、外套面料和松散发丝随动作自然响应。最终精确落在尾帧的位置、姿态和光线方向。室内环境声逐渐过渡为持续雨声和远处车流。",
+    prompt: `Keyframe alignment: start exactly on the provided opening frame at 0.00 seconds and finish exactly on the provided closing frame at 5.17 seconds.
+
+integrated_multimodal_description: [Shot 1] Start exactly on the provided opening frame. One continuous take from the window-side framing to the final rain-street framing. The woman pushes herself away from the windowsill, picks up a folded umbrella, crosses the room toward the door, and steps outside as the camera follows with a smooth handheld move. Keep her face, dark hair, clothing and body proportions identical throughout; rain, coat fabric and loose hair react naturally as she moves. The closing frame's position, posture and light direction resolve exactly at the end. One continuous take, no cut, no ghosting.
+
+overall_soundscape: Ambient room tone transitions into steady rain and distant traffic.
+
+non_diegetic_music: N/A`,
+    promptZh: `关键帧对齐：第 0.00 秒精确使用提供的首帧，并在 5.17 秒精确结束于提供的尾帧。
+
+integrated_multimodal_description: [Shot 1] 从提供的首帧精确开始。从开场窗边构图到结尾雨中街道构图的单镜连续拍摄。女人离开窗台，拿起一把折叠伞，穿过房间走向门口，并在镜头平稳的手持跟拍中走到室外。全程保持她的脸、深色头发、服装和身体比例完全一致；雨、外套面料和松散发丝随动作自然响应。结尾位置、姿态与光线方向精确落入尾帧。单镜连续拍摄，不剪切，不重影。
+
+overall_soundscape: 室内环境声逐渐过渡为持续雨声和远处车流。
+
+non_diegetic_music: N/A`,
     creative: {
       aspect: "9:16",
       megapixels: "1",
@@ -172,6 +184,7 @@ non_diegetic_music: N/A`,
       "参考视频有原声时保持「沿用参考」；若原视频无声，改为「自动生成」并补 <d>[Chinese] 台词</d>。",
     ],
     prompt: `subject_definitions:
+<Video 1> is the source performance video for this editing task.
 <Subject 1>: The young woman from <Picture 1>, keeping her exact face, eyes, eyebrows, nose, lips, skin tone, dark hair, body proportions, and clothing.
 
 summary:
@@ -180,7 +193,7 @@ summary:
 retention_analysis:
 <Subject 1> (throughout [Shot 1]): face, identity, natural skin texture, hair, body proportions, and clothing fully_preserved from <Picture 1>.
 <Video 1> (throughout [Shot 1]): scene layout, lighting direction, camera movement, posture shifts, hand gestures, and lip-sync timing attribute_transfer from <Video 1>.
-<Audio 1> (throughout [Shot 1]): original voice and ambient audio fully_copy from <Audio 1>.
+<Audio 1> (throughout [Shot 1]): original voice and ambient audio fully_preserved from <Audio 1>.
 
 detailed_description:
 [Shot 1] Live-action medium handheld shot matching the exact lens perspective, framing, and camera movement of <Video 1>. <Subject 1> stands in the same environment under the same practical lighting, performing the exact head turns, eye gaze shifts, shoulder motion, and hand gestures of the performer in <Video 1>. Her lips stay tightly synchronized with <Audio 1>, while her hair and clothing react naturally to each movement. Background surfaces, shadows, and depth remain consistent with <Video 1> throughout the shot.
@@ -189,15 +202,16 @@ overall_soundscape: Matches <Audio 1> verbatim with synchronized lip movement.
 
 non_diegetic_music: N/A`,
     promptZh: `subject_definitions:
+<Video 1> 是本次视频编辑的源表演视频。
 <Subject 1>: 来自 <Picture 1> 的年轻女性，保持她准确的脸型、眼睛、眉毛、鼻子、嘴唇、肤色、深色头发、身体比例和服装。
 
 summary:
 [video editing + reference generation + audio reuse] 将 <Video 1> 中的表演者替换为 <Subject 1>，同时完整保留 <Video 1> 的身体动作编排、面部节奏、镜头轨迹、环境和光线，并沿用 <Audio 1> 的原始音轨。
 
 retention_analysis:
-<Subject 1> (throughout [Shot 1]): 脸、身份、自然皮肤纹理、头发、身体比例和服装完全保留自 <Picture 1>。
-<Video 1> (throughout [Shot 1]): 场景布局、光线方向、镜头运动、姿态变化、手势和口型同步节奏从 <Video 1> 迁移。
-<Audio 1> (throughout [Shot 1]): 原始人声和环境声完整复制自 <Audio 1>。
+<Subject 1> (throughout [Shot 1]): 脸、身份、自然皮肤纹理、头发、身体比例和服装 fully_preserved from <Picture 1>。
+<Video 1> (throughout [Shot 1]): 场景布局、光线方向、镜头运动、姿态变化、手势和口型同步节奏 attribute_transfer from <Video 1>。
+<Audio 1> (throughout [Shot 1]): 原始人声和环境声 fully_preserved from <Audio 1>。
 
 detailed_description:
 [Shot 1] 实拍中景手持镜头，匹配 <Video 1> 的镜头透视、构图和运镜。<Subject 1> 站在与原视频相同的环境中，处于同样的实用光线下，完成与 <Video 1> 表演者一致的头转动、视线变化、肩部动作和手势。她的嘴唇与 <Audio 1> 保持紧密同步，头发和衣物随每个动作自然反应。背景表面、阴影和空间深度始终与 <Video 1> 一致。
@@ -248,6 +262,8 @@ non_diegetic_music: N/A`,
     ],
     prompt: `subject_definitions:
 <Subject 1>: The performer from <Picture 1>, keeping the same face, skin tone, hairstyle, outfit silhouette, fabric colors, and body proportions.
+<Video 1>: Motion, choreography, framing and camera rhythm reference only.
+<Audio 1>: Rhythm, energy and instrumentation reference only.
 <Scene 1>: A clean industrial dance studio with pale grey walls and a polished concrete floor.
 
 summary:
@@ -261,27 +277,29 @@ retention_analysis:
 detailed_description:
 [Shot 1] Live-action vertical dance video with a 35mm lens at chest height. <Subject 1> starts with feet apart and shoulders relaxed, then hits the first sharp arm accent, shifts weight into a low side step, spins once, and settles into the final pose. Cloth and hair follow each turn with natural drag. The camera makes a small handheld orbit to the right, keeping the full body visible against the pale studio wall and polished floor. Neutral side light, honest fabric texture, no on-screen text.
 
-overall_soundscape: A clean studio room tone, subtle shoe squeaks on concrete, cloth movement, and the rhythmic music reference from <Audio 1>.
+overall_soundscape: A clean studio room tone, subtle shoe squeaks on concrete and cloth movement.
 
 non_diegetic_music: Use the rhythm, instrumentation, and energy of <Audio 1> without copying any spoken words.`,
     promptZh: `subject_definitions:
 <Subject 1>: 来自 <Picture 1> 的舞者，保持相同的脸、肤色、发型、服装轮廓、面料颜色和身体比例。
+<Video 1>: 仅作为动作、编排、构图与镜头节奏参考。
+<Audio 1>: 仅作为节奏、能量与器乐参考。
 <Scene 1>: 干净的工业风舞蹈室，浅灰色墙面和抛光混凝土地面。
 
 summary:
 [reference generation + audio reference] <Subject 1> 在 <Scene 1> 中完成一段连续 5 秒的舞蹈表演，从 <Video 1> 迁移动作编排、身体节奏和镜头能量，并使用 <Audio 1> 作为节奏与氛围参考。
 
 retention_analysis:
-<Subject 1> (throughout [Shot 1]): 脸、发型、服装设计、颜色和身体比例完全保留自 <Picture 1>。
-<Video 1> (throughout [Shot 1]): 动作编排时间点、重心转移、手部强调、移动方向和镜头节奏从 <Video 1> 迁移。
-<Audio 1> (throughout [Shot 1]): 速度、器乐和整体能量弱参考自 <Audio 1>。
+<Subject 1> (throughout [Shot 1]): 脸、发型、服装设计、颜色和身体比例 fully_preserved from <Picture 1>。
+<Video 1> (throughout [Shot 1]): 动作编排时间点、重心转移、手部强调、移动方向和镜头节奏 attribute_transfer from <Video 1>。
+<Audio 1> (throughout [Shot 1]): 速度、器乐和整体能量 weak_reference from <Audio 1>。
 
 detailed_description:
 [Shot 1] 实拍竖版舞蹈视频，35mm 镜头位于胸口高度。<Subject 1> 双脚分开、肩膀放松开始，随后完成第一次利落的手臂强调，重心切到低侧步，旋转一圈，最后落到结束姿态。衣物和头发在每次转身时自然拖曳。镜头向右做小幅手持环绕，保持全身可见，背景是浅色舞蹈室墙面和抛光地面。中性侧光，真实面料质感，画面无文字。
 
-overall_soundscape: 干净的舞蹈室底噪、鞋底与混凝土的轻微摩擦声、衣物摆动，以及来自 <Audio 1> 的节奏音乐参考。
+overall_soundscape: 干净的舞蹈室底噪、鞋底与混凝土的轻微摩擦声，以及衣物摆动。
 
-non_diegetic_music: 使用 <Audio 1> 的节奏、器乐和能量，但不要复制任何说唱词。`,
+non_diegetic_music: 使用 <Audio 1> 的节奏、器乐和能量，但不复制任何人声台词。`,
     creative: {
       aspect: "9:16",
       megapixels: "1",
@@ -424,7 +442,7 @@ non_diegetic_music: N/A`,
       "提示词只描述最终画面，不要写“把原图改成”；要让 <Picture 2> 明确负责服装。",
       "当前是参考图整体重生成，不是像素级锁脸；换装后必须检查脸型、手指、衣领与鞋。",
     ],
-    prompt: "Editorial full-body photograph of the person from <Picture 1> wearing the complete outfit from <Picture 2>. Keep the exact facial structure, eyes, eyebrows, nose, lips, skin tone, hairstyle, and natural body proportions from <Picture 1>. Transfer the exact top, bottom, shoes, color palette, fabric texture, layering, and visible accessories from <Picture 2>. Neutral standing pose with relaxed shoulders, photographed on a quiet grey studio backdrop. Flat cool overcast light from a large window at camera left, 35mm lens at chest height, honest skin texture and fabric weave, matte low-contrast color, full body visible head to toe.",
+    prompt: "Editorial full-body photograph of the person from <Picture 1> wearing the complete outfit from <Picture 2>. Keep the exact facial structure, eyes, eyebrows, nose, lips, skin tone, hairstyle, and natural body proportions from <Picture 1>. Transfer the exact top, bottom, shoes, color palette, fabric texture, layering, and visible accessories from <Picture 2>. Neutral standing pose with relaxed shoulders, photographed against a clean light grey seamless studio backdrop. Soft neutral window light from the front left, 50mm lens at eye level, honest skin texture and fabric weave, full body visible head to toe, no watermark or extra people.",
     promptZh: "编辑风格全身照片：人物来自 <Picture 1>，穿着 <Picture 2> 中的完整服装。保持 <Picture 1> 的精确面部结构、眼睛、眉毛、鼻子、嘴唇、肤色、发型和自然身体比例。转移 <Picture 2> 中的上衣、下装、鞋、配色、面料质感、层次和可见配饰。人物以放松的站姿站在干净的浅灰色无缝影棚背景前，由左前方柔和的中性窗光照明，使用 50mm 镜头、平视机位。全身从头到脚完整可见，真实的织物纹理与皮肤质感，无水印或多余人物。",
     creative: {
       aspect: "3:4",

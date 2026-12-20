@@ -10,9 +10,13 @@ from pathlib import Path
 from unittest.mock import patch
 
 from webui.server import (
+    App,
     ApiError,
     DramaProjectStore,
     DramaSeriesStore,
+    H3_BASIC_SECTIONS,
+    H3_PROMPT_MAX_CHARS,
+    H3_REFERENCE_SECTIONS,
     JobManager,
     SettingsStore,
     _ai_models_endpoint,
@@ -22,18 +26,26 @@ from webui.server import (
     _parse_controlnet,
     _parse_watermark_options,
     _validate_budget,
-    apply_watermark_to_file,
+    ai_generate_allows_segments,
     ai_output_language_ok,
+    ai_prompt_invalid_retention_words,
+    ai_prompt_schema,
     ai_prompt_segment_count,
+    ai_prompt_section_names,
+    ai_prompt_validation_issues,
+    apply_watermark_to_file,
     build_ai_prompt_messages,
     build_render_command,
     build_watermark_filter,
     clean_ai_prompt,
     estimate_render_metrics,
+    has_bare_ai_prompt_separator,
     normalize_explicit_ai_segments,
+    parse_ai_prompt_sections,
     parse_presets,
     requested_ai_segment_count,
     scan_model_directory,
+    split_ai_prompt_beats,
     strip_prompt_placeholder_labels,
 )
 from webui.model_files import compute_model_readiness
@@ -748,6 +760,25 @@ class ModelScanTests(unittest.TestCase):
 
 
 class AIPromptTests(unittest.TestCase):
+    BASIC_PROMPT = (
+        "integrated_multimodal_description: [Shot 1] A cat sits by a rainy window.\n\n"
+        "overall_soundscape: Steady rain and soft room tone.\n\n"
+        "non_diegetic_music: N/A"
+    )
+    REFERENCE_PROMPT = (
+        "subject_definitions:\n"
+        "<Picture 1> is a cat with grey fur.\n\n"
+        "summary:\n"
+        "[reference generation] The cat from <Picture 1> sits by a window.\n\n"
+        "retention_analysis:\n"
+        "<Subject 1> (throughout [Shot 1]): fur pattern and eye color "
+        "fully_preserved from <Picture 1>.\n\n"
+        "detailed_description:\n"
+        "[Shot 1] The cat watches rain slide down the glass.\n\n"
+        "overall_soundscape: Steady rain and soft room tone.\n\n"
+        "non_diegetic_music: N/A"
+    )
+
     def test_generate_prompt_uses_requested_language(self) -> None:
         chinese = build_ai_prompt_messages(
             {
@@ -808,6 +839,474 @@ class AIPromptTests(unittest.TestCase):
             normalize_explicit_ai_segments("first shot || second shot", 2),
             "first shot || second shot",
         )
+
+    def test_ai_prompt_messages_enforce_h3_rules_and_prompt_limit(self) -> None:
+        messages = build_ai_prompt_messages(
+            {
+                "mode": "generate",
+                "instruction": "Rainy street",
+                "language": "en",
+                "workflow": "text",
+            }
+        )
+        system = messages[0]["content"]
+        for keyword in (
+            "integrated_multimodal_description",
+            "subject_definitions",
+            "retention_analysis",
+            "fully_preserved",
+            "partially_preserved",
+            "attribute_transfer",
+            "weak_reference",
+            "fully_copy",
+            "7000",
+            "00:06.000",
+            "[Segment N]",
+            "前后必须有空格或换行",
+        ):
+            self.assertIn(keyword, system)
+        with self.assertRaises(ApiError) as context:
+            build_ai_prompt_messages(
+                {
+                    "mode": "optimize",
+                    "prompt": "a" * (H3_PROMPT_MAX_CHARS + 1),
+                    "language": "en",
+                    "workflow": "text",
+                }
+            )
+        self.assertIn("7000", context.exception.message)
+
+    def test_ai_output_language_strips_all_dialogue_tags(self) -> None:
+        self.assertTrue(
+            ai_output_language_ok("A shot. <d>[Chinese]你好</d>", "en")
+        )
+        self.assertTrue(
+            ai_output_language_ok("A shot. <d>[Japanese]こんにちは</d>", "en")
+        )
+        self.assertFalse(
+            ai_output_language_ok("A shot. <d>[Chinese]你好</d>", "zh")
+        )
+        self.assertTrue(
+            ai_output_language_ok("一条镜头。<d>[English]hello</d>", "zh")
+        )
+        self.assertTrue(
+            ai_output_language_ok("一条镜头。<d>[Chinese]你好</d>", "zh")
+        )
+
+    def test_ai_prompt_segment_semantics_require_surrounding_whitespace(self) -> None:
+        self.assertEqual(ai_prompt_segment_count("first || second"), 2)
+        self.assertEqual(ai_prompt_segment_count("first||second"), 1)
+        self.assertEqual(ai_prompt_segment_count("first\n||\nsecond"), 2)
+        self.assertEqual(
+            split_ai_prompt_beats("a || b || c"),
+            ["a", "b", "c"],
+        )
+        self.assertTrue(has_bare_ai_prompt_separator("a||b"))
+        self.assertTrue(has_bare_ai_prompt_separator("a ||b"))
+        self.assertFalse(has_bare_ai_prompt_separator("a || b"))
+        self.assertTrue(ai_generate_allows_segments("分成两个镜头"))
+        self.assertTrue(ai_generate_allows_segments("please use 3 shots"))
+        self.assertFalse(ai_generate_allows_segments("雨夜街头女孩撑伞"))
+        self.assertEqual(
+            ai_prompt_segment_count(
+                self.BASIC_PROMPT + "||" + self.BASIC_PROMPT
+            ),
+            1,
+        )
+
+    def test_ai_prompt_structure_accepts_basic_reference_and_fullwidth_colons(
+        self,
+    ) -> None:
+        self.assertEqual(
+            parse_ai_prompt_sections(self.BASIC_PROMPT)[0][0],
+            "integrated_multimodal_description",
+        )
+        self.assertEqual(ai_prompt_schema(self.BASIC_PROMPT), H3_BASIC_SECTIONS)
+        self.assertEqual(
+            ai_prompt_schema(self.REFERENCE_PROMPT),
+            H3_REFERENCE_SECTIONS,
+        )
+        self.assertIsNone(ai_prompt_schema("plain prose"))
+        self.assertEqual(
+            ai_prompt_section_names(self.REFERENCE_PROMPT),
+            list(H3_REFERENCE_SECTIONS),
+        )
+        self.assertEqual(
+            ai_prompt_validation_issues(self.BASIC_PROMPT, language="en"),
+            [],
+        )
+        self.assertEqual(
+            ai_prompt_validation_issues(self.REFERENCE_PROMPT, language="en"),
+            [],
+        )
+        fullwidth = self.BASIC_PROMPT.replace(": ", "：")
+        self.assertEqual(
+            ai_prompt_validation_issues(fullwidth, language="en"),
+            [],
+        )
+        self.assertEqual(
+            ai_prompt_schema(self.REFERENCE_PROMPT.replace(": ", "：")),
+            H3_REFERENCE_SECTIONS,
+        )
+
+    def test_ai_prompt_structure_reports_missing_duplicate_order_and_empty_fields(
+        self,
+    ) -> None:
+        missing = (
+            "integrated_multimodal_description: [Shot 1] A cat sits.\n\n"
+            "non_diegetic_music: N/A"
+        )
+        missing_issues = ai_prompt_validation_issues(missing, language="en")
+        self.assertTrue(
+            any(
+                "缺少字段" in item and "overall_soundscape" in item
+                for item in missing_issues
+            )
+        )
+        duplicate_issues = ai_prompt_validation_issues(
+            self.BASIC_PROMPT + "\n\noverall_soundscape: Rain again.",
+            language="en",
+        )
+        self.assertTrue(
+            any(
+                "字段重复" in item and "overall_soundscape" in item
+                for item in duplicate_issues
+            )
+        )
+        order = (
+            "overall_soundscape: Rain.\n\n"
+            "integrated_multimodal_description: [Shot 1] A cat sits.\n\n"
+            "non_diegetic_music: N/A"
+        )
+        order_issues = ai_prompt_validation_issues(order, language="en")
+        self.assertTrue(any("字段顺序错误" in item for item in order_issues))
+        empty = self.BASIC_PROMPT.replace(
+            "overall_soundscape: Steady rain and soft room tone.",
+            "overall_soundscape:   ",
+        )
+        empty_issues = ai_prompt_validation_issues(empty, language="en")
+        self.assertTrue(
+            any(
+                "字段内容为空" in item and "overall_soundscape" in item
+                for item in empty_issues
+            )
+        )
+        plain = ai_prompt_validation_issues(
+            "A cat sits by a window.",
+            language="en",
+        )
+        self.assertTrue(any("缺少 MiniMax H3 字段" in item for item in plain))
+        multi_beat = self.BASIC_PROMPT + " || " + self.BASIC_PROMPT
+        self.assertEqual(
+            ai_prompt_validation_issues(
+                multi_beat,
+                language="en",
+                mode="generate",
+            ),
+            [],
+        )
+        mixed_beats = self.BASIC_PROMPT + " || " + self.REFERENCE_PROMPT
+        mixed_issues = ai_prompt_validation_issues(
+            mixed_beats,
+            language="en",
+            mode="generate",
+        )
+        self.assertTrue(
+            any("各分段的字段结构必须一致" in item for item in mixed_issues)
+        )
+
+    def test_ai_prompt_timeline_and_shot_numbering_validation(self) -> None:
+        zh_reference = (
+            "subject_definitions:\n<Picture 1> 是一只灰猫。\n\n"
+            "summary:\n[reference generation] 让 <Picture 1> 的猫坐在窗边。\n\n"
+            "retention_analysis:\n"
+            "<Subject 1>（贯穿 [Shot 1]）：毛色 fully_preserved from <Picture 1>。\n\n"
+            "detailed_description:\n[Shot 1] 猫看着窗外的雨。\n\n"
+            "overall_soundscape: 雨声。\n\n"
+            "non_diegetic_music: N/A"
+        )
+        self.assertEqual(
+            ai_prompt_validation_issues(zh_reference, language="zh"),
+            [],
+        )
+        timeline = self.REFERENCE_PROMPT.replace(
+            "[Shot 1] The cat watches rain slide down the glass.",
+            "[Shot 1] The cat watches rain slide down the glass.\n"
+            "[Shot 2] At 00:04.000, the cat jumps onto the sill.\n"
+            "[Shot 3] At 00:08.500, the cat settles down.",
+        )
+        self.assertEqual(
+            ai_prompt_validation_issues(timeline, language="en"),
+            [],
+        )
+        duplicate = timeline.replace(
+            "[Shot 3] At 00:08.500",
+            "[Shot 2] At 00:08.500",
+        )
+        self.assertTrue(
+            any(
+                "[Shot N] 编号重复" in item
+                for item in ai_prompt_validation_issues(
+                    duplicate,
+                    language="en",
+                )
+            )
+        )
+        backwards = timeline.replace(
+            "[Shot 3] At 00:08.500",
+            "[Shot 3] At 00:04.000",
+        )
+        self.assertTrue(
+            any(
+                "时间轴重叠或未递增" in item
+                for item in ai_prompt_validation_issues(
+                    backwards,
+                    language="en",
+                )
+            )
+        )
+        not_zero = timeline.replace(
+            "[Shot 1] The cat watches rain slide down the glass.",
+            "[Shot 1] At 00:02.000, the cat watches rain slide down the glass.",
+        )
+        self.assertTrue(
+            any(
+                "时间轴必须从 00:00.000 开始" in item
+                for item in ai_prompt_validation_issues(
+                    not_zero,
+                    language="en",
+                )
+            )
+        )
+        ranges = self.BASIC_PROMPT.replace(
+            "[Shot 1] A cat sits by a rainy window.",
+            "[Shot 1] 00:00.000-00:04.000, a cat sits by a rainy window. "
+            "00:04.000-00:08.000, the cat jumps down.",
+        )
+        self.assertEqual(
+            ai_prompt_validation_issues(ranges, language="en"),
+            [],
+        )
+        overlap = ranges.replace(
+            "00:04.000-00:08.000",
+            "00:03.000-00:08.000",
+        )
+        self.assertTrue(
+            any(
+                "时间码区间重叠" in item
+                for item in ai_prompt_validation_issues(
+                    overlap,
+                    language="en",
+                )
+            )
+        )
+        gap = ranges.replace(
+            "00:04.000-00:08.000",
+            "00:05.000-00:08.000",
+        )
+        self.assertTrue(
+            any(
+                "时间码区间不连续" in item
+                for item in ai_prompt_validation_issues(gap, language="en")
+            )
+        )
+        segments = self.BASIC_PROMPT.replace(
+            "[Shot 1] A cat sits by a rainy window.",
+            "[Segment 1] A cat sits by a rainy window.\n"
+            "[Segment 2] At 00:04.000, the cat jumps down.",
+        )
+        self.assertEqual(
+            ai_prompt_validation_issues(segments, language="en"),
+            [],
+        )
+        segment_duplicate = segments.replace(
+            "[Segment 2]",
+            "[Segment 1]",
+        )
+        self.assertTrue(
+            any(
+                "[Segment N] 编号重复" in item
+                for item in ai_prompt_validation_issues(
+                    segment_duplicate,
+                    language="en",
+                )
+            )
+        )
+
+    def test_ai_prompt_rejects_nonstandard_retention_and_bare_separator(
+        self,
+    ) -> None:
+        self.assertEqual(
+            ai_prompt_invalid_retention_words(
+                "fully_preserved partially_preserved attribute_transfer weak_reference"
+            ),
+            [],
+        )
+        bad = self.BASIC_PROMPT.replace(
+            "overall_soundscape: Steady rain and soft room tone.",
+            "overall_soundscape: <Audio 1> original rain fully_copy from <Audio 1>.",
+        )
+        retention_issues = ai_prompt_validation_issues(bad, language="en")
+        self.assertTrue(
+            any(
+                "fully_copy" in item and "非标准保留词" in item
+                for item in retention_issues
+            )
+        )
+        bare = self.BASIC_PROMPT.replace(
+            "[Shot 1] A cat sits by a rainy window.",
+            "[Shot 1] A cat sits||then jumps.",
+        )
+        bare_issues = ai_prompt_validation_issues(bare, language="en")
+        self.assertTrue(
+            any("前后必须有空格或换行" in item for item in bare_issues)
+        )
+        self.assertEqual(normalize_explicit_ai_segments("a||b", 2), "a||b")
+
+    @staticmethod
+    def make_ai_prompt_app() -> App:
+        app = App.__new__(App)
+        app.settings = MemorySettings({"ai_model": "test-model"})
+        return app
+
+    def test_ai_prompt_retries_structure_failure_once(self) -> None:
+        missing = (
+            "integrated_multimodal_description: [Shot 1] A cat sits.\n\n"
+            "non_diegetic_music: N/A"
+        )
+        app = self.make_ai_prompt_app()
+        with patch(
+            "webui.server.call_ai_chat",
+            side_effect=[
+                (missing, {}, "stop"),
+                (self.BASIC_PROMPT, {}, "stop"),
+            ],
+        ) as chat:
+            result = app.ai_prompt(
+                {
+                    "mode": "optimize",
+                    "prompt": self.BASIC_PROMPT,
+                    "instruction": "",
+                    "language": "en",
+                    "workflow": "text",
+                }
+            )
+        self.assertEqual(result["prompt"], self.BASIC_PROMPT)
+        self.assertEqual(chat.call_count, 2)
+        retry_messages = chat.call_args_list[1].args[1]
+        self.assertIn("缺少字段", retry_messages[-1]["content"])
+        self.assertIn("overall_soundscape", retry_messages[-1]["content"])
+
+    def test_ai_prompt_raises_502_after_two_invalid_outputs(self) -> None:
+        bad = self.BASIC_PROMPT.replace(
+            "overall_soundscape: Steady rain and soft room tone.",
+            "overall_soundscape: fully_copy rain.",
+        )
+        app = self.make_ai_prompt_app()
+        with patch(
+            "webui.server.call_ai_chat",
+            return_value=(bad, {}, "stop"),
+        ) as chat:
+            with self.assertRaises(ApiError) as context:
+                app.ai_prompt(
+                    {
+                        "mode": "optimize",
+                        "prompt": self.BASIC_PROMPT,
+                        "instruction": "",
+                        "language": "en",
+                        "workflow": "text",
+                    }
+                )
+        self.assertEqual(context.exception.status, 502)
+        self.assertIn("fully_copy", context.exception.message)
+        self.assertEqual(chat.call_count, 2)
+
+    def test_ai_prompt_rejects_overlong_output_after_retry(self) -> None:
+        long_prompt = self.BASIC_PROMPT.replace(
+            "A cat sits by a rainy window.",
+            "A cat sits by a rainy window. " + ("rain " * 1400),
+        )
+        self.assertGreater(len(long_prompt), H3_PROMPT_MAX_CHARS)
+        app = self.make_ai_prompt_app()
+        with patch(
+            "webui.server.call_ai_chat",
+            return_value=(long_prompt, {}, "stop"),
+        ) as chat:
+            with self.assertRaises(ApiError) as context:
+                app.ai_prompt(
+                    {
+                        "mode": "generate",
+                        "instruction": "Rainy window",
+                        "language": "en",
+                        "workflow": "text",
+                    }
+                )
+        self.assertEqual(context.exception.status, 502)
+        self.assertIn("7000", context.exception.message)
+        self.assertEqual(chat.call_count, 2)
+
+    def test_ai_prompt_generate_segment_handling(self) -> None:
+        with_pipe = self.BASIC_PROMPT.replace(
+            "A cat sits by a rainy window.",
+            "A cat sits by a window || then jumps down.",
+        )
+        app = self.make_ai_prompt_app()
+        with patch(
+            "webui.server.call_ai_chat",
+            return_value=(with_pipe, {}, "stop"),
+        ):
+            result = app.ai_prompt(
+                {
+                    "mode": "generate",
+                    "instruction": "A quiet rainy window",
+                    "language": "en",
+                    "workflow": "text",
+                }
+            )
+        self.assertNotIn("||", result["prompt"])
+        self.assertIn(
+            "A cat sits by a window\n\nthen jumps down.",
+            result["prompt"],
+        )
+        self.assertEqual(
+            ai_prompt_validation_issues(result["prompt"], language="en"),
+            [],
+        )
+        two_beats = self.BASIC_PROMPT + " || " + self.BASIC_PROMPT
+        with patch(
+            "webui.server.call_ai_chat",
+            return_value=(two_beats, {}, "stop"),
+        ) as chat:
+            result = app.ai_prompt(
+                {
+                    "mode": "generate",
+                    "instruction": "please use 2 segments for a cat by a window",
+                    "language": "en",
+                    "workflow": "text",
+                }
+            )
+        self.assertEqual(result["prompt"], two_beats)
+        self.assertEqual(chat.call_count, 1)
+
+    def test_ai_prompt_retries_bare_separator_in_generated_segments(self) -> None:
+        bare = self.BASIC_PROMPT + "||" + self.BASIC_PROMPT
+        spaced = self.BASIC_PROMPT + " || " + self.BASIC_PROMPT
+        app = self.make_ai_prompt_app()
+        with patch(
+            "webui.server.call_ai_chat",
+            side_effect=[(bare, {}, "stop"), (spaced, {}, "stop")],
+        ) as chat:
+            result = app.ai_prompt(
+                {
+                    "mode": "generate",
+                    "instruction": "please use 2 segments for a cat by a window",
+                    "language": "en",
+                    "workflow": "text",
+                }
+            )
+        self.assertEqual(result["prompt"], spaced)
+        self.assertEqual(chat.call_count, 2)
+        self.assertIn("||", chat.call_args_list[1].args[1][-1]["content"])
 
     def test_ai_models_helpers_normalize_standard_responses(self) -> None:
         self.assertEqual(
@@ -874,6 +1373,95 @@ class AIPromptTests(unittest.TestCase):
         self.assertEqual(settings["ai_model"], "group/ds")
         with self.assertRaises(ApiError):
             SettingsStore._normalize_ai_base_url("ftp://example.com")
+
+
+class PromptTemplateTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if not shutil.which("node"):
+            raise unittest.SkipTest("node is required for template tests")
+        cls.root = Path(__file__).resolve().parents[1]
+        cls.script = r"""
+import fs from "node:fs";
+import { WORKFLOW_PROMPT_TEMPLATES, promptFromTemplate } from "./webui/frontend/src/storyboard.js";
+
+const errors = [];
+const source = fs.readFileSync("./webui/frontend/src/storyboard.js", "utf8");
+const start = source.indexOf("const PROMPT_PLACEHOLDER_DEFAULTS = {");
+const end = source.indexOf("export function neutralizeTemplatePlaceholders");
+const chunk = source.slice(start, end);
+const zhStart = chunk.indexOf("const PROMPT_PLACEHOLDER_DEFAULTS_ZH");
+const enBlock = chunk.slice(0, zhStart);
+const zhBlock = chunk.slice(zhStart);
+const keys = (block) => [...block.matchAll(/^\s*"([^"]+)":/gm)].map((match) => match[1]);
+const enKeys = keys(enBlock);
+const zhKeys = keys(zhBlock);
+const duplicates = (items) => [...new Set(items.filter((item, index) => items.indexOf(item) !== index))];
+if (duplicates(enKeys).length) errors.push(`EN duplicate keys: ${duplicates(enKeys)}`);
+if (duplicates(zhKeys).length) errors.push(`ZH duplicate keys: ${duplicates(zhKeys)}`);
+if (enKeys.some((key) => !zhKeys.includes(key))) errors.push("EN keys missing in ZH");
+if (zhKeys.some((key) => !enKeys.includes(key))) errors.push("ZH keys missing in EN");
+
+const opts = {
+  hasFirstFrame: true,
+  hasLastFrame: true,
+  hasPicture: true,
+  hasRefmod: false,
+  hasVideo: true,
+  audioMode: "forced",
+  frames: 124,
+  seconds: 5.17,
+};
+for (const template of WORKFLOW_PROMPT_TEMPLATES) {
+  if (!template.build) continue;
+  for (const language of ["zh", "en"]) {
+    const output = promptFromTemplate(template.id, "", { ...opts, language });
+    if (output.length > 7000) errors.push(`${template.id} ${language} length ${output.length}`);
+    if (/【[^】]*】/.test(output)) errors.push(`${template.id} ${language} literal placeholder`);
+    if (/fully_copy|partially_copy/.test(output)) errors.push(`${template.id} ${language} nonstandard retention`);
+    if (language === "en" && /[\u3400-\u9fff\u3000-\u303f\uff00-\uffef]/.test(output)) {
+      errors.push(`${template.id} en contains CJK`);
+    }
+  }
+}
+for (const templateId of ["text", "text-long", "extend", "dub"]) {
+  for (const language of ["en", "zh"]) {
+    const output = promptFromTemplate(templateId, "", { language, frames: 5000 });
+    const beats = output.split(" || ").filter(Boolean);
+    if (beats.length !== 30) errors.push(`long video ${templateId} ${language} beats ${beats.length}`);
+    if (output.length > 7000) errors.push(`long video ${templateId} ${language} length ${output.length}`);
+    if (output.replaceAll(" || ", "").includes("||")) {
+      errors.push(`long video ${templateId} ${language} invalid separator spacing`);
+    }
+    for (const beat of beats) {
+      for (const field of ["integrated_multimodal_description:", "overall_soundscape:", "non_diegetic_music:"]) {
+        if (!beat.includes(field)) errors.push(`long video ${templateId} ${language} beat missing ${field}`);
+      }
+    }
+  }
+}
+if (errors.length) {
+  console.error(errors.join("\n"));
+  process.exit(1);
+}
+console.log("ok");
+"""
+
+    def test_templates_follow_h3_rules_and_long_video_budget(self) -> None:
+        completed = subprocess.run(
+            ["node", "--input-type=module", "-e", self.script],
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=120,
+        )
+        self.assertEqual(
+            completed.returncode,
+            0,
+            completed.stderr or completed.stdout,
+        )
+        self.assertIn("ok", completed.stdout)
 
 
 class PresetTests(unittest.TestCase):

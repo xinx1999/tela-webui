@@ -776,7 +776,7 @@ def clean_ai_prompt(value: Any) -> str:
 
 _CJK_PATTERN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]")
 _AI_DIALOGUE_TAG_PATTERN = re.compile(
-    r"<d>\s*\[(?P<language>Chinese|中文|English|英文)\][\s\S]*?</d>",
+    r"<d(?:\s[^>]*)?>[\s\S]*?</d>",
     re.IGNORECASE,
 )
 _AI_SEGMENT_COUNT_WORDS = {
@@ -792,11 +792,107 @@ _AI_SEGMENT_COUNT_WORDS = {
     "九": 9,
     "十": 10,
 }
+H3_PROMPT_MAX_CHARS = 7000
+H3_BASIC_SECTIONS = (
+    "integrated_multimodal_description",
+    "overall_soundscape",
+    "non_diegetic_music",
+)
+H3_REFERENCE_SECTIONS = (
+    "subject_definitions",
+    "summary",
+    "retention_analysis",
+    "detailed_description",
+    "overall_soundscape",
+    "non_diegetic_music",
+)
+H3_RETENTION_KEYWORDS = frozenset(
+    {
+        "fully_preserved",
+        "partially_preserved",
+        "attribute_transfer",
+        "weak_reference",
+    }
+)
+_AI_H3_SECTION_HEADER_PATTERN = re.compile(
+    r"^[ \t]*("
+    r"subject_definitions|summary|retention_analysis|detailed_description|"
+    r"integrated_multimodal_description|overall_soundscape|non_diegetic_music"
+    r")[ \t]*[:：][ \t]*",
+    re.MULTILINE,
+)
+_AI_VALID_SEPARATOR_PATTERN = re.compile(r"(?<=\s)\|\|(?=\s)")
+_AI_BARE_SEPARATOR_PATTERN = re.compile(r"(?<!\s)\|\||\|\|(?!\s)")
+_AI_RETENTION_TOKEN_PATTERN = re.compile(
+    r"\b(?:fully|partially|attribute|weak)_[a-z][a-z_]*\b",
+    re.IGNORECASE,
+)
+_AI_SHOT_MARKER_PATTERN = re.compile(r"\[(Shot|Segment)\s+(\d+)\]")
+_AI_AT_TIMESTAMP_PATTERN = re.compile(
+    r"At\s+(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?",
+    re.IGNORECASE,
+)
+_AI_RANGE_TIMESTAMP_PATTERN = re.compile(
+    r"(?<!\d)(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\s*"
+    r"(?:-|–|—|~|to)\s*"
+    r"(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?",
+    re.IGNORECASE,
+)
+_AI_SEGMENT_INSTRUCTION_PATTERN = re.compile(
+    r"分镜|分段|多段|多镜头|分成.{0,4}镜头|故事板|"
+    r"\b(?:storyboard|segments?|multiple shots|multi[- ]shot|shot list)\b",
+    re.IGNORECASE,
+)
+
+
+def split_ai_prompt_beats(value: Any) -> list[str]:
+    text = str(value or "").replace("\r\n", "\n").replace("\r", "\n")
+    return [
+        part.strip()
+        for part in _AI_VALID_SEPARATOR_PATTERN.split(text)
+        if part.strip()
+    ]
 
 
 def ai_prompt_segment_count(value: Any) -> int:
-    text = str(value or "")
-    return max(1, len([part for part in text.split("||") if part.strip()]))
+    return max(1, len(split_ai_prompt_beats(value)))
+
+
+def has_bare_ai_prompt_separator(value: Any) -> bool:
+    return bool(_AI_BARE_SEPARATOR_PATTERN.search(str(value or "")))
+
+
+def parse_ai_prompt_sections(beat: str) -> list[tuple[str, str]]:
+    text = str(beat or "").replace("\r\n", "\n").replace("\r", "\n")
+    matches = list(_AI_H3_SECTION_HEADER_PATTERN.finditer(text))
+    sections: list[tuple[str, str]] = []
+    for index, match in enumerate(matches):
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
+        sections.append((match.group(1), text[match.end() : end].strip()))
+    return sections
+
+
+def ai_prompt_section_names(value: Any) -> list[str]:
+    names: list[str] = []
+    for beat in split_ai_prompt_beats(value) or [str(value or "")]:
+        names.extend(name for name, _ in parse_ai_prompt_sections(beat))
+    return names
+
+
+def ai_prompt_schema(value: Any) -> tuple[str, ...] | None:
+    beats = split_ai_prompt_beats(value) or [str(value or "").strip()]
+    schemas: list[tuple[str, ...]] = []
+    for beat in beats:
+        names = tuple(name for name, _ in parse_ai_prompt_sections(beat))
+        if names:
+            schemas.append(names)
+    if not schemas:
+        return None
+    if schemas[0] in (H3_BASIC_SECTIONS, H3_REFERENCE_SECTIONS) and all(
+        schema == schemas[0] for schema in schemas
+    ):
+        return schemas[0]
+    return None
 
 
 def requested_ai_segment_count(value: Any) -> int | None:
@@ -825,25 +921,282 @@ def requested_ai_segment_count(value: Any) -> int | None:
     return count if 1 < count <= 20 else None
 
 
+def ai_generate_allows_segments(value: Any) -> bool:
+    text = str(value or "").strip()
+    return bool(requested_ai_segment_count(text)) or bool(
+        _AI_SEGMENT_INSTRUCTION_PATTERN.search(text)
+    )
+
+
 def ai_output_language_ok(value: Any, language: str) -> bool:
     text = str(value or "")
     if not text.strip():
         return True
+    visible = _AI_DIALOGUE_TAG_PATTERN.sub("", text)
     if language == "en":
-        visible = _AI_DIALOGUE_TAG_PATTERN.sub(
-            lambda match: ""
-            if match.group("language").lower() in {"chinese", "中文"}
-            else match.group(0),
-            text,
-        )
         return not _CJK_PATTERN.search(visible)
-    visible = _AI_DIALOGUE_TAG_PATTERN.sub(
-        lambda match: ""
-        if match.group("language").lower() in {"english", "英文"}
-        else match.group(0),
-        text,
-    )
     return bool(_CJK_PATTERN.search(visible))
+
+
+def ai_prompt_invalid_retention_words(value: Any) -> list[str]:
+    text = str(value or "")
+    invalid = {
+        match.group(0).lower()
+        for match in _AI_RETENTION_TOKEN_PATTERN.finditer(text)
+        if match.group(0).lower() not in H3_RETENTION_KEYWORDS
+    }
+    return sorted(invalid)
+
+
+def _parse_ai_timestamp(
+    minutes: str,
+    seconds: str,
+    fraction: str | None,
+) -> float | None:
+    try:
+        minute_value = int(minutes)
+        second_value = int(seconds)
+    except (TypeError, ValueError):
+        return None
+    if minute_value > 59 or second_value > 59:
+        return None
+    fraction_text = str(fraction or "0")
+    milliseconds = int(fraction_text.ljust(3, "0")[:3])
+    return minute_value * 60 + second_value + milliseconds / 1000.0
+
+
+def _ai_timeline_issues(text: str) -> list[str]:
+    issues: list[str] = []
+    depths: list[int] = []
+    depth = 0
+    for character in text:
+        depths.append(depth)
+        if character in "(（":
+            depth += 1
+        elif character in ")）":
+            depth = max(0, depth - 1)
+    markers = [
+        match
+        for match in _AI_SHOT_MARKER_PATTERN.finditer(text)
+        if depths[match.start()] == 0
+    ]
+    grouped: dict[str, list[re.Match[str]]] = {}
+    for match in markers:
+        grouped.setdefault(match.group(1), []).append(match)
+    for kind, group in grouped.items():
+        label = "Shot" if kind.lower() == "shot" else "Segment"
+        numbers = [int(match.group(2)) for match in group]
+        if len(set(numbers)) != len(numbers):
+            issues.append(f"[{label} N] 编号重复")
+        elif numbers != list(range(1, len(numbers) + 1)):
+            issues.append(f"[{label} N] 编号必须从 1 开始连续递增")
+        timestamps: list[tuple[int, float]] = []
+        for index, match in enumerate(group):
+            end = (
+                group[index + 1].start()
+                if index + 1 < len(group)
+                else len(text)
+            )
+            chunk = text[match.end() : end]
+            timestamp_match = re.match(
+                r"\s*" + _AI_AT_TIMESTAMP_PATTERN.pattern,
+                chunk,
+                re.IGNORECASE,
+            )
+            if not timestamp_match:
+                continue
+            number = int(match.group(2))
+            value = _parse_ai_timestamp(
+                timestamp_match.group(1),
+                timestamp_match.group(2),
+                timestamp_match.group(3),
+            )
+            if value is None:
+                issues.append(f"[{label} {number}] 时间码格式无效")
+                continue
+            timestamps.append((number, value))
+        if timestamps:
+            first_number, first_time = timestamps[0]
+            if first_number == 1 and abs(first_time) > 1e-6:
+                issues.append(f"[{label} 1] 时间轴必须从 00:00.000 开始")
+            previous_time = first_time
+            for number, value in timestamps[1:]:
+                if value <= previous_time:
+                    issues.append(f"[{label} {number}] 时间轴重叠或未递增")
+                previous_time = value
+    ranges: list[tuple[float, float]] = []
+    for match in _AI_RANGE_TIMESTAMP_PATTERN.finditer(text):
+        start = _parse_ai_timestamp(
+            match.group(1),
+            match.group(2),
+            match.group(3),
+        )
+        end = _parse_ai_timestamp(
+            match.group(4),
+            match.group(5),
+            match.group(6),
+        )
+        if start is None or end is None:
+            issues.append("时间码区间格式无效")
+            continue
+        if end <= start:
+            issues.append("时间码区间必须起点早于终点")
+            continue
+        ranges.append((start, end))
+    for (_, previous_end), (start, _) in zip(ranges, ranges[1:]):
+        if start < previous_end - 1e-6:
+            issues.append("时间码区间重叠")
+        elif abs(start - previous_end) > 1e-6:
+            issues.append("时间码区间不连续")
+    return issues
+
+
+def _ai_h3_beat_issues(
+    beat: str,
+    *,
+    require_sections: bool,
+) -> tuple[list[str], tuple[str, ...] | None]:
+    sections = parse_ai_prompt_sections(beat)
+    if not sections:
+        return (
+            ["缺少 MiniMax H3 字段（基础三段式或参考六段式）"]
+            if require_sections
+            else []
+        ), None
+    names = tuple(name for name, _ in sections)
+    issues: list[str] = []
+    duplicate_names = sorted(
+        {name for name in names if names.count(name) > 1}
+    )
+    if duplicate_names:
+        issues.append("字段重复：" + "、".join(duplicate_names))
+    reference_only = {
+        "subject_definitions",
+        "summary",
+        "retention_analysis",
+        "detailed_description",
+    }
+    expected = (
+        H3_REFERENCE_SECTIONS
+        if reference_only.intersection(names)
+        else H3_BASIC_SECTIONS
+    )
+    missing = [name for name in expected if name not in names]
+    unexpected = [name for name in names if name not in expected]
+    if missing:
+        issues.append("缺少字段：" + "、".join(missing))
+    if unexpected:
+        issues.append(
+            "字段不属于同一套结构：" + "、".join(sorted(set(unexpected)))
+        )
+    if (
+        not duplicate_names
+        and not missing
+        and not unexpected
+        and names != expected
+    ):
+        issues.append("字段顺序错误，应为：" + " → ".join(expected))
+    for name, content in sections:
+        if not content.strip():
+            issues.append(f"字段内容为空：{name}")
+    schema = (
+        names
+        if names in (H3_BASIC_SECTIONS, H3_REFERENCE_SECTIONS)
+        else None
+    )
+    return issues, schema
+
+
+def ai_prompt_validation_issues(
+    value: Any,
+    *,
+    language: str = "zh",
+    source_prompt: str = "",
+    mode: str = "optimize",
+    explicit_segments: int | None = None,
+    require_sections: bool = True,
+) -> list[str]:
+    text = str(value or "")
+    issues: list[str] = []
+    if not text.strip():
+        return ["提示词为空"]
+    if len(text) > H3_PROMPT_MAX_CHARS:
+        issues.append(
+            f"提示词超过 {H3_PROMPT_MAX_CHARS} 字符上限"
+        )
+    if has_bare_ai_prompt_separator(text):
+        issues.append("|| 前后必须有空格或换行，字段内不能出现 ||")
+    if not ai_output_language_ok(text, language):
+        language_label = "English" if language == "en" else "简体中文"
+        issues.append(
+            "输出语言错误，除参考标签和明确保留的台词外"
+            f"必须全部使用 {language_label}"
+        )
+    segments = ai_prompt_segment_count(text)
+    if explicit_segments and segments != explicit_segments:
+        issues.append(
+            f"没有按要求输出 {explicit_segments} 个由 || 分隔的非空分段"
+            f"（当前 {segments} 段）"
+        )
+    source_names: list[str] = []
+    source_schema: tuple[str, ...] | None = None
+    if mode == "optimize":
+        source_prompt = str(source_prompt or "")
+        if source_prompt:
+            source_segments = ai_prompt_segment_count(source_prompt)
+            if segments != source_segments:
+                issues.append(
+                    "改变了提示词的 || 分段结构"
+                    f"（原文 {source_segments} 段，返回 {segments} 段）"
+                )
+        source_names = ai_prompt_section_names(source_prompt)
+        source_schema = ai_prompt_schema(source_prompt)
+    invalid_retention = ai_prompt_invalid_retention_words(text)
+    if invalid_retention:
+        issues.append(
+            "使用了非标准保留词："
+            + "、".join(invalid_retention)
+            + "，只能使用 fully_preserved、partially_preserved、"
+            "attribute_transfer、weak_reference"
+        )
+    beats = split_ai_prompt_beats(text)
+    if not beats and text.strip():
+        beats = [text.strip()]
+    first_beat_schema: tuple[str, ...] | None = None
+    for index, beat in enumerate(beats, start=1):
+        prefix = f"第 {index} 段" if len(beats) > 1 else ""
+        beat_issues, beat_schema = _ai_h3_beat_issues(
+            beat,
+            require_sections=require_sections or bool(source_names),
+        )
+        issues.extend(
+            f"{prefix}：{issue}" if prefix else issue
+            for issue in beat_issues
+        )
+        if beat_schema:
+            if first_beat_schema is None:
+                first_beat_schema = beat_schema
+            elif beat_schema != first_beat_schema:
+                message = "各分段的字段结构必须一致"
+                issues.append(f"{prefix}：{message}" if prefix else message)
+        if source_schema and beat_schema and beat_schema != source_schema:
+            message = "字段结构与原文不一致，请保持原文的字段结构与顺序"
+            issues.append(f"{prefix}：{message}" if prefix else message)
+        timeline_issues = _ai_timeline_issues(beat)
+        issues.extend(
+            f"{prefix}：{issue}" if prefix else issue
+            for issue in timeline_issues
+        )
+    if mode == "optimize" and source_names:
+        output_names = set(ai_prompt_section_names(text))
+        missing_source = list(
+            dict.fromkeys(
+                name for name in source_names if name not in output_names
+            )
+        )
+        if missing_source and not any("缺少字段" in issue for issue in issues):
+            issues.append("缺少原文已有字段：" + "、".join(missing_source))
+    return issues
 
 
 def normalize_explicit_ai_segments(value: Any, count: int | None) -> str:
@@ -869,8 +1222,11 @@ def build_ai_prompt_messages(payload: dict[str, Any]) -> list[dict[str, str]]:
     dialogue_language = "English" if language == "en" else "Chinese"
     prompt = str(payload.get("prompt") or "").strip()
     instruction = str(payload.get("instruction") or "").strip()
-    if len(prompt) > 20000:
-        raise ApiError("当前提示词过长，请控制在 20000 字以内。")
+    if len(prompt) > H3_PROMPT_MAX_CHARS:
+        raise ApiError(
+            f"当前提示词过长（{len(prompt)} 字符），"
+            f"请控制在 {H3_PROMPT_MAX_CHARS} 字符以内。"
+        )
     if len(instruction) > 4000:
         raise ApiError("补充要求过长，请控制在 4000 字以内。")
     if mode == "optimize" and not prompt:
@@ -880,6 +1236,7 @@ def build_ai_prompt_messages(payload: dict[str, Any]) -> list[dict[str, str]]:
     source_segments = ai_prompt_segment_count(prompt)
 
     workflow = str(payload.get("workflow") or "text").strip()
+    is_video_prompt = workflow.lower() not in {"image", "upscale", "storyboard"}
     workflow_label = AI_WORKFLOW_LABELS.get(workflow, workflow or "文生视频")
     raw_context = payload.get("context")
     context = raw_context if isinstance(raw_context, dict) else {}
@@ -921,6 +1278,28 @@ def build_ai_prompt_messages(payload: dict[str, Any]) -> list[dict[str, str]]:
     if context.get("storyboard"):
         context_lines.append("当前使用分段故事板，请保持分段结构与镜头连续性。")
 
+    if is_video_prompt:
+        structure_rule = (
+            "视频提示词必须遵循 MiniMax H3 规范，只能二选一："
+            "基础三段式 integrated_multimodal_description、overall_soundscape、non_diegetic_music；"
+            "或参考六段式 subject_definitions、summary、retention_analysis、"
+            "detailed_description、overall_soundscape、non_diegetic_music。"
+            "字段顺序固定，不缺失、不重复、不留空；每个字段用行首“字段名: 内容”书写，"
+            "字段之间只用换行分隔。原文已有参考六段式字段时保持参考六段式，"
+            "否则使用基础三段式。"
+            "标准保留词只能使用 fully_preserved、partially_preserved、attribute_transfer、"
+            "weak_reference，禁止 fully_copy 等非标准保留词。"
+            "参考标签必须完整：<Picture 1>、<Subject 1>、<Video 1>、<Audio 1>，"
+            "用到 <Picture n>、<Subject n>、<Video n>、<Audio n> 时在对应字段中说明其定义；"
+            "对白用 (S1)/(S2) 标记说话人。"
+            "多个镜头或分段时，[Shot N] / [Segment N] 编号从 1 连续递增且不重复；"
+            "切镜时间写成 [Shot 2] At 00:06.000，时间轴从 00:00.000 起连续递增、不重叠。"
+        )
+    else:
+        structure_rule = (
+            "图片/风格提示词使用简洁、具体的自然语言描述，不输出音频字段；"
+            "若原文已经包含 MiniMax H3 字段，则保留原有字段顺序、名称与内容结构。"
+        )
     rules = (
         "你是一名 MiniMax H3 / Tela 视频与图片提示词专家。"
         "只输出最终提示词正文，不要解释、不要标题、不要 Markdown 代码块、不要包在引号里。"
@@ -930,9 +1309,13 @@ def build_ai_prompt_messages(payload: dict[str, Any]) -> list[dict[str, str]]:
         "如果用户原文已经明确指定台词语种，则保留其指定。"
         "保留原提示词的结构、字段名和段落标签，例如 subject_definitions、summary、"
         "retention_analysis、detailed_description、integrated_multimodal_description、"
-        "overall_soundscape、non_diegetic_music 以及 [Shot N] 编号。"
-        "字段之间只用换行分隔，不要把字段名或字段正文用 || 连接。"
+        "overall_soundscape、non_diegetic_music 以及 [Shot N] / [Segment N] 编号。"
+        f"{structure_rule}"
+        "字段之间只用换行分隔，字段内不能出现 ||。"
+        "|| 只能用于窗口/分段边界，前后必须有空格或换行（写成“ || ”），"
+        "禁止写成裸 ||、禁止紧贴文字，每个 || 前后都必须保留空格或换行。"
         "保留用户原有的 || 分段数量和顺序；只有一段时不要擅自拆成多段。"
+        "整条提示词（包含所有分段）不得超过 7000 字符。"
         "提示词要具体、可拍摄：主体外观、动作因果、景别与机位、镜头运动、光线、环境、同步声音。"
         "优化时把“第一个动作、第二个动作、the first action beat、"
         "the intended final state、a clear main action”等模板泛化词，"
@@ -948,7 +1331,7 @@ def build_ai_prompt_messages(payload: dict[str, Any]) -> list[dict[str, str]]:
             "补全缺失的视觉与声音信息，去掉重复和无效描述，让结果可以直接提交渲染。"
             "优化后长度通常控制在原文的 1.5 倍以内，不要为了变长而堆砌形容词。"
             f"原文共有 {source_segments} 段；输出必须保持完全相同的 || 分段数量，"
-            "单段原文不得新增 ||。"
+            "单段原文不得新增 ||；每个分段都要保留完整字段结构。"
         )
         user = "\n".join(
             [
@@ -961,20 +1344,35 @@ def build_ai_prompt_messages(payload: dict[str, Any]) -> list[dict[str, str]]:
         )
     else:
         requested_segments = requested_ai_segment_count(instruction)
-        segment_rule = (
-            f"用户明确要求输出 {requested_segments} 个镜头/分段。必须输出恰好 "
-            f"{requested_segments} 个非空分段，相邻分段之间只能使用 || 分隔；"
-            "不要用空行、[Shot N] 编号或 Markdown 标题代替 ||。"
-            "每个 || 分段内部保持一个连贯镜头，不要输出时间码或镜头清单。"
-            if requested_segments
-            else (
+        if requested_segments:
+            segment_rule = (
+                f"用户明确要求输出 {requested_segments} 个镜头/分段。必须输出恰好 "
+                f"{requested_segments} 个非空分段，相邻分段之间只能使用 || 分隔"
+                "（前后各保留空格或换行）；"
+                "不要用空行、Markdown 标题或镜头清单代替 ||。"
+                "每个 || 分段内部保持一个连贯镜头。"
+            )
+            if is_video_prompt:
+                segment_rule += (
+                    "每个 || 分段都要写全基础三段式字段"
+                    "（integrated_multimodal_description、overall_soundscape、"
+                    "non_diegetic_music），不要只写一个字段。"
+                )
+        elif is_video_prompt:
+            segment_rule = (
                 "默认只写一个连续镜头：主体、动作、镜头、光线、环境和声音要完整，"
-                "但不要输出 subject_definitions、retention_analysis 等分析字段，"
-                "不要输出时间码、镜头清单或多个 [Shot N]。"
-                "字段之间只用换行分隔，字段之间和单个镜头内都不要使用 ||。"
+                "并使用基础三段式（integrated_multimodal_description、overall_soundscape、"
+                "non_diegetic_music）；不要输出 subject_definitions、retention_analysis "
+                "等参考分析字段，不要输出时间码、镜头清单或多个 [Shot N]，"
+                "字段之间和单个镜头内都不要使用 ||。"
                 "中文通常控制在 280–700 字，英文通常控制在 700–1600 个字符。"
             )
-        )
+        else:
+            segment_rule = (
+                "默认只写一个连续画面：主体、景别、场景、光线、镜头与材质要完整；"
+                "不要输出音频字段、时间码、镜头清单或多个 [Shot N]，不要使用 ||。"
+                "中文通常控制在 80–300 字，英文通常控制在 200–700 个字符。"
+            )
         system = (
             f"{rules}"
             "任务：根据用户的一句话创意，从零写一条可直接提交渲染的完整提示词。"
@@ -1396,7 +1794,10 @@ H3_RECOMMENDED_WINDOW_FRAMES = 209
 H3_DEFAULT_WINDOW_OVERLAP = 39
 H3_VIDEO_SECONDS_PER_FRAME_MP_STEP = 0.55
 H3_IMAGE_SECONDS_PER_MP_STEP = 5.0
-H3_INT4_SPEED_FACTOR = 0.65
+# W4A8/INT4 trades VRAM for speed: measured on sm_89 (RTX 4060 Laptop) it is
+# ~15% slower overall than INT8 (DiT ~22% slower, partly offset by a faster
+# 4-bit text encoder). The old 0.65 factor predicted the opposite.
+H3_INT4_SPEED_FACTOR = 1.15
 H3_NVFP4_SPEED_FACTOR = 0.55
 
 
@@ -2722,18 +3123,23 @@ def _normalize_refmod_specs(value: Any, label: str = "RefMod") -> list[str]:
 def _parse_quant(value: Any) -> list[str]:
     parts = _parse_repeatable(value, "量化设置")
     allowed = {
-        "dit",
-        "attn",
-        "attn-dense",
-        "attn-sparse",
-        "vae-video-enc",
-        "vae-video-dec",
-        "text",
+        "dit": {"bf16", "int8", "w4a4", "w4a8", "nvfp4", "nvfp4a8"},
+        "attn": {"fp4", "fp8", "int8"},
+        "attn-dense": {"f16", "fp4", "fp8", "int8"},
+        "attn-sparse": {"fp4", "fp8", "int8"},
+        "vae-video-enc": {"int8", "fp16"},
+        "vae-video-dec": {"int8", "int8:bf16", "int4", "fp16"},
+        "text": {"auto", "int8", "int4", "w4a8", "w4a16", "nvfp4", "nvfp4a8", "bf16"},
     }
     for spec in parts:
-        key, eq, _type = spec.partition("=")
-        if not eq or key not in allowed or not _type:
+        key, eq, quant_type = spec.partition("=")
+        if not eq or key not in allowed or not quant_type:
             raise ApiError(f"量化设置无效：{spec}")
+        if quant_type.strip().lower() not in allowed[key]:
+            raise ApiError(
+                f"量化类型无效：{spec}；{key} 支持 "
+                + "、".join(sorted(allowed[key]))
+            )
     return parts
 
 
@@ -3774,7 +4180,8 @@ def build_render_command(
     structural_warnings: list[str] = []
     if text_quant_aligned:
         structural_warnings.append(
-            "H3 主模型使用 INT8 文本编码器，已将 text=w4a8 自动纠正为 text=int8。"
+            "H3 主模型使用 INT8 文本编码器，已将 text=w4a8/int4/w4a4/nvfp4 "
+            "自动纠正为 text=int8。"
         )
     if video_swap:
         if h3_ref2va_swap:
@@ -6208,11 +6615,69 @@ class App:
         mode = str(payload.get("mode") or "optimize").strip().lower()
         language = "en" if str(payload.get("language") or "").lower() == "en" else "zh"
         instruction = str(payload.get("instruction") or "")
+        workflow = str(payload.get("workflow") or "text").strip().lower()
+        source_prompt = (
+            str(payload.get("prompt") or "") if mode == "optimize" else ""
+        )
         explicit_segments = (
             requested_ai_segment_count(instruction)
             if mode == "generate"
             else None
         )
+        allows_segments = (
+            explicit_segments is not None
+            or ai_generate_allows_segments(instruction)
+        )
+        requires_sections = (
+            workflow not in {"image", "upscale", "storyboard"}
+            or bool(ai_prompt_section_names(source_prompt))
+        )
+
+        def prepare(
+            raw_content: str,
+            finish_reason: str,
+            *,
+            retry: bool = False,
+        ) -> tuple[str, list[str]]:
+            if finish_reason == "length":
+                raise ApiError(
+                    "AI 修正输出达到长度上限，提示词可能不完整。请重试，"
+                    "或在「AI 模型」中更换支持更长输出的模型。"
+                    if retry
+                    else "AI 输出达到长度上限，提示词可能不完整。请重试，"
+                    "或在「AI 模型」中更换支持更长输出的模型。",
+                    502,
+                )
+            candidate = clean_ai_prompt(raw_content)
+            if not candidate:
+                raise ApiError(
+                    "AI 修正后返回了空提示词，请重试或更换模型。"
+                    if retry
+                    else "AI 模型返回了空提示词，请重试，或在「AI 模型」中更换模型。",
+                    502,
+                )
+            if mode == "generate":
+                if explicit_segments:
+                    candidate = normalize_explicit_ai_segments(
+                        candidate,
+                        explicit_segments,
+                    )
+                elif not allows_segments and "||" in candidate:
+                    candidate = re.sub(
+                        r"\s*\|\|\s*",
+                        "\n\n",
+                        candidate,
+                    ).strip()
+            issues = ai_prompt_validation_issues(
+                candidate,
+                language=language,
+                source_prompt=source_prompt,
+                mode=mode,
+                explicit_segments=explicit_segments,
+                require_sections=requires_sections,
+            )
+            return candidate, issues
+
         content, usage, finish_reason = call_ai_chat(
             settings,
             messages,
@@ -6220,35 +6685,9 @@ class App:
             max_tokens=4096,
             timeout=180,
         )
-        prompt = clean_ai_prompt(content)
-        if finish_reason == "length":
-            raise ApiError(
-                "AI 输出达到长度上限，提示词可能不完整。请重试，"
-                "或在「AI 模型」中更换支持更长输出的模型。",
-                502,
-            )
-        if not prompt:
-            raise ApiError(
-                "AI 模型返回了空提示词，请重试，或在「AI 模型」中更换模型。",
-                502,
-            )
-        prompt = normalize_explicit_ai_segments(prompt, explicit_segments)
-        language_ok = ai_output_language_ok(prompt, language)
-        segments_ok = (
-            not explicit_segments
-            or ai_prompt_segment_count(prompt) == explicit_segments
-        )
-        if not language_ok or not segments_ok:
-            corrections: list[str] = []
-            if not language_ok:
-                language_label = "English" if language == "en" else "简体中文"
-                corrections.append(
-                    f"输出语言错误，除参考标签和明确保留的台词外必须全部使用 {language_label}"
-                )
-            if not segments_ok:
-                corrections.append(
-                    f"没有按要求输出 {explicit_segments} 个由 || 分隔的非空分段"
-                )
+        prompt, issues = prepare(content, finish_reason)
+        if issues:
+            corrections = issues[:8]
             retry_messages = [
                 *messages,
                 {"role": "assistant", "content": content},
@@ -6257,8 +6696,10 @@ class App:
                     "content": (
                         "上一次输出不符合要求："
                         + "；".join(corrections)
-                        + "。请只重新输出修正后的完整提示词，保留参考语法、"
-                        "字段名、用户原意和已有分段内容；不要解释，不要输出前言。"
+                        + "。请只重新输出修正后的完整提示词，"
+                        "保留参考语法、字段名、用户原意和已有分段内容；"
+                        "每个分段字段顺序固定、不缺失、不重复、不留空；"
+                        "不要解释，不要输出前言。"
                     ),
                 },
             ]
@@ -6269,70 +6710,32 @@ class App:
                 max_tokens=4096,
                 timeout=180,
             )
-            prompt = clean_ai_prompt(content)
-            if finish_reason == "length":
-                raise ApiError(
-                    "AI 修正输出达到长度上限，提示词可能不完整。请重试，"
-                    "或在「AI 模型」中更换支持更长输出的模型。",
-                    502,
-                )
-            if not prompt:
-                raise ApiError(
-                    "AI 修正后返回了空提示词，请重试或更换模型。",
-                    502,
-                )
-            prompt = normalize_explicit_ai_segments(prompt, explicit_segments)
-            if not ai_output_language_ok(prompt, language):
-                raise ApiError(
-                    "AI 连续两次未按要求输出目标语言，请重试或更换模型。",
-                    502,
-                )
-            if (
-                explicit_segments
-                and ai_prompt_segment_count(prompt) != explicit_segments
-            ):
-                raise ApiError(
-                    f"AI 连续两次未按请求生成 {explicit_segments} 个 || 分段，"
-                    "请重试或更换模型。",
-                    502,
-                )
-        if mode == "optimize":
-            source_prompt = str(payload.get("prompt") or "")
-            section_pattern = re.compile(
-                r"\b(subject_definitions|summary|retention_analysis|"
-                r"detailed_description|integrated_multimodal_description|"
-                r"overall_soundscape|non_diegetic_music)\s*:"
+            prompt, remaining_issues = prepare(
+                content,
+                finish_reason,
+                retry=True,
             )
-            expected_sections = set(section_pattern.findall(source_prompt))
-            actual_sections = set(section_pattern.findall(prompt))
-            missing_sections = sorted(expected_sections - actual_sections)
-            if missing_sections:
-                raise ApiError(
-                    "AI 返回的提示词结构不完整，缺少："
-                    + "、".join(missing_sections)
-                    + "。请重试或更换模型。",
-                    502,
-                )
-            source_segments = ai_prompt_segment_count(source_prompt)
-            output_segments = ai_prompt_segment_count(prompt)
-            if output_segments != source_segments:
-                raise ApiError(
-                    "AI 改变了提示词的 || 分段结构，"
-                    f"原文 {source_segments} 段，返回 {output_segments} 段。"
-                    "请重试或更换模型。",
-                    502,
-                )
-        else:
-            allows_segments = re.search(
-                r"分镜|分段|多段|多镜头|分成.{0,4}镜头|故事板|"
-                r"\b(?:storyboard|segments?|multiple shots|multi[- ]shot|shot list)\b",
-                instruction,
-                re.IGNORECASE,
-            )
-            if not allows_segments and "||" in prompt:
-                prompt = re.sub(r"\s*\|\|\s*", "\n\n", prompt).strip()
-        if len(prompt) > 20000:
-            prompt = prompt[:20000].rstrip()
+            if remaining_issues:
+                detail = "；".join(remaining_issues[:8])
+                if len(remaining_issues) == 1 and remaining_issues[0].startswith(
+                    "输出语言错误"
+                ):
+                    message = (
+                        "AI 连续两次未按要求输出目标语言，请重试或更换模型。"
+                    )
+                elif len(remaining_issues) == 1 and remaining_issues[0].startswith(
+                    "没有按要求输出"
+                ):
+                    message = (
+                        f"AI 连续两次未按请求生成 {explicit_segments} 个 || 分段，"
+                        "请重试或更换模型。"
+                    )
+                else:
+                    message = (
+                        f"AI 连续两次未按要求输出（{detail}），"
+                        "请重试或更换模型。"
+                    )
+                raise ApiError(message, 502)
         return {
             "prompt": prompt,
             "model": str(settings.get("ai_model") or ""),

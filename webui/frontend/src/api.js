@@ -61,29 +61,6 @@ export function shortName(value, max = 30) {
   return `${stem.slice(0, head)}…${stem.slice(-tail)}${ext}`;
 }
 
-export function quoteArgument(value) {
-  const text = String(value);
-  if (!text || !/[\s"&|<>^]/.test(text)) return text;
-  let escaped = "";
-  let backslashes = 0;
-  for (const character of text) {
-    if (character === "\\") {
-      backslashes += 1;
-      escaped += character;
-      continue;
-    }
-    if (character === '"') {
-      escaped += "\\".repeat(backslashes + 1) + '"';
-      backslashes = 0;
-      continue;
-    }
-    escaped += character;
-    backslashes = 0;
-  }
-  if (backslashes) escaped += "\\".repeat(backslashes);
-  return `"${escaped}"`;
-}
-
 export function parseAspect(value) {
   const parts = String(value || "9:16").split(":").map(Number);
   if (parts.length !== 2 || !parts[0] || !parts[1]) return 9 / 16;
@@ -202,13 +179,6 @@ export const MEGAPIXELS = [
   ["8", "8.0 MP"],
   ["16", "16.0 MP"],
 ];
-
-export const MODE_COPY = {
-  t2va: "纯文本生成视频与音频，适合快速构思镜头和动作。",
-  fl2va: "用首帧、尾帧与文本控制镜头起点、终点和运动过程。",
-  ref2va: "参考图、视频或音频驱动，适合角色、场景与声音延续。",
-  image: "H3 超清生图或图片编辑。输出为 PNG，可选参考图片引导。",
-};
 
 export const STATUS_LABELS = {
   queued: "排队",

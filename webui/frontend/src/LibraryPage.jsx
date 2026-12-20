@@ -38,6 +38,12 @@ function formatDate(value) {
   return `${month}-${day} ${hour}:${minute}`;
 }
 
+function formatVideoSeconds(frames) {
+  const value = Number(frames) || 0;
+  if (value <= 0) return "";
+  return `${Math.round(value / 24)}s`;
+}
+
 function isVideo(job) {
   if (!job?.output_url) return false;
   if (job.output_extension) return ![".png", ".jpg", ".jpeg", ".webp", ".bmp"].includes(job.output_extension);
@@ -306,6 +312,7 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
             {filtered.map((job, index) => {
               const active = ["queued", "running"].includes(job.status);
               const imageJob = isImageJob(job);
+              const videoSeconds = formatVideoSeconds(job.params?.frames);
               const workflow = workflowForParams(job.params || {});
               const workflowName = workflowLabel(workflow);
               return (
@@ -325,7 +332,7 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
                     <JobThumb job={job} />
                     <div className="library-badges">
                       <span className="library-kind-badge" data-kind={imageJob ? "image" : "video"}>
-                        {imageJob ? "图片" : "视频"}
+                        {imageJob ? "图片" : `视频${videoSeconds ? ` ${videoSeconds}` : ""}`}
                       </span>
                       <span className="library-workflow-badge" data-workflow={workflow} title={`工作流：${workflowName}`}>
                         {workflowName}

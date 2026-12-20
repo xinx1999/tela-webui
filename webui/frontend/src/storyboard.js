@@ -13,6 +13,7 @@ const PROMPT_PLACEHOLDER_DEFAULTS = {
   "35mm/50mm/90mm macro": "90mm macro",
   "35mm/50mm/90mm": "50mm",
   "50mm/90mm macro": "90mm macro",
+  "50mm/85mm": "50mm",
   "保持原环境声，或描述局部动作产生的新音效": "preserve the original ambience and add only sounds caused by the edited action",
   "本段收束状态": "a stable settling state for this segment",
   "材质、结构、按键、纹理或使用方式": "material, structure, controls, texture and use",
@@ -30,10 +31,10 @@ const PROMPT_PLACEHOLDER_DEFAULTS = {
   "动作 2": "the second action beat",
   "动作": "a clear action",
   "动作/位移/表情变化": "movement, displacement and expression change",
-  "动作/位移/形变": "movement, displacement and deformation",
+  "动作/位移/形变": "continuous movement, displacement and deformation",
   "动作音效与环境声": "action sounds and ambient audio",
   "对象": "the selected object",
-  "方向": "a soft side direction",
+  "方向": "one side",
   "服装、道具、空间关系": "clothing, props and spatial relationships",
   "高度与距离": "eye level at a natural distance",
   "固定/轻微手持": "lightly handheld camera movement",
@@ -42,7 +43,7 @@ const PROMPT_PLACEHOLDER_DEFAULTS = {
   "固定/推近/拉远/跟随/环绕": "a slow controlled camera move",
   "固定/推进/拉远/跟随": "a controlled follow with a gradual push-in",
   "关键材质与功能细节": "its key material and functional details",
-  "光线": "soft natural light",
+  "光线": "natural light",
   "光线方向与色调": "soft neutral key light with a natural neutral color grade",
   "光源方向、色温、明暗反差": "soft directional daylight, neutral color temperature and gentle contrast",
   "光源方向、色温与明暗反差": "soft directional daylight, neutral color temperature and gentle contrast",
@@ -58,7 +59,7 @@ const PROMPT_PLACEHOLDER_DEFAULTS = {
   "接触/反应/落定状态": "contact, reaction and settling",
   "结束状态": "the ending state",
   "近景/半身": "medium close-up or half-body",
-  "景别与构图": "a clean medium-full composition",
+  "景别与构图": "A clean medium-full composition",
   "景别与机位": "a clean medium shot at eye level",
   "景深": "a shallow but readable depth of field",
   "可无缝循环的环境底噪与轻微动作声": "seamless looping ambience and subtle action sounds",
@@ -75,10 +76,11 @@ const PROMPT_PLACEHOLDER_DEFAULTS = {
   "起始状态": "the starting state",
   "情绪与目的": "a clear emotion and intention",
   "柔光/硬光/窗光": "soft diffused light",
+  "柔和自然光/现场光": "soft natural light or available light",
   "室内底噪、衣物摩擦、杯子/桌面等轻微道具声": "quiet ambient tone, fabric movement and subtle cup or table sounds",
   "室内底噪": "quiet ambient tone",
-  "首帧中的主体、构图与起始动作": "the subject, composition and starting action in the opening frame",
-  "首帧状态与起始动作": "the opening frame's state and starting action",
+  "首帧中的主体、构图与起始动作": "The subject, composition and starting action in the opening frame",
+  "首帧状态与起始动作": "The opening frame's state and starting action",
   "速度与幅度": "a moderate speed and controlled amplitude",
   "台面/场景": "a clean tabletop setting",
   "外观、服装、空间关系与光线": "appearance, clothing, spatial relationships and lighting",
@@ -104,7 +106,7 @@ const PROMPT_PLACEHOLDER_DEFAULTS = {
   "语气与语速": "natural and measured",
   "原状态": "its current state",
   "中间动作与环境变化": "intermediate action and environmental change",
-  "中间过程与环境变化": "intermediate process and environmental change",
+  "中间过程与环境变化": "natural intermediate action and environmental change",
   "逐字台词，按每秒 2–3 个词控制": "Replace this with the exact spoken line",
   "逐字台词，控制在每秒 2–3 个词": "Replace this with the exact spoken line",
   "逐字台词": "Replace this with the exact spoken line",
@@ -125,98 +127,112 @@ const PROMPT_PLACEHOLDER_DEFAULTS_ZH = {
   "35mm/50mm/90mm macro": "90mm 微距",
   "35mm/50mm/90mm": "50mm",
   "50mm/90mm macro": "90mm 微距",
-  "近景/半身": "近景半身",
+  "50mm/85mm": "50mm",
+  "保持原环境声，或描述局部动作产生的新音效": "保持原环境声，或描述局部动作产生的新音效",
+  "本段收束状态": "稳定的本段收束状态",
+  "材质、结构、按键、纹理或使用方式": "材质、结构、按键、纹理与使用方式",
+  "产品放置声、开合声、液体声、布料声": "产品放置声、开合声、液体声与布料声",
+  "产品名称与外观": "主推产品",
+  "场景底噪": "自然场景底噪",
+  "场景底噪与轻微动作声": "场景底噪与轻微动作声",
+  "场景与背景": "干净的无缝影棚背景",
+  "场景与环境": "干净、中性的环境",
+  "地点": "一个连贯的场景",
+  "地点与时间": "一个连贯的场景，使用自然光线",
+  "第二句台词": "我知道了",
+  "第一句台词": "我有件事要告诉你",
+  "动作 1": "主体先做出第一个动作",
+  "动作 2": "动作自然延续",
+  "动作": "一个清晰的动作",
+  "动作/位移/表情变化": "连续的动作、位移与表情变化",
+  "动作/位移/形变": "连续的动作、位移与形变",
+  "动作音效与环境声": "动作音效与环境声",
+  "对象": "选中的物体",
+  "方向": "侧面",
+  "服装、道具、空间关系": "服装、道具与空间关系",
+  "高度与距离": "平视机位与自然距离",
   "固定/轻微手持": "轻微手持",
   "固定/轻微推进/跟随": "轻微推进跟随",
   "固定/轻微推进/拉远": "轻微推进或拉远",
   "固定/推近/拉远/跟随/环绕": "缓慢推近",
   "固定/推进/拉远/跟随": "平稳跟随",
-  "柔光/硬光/窗光": "柔和窗光",
-  "缓慢推近/横移/俯拍/环绕": "缓慢推近",
-  "可选：低音量、节奏克制的氛围音乐；不需要写 N/A": "N/A",
-  "配乐：乐器、速度与强弱变化；没有配乐写 N/A": "N/A",
-  "第一句台词": "我有件事要告诉你",
-  "第二句台词": "我知道了",
-  "逐字台词": "这是一句需要替换的台词",
-  "逐字台词，控制在每秒 2–3 个词": "这是一句需要替换的台词",
-  "逐字台词，按每秒 2–3 个词控制": "这是一句需要替换的台词",
-  "地点": "一个连贯的场景",
-  "地点与时间": "一个连贯的场景，使用自然光线",
-  "场景与环境": "干净、中性的环境",
-  "场景与背景": "干净的无缝影棚背景",
+  "关键材质与功能细节": "关键材质与功能细节",
+  "光线": "自然光",
+  "光线方向与色调": "柔和自然的侧光与中性色调",
+  "光源方向、色温、明暗反差": "柔和侧光，中性色温，明暗过渡自然",
+  "光源方向、色温与明暗反差": "柔和侧光，中性色温，明暗过渡自然",
   "环境底噪": "自然环境底噪",
-  "室内底噪": "安静的环境底噪",
-  "主体": "主要人物",
-  "角色": "主要人物",
-  "对象": "选中的物体",
-  "动作": "一个清晰的动作",
-  "主要动作": "一个清晰的主要动作",
-  "光线": "柔和自然光",
-  "配色": "克制的中性色彩",
-  "景深": "浅而清晰的景深",
+  "环境底噪与动作音效：室内底噪、脚步、衣物摩擦、呼吸等": "室内底噪、脚步、衣物摩擦、呼吸等环境声与动作音效",
+  "环境继续变化：雨势、风、烟雾、灯光、交通或人群": "雨势、风、烟雾、灯光、交通或人群继续变化",
+  "缓慢推近/横移/俯拍/环绕": "缓慢推近",
   "机位": "平视机位",
-  "方向": "柔和的侧光",
-  "起始状态": "初始状态",
-  "结束状态": "结束状态",
-  "目标状态": "目标状态",
-  "原状态": "当前状态",
-  "新场景": "一个连贯的新场景",
-  "新场景与光线": "一个新场景与自然光线",
-  "新的场景、空间与光线": "一个新场景、空间布局与光线",
-  "需要保留的特征": "需要保留的身份与风格特征",
-  "需要修改的对象": "需要修改的物体",
-  "年龄/性别": "成年人",
-  "角色外观与服装": "清晰可辨的外观与服装",
-  "主体起始姿态与画面构图": "画面中央的自然起始姿态",
-  "动作 1": "主体先做出第一个动作",
-  "动作 2": "动作自然延续",
+  "机位与距离": "平视机位与自然距离",
+  "角色": "主要人物",
+  "角色外观 / 场景 / 风格 / 构图": "角色外观、场景、风格与构图",
+  "角色外观与服装": "外观与服装清晰可辨",
   "接触/反应/落定状态": "动作完成并稳定落定",
+  "结束状态": "结束状态",
+  "近景/半身": "近景半身",
+  "景别与构图": "干净的景别与构图",
   "景别与机位": "中景平视机位",
-  "速度与幅度": "缓慢而克制",
-  "光源方向、色温与明暗反差": "柔和侧光，中性色温，明暗过渡自然",
-  "光源方向、色温与明暗反差": "柔和侧光，中性色温，明暗过渡自然",
-  "服装、道具、空间关系": "服装、道具与空间关系",
-  "与动作同步的脚步、衣物、道具、呼吸或交通声": "与动作同步的脚步、衣物摩擦、呼吸和远处交通声",
-  "主体、场景与起始动作": "主体、场景与起始动作清晰可辨",
-  "主体起始姿态与构图": "画面中央的自然起始姿态",
+  "景深": "浅而清晰的景深",
+  "可无缝循环的环境底噪与轻微动作声": "可无缝循环的环境底噪与轻微动作声",
+  "可选：低音量、节奏克制的氛围音乐；不需要写 N/A": "N/A",
+  "连贯的环境底噪与动作音效": "连贯的环境底噪与动作音效",
+  "目标外观、材质或颜色": "目标外观、材质或颜色",
+  "目标状态": "目标状态",
+  "年龄/性别": "成年人物",
+  "年龄/性别/外观/发型/服装": "成年人物，外观、发型与服装清晰可辨",
+  "年龄/性别/音色/语气/语速": "成年人，音色、语气与语速清晰可辨",
+  "配乐：乐器、速度与强弱变化；没有配乐写 N/A": "N/A",
+  "配色": "中性色彩",
+  "起始构图": "居中的干净起始构图",
+  "起始状态": "初始状态",
+  "情绪与目的": "明确的情绪与表达目的",
+  "柔光/硬光/窗光": "柔和窗光",
+  "柔和自然光/现场光": "柔和自然光或现场光",
+  "室内底噪、衣物摩擦、杯子/桌面等轻微道具声": "环境底噪、衣物摩擦与轻微的杯子/桌面道具声",
+  "室内底噪": "安静的环境底噪",
   "首帧中的主体、构图与起始动作": "首帧中的主体、构图与起始动作保持清晰",
   "首帧状态与起始动作": "首帧状态与起始动作保持清晰",
-  "动作/位移/表情变化": "连续的动作、位移与表情变化",
-  "动作/位移/形变": "连续的动作、位移与形变",
-  "中间过程与环境变化": "中间过程与自然环境变化",
-  "姿态、构图与光线": "最终姿态、构图与光线",
-  "与动作同步的环境声与音效": "与动作同步的环境声和音效",
-  "与动作同步的环境声、脚步、衣物、呼吸和道具声": "与动作同步的环境声、脚步、衣物、呼吸和道具声",
-  "可无缝循环的环境底噪与轻微动作声": "可无缝循环的环境底噪与轻微动作声",
-  "与画面同步的环境声与动作音效": "与画面同步的环境声与动作音效",
-  "连贯的环境底噪与动作音效": "连贯的环境底噪与动作音效",
-  "起始构图": "居中的干净起始构图",
-  "材质、结构、按键、纹理或使用方式": "材质、结构、按键、纹理与使用方式",
-  "产品名称与外观": "主推产品",
-  "产品放置声、开合声、液体声、布料声": "轻微的产品放置声、开合声、液体声与布料声",
-  "情绪与目的": "明确的情绪与表达目的",
-  "语气、语速、音量": "自然、清晰、适中的语速和音量",
-  "语气、语速、年龄感": "自然、克制、符合年龄感的语气",
-  "场景底噪": "自然场景底噪",
-  "场景底噪与轻微动作声": "场景底噪与轻微动作声",
-  "室内底噪、衣物摩擦、杯子/桌面等轻微道具声": "环境底噪、衣物摩擦与轻微的杯子/桌面道具声",
-  "延续上一段的环境底噪，并补充新的动作音效": "延续上一段的环境底噪，并补充新的同步动作音效",
-  "本段收束状态": "稳定的本段收束状态",
+  "速度与幅度": "缓慢而克制",
+  "台面/场景": "干净的台面场景",
+  "外观、服装、空间关系与光线": "外观、服装、空间关系与光线",
+  "新场景": "一个连贯的新场景",
   "新场景的环境底噪与动作声": "新场景的环境底噪与动作声",
-  "新的场景、空间与光线": "新的场景、空间布局与光线",
-  "需要保留的区域、人物、背景与构图": "需要保留的区域、人物、背景与构图",
-  "目标外观、材质或颜色": "目标外观、材质或颜色",
-  "新外观、材质、颜色、动作与光影描述": "新的外观、材质、颜色、动作与光影",
-  "需要保留的外观、材质、配色或风格特征": "需要保留的外观、材质、配色与风格特征",
-  "首帧中的主体、构图与起始动作": "首帧中的主体、构图与起始动作",
-  "环境继续变化：雨势、风、烟雾、灯光、交通或人群": "雨势、风、烟雾、灯光、交通或人群继续变化",
-  "延续上一段的环境底噪，并补充新的动作音效": "延续上一段的环境底噪并加入新的动作音效",
-  "与动作同步的环境声与音效": "与动作同步的环境声与音效",
-  "连贯的环境底噪与动作音效": "连贯的环境底噪与动作音效",
   "新场景底噪与动作声，并与 <Audio 1> 的能量或节奏一致": "新场景底噪与动作声，并与 <Audio 1> 的能量或节奏一致",
-  "角色外观 / 场景 / 风格 / 构图": "角色外观、场景、风格与构图",
-  "主体 / 场景 / 风格": "主体、场景与风格",
+  "新场景与光线": "一个新场景与自然光线",
+  "新的场景、空间与光线": "一个新的场景、空间布局与光线",
+  "新外观、材质、颜色、动作与光影描述": "新的外观、材质、颜色、动作与光影",
+  "需要保留的区域、人物、背景与构图": "需要保留的区域、人物、背景与构图",
   "需要保留的特征": "需要保留的身份与风格特征",
+  "需要保留的外观、材质、配色或风格特征": "需要保留的外观、材质、配色与风格特征",
+  "需要修改的对象": "需要修改的物体",
+  "循环动作：雨滴、火焰、呼吸、布料摆动或轻微环境运动": "雨滴、火焰、呼吸、布料摆动或轻微环境运动等循环动作",
+  "延续上一段的环境底噪，并补充新的动作音效": "延续上一段的环境底噪，并补充新的同步动作音效",
+  "与动作同步的环境声、脚步、衣物、呼吸和道具声": "与动作同步的环境声、脚步、衣物、呼吸和道具声",
+  "与动作同步的环境声与音效": "与动作同步的环境声与音效",
+  "与动作同步的脚步、衣物、道具、呼吸或交通声": "与动作同步的脚步、衣物摩擦、呼吸和远处交通声",
+  "与画面同步的环境声与动作音效": "与画面同步的环境声与动作音效",
+  "语气、语速、年龄感": "自然、克制、符合年龄感的语气",
+  "语气、语速、音量": "自然、清晰、适中的语速和音量",
+  "语气": "自然",
+  "语气与语速": "自然且语速适中",
+  "原状态": "当前状态",
+  "中间动作与环境变化": "中间动作与环境变化",
+  "中间过程与环境变化": "动作的中间过程与自然环境变化",
+  "逐字台词，按每秒 2–3 个词控制": "这是一句需要替换的台词",
+  "逐字台词，控制在每秒 2–3 个词": "这是一句需要替换的台词",
+  "逐字台词": "这是一句需要替换的台词",
+  "主体 / 场景 / 风格": "主体、场景与风格",
+  "主体、场景与起始动作": "主体、场景与起始动作清晰可辨",
+  "主体：年龄、性别、外观、服装与姿态": "成年人，外观、服装与姿态清晰可辨",
+  "主体": "主要人物",
+  "主体起始姿态与画面构图": "画面中央的自然起始姿态",
+  "主体外观、服装、场景、光线与构图": "主体现有的外观、服装、场景、光线与构图",
+  "主要动作": "一个清晰的主要动作",
+  "姿态、构图与光线": "最终姿态、构图与光线",
+  "key light and fill": "柔和主光与轻微补光",
 };
 
 export function neutralizeTemplatePlaceholders(text, language = "en") {
@@ -256,17 +272,17 @@ const TEXT_BEATS_EN = [
 ];
 
 const LONG_TEXT_BEATS = [
-  "[Segment 1] Establish the location, subject, starting pose, lens and light. Begin one continuous action without cutting.",
-  "[Segment 2] Continue the same action into its next physical beat; keep wardrobe, props, background and light direction continuous.",
-  "[Segment 3] Move the camera closer or change the angle smoothly. Show a reaction, hand detail or new spatial relationship.",
-  "[Segment 4] Let the environment respond, then settle the action. End on a stable frame that can continue into another shot.",
+  "Establish the location, subject, starting pose, lens and light. Begin one continuous action without cutting.",
+  "Continue the same action into its next physical beat; keep wardrobe, props, background and light direction continuous.",
+  "Move the camera closer or change the angle smoothly. Show a reaction, hand detail or new spatial relationship.",
+  "Let the environment respond, then settle the action. End on a stable frame that can continue into another shot.",
 ];
 
 const LONG_TEXT_BEATS_ZH = [
-  "[Segment 1] 建立地点、主体、起始姿态、镜头与光线。开始一段不剪切的连续动作。",
-  "[Segment 2] 延续同一动作的下一阶段，保持服装、道具、背景与光线方向连贯。",
-  "[Segment 3] 平稳推近或改变机位，交代反应、手部细节或新的空间关系。",
-  "[Segment 4] 让环境随动作变化，动作落定，结束在可继续衔接下一镜的稳定画面。",
+  "建立地点、主体、起始姿态、镜头与光线。开始一段不剪切的连续动作。",
+  "延续同一动作的下一阶段，保持服装、道具、背景与光线方向连贯。",
+  "平稳推近或改变机位，交代反应、手部细节或新的空间关系。",
+  "让环境随动作变化，动作落定，结束在可继续衔接下一镜的稳定画面。",
 ];
 
 const EXTEND_BEATS = [
@@ -331,12 +347,12 @@ function containsFullReferencePrompt(text) {
   return /subject_definitions\s*:/i.test(text) && /detailed_description\s*:/i.test(text);
 }
 
-function sentence(text) {
+function sentence(text, language = "en") {
   const value = String(text || "").trim();
   if (!value) return "";
   if (value.includes(BASE_TOKEN)) return value;
   if (/[。！？.!?]$/.test(value)) return value;
-  return /[\u4e00-\u9fff]/.test(value) ? `${value}。` : `${value}.`;
+  return language === "zh" ? `${value}。` : `${value}.`;
 }
 
 function clause(text) {
@@ -345,7 +361,7 @@ function clause(text) {
 
 function buildTextPrompt({ base = "", beat = "" } = {}) {
   const content = joinPromptParts([base, beat])
-    || "【an adult person with a distinctive appearance and clothing】 performs 【a clear main action】, moving from 【the starting state】 to 【the ending state】 with readable facial expression and hand detail";
+    || "An adult person with a distinctive appearance and clothing performs a clear main action, moving from a clear starting state to a clear ending state with readable facial expression and hand detail";
   return `integrated_multimodal_description: [Shot 1] ${sentence(content)}
 The shot is one continuous take in 【地点与时间】. Begin with 【主体起始姿态与画面构图】, then show a causal action chain: 【动作 1】 → 【动作 2】 → 【接触/反应/落定状态】. Camera: 【景别与机位】, 【固定/推近/拉远/跟随/环绕】 at 【速度与幅度】. Lighting: 【光源方向、色温、明暗反差】. Keep 【服装、道具、空间关系】 consistent, with honest skin, fabric and surface texture.
 
@@ -356,19 +372,9 @@ non_diegetic_music: N/A`;
 
 function buildTextDialoguePrompt({ base = "", beat = "" } = {}) {
   const content = joinPromptParts([base, beat])
-    || "【the main character】 speaks to the camera with 【a clear emotion and intention】, breathing naturally, blinking and using small hand gestures";
-  return `subject_definitions:
-<Subject 1>: 【年龄/性别/外观/发型/服装】, with a stable face, voice and speaking rhythm.
-
-summary:
-[reference generation] A single continuous talking-head shot of <Subject 1> in 【地点】, delivering one short spoken line to the camera with natural body language.
-
-retention_analysis:
-<Subject 1> (throughout [Shot 1]): identity, hairstyle, skin tone, wardrobe and body proportions newly_generated but kept consistent across the shot.
-
-detailed_description:
-[Shot 1] ${sentence(content)}
-Use a smartphone or 35mm camera at eye level for a 【近景/半身】 composition, with 【固定/轻微手持】, flat or practical 【光线】, and deep enough focus to keep the room readable. <Subject 1> (S1), speaking in a 【语气、语速、音量】 voice close to the microphone, says: <d>[English] 【逐字台词，控制在每秒 2–3 个词】</d>. After speaking, hold a short natural pause and blink once.
+    || "A main character speaks to the camera with a clear emotion and intention, breathing naturally, blinking and using small hand gestures";
+  return `integrated_multimodal_description: [Shot 1] ${sentence(content)}
+Use a smartphone or 35mm camera at eye level for a 【近景/半身】 composition, with 【固定/轻微手持】, flat or practical 【光线】, and deep enough focus to keep the room readable. The main character (S1), speaking in a 【语气、语速、音量】 voice close to the microphone, says: <d>[English] 【逐字台词，控制在每秒 2–3 个词】</d>. After speaking, hold a short natural pause and blink once.
 
 overall_soundscape: 【室内底噪】, soft breathing, subtle clothing movement, close microphone proximity.
 
@@ -377,11 +383,11 @@ non_diegetic_music: N/A`;
 
 function buildTextProductPrompt({ base = "", beat = "" } = {}) {
   const content = joinPromptParts([base, beat])
-    || "【the featured product】 sits on 【a clean tabletop setting】 while the camera reveals 【its key material and functional details】";
+    || "A featured product sits on a clean tabletop setting while the camera reveals its key material and functional details";
   return `integrated_multimodal_description: [Shot 1] ${sentence(content)}
 This is a clean product commercial shot in one continuous take. The product starts at 【起始构图】, then the camera performs a 【缓慢推近/横移/俯拍/环绕】 to reveal 【材质、结构、按键、纹理或使用方式】. Use a 【35mm/50mm/90mm macro】 lens, controlled 【柔光/硬光/窗光】 from 【方向】, crisp reflections, honest material texture, and a restrained 【配色】 background. Keep the product shape, logo placement and proportions consistent; no on-screen text.
 
-overall_soundscape: Subtle 【产品放置声、开合声、液体声、布料声】 with a quiet studio room tone.
+overall_soundscape: 【产品放置声、开合声、液体声、布料声】 with a quiet studio room tone.
 
 non_diegetic_music: 【可选：低音量、节奏克制的氛围音乐；不需要写 N/A】`;
 }
@@ -395,7 +401,7 @@ function buildFramesPrompt({ base = "", beat = "", frames, hasFirstFrame, hasLas
   } else if (hasFirstFrame && !hasLastFrame) {
     body = `integrated_multimodal_description: [Shot 1] Start exactly on the provided opening frame. ${sentence(content || "【首帧中的主体、构图与起始动作】")} Then the subject moves through 【动作/位移/表情变化】 while keeping the opening frame's 【外观、服装、空间关系与光线】. Camera: 【固定/轻微推进/跟随】. One continuous take.`;
   } else {
-    body = `integrated_multimodal_description: [Shot 1] Start exactly on the provided opening frame. ${sentence(content || "【首帧状态与起始动作】")} The subject moves through 【动作/位移/形变】 and 【中间过程与环境变化】, then the motion resolves precisely into the provided closing frame's 【姿态、构图与光线】. Camera: 【固定/轻微推进/拉远】. One continuous take, no cut, no ghosting.`;
+    body = `integrated_multimodal_description: [Shot 1] Start exactly on the provided opening frame. ${sentence(content || "【首帧状态与起始动作】")} The subject moves through 【动作/位移/形变】, with 【中间过程与环境变化】, then the motion resolves precisely into the provided closing frame's 【姿态、构图与光线】. Camera: 【固定/轻微推进/拉远】. One continuous take, no cut, no ghosting.`;
   }
   return `${instruction}
 
@@ -408,7 +414,7 @@ non_diegetic_music: N/A`;
 
 function buildFirstFramePrompt({ base = "", beat = "", frames } = {}) {
   const content = joinPromptParts([base, beat])
-    || "【the main subject】 starts from the opening pose and performs 【a clear main action】, with 【a slow follow with a gentle push-in】";
+    || "The main subject performs a clear main action with natural body movement";
   return `${frameAlignmentInstruction({ hasFirstFrame: true, hasLastFrame: false, frames })}
 
 integrated_multimodal_description: [Shot 1] Start exactly on the provided opening frame. ${sentence(content)}
@@ -421,7 +427,7 @@ non_diegetic_music: N/A`;
 
 function buildLastFramePrompt({ base = "", beat = "", frames } = {}) {
   const content = joinPromptParts([base, beat])
-    || "【the main subject】 enters from a plausible earlier state, performs 【a clear main action】, and arrives precisely at the closing frame";
+    || "The main subject performs a clear main action and arrives precisely at the closing frame";
   return `${frameAlignmentInstruction({ hasFirstFrame: false, hasLastFrame: true, frames })}
 
 integrated_multimodal_description: [Shot 1] Begin from a plausible earlier state and move continuously toward the provided closing frame. ${sentence(content)}
@@ -434,7 +440,7 @@ non_diegetic_music: N/A`;
 
 function buildTransitionPrompt({ base = "", beat = "", frames } = {}) {
   const content = joinPromptParts([base, beat])
-    || "【the main subject】 moves from the opening state through 【intermediate action and environmental change】 to the closing frame";
+    || "The main subject moves from the opening state through intermediate action and environmental change to the closing frame";
   return `${frameAlignmentInstruction({ hasFirstFrame: true, hasLastFrame: true, frames })}
 
 integrated_multimodal_description: [Shot 1] Start exactly on the provided opening frame. ${sentence(content)}
@@ -447,7 +453,7 @@ non_diegetic_music: N/A`;
 
 function buildLoopPrompt({ base = "", beat = "", frames } = {}) {
   const content = joinPromptParts([base, beat])
-    || "【subtle repeating motion such as rain, flame, breathing, fabric movement or ambient motion】";
+    || "Subtle repeating motion such as rain, flame, breathing, fabric movement or ambient motion";
   return `${frameAlignmentInstruction({ hasFirstFrame: true, hasLastFrame: true, frames })}
 
 integrated_multimodal_description: [Shot 1] A seamless visual loop using the same image as the opening and closing frame. ${sentence(content)}
@@ -523,7 +529,7 @@ function buildCharacterSwapPrompt({
   const reuseAudio = audioMode === "forced";
   const silent = audioMode === "none";
   const audioRetention = reuseAudio
-    ? "\n<Audio 1> (throughout [Shot 1]): original voice, room tone and synchronized action sounds fully_copy from <Audio 1>."
+    ? "\n<Audio 1> (throughout [Shot 1]): original voice, room tone and synchronized action sounds fully_preserved from <Audio 1>."
     : "";
   const soundscape = reuseAudio
     ? "Match <Audio 1>: original voice, room tone and synchronized action sounds."
@@ -574,7 +580,7 @@ function buildCharacterSpeechPrompt({
     ? `<Picture 1> is the target character: the person whose face, eyes, eyebrows, nose, lips, skin tone, hairstyle, ${bodyAndOutfit} are visible in <Picture 1>.`
     : `<Subject 1> is the target character defined by ${identitySource}${appearanceNote}: the person whose face, eyes, eyebrows, nose, lips, skin tone, hairstyle, ${bodyAndOutfit} are visible in that reference.`;
   return `subject_definitions:
-Video 1 is the source performance video for the editing task.
+<Video 1> is the source performance video for the editing task.
 ${targetDefinition}
 <Subject 1> is the person from ${identitySource}${appearanceNote}. The final video shows <Subject 1> in place of the performer from <Video 1>.
 
@@ -584,7 +590,7 @@ summary:
 retention_analysis:
 <Subject 1> (throughout [Shot 1]): face, facial identity, skin texture, hairstyle, body build, gender presentation, shoulder width, chest, waist, hips, limb proportions, complete outfit and accessories fully_preserved from ${identitySource}. The visible body is the target person's body.
 <Video 1> (throughout [Shot 1]): posture, head movement, hand gestures, camera framing, camera movement, scene layout, background and lighting attribute_transfer from <Video 1>.
-The new spoken voice is newly_generated and must remain stable throughout the shot.
+The new spoken voice is newly generated for this shot and must remain stable throughout the shot.
 
 detailed_description:
 [Shot 1] ${extraDirection}A live-action shot with the same framing and camera movement as <Video 1>. <Subject 1> has the same face, eyes, eyebrows, nose, lips, skin tone, hairstyle, body build, gender presentation, shoulder width, chest, waist, hips, limb proportions, complete outfit (top, jacket or outerwear, bottom, shoes, belt if present, accessories) as ${identitySource}${appearanceNote}; the face is clearly readable whenever it is visible. The target person's body and complete outfit replace the source performer's body and clothing completely; only the body motion, pose, gestures and camera path come from <Video 1>. <Subject 1> (S1), speaking in a 【语气、语速、年龄感】 voice close to the microphone, says: <d>[English] 【逐字台词，按每秒 2–3 个词控制】</d>. Lip movement, breathing and small facial reactions follow the new line. The scene, background, shadows and lighting match <Video 1>.
@@ -629,15 +635,15 @@ function buildTwoSpeakerPrompt({ base = "", beat = "" } = {}) {
   const content = joinPromptParts([base, beat])
     || "Two people have a short natural exchange in the same room.";
   return `subject_definitions:
-<Subject 1>: The first person from <Picture 1>, with a stable face, hairstyle, wardrobe and voice from <Audio 1>.
-<Subject 2>: The second person from <Picture 2>, with a stable face, hairstyle, wardrobe and voice from <Audio 2>.
+<Subject 1>: The first person from <Picture 1>, with the face, hairstyle and wardrobe defined by <Picture 1> and the voice referenced from <Audio 1>.
+<Subject 2>: The second person from <Picture 2>, with the face, hairstyle and wardrobe defined by <Picture 2> and the voice referenced from <Audio 2>.
 
 summary:
-[reference generation + audio reference] A single continuous two-person dialogue inside 【地点】. ${sentence(content)}
+[reference generation + audio reference] A single continuous two-person dialogue inside 【地点】.
 
 retention_analysis:
-<Subject 1> (throughout [Shot 1]): face, hair, wardrobe and body proportions partially_preserved from <Picture 1>; voice timbre reference from <Audio 1>.
-<Subject 2> (throughout [Shot 1]): face, hair, wardrobe and body proportions partially_preserved from <Picture 2>; voice timbre reference from <Audio 2>.
+<Subject 1> (throughout [Shot 1]): face, hair, wardrobe and body proportions partially_preserved from <Picture 1>; voice timbre weak_reference from <Audio 1>.
+<Subject 2> (throughout [Shot 1]): face, hair, wardrobe and body proportions partially_preserved from <Picture 2>; voice timbre weak_reference from <Audio 2>.
 Keep eyelines, screen direction and distance between the two people consistent.
 
 detailed_description:
@@ -665,11 +671,9 @@ detailed_description:
 [Shot 1] ${sentence(content)}
 Define subject position, action chain, camera movement, environment, light source and final frame. Do not copy the source background unless it is explicitly described.
 
-overall_soundscape:
-【与画面同步的环境声与动作音效】
+overall_soundscape: 【与画面同步的环境声与动作音效】
 
-non_diegetic_music:
-N/A`;
+non_diegetic_music: N/A`;
 }
 
 function buildReferenceMotionPrompt({ base = "", beat = "", frames } = {}) {
@@ -677,6 +681,7 @@ function buildReferenceMotionPrompt({ base = "", beat = "", frames } = {}) {
     || "Transfer the choreography, camera rhythm and pacing from the video to the new subject.";
   return `subject_definitions:
 <Subject 1>: The performer from <Picture 1>, keeping the exact face, hairstyle, skin tone, outfit silhouette, colors and body proportions.
+<Video 1>: Motion, choreography, framing and camera rhythm reference only.
 <Scene 1>: 【新的场景、空间与光线】.
 
 summary:
@@ -685,7 +690,7 @@ summary:
 retention_analysis:
 <Subject 1> (throughout [Shot 1]): identity, hairstyle, outfit design and body proportions fully_preserved from <Picture 1>.
 <Video 1> (throughout [Shot 1]): choreography timing, weight shifts, hand accents, travel direction, framing and camera rhythm attribute_transfer from <Video 1>.
-<Scene 1> is newly_generated from the written description.
+The new scene <Scene 1> is generated from the written description.
 
 detailed_description:
 [Shot 1] ${sentence(content)}
@@ -708,7 +713,7 @@ summary:
 
 retention_analysis:
 <Subject 1> (throughout [Shot 1]): face, hair, wardrobe and body proportions fully_preserved from <Picture 1>.
-<Audio 1> (throughout [Shot 1]): vocal timbre, rhythm and speaking energy reference from <Audio 1>; do not copy background noise.
+<Audio 1> (throughout [Shot 1]): vocal timbre, rhythm and speaking energy weak_reference from <Audio 1>; do not copy background noise.
 
 detailed_description:
 [Shot 1] ${sentence(content)}
@@ -724,6 +729,8 @@ function buildReferenceFusionPrompt({ base = "", beat = "", frames } = {}) {
     || "Combine the subject, motion, camera and sound references into one new shot.";
   return `subject_definitions:
 <Subject 1>: The performer from <Picture 1>, keeping the exact face, hairstyle, outfit design, colors and body proportions.
+<Video 1>: Motion, choreography, framing and camera rhythm reference only.
+<Audio 1>: Rhythm, energy or voice reference only.
 <Scene 1>: 【新场景与光线】.
 
 summary:
@@ -746,18 +753,18 @@ non_diegetic_music: N/A`;
 function buildExtendPrompt({ base = "", beat = "" } = {}) {
   const content = joinPromptParts([base, beat])
     || "The subject continues from the previous clip's final action: the next action, expression change and interaction";
-  return `integrated_multimodal_description: [Shot 1] Continue from the final frame of the previous clip, keeping 【the existing subject appearance, clothing, setting, lighting and composition】. ${sentence(content)} Keep motion continuous; do not reset spatial relationships or the visual style. End in 【a stable settling state for this segment】.
+  return `integrated_multimodal_description: [Shot 1] Continue from the final frame of the previous clip, keeping the existing subject appearance, clothing, setting, lighting and composition. ${sentence(content)} Keep motion continuous; do not reset spatial relationships or the visual style. End in a stable settling state for this segment.
 
-overall_soundscape: 【continue the previous ambience and add new synchronized action sounds】
+overall_soundscape: Continue the previous ambience and add new synchronized action sounds.
 
 non_diegetic_music: N/A`;
 }
 
 function buildExtendDialoguePrompt({ base = "", beat = "" } = {}) {
   const content = joinPromptParts([base, beat])
-    || "【the main character】 continues speaking from the previous clip's final frame, keeping action, eyeline and breathing continuous";
+    || "The main character continues speaking from the previous clip's final frame, keeping action, eyeline and breathing continuous";
   return `integrated_multimodal_description: [Shot 1] Continue directly from the final frame of the source clip. ${sentence(content)}
-Keep the subject's face, wardrobe, scene layout, camera angle and light direction unchanged. <Subject 1> (S1), speaking in a 【语气与语速】 voice, says: <d>[English] 【逐字台词】</d>. Match lip movement, breathing and hand gestures to the new line, then settle into a stable final pose.
+Keep the subject's face, wardrobe, scene layout, camera angle and light direction unchanged. The main character (S1), speaking in a 【语气与语速】 voice, says: <d>[English] 【逐字台词】</d>. Match lip movement, breathing and hand gestures to the new line, then settle into a stable final pose.
 
 overall_soundscape: Continue the existing room tone without a reset, plus close breathing, cloth movement and synchronized action sounds.
 
@@ -766,7 +773,7 @@ non_diegetic_music: N/A`;
 
 function buildExtendAmbientPrompt({ base = "", beat = "" } = {}) {
   const content = joinPromptParts([base, beat])
-    || "【环境继续变化：雨势、风、烟雾、灯光、交通或人群】";
+    || "Rain, wind, smoke, lights, traffic or a crowd continues to change subtly";
   return `integrated_multimodal_description: [Shot 1] Continue seamlessly from the source clip's final frame. ${sentence(content)}
 Keep the camera framing, light direction and scene geometry unchanged. Do not introduce a new subject or cut to another location. Let the existing environment move continuously and finish on a stable frame suitable for another continuation.
 
@@ -777,20 +784,20 @@ non_diegetic_music: N/A`;
 
 function buildDubPrompt({ base = "", beat = "" } = {}) {
   const content = joinPromptParts([base, beat])
-    || "【an adult speaker with a clear voice, tone and speaking pace】 says: <d>[English] 【replace this with the exact spoken line】</d>, then closes their mouth";
-  return `integrated_multimodal_description: [Shot 1] Keep the original video picture unchanged and regenerate only the audio. ${sentence(content)} 【action sounds and ambience】 stay synchronized with the picture.
+    || "An adult speaker with a clear voice, tone and speaking pace says: <d>[English] Replace this with the exact spoken line</d>, then closes their mouth";
+  return `integrated_multimodal_description: [Shot 1] Keep the original video picture unchanged and regenerate only the audio. ${sentence(content)} Action sounds and ambience stay synchronized with the picture.
 
-overall_soundscape: 【indoor room tone, footsteps, fabric movement and breathing】
+overall_soundscape: Indoor room tone, footsteps, fabric movement and breathing.
 
-non_diegetic_music: 【N/A unless music is explicitly requested】`;
+non_diegetic_music: N/A`;
 }
 
 function buildEditPrompt({ base = "", beat = "" } = {}) {
   const content = joinPromptParts([base, beat])
-    || "【the intended new appearance, material, color, action and lighting】";
-  return `integrated_multimodal_description: [Shot 1] Keep 【the protected areas, subject, background and composition】 in the canvas unchanged. Only change 【the selected object】 inside the mask from 【its current state】 to 【the intended final state】: ${sentence(content)} Blend the edited area naturally into the surrounding scene with clean edges. Do not change the camera, depth of field or overall lighting, and avoid seams, ghosting, flicker or extra objects.
+    || "the intended new appearance, material, color, action and lighting";
+  return `integrated_multimodal_description: [Shot 1] Keep the protected areas, subject, background and composition in the canvas unchanged. Only change the selected object inside the mask from its current state to the intended final state: ${sentence(content)} Blend the edited area naturally into the surrounding scene with clean edges. Do not change the camera, depth of field or overall lighting, and avoid seams, ghosting, flicker or extra objects.
 
-overall_soundscape: 【preserve the original ambience, or describe new sounds caused by the edited action】
+overall_soundscape: Preserve the original ambience, or describe new sounds caused by the edited action.
 
 non_diegetic_music: N/A`;
 }
@@ -798,7 +805,9 @@ non_diegetic_music: N/A`;
 function buildImagePrompt({ base = "", beat = "" } = {}) {
   const content = joinPromptParts([base, beat])
     || "【主体：年龄、性别、外观、服装与姿态】";
-  return `${clause(content)}. 【景别与构图】, inside 【场景与环境】, lit by 【光源方向、色温与明暗反差】. Use a 【28mm/35mm/50mm/90mm】 lens at 【机位与距离】, with 【景深】, honest skin and material texture, natural color and restrained grain. The subject is complete and cleanly framed; no text, watermark, extra limbs or distortion.`;
+  const lead = clause(content);
+  const capitalized = `${lead.charAt(0).toUpperCase()}${lead.slice(1)}`;
+  return `${capitalized}. 【景别与构图】, inside 【场景与环境】, lit by 【光源方向、色温与明暗反差】. Use a 【28mm/35mm/50mm/90mm】 lens at 【机位与距离】, with 【景深】, honest skin and material texture, natural color and restrained grain. The subject is complete and cleanly framed; no text, watermark, extra limbs or distortion.`;
 }
 
 function buildImageOutfitPrompt({ base = "", beat = "" } = {}) {
@@ -813,7 +822,7 @@ function buildImageFacePrompt({ base = "", beat = "" } = {}) {
 
 function buildImageFaceSwapPrompt({ base = "", beat = "" } = {}) {
   const content = joinPromptParts([base, beat]);
-  return `Photorealistic face swap portrait. Use <Picture 2> as the unchanging base photograph: preserve its exact body, pose, hand positions, hairstyle, outfit, background, camera angle, framing, lighting direction, color grading and depth of field. Replace only the face with the identity of the person from <Picture 1>: keep the exact facial structure, eyes, eyebrows, nose, lips, jawline, skin tone, age appearance and natural expression from <Picture 1>, adapted to the head angle and light of <Picture 2>. Match skin texture, pores, shadows and grain to the target photo; seamless jawline and hairline with no seams, no double face, no duplicated features, and no change to the body or background. Use a 【50mm or 85mm】 lens under 【soft natural light or available light】. No text, watermark or extra people.${content ? ` Additional direction: ${sentence(content)}` : ""}`;
+  return `Photorealistic face swap portrait. Use <Picture 2> as the unchanging base photograph: preserve its exact body, pose, hand positions, hairstyle, outfit, background, camera angle, framing, lighting direction, color grading and depth of field. Replace only the face with the identity of the person from <Picture 1>: keep the exact facial structure, eyes, eyebrows, nose, lips, jawline, skin tone, age appearance and natural expression from <Picture 1>, adapted to the head angle and light of <Picture 2>. Match skin texture, pores, shadows and grain to the target photo; seamless jawline and hairline with no seams, no double face, no duplicated features, and no change to the body or background. Use a 50mm or 85mm lens under soft natural light or available light. No text, watermark or extra people.${content ? ` Additional direction: ${sentence(content)}` : ""}`;
 }
 
 function buildImageEditPrompt({ base = "", beat = "" } = {}) {
@@ -830,8 +839,8 @@ function buildImageProductPrompt({ base = "", beat = "" } = {}) {
 
 function buildTextPromptZh({ base = "", beat = "" } = {}) {
   const content = joinPromptParts([base, beat])
-    || "一位【年龄/性别】的【角色外观与服装】正在【主要动作】，从【起始状态】到【结束状态】，表情与手部细节清晰";
-  return `integrated_multimodal_description: [Shot 1] ${sentence(content)}
+    || "一位【年龄/性别】，【角色外观与服装】，正在完成【主要动作】，从【起始状态】到【结束状态】，表情与手部细节清晰";
+  return `integrated_multimodal_description: [Shot 1] ${sentence(content, "zh")}
 这是一个连续长镜头，发生在【地点与时间】。以【主体起始姿态与画面构图】开始，随后呈现清晰的因果动作链：【动作 1】→【动作 2】→【接触/反应/落定状态】。镜头：【景别与机位】，【固定/推近/拉远/跟随/环绕】，速度与幅度保持【速度与幅度】。光线：【光源方向、色温与明暗反差】。保持【服装、道具、空间关系】连贯，皮肤、织物与表面质感真实。
 
 overall_soundscape: 【环境底噪】，以及【与动作同步的脚步、衣物、道具、呼吸或交通声】
@@ -842,18 +851,8 @@ non_diegetic_music: N/A`;
 function buildTextDialoguePromptZh({ base = "", beat = "" } = {}) {
   const content = joinPromptParts([base, beat])
     || "【角色】面对镜头说出【情绪与目的】，同时保持自然呼吸、眨眼和轻微手势";
-  return `subject_definitions:
-<Subject 1>: 【年龄/性别/外观/发型/服装】，面部、声音与说话节奏保持稳定。
-
-summary:
-[reference generation] <Subject 1> 在【地点】面对镜头说出一句简短台词，身体语言自然，单镜连续拍摄。
-
-retention_analysis:
-<Subject 1>（贯穿 [Shot 1]）：身份、发型、肤色、服装与身体比例在本镜内保持稳定。
-
-detailed_description:
-[Shot 1] ${sentence(content)}
-使用【近景/半身】手机或 35mm 视角，平视机位，【固定/轻微手持】摄影，【光线】真实自然，景深足以保留环境细节。<Subject 1>（S1）以【语气、语速、音量】靠近麦克风说：<d>[Chinese]【逐字台词，控制在每秒 2–3 个词】</d>。说完后自然停顿并眨眼一次。
+  return `integrated_multimodal_description: [Shot 1] ${sentence(content, "zh")}
+使用手机或 35mm 镜头、平视机位拍摄【近景/半身】构图，【固定/轻微手持】，采用平实或实际的【光线】，景深足以保留环境可读性。主要人物（S1）以【语气、语速、音量】靠近麦克风说：<d>[Chinese]【逐字台词，控制在每秒 2–3 个词】</d>。说完后自然停顿片刻并眨眼一次。
 
 overall_soundscape: 【室内底噪】，轻柔呼吸、细微衣物摩擦，近场麦克风质感。
 
@@ -863,7 +862,7 @@ non_diegetic_music: N/A`;
 function buildTextProductPromptZh({ base = "", beat = "" } = {}) {
   const content = joinPromptParts([base, beat])
     || "【产品名称与外观】放在【台面/场景】中，镜头展示【关键材质与功能细节】";
-  return `integrated_multimodal_description: [Shot 1] ${sentence(content)}
+  return `integrated_multimodal_description: [Shot 1] ${sentence(content, "zh")}
 这是一条干净的产品广告单镜长镜头。产品从【起始构图】开始，镜头以【缓慢推近/横移/俯拍/环绕】展示【材质、结构、按键、纹理或使用方式】。使用【35mm/50mm/90mm macro】镜头，来自【方向】的【柔光/硬光/窗光】，反射清晰，材质真实，背景使用克制的【配色】，产品形状、logo 位置与比例保持一致，画面无文字。
 
 overall_soundscape: 轻微的【产品放置声、开合声、液体声、布料声】，以及安静的棚拍室内底噪。
@@ -881,11 +880,11 @@ function buildFramesPromptZh({ base = "", beat = "", frames, hasFirstFrame, hasL
   });
   let body;
   if (hasLastFrame && !hasFirstFrame) {
-    body = `integrated_multimodal_description: [Shot 1] 从一个合理的前序状态开始：${sentence(content || "【主体、场景与起始动作】")}主体随后沿清晰路径运动，构图、姿态与光线逐渐收束到提供的尾帧状态。镜头：【固定/轻微推进/拉远】。单镜连续拍摄，不剪切，不跳帧，不重影。`;
+    body = `integrated_multimodal_description: [Shot 1] 从一个合理的前序状态开始：${sentence(content || "【主体、场景与起始动作】", "zh")}主体随后沿清晰路径运动，构图、姿态与光线逐渐收束到提供的尾帧状态。镜头：【固定/轻微推进/拉远】。单镜连续拍摄，不剪切，不跳帧，不重影。`;
   } else if (hasFirstFrame && !hasLastFrame) {
-    body = `integrated_multimodal_description: [Shot 1] 从提供的首帧精确开始。${sentence(content || "【首帧中的主体、构图与起始动作】")}随后主体完成【动作/位移/表情变化】，并保持首帧的【外观、服装、空间关系与光线】。镜头：【固定/轻微推进/跟随】。单镜连续拍摄。`;
+    body = `integrated_multimodal_description: [Shot 1] 从提供的首帧精确开始。${sentence(content || "【首帧中的主体、构图与起始动作】", "zh")}随后主体完成【动作/位移/表情变化】，并保持首帧的【外观、服装、空间关系与光线】。镜头：【固定/轻微推进/跟随】。单镜连续拍摄。`;
   } else {
-    body = `integrated_multimodal_description: [Shot 1] 从提供的首帧精确开始。${sentence(content || "【首帧状态与起始动作】")}主体经过【动作/位移/形变】与【中间过程与环境变化】，最终精确落入提供尾帧的【姿态、构图与光线】。镜头：【固定/轻微推进/拉远】。单镜连续拍摄，不剪切，不重影。`;
+    body = `integrated_multimodal_description: [Shot 1] 从提供的首帧精确开始。${sentence(content || "【首帧状态与起始动作】", "zh")}主体先呈现【动作/位移/形变】，并经历【中间过程与环境变化】，最终精确落入提供尾帧的【姿态、构图与光线】。镜头：【固定/轻微推进/拉远】。单镜连续拍摄，不剪切，不重影。`;
   }
   return `${instruction}
 
@@ -898,10 +897,10 @@ non_diegetic_music: N/A`;
 
 function buildFirstFramePromptZh({ base = "", beat = "", frames } = {}) {
   const content = joinPromptParts([base, beat])
-    || "【主体】从首帧姿态开始完成【动作】，镜头【固定/轻微推进/跟随】";
+    || "【主体】完成【动作】，身体动作自然连贯";
   return `${frameAlignmentInstruction({ hasFirstFrame: true, hasLastFrame: false, frames, language: "zh" })}
 
-integrated_multimodal_description: [Shot 1] 从提供的首帧精确开始。${sentence(content)}
+integrated_multimodal_description: [Shot 1] 从提供的首帧精确开始。${sentence(content, "zh")}
 保持首帧中的面部、发型、服装、道具、空间布局与光线方向。呈现连续、有因果关系的动作，让衣物、头发与重量自然跟随。镜头：【固定/轻微推进/跟随】，【高度与距离】。不剪切，不跳帧，不出现新主体。
 
 overall_soundscape: 【与动作同步的环境声、脚步、衣物、呼吸和道具声】
@@ -911,10 +910,10 @@ non_diegetic_music: N/A`;
 
 function buildLastFramePromptZh({ base = "", beat = "", frames } = {}) {
   const content = joinPromptParts([base, beat])
-    || "【主体】从合理的先前状态进入画面，完成【动作】，最终精确抵达尾帧";
+    || "【主体】完成【动作】，最终精确抵达尾帧";
   return `${frameAlignmentInstruction({ hasFirstFrame: false, hasLastFrame: true, frames, language: "zh" })}
 
-integrated_multimodal_description: [Shot 1] 从一个合理的前序状态开始，连续运动并逐渐靠近提供的尾帧。${sentence(content)}
+integrated_multimodal_description: [Shot 1] 从一个合理的前序状态开始，连续运动并逐渐靠近提供的尾帧。${sentence(content, "zh")}
 最终姿态、构图、物体位置与光线必须精确落入尾帧。镜头：【固定/轻微推进/拉远】。单镜连续拍摄，不剪切，不重影。
 
 overall_soundscape: 【与动作同步的环境声与音效】
@@ -927,7 +926,7 @@ function buildTransitionPromptZh({ base = "", beat = "", frames } = {}) {
     || "【主体】从首帧状态经过【中间动作与环境变化】抵达尾帧";
   return `${frameAlignmentInstruction({ hasFirstFrame: true, hasLastFrame: true, frames, language: "zh" })}
 
-integrated_multimodal_description: [Shot 1] 从提供的首帧精确开始。${sentence(content)}
+integrated_multimodal_description: [Shot 1] 从提供的首帧精确开始。${sentence(content, "zh")}
 描述一条从开场姿态到结尾姿态的连续运动路径。保持面部、服装、道具与场景身份连贯，让衣物、头发、雨、烟雾或光线随主体运动自然变化。最后一帧必须与尾帧完全一致。镜头：【固定/推进/拉远/跟随】，不剪切。
 
 overall_soundscape: 【连贯的环境底噪与动作音效】
@@ -940,7 +939,7 @@ function buildLoopPromptZh({ base = "", beat = "", frames } = {}) {
     || "【循环动作：雨滴、火焰、呼吸、布料摆动或轻微环境运动】";
   return `${frameAlignmentInstruction({ hasFirstFrame: true, hasLastFrame: true, frames, language: "zh" })}
 
-integrated_multimodal_description: [Shot 1] 使用同一张图作为首帧与尾帧，生成无缝视觉循环。${sentence(content)}
+integrated_multimodal_description: [Shot 1] 使用同一张图作为首帧与尾帧，生成无缝视觉循环。${sentence(content, "zh")}
 使用锁定机位与重复的环境运动。构图、曝光与光源保持固定；最后一帧必须干净地回到开场状态。避免剪切、突然重置的运镜，或新物体进入画面。
 
 overall_soundscape: 【可无缝循环的环境底噪与轻微动作声】
@@ -960,7 +959,7 @@ function buildCharacterSwapPromptZh({
     normalizeCharacterDirection(base, hasPicture, hasRefmod, "zh"),
     beat,
   ]);
-  const extraDirection = content ? ` ${sentence(content)}` : "";
+  const extraDirection = content ? ` ${sentence(content, "zh")}` : "";
   const reference = characterIdentitySource(hasPicture, hasRefmod, "zh");
   const appearance = hasRefmod ? refmodAppearance(refmodDescription) : "";
   const subjectDefinition = appearance
@@ -970,7 +969,7 @@ function buildCharacterSwapPromptZh({
   const reuseAudio = audioMode === "forced";
   const silent = audioMode === "none";
   const audioRetention = reuseAudio
-    ? "\n<Audio 1>（贯穿 [Shot 1]）：原始人声、环境声与同步动作声 fully_copy from <Audio 1>。"
+    ? "\n<Audio 1>（贯穿 [Shot 1]）：原始人声、环境声与同步动作声 fully_preserved from <Audio 1>。"
     : "";
   const soundscape = reuseAudio
     ? "完整匹配 <Audio 1> 的原始人声、环境声与同步动作声，并与口型同步。"
@@ -1012,7 +1011,7 @@ function buildCharacterSpeechPromptZh({
     normalizeCharacterDirection(base, hasPicture, hasRefmod, "zh"),
     beat,
   ]);
-  const extraDirection = content ? `${sentence(content)} ` : "";
+  const extraDirection = content ? `${sentence(content, "zh")} ` : "";
   const identitySource = characterIdentitySource(hasPicture, hasRefmod, "zh");
   const appearance = hasRefmod ? refmodAppearance(refmodDescription) : "";
   const appearanceNote = appearance ? `（${appearance}）` : "";
@@ -1021,7 +1020,7 @@ function buildCharacterSpeechPromptZh({
     ? `<Picture 1> 是目标角色：即 <Picture 1> 中可见的那个人，具有该参考中的面部、眼睛、眉毛、鼻子、嘴唇、肤色、发型、${bodyAndOutfit}。`
     : `<Subject 1> 是由${identitySource}定义的目标角色${appearanceNote}，具有该参考中的面部、眼睛、眉毛、鼻子、嘴唇、肤色、发型、${bodyAndOutfit}。`;
   return `subject_definitions:
-Video 1 是本次视频编辑的源表演视频。
+<Video 1> 是本次视频编辑的源表演视频。
 ${targetDefinition}
 <Subject 1> 是来自 ${identitySource}${appearanceNote} 的人物。成片中以 <Subject 1> 作为画面里的表演者。
 
@@ -1064,7 +1063,7 @@ retention_analysis:
 姿态、表情、手势、镜头角度、背景、天气与光线可以为本镜自然变化。
 
 detailed_description:
-[Shot 1] ${sentence(content)}
+[Shot 1] ${sentence(content, "zh")}
 描述起始姿态、因果动作链、镜头运动、环境、光线方向与最终画面。除非明确要求，不要复制角色参考素材的背景。保持表演连贯，并始终保持${identitySource} 定义的人物身份。
 
 overall_soundscape: 【与动作同步的环境声、脚步、衣物、呼吸和道具声】
@@ -1076,19 +1075,19 @@ function buildTwoSpeakerPromptZh({ base = "", beat = "" } = {}) {
   const content = joinPromptParts([base, beat])
     || "两个人在同一空间里进行一段简短自然的对话。";
   return `subject_definitions:
-<Subject 1>: 来自 <Picture 1> 的第一位人物，面部、发型、服装与声音来自 <Audio 1>。
-<Subject 2>: 来自 <Picture 2> 的第二位人物，面部、发型、服装与声音来自 <Audio 2>。
+<Subject 1>: 来自 <Picture 1> 的第一位人物，面部、发型与服装以 <Picture 1> 为准，声音参考 <Audio 1>。
+<Subject 2>: 来自 <Picture 2> 的第二位人物，面部、发型与服装以 <Picture 2> 为准，声音参考 <Audio 2>。
 
 summary:
-[reference generation + audio reference] 在【地点】内完成一段单镜连续的双人对话。${sentence(content)}
+[reference generation + audio reference] 在【地点】内完成一段单镜连续的双人对话。
 
 retention_analysis:
-<Subject 1>（贯穿 [Shot 1]）：面部、头发、服装与身体比例部分保留自 <Picture 1>；音色参考 <Audio 1>。
-<Subject 2>（贯穿 [Shot 1]）：面部、头发、服装与身体比例部分保留自 <Picture 2>；音色参考 <Audio 2>。
+<Subject 1>（贯穿 [Shot 1]）：面部、头发、服装与身体比例 partially_preserved from <Picture 1>；音色 weak_reference from <Audio 1>。
+<Subject 2>（贯穿 [Shot 1]）：面部、头发、服装与身体比例 partially_preserved from <Picture 2>；音色 weak_reference from <Audio 2>。
 两人之间的视线、画面方向与距离保持连贯。
 
 detailed_description:
-[Shot 1] ${sentence(content)}
+[Shot 1] ${sentence(content, "zh")}
 <Subject 1>（S1）以【语气】的嗓音说：<d>[Chinese]【第一句台词】</d>。<Subject 2>（S2）先做出反应，再以【语气】的嗓音回答：<d>[Chinese]【第二句台词】</d>。对话控制在本镜时长内，保留自然停顿、呼吸与手势。
 
 overall_soundscape: 【室内底噪、衣物摩擦、杯子/桌面等轻微道具声】
@@ -1106,10 +1105,10 @@ summary:
 [reference generation] <Subject 1> 在【新场景】中的 ${frameSecondsLabel(frames)} 秒电影感镜头，只把 <Picture 1> 用作【角色外观 / 场景 / 风格 / 构图】参考。
 
 retention_analysis:
-<Subject 1>（贯穿 [Shot 1]）：部分保留自 <Picture 1>；保持【需要保留的特征】，表情、姿态、背景与光线可以自然变化。
+<Subject 1>（贯穿 [Shot 1]）：partially_preserved from <Picture 1>；保持【需要保留的特征】，表情、姿态、背景与光线可以自然变化。
 
 detailed_description:
-[Shot 1] ${sentence(content)}
+[Shot 1] ${sentence(content, "zh")}
 明确主体位置、动作链、镜头运动、环境、光源与最终画面。除非明确描述，否则不要复制参考图背景。
 
 overall_soundscape: 【与画面同步的环境声与动作音效】
@@ -1122,18 +1121,19 @@ function buildReferenceMotionPromptZh({ base = "", beat = "", frames } = {}) {
     || "把参考视频的舞蹈、镜头节奏与运动速度迁移到新主体上。";
   return `subject_definitions:
 <Subject 1>: 来自 <Picture 1> 的表演者，完整保留面部、发型、肤色、服装轮廓、颜色与身体比例。
+<Video 1>: 仅作为动作、编排、构图与镜头节奏参考。
 <Scene 1>: 【新的场景、空间与光线】。
 
 summary:
 [reference generation] <Subject 1> 在 <Scene 1> 中表演的 ${frameSecondsLabel(frames)} 秒镜头，从 <Video 1> 迁移动作与镜头节奏。
 
 retention_analysis:
-<Subject 1>（贯穿 [Shot 1]）：身份、发型、服装设计与身体比例完整保留自 <Picture 1>。
-<Video 1>（贯穿 [Shot 1]）：动作节奏、重心变化、手势强调、移动方向、构图与镜头节奏来自 <Video 1>。
+<Subject 1>（贯穿 [Shot 1]）：身份、发型、服装设计与身体比例 fully_preserved from <Picture 1>。
+<Video 1>（贯穿 [Shot 1]）：动作节奏、重心变化、手势强调、移动方向、构图与镜头节奏 attribute_transfer from <Video 1>。
 <Scene 1> 根据文字描述新生成。
 
 detailed_description:
-[Shot 1] ${sentence(content)}
+[Shot 1] ${sentence(content, "zh")}
 从与 <Video 1> 相同的身体朝向开始，然后跟随其主要动作节拍，但不要复制原背景。保持全身清晰可读，让衣物、头发与道具自然反应。镜头跟随参考节奏，同时在 <Scene 1> 中保持物理合理。
 
 overall_soundscape: 【新场景的环境底噪与动作声】
@@ -1152,11 +1152,11 @@ summary:
 [reference generation + audio reference] <Subject 1> 在【地点】说话的 ${frameSecondsLabel(frames)} 秒单镜表演，只把 <Audio 1> 作为声音参考。
 
 retention_analysis:
-<Subject 1>（贯穿 [Shot 1]）：面部、头发、服装与身体比例完整保留自 <Picture 1>。
-<Audio 1>（贯穿 [Shot 1]）：音色、节奏与说话能量参考自 <Audio 1>，不复制背景噪声。
+<Subject 1>（贯穿 [Shot 1]）：面部、头发、服装与身体比例 fully_preserved from <Picture 1>。
+<Audio 1>（贯穿 [Shot 1]）：音色、节奏与说话能量 weak_reference from <Audio 1>，不复制背景噪声。
 
 detailed_description:
-[Shot 1] ${sentence(content)}
+[Shot 1] ${sentence(content, "zh")}
 <Subject 1>（S1）以接近 <Audio 1> 的嗓音说：<d>[Chinese]【逐字台词】</d>。使用【近景/半身】构图、自然眨眼与小幅手势。口型、呼吸与停顿必须贴合台词。
 
 overall_soundscape: 【场景底噪与轻微动作声】
@@ -1169,18 +1169,20 @@ function buildReferenceFusionPromptZh({ base = "", beat = "", frames } = {}) {
     || "把人物、动作、镜头与声音参考融合成一个新镜头。";
   return `subject_definitions:
 <Subject 1>: 来自 <Picture 1> 的表演者，保留面部、发型、服装设计、颜色与身体比例。
+<Video 1>: 仅作为动作、编排、构图与镜头节奏参考。
+<Audio 1>: 仅作为节奏、能量或声音参考。
 <Scene 1>: 【新场景与光线】。
 
 summary:
 [reference generation + audio reference] <Subject 1> 在 <Scene 1> 中的 ${frameSecondsLabel(frames)} 秒连续镜头，使用 <Picture 1> 定义身份、<Video 1> 定义动作与镜头节奏、<Audio 1> 定义能量或声音参考。
 
 retention_analysis:
-<Subject 1>（贯穿 [Shot 1]）：身份、面部、发型、服装与身体比例完整保留自 <Picture 1>。
-<Video 1>（贯穿 [Shot 1]）：动作编排、镜头方向、时间与动作幅度来自 <Video 1>。
-<Audio 1>（贯穿 [Shot 1]）：节奏、能量或音色弱参考自 <Audio 1>。
+<Subject 1>（贯穿 [Shot 1]）：身份、面部、发型、服装与身体比例 fully_preserved from <Picture 1>。
+<Video 1>（贯穿 [Shot 1]）：动作编排、镜头方向、时间与动作幅度 attribute_transfer from <Video 1>。
+<Audio 1>（贯穿 [Shot 1]）：节奏、能量或音色 weak_reference from <Audio 1>。
 
 detailed_description:
-[Shot 1] ${sentence(content)}
+[Shot 1] ${sentence(content, "zh")}
 跟随 <Video 1> 的主要动作与镜头节拍，但把动作放进新描述的场景中。全程保持主体身份与服装清晰。不剪切，不叠加参考画面。
 
 overall_soundscape: 【新场景底噪与动作声，并与 <Audio 1> 的能量或节奏一致】
@@ -1191,7 +1193,7 @@ non_diegetic_music: N/A`;
 function buildExtendPromptZh({ base = "", beat = "" } = {}) {
   const content = joinPromptParts([base, beat])
     || "【主体】从上一段结束时的动作继续：接下来的新动作、表情变化与互动";
-  return `integrated_multimodal_description: [Shot 1] 承接上一段视频结尾的【主体外观、服装、场景、光线与构图】。${sentence(content)}动作保持连贯，空间关系与画面风格不重置，最后【本段收束状态】。
+  return `integrated_multimodal_description: [Shot 1] 承接上一段视频结尾的【主体外观、服装、场景、光线与构图】。${sentence(content, "zh")}动作保持连贯，空间关系与画面风格不重置，最后抵达【本段收束状态】。
 
 overall_soundscape: 【延续上一段的环境底噪，并补充新的动作音效】
 
@@ -1201,8 +1203,8 @@ non_diegetic_music: N/A`;
 function buildExtendDialoguePromptZh({ base = "", beat = "" } = {}) {
   const content = joinPromptParts([base, beat])
     || "【角色】从上一段结尾继续开口说话，动作、视线与呼吸保持连续";
-  return `integrated_multimodal_description: [Shot 1] 直接从源视频最后一帧继续。${sentence(content)}
-主体面部、服装、场景布局、镜头角度与光线方向保持不变。<Subject 1>（S1）以【语气与语速】的嗓音说：<d>[Chinese]【逐字台词】</d>。口型、呼吸与手势贴合新台词，随后落定到稳定姿态。
+  return `integrated_multimodal_description: [Shot 1] 直接从源视频最后一帧继续。${sentence(content, "zh")}
+主体面部、服装、场景布局、镜头角度与光线方向保持不变。主要人物（S1）以【语气与语速】的嗓音说：<d>[Chinese]【逐字台词】</d>。口型、呼吸与手势贴合新台词，随后落定到稳定姿态。
 
 overall_soundscape: 延续已有室内底噪，不重置；加入近场呼吸、衣物摩擦与同步动作声。
 
@@ -1212,7 +1214,7 @@ non_diegetic_music: N/A`;
 function buildExtendAmbientPromptZh({ base = "", beat = "" } = {}) {
   const content = joinPromptParts([base, beat])
     || "【环境继续变化：雨势、风、烟雾、灯光、交通或人群】";
-  return `integrated_multimodal_description: [Shot 1] 从源视频最后一帧无缝继续。${sentence(content)}
+  return `integrated_multimodal_description: [Shot 1] 从源视频最后一帧无缝继续。${sentence(content, "zh")}
 保持镜头构图、光线方向与场景几何不变。不要引入新主体，也不要切到其他地点。让已有环境持续运动，并在稳定的画面上结束，便于继续续写。
 
 overall_soundscape: 延续已有环境声，不重置；只加入画面中可见环境变化产生的声音。
@@ -1222,8 +1224,8 @@ non_diegetic_music: N/A`;
 
 function buildDubPromptZh({ base = "", beat = "" } = {}) {
   const content = joinPromptParts([base, beat])
-    || "【角色】以【年龄/性别/音色/语气/语速】说：<d>[Chinese]【逐字台词】</d>，说完后闭口";
-  return `integrated_multimodal_description: [Shot 1] 画面保持原视频不变，只重制声音。${sentence(content)}【动作音效与环境声】与画面同步。
+    || "【角色】用【语气与语速】的嗓音说：<d>[Chinese]【逐字台词】</d>，说完后闭口";
+  return `integrated_multimodal_description: [Shot 1] 画面保持原视频不变，只重制声音。${sentence(content, "zh")}【动作音效与环境声】保持与画面同步。
 
 overall_soundscape: 【环境底噪与动作音效：室内底噪、脚步、衣物摩擦、呼吸等】
 
@@ -1233,7 +1235,7 @@ non_diegetic_music: 【配乐：乐器、速度与强弱变化；没有配乐写
 function buildEditPromptZh({ base = "", beat = "" } = {}) {
   const content = joinPromptParts([base, beat])
     || "【新外观、材质、颜色、动作与光影描述】";
-  return `integrated_multimodal_description: [Shot 1] 保持画布中【需要保留的区域、人物、背景与构图】完全不变，只将遮罩区域内的【对象】从【原状态】改为【目标状态】：${sentence(content)}修改区域与周围环境自然融合，边缘干净，不改变镜头、景深与整体光线，不出现接缝、重影、闪烁或多余物体。
+  return `integrated_multimodal_description: [Shot 1] 保持画布中【需要保留的区域、人物、背景与构图】完全不变，只将遮罩区域内的【对象】从【原状态】改为【目标状态】：${sentence(content, "zh")}修改区域与周围环境自然融合，边缘干净，不改变镜头、景深与整体光线，不出现接缝、重影、闪烁或多余物体。
 
 overall_soundscape: 【保持原环境声，或描述局部动作产生的新音效】
 
@@ -1243,34 +1245,34 @@ non_diegetic_music: N/A`;
 function buildImagePromptZh({ base = "", beat = "" } = {}) {
   const content = joinPromptParts([base, beat])
     || "【主体：年龄、性别、外观、服装与姿态】";
-  return `${clause(content)}。【景别与构图】，位于【场景与环境】中，由【光源方向、色温与明暗反差】照明。使用【28mm/35mm/50mm/90mm】镜头，【机位与距离】，【景深】，皮肤与材质质感真实，色彩自然，颗粒克制。主体完整、构图干净，无文字、水印、多余肢体或畸变。`;
+  return `${clause(content)}。【景别与构图】，位于【场景与环境】中。光线：【光源方向、色温与明暗反差】。使用【28mm/35mm/50mm/90mm】镜头，【机位与距离】，【景深】，皮肤与材质质感真实，色彩自然，颗粒克制。主体完整、构图干净，无文字、水印、多余肢体或畸变。`;
 }
 
 function buildImageOutfitPromptZh({ base = "", beat = "" } = {}) {
   const content = joinPromptParts([base, beat]);
-  return `编辑风格全身人像，<Picture 1> 中的人物穿着 <Picture 2> 中的完整服装。保留 <Picture 1> 的面部结构、眼睛、眉毛、鼻子、嘴唇、肤色、发型与自然身体比例。迁移 <Picture 2> 的上衣、下装、鞋、配色、面料质感、层次与可见配饰。人物以放松站姿位于【场景与背景】中，由【光线方向与色调】照明，使用【35mm/50mm/90mm】镜头，【机位】。全身从头到脚完整可见，面料织纹与皮肤质感真实，无水印或多余人物。${content ? ` 补充方向：${sentence(content)}` : ""}`;
+  return `编辑风格全身人像，<Picture 1> 中的人物穿着 <Picture 2> 中的完整服装。保留 <Picture 1> 的面部结构、眼睛、眉毛、鼻子、嘴唇、肤色、发型与自然身体比例。迁移 <Picture 2> 的上衣、下装、鞋、配色、面料质感、层次与可见配饰。人物以放松站姿位于【场景与背景】中，由【光线方向与色调】照明，使用【35mm/50mm/90mm】镜头，【机位】。全身从头到脚完整可见，面料织纹与皮肤质感真实，无水印或多余人物。${content ? ` 补充方向：${sentence(content, "zh")}` : ""}`;
 }
 
 function buildImageFacePromptZh({ base = "", beat = "" } = {}) {
   const content = joinPromptParts([base, beat]);
-  return `自然抓拍的【近景/半身】人像，<Picture 1> 中的人物自然融入 <Picture 2> 的环境、机位、姿态方向与实际光线。保留 <Picture 1> 的面部结构、眼睛、眉毛、鼻子、嘴唇、肤色与发型；由 <Picture 2> 决定地点、氛围、配色、构图与情绪。使用【28mm/35mm/50mm】镜头，柔和阴天或实际光线，皮肤毛孔与织物纹理真实，颗粒克制。无文字、水印、多余人物或重复面部特征。${content ? ` 补充方向：${sentence(content)}` : ""}`;
+  return `自然抓拍的【近景/半身】人像，<Picture 1> 中的人物自然融入 <Picture 2> 的环境、机位、姿态方向与实际光线。保留 <Picture 1> 的面部结构、眼睛、眉毛、鼻子、嘴唇、肤色与发型；由 <Picture 2> 决定地点、氛围、配色、构图与情绪。使用【28mm/35mm/50mm】镜头，柔和阴天或实际光线，皮肤毛孔与织物纹理真实，颗粒克制。无文字、水印、多余人物或重复面部特征。${content ? ` 补充方向：${sentence(content, "zh")}` : ""}`;
 }
 
 function buildImageFaceSwapPromptZh({ base = "", beat = "" } = {}) {
   const content = joinPromptParts([base, beat]);
-  return `写实换脸人像：以 <Picture 2> 为完全保留的底图，保持其身体、姿态、手部位置、发型、服装、背景、机位、构图、光线方向、色调与景深不变。只把面部替换为 <Picture 1> 中人物的身份：保留 <Picture 1> 的面部结构、眼睛、眉毛、鼻子、嘴唇、下颌线、肤色、年龄感与自然表情，并自然贴合 <Picture 2> 的头部角度和光线。皮肤纹理、毛孔、阴影与颗粒与目标照片一致，下颌与发际线衔接无痕，无双重面孔、无重复五官，身体与背景不得改变。使用【50mm/85mm】镜头，【柔和自然光/现场光】。无文字、水印或多余人物。${content ? ` 补充方向：${sentence(content)}` : ""}`;
+  return `写实换脸人像：以 <Picture 2> 为完全保留的底图，保持其身体、姿态、手部位置、发型、服装、背景、机位、构图、光线方向、色调与景深不变。只把面部替换为 <Picture 1> 中人物的身份：保留 <Picture 1> 的面部结构、眼睛、眉毛、鼻子、嘴唇、下颌线、肤色、年龄感与自然表情，并自然贴合 <Picture 2> 的头部角度和光线。皮肤纹理、毛孔、阴影与颗粒与目标照片一致，下颌与发际线衔接无痕，无双重面孔、无重复五官，身体与背景不得改变。使用【50mm/85mm】镜头，【柔和自然光/现场光】。无文字、水印或多余人物。${content ? ` 补充方向：${sentence(content, "zh")}` : ""}`;
 }
 
 function buildImageEditPromptZh({ base = "", beat = "" } = {}) {
   const content = joinPromptParts([base, beat])
     || "把【需要修改的对象】改成【目标外观、材质或颜色】";
-  return `以 <Picture 1> 作为原图。${sentence(content)}
+  return `以 <Picture 1> 作为原图。${sentence(content, "zh")}
 保持人物面部、头发、身体姿态、镜头角度、构图、背景布局与光线方向不变。只描述编辑的最终可见结果，不要描述被移除的旧物体。让替换物的透视、比例、阴影与反射匹配原场景。边缘自然，材质真实，无接缝、无重复物体、无文字或水印。`;
 }
 
 function buildImageProductPromptZh({ base = "", beat = "" } = {}) {
   const content = joinPromptParts([base, beat]);
-  return `<Picture 1> 中的产品放置在 <Picture 2> 的场景或台面上的影棚产品摄影。保留 <Picture 1> 中产品的准确形状、比例、logo 位置、材质、颜色与标签字体。由 <Picture 2> 提供台面、背景配色与光线方向。使用【50mm/90mm macro】镜头，【机位】，受控的【key light and fill】，反射清晰，材质真实。产品完整居中，无多余物体、水印或文字变形。${content ? ` 补充方向：${sentence(content)}` : ""}`;
+  return `<Picture 1> 中的产品放置在 <Picture 2> 的场景或台面上的影棚产品摄影。保留 <Picture 1> 中产品的准确形状、比例、logo 位置、材质、颜色与标签字体。由 <Picture 2> 提供台面、背景配色与光线方向。使用【50mm/90mm macro】镜头，【机位】，受控的【key light and fill】，反射清晰，材质真实。产品完整居中，无多余物体、水印或文字变形。${content ? ` 补充方向：${sentence(content, "zh")}` : ""}`;
 }
 
 const STORYBOARD_DRAMA_BEATS = [
@@ -1367,8 +1369,8 @@ export const WORKFLOW_PROMPT_TEMPLATES = [
     workflow: "text",
     label: "对白口播",
     labelEn: "Direct-to-camera dialogue",
-    hint: "六段式结构，包含说话人 (S1)、语气、逐字台词和近景手机口播画面。",
-    hintEn: "Six-part structure with speaker (S1), delivery, verbatim line and a close-up phone-style talking-head shot.",
+    hint: "基础三段式结构，包含说话人 (S1)、语气、逐字台词和近景手机口播画面。",
+    hintEn: "Three-part structure with speaker (S1), delivery, verbatim line and a close-up phone-style talking-head shot.",
     assetHint: "无素材",
     assetHintEn: "No assets",
     split: false,
@@ -1932,17 +1934,6 @@ function templateBeatAt(template, index, language = "zh") {
   return fallback[(index - beats.length) % fallback.length];
 }
 
-function insertBeforeAudioSections(prompt, addition) {
-  const text = String(prompt || "").trim();
-  const audioSection = text.search(/(?:^|\n)\s*overall_soundscape\s*:/i);
-  if (audioSection >= 0) {
-    const prefix = text.slice(0, audioSection).trimEnd();
-    const suffix = text.slice(audioSection).trimStart();
-    return `${prefix}\n${addition}\n\n${suffix}`;
-  }
-  return `${text}\n${addition}`;
-}
-
 export function storyboardSeconds(shots) {
   return storyboardFrameCount(shots) / H3_FPS;
 }
@@ -2123,6 +2114,202 @@ function extractBasePrompt(template, prompt, options = {}) {
   return text;
 }
 
+const H3_PROMPT_SOFT_LIMIT = 6950;
+
+const COMPACT_BEAT_PROMPTS = {
+  text: {
+    en: [
+      "Open on the subject with clear pose, lens and light; begin the main action.",
+      "Push in: develop the next action beat, expression and spatial relationship.",
+      "Cut closer: show hand action, a key prop and the emotional reaction.",
+      "Let the environment and light respond, then land the action and settle.",
+    ],
+    zh: [
+      "以清晰姿态、镜头与光线开场，随后开始主要动作。",
+      "镜头推进：补写下一阶段动作、表情变化与空间关系。",
+      "切到更近景别：交代手部动作、关键道具与情绪反应。",
+      "环境与光线随动作变化，动作落定，镜头减速停稳。",
+    ],
+  },
+  "text-long": {
+    en: [
+      "Establish location, subject, pose, lens and light; begin one continuous action.",
+      "Continue the action; keep wardrobe, props, background and light continuous.",
+      "Move closer or change angle; show reaction, hand detail or new spatial relation.",
+      "Let the environment respond, then settle on a stable frame that can continue.",
+    ],
+    zh: [
+      "建立地点、主体、姿态、镜头与光线，开始一段不剪切的连续动作。",
+      "延续同一动作，保持服装、道具、背景与光线方向连贯。",
+      "平稳推近或改变机位，交代反应、手部细节或新的空间关系。",
+      "让环境随动作变化，动作落定在可继续衔接下一镜的稳定画面。",
+    ],
+  },
+  extend: {
+    en: [
+      "Continue from the previous clip: write the next action, dialogue or environment change.",
+      "Follow the subject as they move; keep wardrobe, scene and light continuous.",
+      "Add a new action phase or interaction; avoid repeating the previous segment.",
+      "Settle the segment; slow the camera and leave a clean handoff to the next part.",
+    ],
+    zh: [
+      "承接上一段结尾：补写紧接着发生的动作、对白或环境变化。",
+      "镜头跟随主体移动：保持服装、场景与光线连续。",
+      "补写新的动作阶段或互动，避免重复上一段内容。",
+      "本段落定：镜头减速或停稳，为下一段留下衔接点。",
+    ],
+  },
+  dub: {
+    en: [
+      "Next line: keep the same speaker's timbre, pace and emotion.",
+      "Add action sounds and ambience synchronized with the picture.",
+      "Let ambience or music evolve as the shot progresses.",
+      "Dialogue ends while ambience continues to the final frame.",
+    ],
+    zh: [
+      "对白进入下一句：保持同一说话人的音色、语速与情绪。",
+      "补写新的动作音效与环境声，并与画面同步。",
+      "环境声或配乐随画面推进变化。",
+      "声音收尾：对白结束，环境声延续到画面结尾。",
+    ],
+  },
+};
+
+const COMPACT_BEAT_CONTEXT = {
+  text: {
+    en: "Consistent subject, wardrobe, location and light.",
+    zh: "主体、服装、场景与光线保持连贯。",
+  },
+  "text-long": {
+    en: "Consistent subject, wardrobe, location and light.",
+    zh: "主体、服装、场景与光线保持连贯。",
+  },
+  extend: {
+    en: "Continue seamlessly from the previous clip.",
+    zh: "从上一段视频结尾无缝继续。",
+  },
+  dub: {
+    en: "Regenerate audio only for the same picture.",
+    zh: "保持原画面不变，只重制声音。",
+  },
+};
+
+const COMPACT_BEAT_SOUNDSCAPE = {
+  text: {
+    en: "Natural ambience and action sounds.",
+    zh: "自然环境底噪与动作音效。",
+  },
+  "text-long": {
+    en: "Natural ambience and action sounds.",
+    zh: "自然环境底噪与动作音效。",
+  },
+  extend: {
+    en: "Ambience continues without a reset.",
+    zh: "延续上一段环境底噪，不重置。",
+  },
+  dub: {
+    en: "Room tone, footsteps and fabric.",
+    zh: "室内底噪、脚步与衣物摩擦。",
+  },
+};
+
+function truncatePromptText(text, maxLength) {
+  const value = String(text || "").trim();
+  if (maxLength <= 0) return "";
+  if (value.length <= maxLength) return value;
+  if (maxLength < 8) return "";
+  const sliced = value.slice(0, maxLength - 1);
+  const lastSpace = sliced.lastIndexOf(" ");
+  const cut = /[\u3400-\u9fff]/.test(sliced) ? sliced : (lastSpace > maxLength * 0.5 ? sliced.slice(0, lastSpace) : sliced);
+  return `${cut.replace(/[\s,;:，；：、.。!?！？]+$/u, "")}…`;
+}
+
+function takePromptChunk(text, cursor, budget) {
+  if (cursor >= text.length || budget < 8) return { chunk: "", next: cursor };
+  const remaining = text.slice(cursor).replace(/^[\s,;:，；：、。]+/u, "");
+  if (!remaining) return { chunk: "", next: text.length };
+  if (remaining.length <= budget) return { chunk: remaining, next: text.length };
+  let raw = remaining.slice(0, Math.max(1, budget - 1));
+  const breakIndex = Math.max(
+    raw.lastIndexOf(" "),
+    raw.lastIndexOf("，"),
+    raw.lastIndexOf("、"),
+    raw.lastIndexOf("；")
+  );
+  if (breakIndex > raw.length * 0.5) raw = raw.slice(0, breakIndex);
+  const chunk = raw.replace(/[\s,;:，；：、.。!?！？]+$/u, "");
+  if (!chunk) return { chunk: "", next: cursor };
+  const consumed = text.indexOf(raw, cursor);
+  return {
+    chunk: `${chunk}…`,
+    next: consumed >= 0 ? consumed + raw.length : cursor + raw.length,
+  };
+}
+
+function compactBeatText(templateId, index, language = "en") {
+  const key = COMPACT_BEAT_PROMPTS[templateId] ? templateId : "text";
+  const list = COMPACT_BEAT_PROMPTS[key][language] || COMPACT_BEAT_PROMPTS[key].en;
+  return list[index % list.length];
+}
+
+function compactSegmentPrompt({
+  template,
+  base = "",
+  language = "en",
+  beatCount,
+}) {
+  const templateKey = COMPACT_BEAT_PROMPTS[template.id] ? template.id : "text";
+  const header = "integrated_multimodal_description: [Shot 1] ";
+  const soundscape = neutralizeTemplatePlaceholders(
+    COMPACT_BEAT_SOUNDSCAPE[templateKey][language] || COMPACT_BEAT_SOUNDSCAPE[templateKey].en,
+    language
+  );
+  const footer = `\noverall_soundscape: ${soundscape}\nnon_diegetic_music: N/A`;
+  const fixedLength = header.length + footer.length;
+  const separator = " || ";
+  const available = Math.max(0, H3_PROMPT_SOFT_LIMIT - fixedLength * beatCount - separator.length * (beatCount - 1));
+  const perBeatBudget = Math.floor(available / beatCount);
+  const contextDefault = neutralizeTemplatePlaceholders(
+    COMPACT_BEAT_CONTEXT[templateKey][language] || COMPACT_BEAT_CONTEXT[templateKey].en,
+    language
+  );
+  const cleanBase = neutralizeTemplatePlaceholders(
+    String(base || "").replace(/\s*\|\|\s*/g, language === "zh" ? "；" : "; ").replace(/\s+/g, " ").trim(),
+    language
+  );
+  const beatTexts = Array.from({ length: beatCount }, (_, index) => (
+    neutralizeTemplatePlaceholders(compactBeatText(template.id, index, language), language)
+  ));
+  const longestBeat = Math.max(...beatTexts.map((text) => text.length));
+  const repeatBase = Boolean(
+    cleanBase
+    && cleanBase.length + 1 + longestBeat <= perBeatBudget
+  );
+  let baseCursor = 0;
+  const beats = Array.from({ length: beatCount }, (_, index) => {
+    let beatText = beatTexts[index];
+    if (beatText.length > perBeatBudget) {
+      beatText = truncatePromptText(beatText, perBeatBudget);
+    }
+    const bodyBudget = Math.max(0, perBeatBudget - beatText.length - 1);
+    let context = "";
+    if (repeatBase) {
+      context = cleanBase;
+    } else if (cleanBase) {
+      if (baseCursor < cleanBase.length && bodyBudget >= 8) {
+        const taken = takePromptChunk(cleanBase, baseCursor, bodyBudget);
+        context = taken.chunk;
+        baseCursor = taken.next;
+      }
+    } else if (contextDefault.length <= bodyBudget) {
+      context = contextDefault;
+    }
+    const lead = joinPromptParts([context, beatText]);
+    return `${header}${lead}${footer}`;
+  });
+  return beats.join(separator);
+}
+
 export function promptFromTemplate(templateId, basePrompt = "", options = {}) {
   const template = templateByID(templateId);
   const language = options.language === "en" ? "en" : "zh";
@@ -2134,7 +2321,7 @@ export function promptFromTemplate(templateId, basePrompt = "", options = {}) {
     : "";
   const frames = Number(options.frames)
     || Math.round((Number(options.seconds) || 0) * H3_FPS);
-  const beatCount = template.split === false || frames <= H3_MAX_SINGLE_PASS_FRAMES
+  const beatCount = template.split !== true || frames <= H3_MAX_SINGLE_PASS_FRAMES
     ? 1
     : recommendedLongVideoBeats(frames);
 
@@ -2144,110 +2331,10 @@ export function promptFromTemplate(templateId, basePrompt = "", options = {}) {
       language
     );
   }
-  return neutralizeTemplatePlaceholders(Array.from({ length: beatCount }, (_, index) => builder({
-    ...options,
-    base,
-    frames,
-    beat: templateBeatAt(template, index, language),
-    segmentIndex: index,
-  })).join(" || "), language);
-}
-
-export function buildRefmodPromptTemplate({
-  hasPicture = false,
-  hasRefmod = null,
-  hasVideo = false,
-  audioMode = "generate",
-  refmodDescription = "",
-} = {}) {
-  const useRefmod = hasRefmod === null ? !hasPicture : Boolean(hasRefmod);
-  const identitySource = characterIdentitySource(hasPicture, useRefmod, "en");
-  const appearance = useRefmod ? refmodAppearance(refmodDescription) : "";
-  const subjectDefinition = appearance
-    ? `<Subject 1>: The person defined by ${identitySource}: ${appearance}. Keep the exact face, eyes, eyebrows, nose, lips, skin tone, hair, build and signature outfit from that reference.`
-    : `<Subject 1>: The person defined by ${identitySource}, keeping the exact face, eyes, eyebrows, nose, lips, skin tone, hair, build and signature outfit. Describe gender, approximate age and one or two unmistakable details.`;
-  const taskPrefix = hasVideo
-    ? (audioMode === "forced"
-      ? "[video editing + reference generation + audio reuse]"
-      : "[video editing + reference generation]")
-    : "[reference generation]";
-  const videoRetention = hasVideo
-    ? `\n<Video 1> (throughout [Shot 1]): body motion, posture, head turns, facial timing, camera framing, camera movement, scene layout, background, shadows, depth and lighting attribute_transfer from <Video 1>.`
-    : "";
-  const sourceExclusion = hasVideo
-    ? "; do not inherit the source performer's identity, face, hair or clothing when a reference video is present."
-    : ".";
-  const audioRetention = hasVideo && audioMode === "forced"
-    ? `\n<Audio 1> (throughout [Shot 1]): original voice, room tone and synchronized action sounds fully_copy from <Audio 1>.`
-    : "";
-  const videoDirection = hasVideo
-    ? " Match the body choreography, framing, camera movement, scene layout and lighting direction of <Video 1>."
-    : "";
-  const lipSyncDirection = hasVideo && audioMode === "forced"
-    ? " <Subject 1> lip-syncs the original performance from <Audio 1>; do not add (S1) or <d> tags."
-    : "";
-  const transferDirection = hasVideo
-    ? "attribute_transfer: body motion, posture, head movement, lip timing and camera timing follow <Video 1>; do not invent large pose or framing changes outside the requested edit."
-    : "attribute_transfer: allow pose, expression, hand gestures, camera angle, background, weather and lighting to change naturally for this shot.";
-  const backgroundDirection = hasVideo
-    ? "Preserve the background layout and camera framing from <Video 1> unless the direction below explicitly changes them."
-    : hasPicture
-      ? "Do not copy the background from <Picture 1> unless it is explicitly described below."
-      : "Do not preserve an unrelated background baked into the selected character RefMod.";
-  const taskSummary = hasVideo
-    ? `${taskPrefix} Replace the performer in <Video 1> with <Subject 1>, preserving the requested performance and camera attributes from <Video 1>.`
-    : `${taskPrefix} One continuous cinematic shot of <Subject 1> performing a clear action in a specific location, with camera angle, lens, movement, time of day and lighting.`;
-
-  return `subject_definitions:
-${subjectDefinition}
-
-summary:
-${taskSummary}
-
-retention_analysis:
-<Subject 1> (throughout [Shot 1]): identity, face geometry, hairstyle, eye color, skin tone, body proportions and signature outfit details fully_preserved from ${identitySource}${sourceExclusion}${videoRetention}${audioRetention}
-${transferDirection}
-${backgroundDirection}
-
-detailed_description:
-[Shot 1] Describe the action from start to finish, subject position, clothing behaviour, secondary characters, foreground/background, camera movement and the final frame.${videoDirection}${lipSyncDirection} Keep one coherent performance and avoid cutting away.
-
-overall_soundscape:
-${hasVideo && audioMode === "forced"
-    ? "Match <Audio 1> verbatim: original voice, room tone and synchronized sound effects."
-    : "Describe diegetic sound only: footsteps, fabric, breathing, room tone, wind, water, traffic, props and off-screen ambience that match the visible action."}
-
-non_diegetic_music:
-N/A`;
-}
-
-export const REFMOD_PROMPT_TEMPLATE = buildRefmodPromptTemplate();
-
-export function refmodPromptFromTemplate(basePrompt = "", options = {}) {
-  const base = String(basePrompt || "").trim();
-  if (containsFullReferencePrompt(base)) return base;
-  const template = buildRefmodPromptTemplate(options);
-  if (!base) return template;
-  return insertBeforeAudioSections(
+  return compactSegmentPrompt({
     template,
-    `Story direction to incorporate within the same continuous shot:\n${base}`
-  );
-}
-
-export const SPEECH_PROMPT_EXAMPLE =
-  "<Subject 1> (S1), speaking in a quiet natural voice, says: <d>[English] Replace this with the exact spoken line.</d>";
-
-export function hasDialogueSyntax(prompt = "") {
-  return /<d>\s*\[[^\]]+\][\s\S]*?<\/d>/i.test(String(prompt || ""));
-}
-
-export function speechPromptFromTemplate(basePrompt = "") {
-  const base = String(basePrompt || "").trim();
-  if (!base) return SPEECH_PROMPT_EXAMPLE;
-  if (hasDialogueSyntax(base)) return base;
-  const shotNumbers = [...base.matchAll(/\[Shot\s+(\d+)\]/gi)]
-    .map((match) => Number(match[1]))
-    .filter((value) => Number.isFinite(value));
-  const shotNumber = shotNumbers.length ? Math.max(...shotNumbers) : 1;
-  return insertBeforeAudioSections(base, `[Shot ${shotNumber}] ${SPEECH_PROMPT_EXAMPLE}`);
+    base,
+    language,
+    beatCount,
+  });
 }
