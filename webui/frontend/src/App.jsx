@@ -1503,6 +1503,7 @@ export default function App() {
         <DramaStudio
           models={models}
           refmods={refmods}
+          jobs={jobs}
           settings={settings}
           initialImport={dramaImport}
           onImportHandled={() => setDramaImport(null)}

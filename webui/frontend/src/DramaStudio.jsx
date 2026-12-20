@@ -5,6 +5,7 @@ import {
 } from "./api.js";
 import { ConfirmDialog } from "./ConfirmDialog.jsx";
 import { Select } from "./Select.jsx";
+import { LibraryAssetPicker } from "./LibraryAssetPicker.jsx";
 import {
   DRAMA_TABS,
   buildAssetImagePayload,
@@ -800,6 +801,7 @@ function DramaHeadMoreMenu({ saving, dirty, onSave, onDelete }) {
 
 function AssetCard({
   kind, asset, refmods, busy, progress, onChange, onDelete, onUpload, onGenerate, onPreview,
+  onSelectLibrary,
 }) {
   const isCharacter = kind === "character";
   const label = assetName(kind);
@@ -935,6 +937,14 @@ function AssetCard({
               }}
             />
           </label>
+          <button
+            type="button"
+            className="mini-button"
+            onClick={onSelectLibrary}
+            title={`从作品库选择${label}参考图`}
+          >
+            作品库
+          </button>
           <button
             type="button"
             className="mini-button accent-outline"
@@ -1367,6 +1377,7 @@ function ExtensionCard({
 export function DramaStudio({
   models = { checkpoints: [], loras: [], text_encoders: [] },
   refmods = [],
+  jobs = [],
   settings = {},
   initialImport = null,
   onImportHandled,
@@ -1393,6 +1404,8 @@ export function DramaStudio({
   const [inheritSource, setInheritSource] = useState(null);
   const [assetPreview, setAssetPreview] = useState(null);
   const [assetProgress, setAssetProgress] = useState({});
+  const [assetLibraryTarget, setAssetLibraryTarget] = useState(null);
+  const [libraryJobs, setLibraryJobs] = useState(jobs);
   const [confirmDialog, setConfirmDialog] = useState(null);
   const [view, setView] = useState("list");
   const [activeSeries, setActiveSeries] = useState("");
@@ -1421,6 +1434,21 @@ export function DramaStudio({
   useEffect(() => {
     watchersRef.current = watchers;
   }, [watchers]);
+
+  useEffect(() => {
+    setLibraryJobs(Array.isArray(jobs) ? jobs : []);
+  }, [jobs]);
+
+  useEffect(() => {
+    if (!assetLibraryTarget) return undefined;
+    let cancelled = false;
+    api("/api/jobs")
+      .then((payload) => {
+        if (!cancelled) setLibraryJobs(Array.isArray(payload.jobs) ? payload.jobs : []);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [assetLibraryTarget]);
 
   useEffect(() => {
     dirtyRef.current = dirty;
@@ -1693,6 +1721,14 @@ export function DramaStudio({
       const base = projectRef.current?.id === watch.projectId
         ? projectRef.current
         : await api(`/api/drama/projects/${encodeURIComponent(watch.projectId)}`);
+      if (watch.type === "asset") {
+        const key = watch.assetKind === "scene" ? "scenes" : "characters";
+        const trackedAsset = base[key].find((item) => item.id === watch.targetId);
+        if (!trackedAsset || trackedAsset.generation_job_id !== job.id) {
+          setWatchers((previous) => previous.filter((item) => item.key !== watch.key));
+          return;
+        }
+      }
       const next = patchDramaProjectForJob(base, watch, job, adopted);
       const revision = revisionRef.current;
       if (projectRef.current?.id === watch.projectId) {
@@ -1748,6 +1784,37 @@ export function DramaStudio({
           },
         }));
       }
+      if (watch.type === "asset") {
+        try {
+          const base = projectRef.current?.id === watch.projectId
+            ? projectRef.current
+            : await api(`/api/drama/projects/${encodeURIComponent(watch.projectId)}`);
+          const key = watch.assetKind === "scene" ? "scenes" : "characters";
+          const next = {
+            ...base,
+            [key]: base[key].map((item) => (
+              item.id === watch.targetId
+                ? {
+                    ...item,
+                    status: item.ref_path ? "ready" : "failed",
+                    generation_job_id: "",
+                  }
+                : item
+            )),
+            updated_at: new Date().toISOString(),
+          };
+          if (projectRef.current?.id === watch.projectId) {
+            projectRef.current = next;
+            setProject(next);
+            setProjects((previous) => previous.map((item) => (
+              item.id === next.id ? next : item
+            )));
+          }
+          await postJson(`/api/drama/projects/${encodeURIComponent(watch.projectId)}`, next);
+        } catch {
+          // The watcher still ends so the card cannot remain in a permanent loading state.
+        }
+      }
       setWatchers((previous) => previous.filter((item) => item.key !== watch.key));
       toast(error.message, "error", 6500);
     } finally {
@@ -1766,8 +1833,20 @@ export function DramaStudio({
         const payload = await api("/api/jobs");
         const jobs = Array.isArray(payload.jobs) ? payload.jobs : [];
         for (const watch of watchersRef.current) {
-          const job = jobs.find((item) => item.id === watch.jobId);
-          if (!job) continue;
+          let job = jobs.find((item) => item.id === watch.jobId);
+          if (!job) {
+            try {
+              job = await api(`/api/jobs/${encodeURIComponent(watch.jobId)}`);
+            } catch (error) {
+              if (error.message !== "任务不存在。") continue;
+              job = {
+                id: watch.jobId,
+                status: "interrupted",
+                progress: 0,
+                error: "生成任务记录已不存在，请重新生成或从作品库选择图片。",
+              };
+            }
+          }
           if (watch.type === "asset") {
             const key = assetProgressKey(watch.projectId, watch.targetId);
             setAssetProgress((previous) => {
@@ -2169,6 +2248,47 @@ export function DramaStudio({
       toast(`${assetName(kind)}图已加入生成队列。`, "success", 4200);
     });
   }, [addWatchers, models, persistNow, runBusy, setCurrentProject]);
+
+  const adoptLibraryAsset = useCallback(async (items) => {
+    const target = assetLibraryTarget;
+    const adopted = Array.isArray(items) ? items[0] : null;
+    if (!target || !adopted?.path || !adopted?.url) return;
+
+    const activeWatchers = watchersRef.current.filter((watch) => (
+      watch.type === "asset"
+      && watch.projectId === projectRef.current?.id
+      && watch.assetKind === target.kind
+      && watch.targetId === target.id
+    ));
+    if (activeWatchers.length) {
+      const activeKeys = new Set(activeWatchers.map((watch) => watch.key));
+      const remaining = watchersRef.current.filter((watch) => !activeKeys.has(watch.key));
+      watchersRef.current = remaining;
+      setWatchers(remaining);
+      await Promise.all(activeWatchers.map((watch) => (
+        postJson(`/api/jobs/${encodeURIComponent(watch.jobId)}/cancel`, {}).catch(() => null)
+      )));
+    }
+
+    updateAsset(target.kind, target.id, {
+      ref_path: adopted.path,
+      ref_url: adopted.url,
+      source_job_id: adopted.source_job_id || "",
+      generation_job_id: "",
+      status: "ready",
+    });
+    const progressKey = assetProgressKey(projectRef.current?.id, target.id);
+    setAssetProgress((previous) => {
+      const next = { ...previous };
+      delete next[progressKey];
+      return next;
+    });
+    try {
+      await persistNow(projectRef.current, { quiet: true });
+    } catch (error) {
+      toast(`作品图片已采用，但保存失败：${error.message}`, "error", 6500);
+    }
+  }, [assetLibraryTarget, persistNow, updateAsset]);
 
   const updateShot = useCallback((id, patch) => {
     const current = projectRef.current;
@@ -2817,6 +2937,7 @@ export function DramaStudio({
                     onUpload={(file) => uploadAssetImage("character", character.id, file)}
                     onGenerate={() => generateAssetImage("character", character.id)}
                     onPreview={setAssetPreview}
+                    onSelectLibrary={() => setAssetLibraryTarget({ kind: "character", id: character.id })}
                   />
                 ))}
               </div>
@@ -2863,6 +2984,7 @@ export function DramaStudio({
                     onUpload={(file) => uploadAssetImage("scene", scene.id, file)}
                     onGenerate={() => generateAssetImage("scene", scene.id)}
                     onPreview={setAssetPreview}
+                    onSelectLibrary={() => setAssetLibraryTarget({ kind: "scene", id: scene.id })}
                   />
                 ))}
               </div>
@@ -3010,6 +3132,22 @@ export function DramaStudio({
       {assetPreview ? (
         <AssetPreviewModal preview={assetPreview} onClose={closeAssetPreview} />
       ) : null}
+      <LibraryAssetPicker
+        open={Boolean(assetLibraryTarget)}
+        jobs={libraryJobs}
+        kinds={["image"]}
+        multiple={false}
+        title={`从作品库选择${assetLibraryTarget ? assetName(assetLibraryTarget.kind) : "角色"}参考图`}
+        eyebrow="DRAMA ASSET LIBRARY"
+        description="选择已完成的图片作品，采用后会保存为当前角色或场景的参考图。"
+        emptyTitle="作品库里还没有可用图片"
+        emptyHint="先完成一次图片生成，再回来选择。"
+        footHint="选中的图片将用作当前参考图，不会从作品库移除。"
+        confirmLabel="用作参考图"
+        successMessage="作品图片已设置为参考图。"
+        onClose={() => setAssetLibraryTarget(null)}
+        onAdopted={adoptLibraryAsset}
+      />
       <NamePromptDialog
         open={newProjectOpen}
         title={newDialogMode === "episode" ? `新建分集 · ${activeSeries}` : "新建短剧"}
