@@ -20,3 +20,5 @@ __pycache__/
 
 # WorkBuddy 本地会话记录
 .workbuddy-ai/
+.workbuddy/
+.pytest_cache/

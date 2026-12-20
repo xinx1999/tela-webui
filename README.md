@@ -33,7 +33,7 @@ Tela WebUI 是围绕 [Tela](https://github.com/sfumato-ai/tela) CLI 构建的本
 | **短剧跨集复用** | 新建分集继承上一集资产、剧情状态承接、AI 智能拆解剧本、关键帧试拍预检 |
 | **作品素材复用** | 参考素材和 RefMod 烘焙可直接选择作品库中已完成的图片或视频，并保存为独立上传副本 |
 | **本地模型管理** | 模型扫描、完整性检查、HTTPS 下载、缺失组件提示和引擎升级 |
-| **8 GB 显存友好** | INT4 / INT8 精度切换、4 / 6 / 8 步加速预设、显存与内存预算提示 |
+| **精度与加速配方** | INT4 / INT8 切换；4 步 AnyFlow2、6 步 Pika、8 步 Turbo；换人锁 6 步、图片固定 INT8；显存与内存预算提示 |
 
 ## 支持的工作流
 
@@ -78,7 +78,7 @@ Tela WebUI 是围绕 [Tela](https://github.com/sfumato-ai/tela) CLI 构建的本
 
 - Windows 10 / 11 x86_64
 - NVIDIA RTX 20 / 30 / 40 / 50 系列显卡，Tela 当前构建支持 `sm_86 / sm_89 / sm_120`
-- 建议至少 8 GB 显存、16 GB 内存；8 GB 显存优先使用 INT4 和 4 步预设
+- 建议至少 8 GB 显存、16 GB 内存；8 GB 显存可用 INT4 低显存路线，速度优先时用 INT8 + AnyFlow2 4 步
 - Python 3.10+
 - `ffmpeg` 与 `ffprobe` 已加入 `PATH`
 - Node.js `20.19+` 或 `22.12+`：仅修改前端源码时需要
@@ -131,7 +131,18 @@ hf download Comfy-Org/MiniMax-H3 `
             "diffusion_models/minimax_h3_ref2va_pruned_int8_convrot.safetensors" `
             "diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors" `
             "loras/minimax_h3_fl2v_turbo_8step_v1.0_768p_comfyui_bf16.safetensors" `
+            "loras/pika_h3_flex_ref2va_v1_bf16.safetensors" `
+            "loras/pika_h3_flex_fl2va_v1_bf16.safetensors" `
   --local-dir $MODELS
+```
+
+4 步官方配方（AnyFlow2）需要单独下载 LoRA：
+
+```powershell
+hf download sfumato-ai/AnyFlow2-H3-safetensors `
+  --include "anyflow2_h3_ref2va_33b_4step_bf16.safetensors" `
+            "anyflow2_h3_t2va_33b_4step_bf16.safetensors" `
+  --local-dir "$MODELS\loras"
 ```
 
 图片创作还需要 H3-Image 主模型和 2D VAE：
@@ -265,12 +276,13 @@ python webui\server.py --port 8791 --open
 
 ## 模型与显存策略
 
-- 默认优先使用 INT4 / 4 步配置，可在“模型与步数”中切换 INT8 或 6 / 8 步。
-- H3-Image 使用 checkpoint 内置的 6 步 PDD Euler 调度，不需要视频 Turbo LoRA。
-- 8 GB 显存建议从 `736×1280`、`124` 帧、INT4、4 步开始。
+- **速度与画质**：INT8 DiT 比 INT4（W4A8）更快（实测约快 20%）；INT4 的价值是省显存，不是提速。追求又快又好优先 INT8。
+- **步数与配方**：4 步用官方 AnyFlow2 preset（INT8 + `fold`，`euler` / `shift 12/3`）；6 步用 Pika H3 Flex（Ref2VA 默认，也是官方视频换人配方，`lcm`）；8 步用 LightX2V Turbo（FL2VA 文生视频）。**视频换人锁定 6 步 Pika**——Tela 官方没有 4/8 步的 `<Video 1>` 换人配方。
+- **图片创作固定 INT8**：H3-Image 用 checkpoint 内置的 6 步 PDD Euler 调度，官方配方为 `--lora none`，因此图片模式不显示 INT4、也不挂载 LoRA。
+- **LoRA 与精度匹配**：INT8/BF16 主模型用 `:fold`，INT4/NVFP4 用 `:branch`；WebUI 自动处理，切换精度会重新匹配主模型、文本编码器和量化参数，不要混用。
+- 8 GB 显存建议从 `736×1280`、`124` 帧、INT8 + 4 步开始；显存不足时再切 INT4。
 - 所有任务串行执行，避免多个 Tela 进程同时争抢显存。
 - 模型扫描会检查 safetensors 文件头，并提示缺少的文本编码器、VAE 或主模型。
-- 切换精度时，WebUI 会重新匹配主模型、文本编码器和量化参数，不要混用 INT4 与 INT8 组件。
 
 ## 项目结构
 
@@ -287,6 +299,17 @@ tela-webui/
    ├─ frontend/                # React + Vite 源码
    ├─ static/                  # 构建产物，由后端托管
    └─ data/                    # uploads / outputs / jobs / settings
+```
+
+Tela 模型与 RefMod 默认放在 `tela/models/`（可在设置里改）：
+
+```text
+tela/models/
+├─ diffusion_models/          # DiT 主模型
+├─ text_encoders/             # Qwen3-VL 编码器
+├─ vae/                       # 视频 / 音频 / 图片 VAE
+├─ loras/                     # Pika / AnyFlow2 / Turbo 等加速 LoRA
+└─ refmods/                   # 烘焙的角色 RefMod（含 .thumb.png 缩略图）
 ```
 
 后端只使用 Python 标准库，不需要数据库。任务记录写入 `webui/data/jobs.json`，输出位于 `webui/data/outputs/`，每个任务还会保存 `.meta.json` 参数快照。
@@ -327,7 +350,7 @@ npm run build
 
 **8 GB 显存生成失败**
 
-先用 INT4、4 步、`736×1280`、`124` 帧测试；关闭其他占用显存的程序，必要时降低分辨率或拆分镜头。
+先用 INT8 + 4 步（AnyFlow2）、`736×1280`、`124` 帧测试；仍然不足时切 INT4 低显存路线，或降低分辨率、拆分镜头。INT8 通常能在 8 GB 上靠流式加载跑起来，不必一上来就用 INT4。
 
 **任务为什么排队**
 
@@ -345,5 +368,6 @@ WebUI 会把中文提示词写入 UTF-8 临时文件并通过 `@file` 传给 Tel
 - [本项目 GitHub 仓库](https://github.com/xinx1999/tela-webui)
 - [MiniMax-H3 模型](https://huggingface.co/Comfy-Org/MiniMax-H3)
 - [MiniMax-H3-Image 模型](https://huggingface.co/Comfy-Org/MiniMax-H3-Image)
+- [AnyFlow2 4 步 LoRA](https://huggingface.co/sfumato-ai/AnyFlow2-H3-safetensors)
 
 > Tela 引擎和模型权重遵循各自的发布许可；本仓库当前未单独声明开源许可证。
