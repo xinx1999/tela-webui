@@ -15,7 +15,7 @@ const FL2VA_8STEP_RECIPE = {
   shift: "6/3",
   knots: "1.0,0.976744,0.947368,0.909091,0.857143,0.782609,0.666667,0.461538,0.0",
 };
-const IMAGE_RECIPE = { label: "PDD 自动", sampler: "euler", cfg: 1, shift: "", knots: "" };
+const IMAGE_RECIPE = { label: "PDD 默认", sampler: "euler", cfg: 1, shift: "", knots: "" };
 const ANYFLOW2_RECIPE = { label: "AnyFlow2 4步", sampler: "euler", cfg: 1, shift: "12/3", knots: "" };
 const REF2VA_8STEP_RECIPE = { label: "实验性·无官方配方", sampler: "euler", cfg: 1, shift: "12/3", knots: "" };
 const ANYFLOW2_LORA_PATTERNS = {
@@ -222,7 +222,7 @@ export function resolveQuickPreset(mode, steps, models, precision = "int4", work
         : steps === 8
           ? FL2VA_8STEP_RECIPE
           : QUICK_RECIPES[steps] || QUICK_RECIPES[6];
-  const effectiveSteps = normalizedMode === "image" ? 6 : steps;
+  const effectiveSteps = Math.max(1, Math.round(Number(steps) || 6));
   const base = firstMatch(models.checkpoints || [], BASE_PATTERNS[normalizedPrecision][normalizedMode]);
   const lora = useAnyFlow2
     ? anyflow2Lora
@@ -317,7 +317,7 @@ export function ModelStep({
   };
 
   const choosePrecision = (precision) => {
-    const steps = creative.mode === "image" ? 6 : Number(creative.steps) || 6;
+    const steps = Number(creative.steps) || 6;
     const probe = resolveQuickPreset(
       creative.mode,
       steps,
@@ -414,7 +414,7 @@ export function ModelStep({
         </div>
         <div className="precision-hint">
           {creative.mode === "image"
-            ? "图片创作固定使用 INT8 PDD 配方，不支持 INT4。"
+            ? "图片创作固定使用 INT8 主模型，不支持 INT4；默认 6 步 PDD，可在采样参数里改步数。"
             : creative.workflow === "character"
               ? "视频换人固定使用 H3 Ref2VA + Pika 6 步（官方唯一换人配方，4/8 步无官方换人方案）；可切 INT4，LoRA 会自动用 branch。切换会重新匹配主模型、文本编码器与量化参数。"
               : "切换精度会重新匹配主模型、文本编码器与量化参数。"}

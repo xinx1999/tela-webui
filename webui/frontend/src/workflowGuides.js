@@ -215,8 +215,8 @@ export const WORKFLOW_GUIDES = {
         detail: "使用 H3 文生图、换装、换脸、图片编辑或产品多参考模板。写出最终画面，不要只写“帮我修改一下”。",
       },
       {
-        title: "先 1–2 MP 试构图",
-        detail: "日常先用 1 MP 检查脸、手、服装结构；确认后再切 4/8 MP。8 GB 显卡不建议直接跑 16 MP。",
+        title: "先 2 MP 试构图",
+        detail: "图片默认 4 MP；想更快可先切 2 MP 检查脸、手、服装结构，确认后再切 4/6/8 MP。8 GB 显卡不建议直接跑 16 MP。",
       },
       {
         title: "检查身份与服装细节",
@@ -229,7 +229,7 @@ export const WORKFLOW_GUIDES = {
       { name: "场景/光线参考图", hint: "控制背景、构图与氛围", optional: true },
     ],
     tips: [
-      "H3-Image 会自动使用 checkpoint 内置的 6 步 PDD 调度，不需要手动填采样步数。",
+      "H3-Image 默认使用 checkpoint 内置的 6 步 PDD 调度；需要时可在采样参数里改步数，非 6 步会覆盖内置调度。",
       "脸上不要有字幕、贴纸或大面积遮挡；商业稿一次多出几张再挑选。",
     ],
   },

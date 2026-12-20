@@ -171,14 +171,57 @@ export const ASPECTS = [
   ["21:9", "21:9 · 宽银幕"],
 ];
 
-export const MEGAPIXELS = [
-  ["0.5", "0.5 MP"],
+export const VIDEO_MEGAPIXELS = [
   ["1", "1.0 MP"],
+  ["1.5", "1.5 MP"],
   ["2", "2.0 MP"],
   ["4", "4.0 MP"],
   ["8", "8.0 MP"],
   ["16", "16.0 MP"],
 ];
+
+export const IMAGE_MEGAPIXELS = [
+  ["2", "2.0 MP"],
+  ["4", "4.0 MP"],
+  ["6", "6.0 MP"],
+  ["8", "8.0 MP"],
+  ["16", "16.0 MP"],
+];
+
+export const DEFAULT_VIDEO_MEGAPIXELS = "1.5";
+export const DEFAULT_IMAGE_MEGAPIXELS = "4";
+
+export function megapixelOptionsForMode(mode) {
+  return mode === "image" ? IMAGE_MEGAPIXELS : VIDEO_MEGAPIXELS;
+}
+
+export function defaultMegapixelsForMode(mode) {
+  return mode === "image" ? DEFAULT_IMAGE_MEGAPIXELS : DEFAULT_VIDEO_MEGAPIXELS;
+}
+
+export function usesImageBuiltinSchedule(
+  mode,
+  steps,
+  sampler = "euler",
+  knots = "",
+  shift = "",
+) {
+  return mode === "image"
+    && Math.max(1, Math.round(Number(steps) || 6)) === 6
+    && String(sampler || "euler") === "euler"
+    && !String(knots || "").trim()
+    && !String(shift || "").trim();
+}
+
+export function normalizeMegapixels(mode, value) {
+  const options = megapixelOptionsForMode(mode);
+  const text = String(value ?? "").trim();
+  const numeric = Number(text);
+  const matched = options.find(([option]) => (
+    option === text || (Number.isFinite(numeric) && Number(option) === numeric)
+  ));
+  return matched ? matched[0] : defaultMegapixelsForMode(mode);
+}
 
 export const STATUS_LABELS = {
   queued: "排队",

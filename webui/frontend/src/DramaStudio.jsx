@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   api, postJson, toast, basename, alignFramesUp,
-  ASPECTS, MEGAPIXELS, SAMPLERS,
+  ASPECTS, VIDEO_MEGAPIXELS, SAMPLERS, normalizeMegapixels,
 } from "./api.js";
 import { ConfirmDialog } from "./ConfirmDialog.jsx";
 import { Select } from "./Select.jsx";
@@ -80,20 +80,28 @@ function groupDramaSeries(projects) {
 /** Overlay shared series assets (characters/scenes/style/model) onto an episode.
  * The episode keeps its own shots/script/status; only reusable assets come from the series. */
 function hydrateProjectFromSeries(project, seriesList) {
-  if (!project?.series_id || !Array.isArray(seriesList)) return project;
-  const series = seriesList.find((item) => item.id === project.series_id);
-  if (!series) return project;
-  return {
+  if (!project) return project;
+  const normalized = {
     ...project,
-    characters: Array.isArray(series.characters) ? series.characters : project.characters,
-    scenes: Array.isArray(series.scenes) ? series.scenes : project.scenes,
-    style: series.style ?? project.style,
-    aspect: series.aspect ?? project.aspect,
-    megapixels: series.megapixels ?? project.megapixels,
-    precision: series.precision ?? project.precision,
-    audio: series.audio ?? project.audio,
-    state_carry: series.state_carry ?? project.state_carry ?? "",
-    model: series.model ?? project.model,
+    megapixels: normalizeMegapixels("t2va", project.megapixels),
+  };
+  if (!normalized.series_id || !Array.isArray(seriesList)) return normalized;
+  const series = seriesList.find((item) => item.id === normalized.series_id);
+  if (!series) return normalized;
+  return {
+    ...normalized,
+    characters: Array.isArray(series.characters) ? series.characters : normalized.characters,
+    scenes: Array.isArray(series.scenes) ? series.scenes : normalized.scenes,
+    style: series.style ?? normalized.style,
+    aspect: series.aspect ?? normalized.aspect,
+    megapixels: normalizeMegapixels(
+      "t2va",
+      series.megapixels ?? normalized.megapixels
+    ),
+    precision: series.precision ?? normalized.precision,
+    audio: series.audio ?? normalized.audio,
+    state_carry: series.state_carry ?? normalized.state_carry ?? "",
+    model: series.model ?? normalized.model,
   };
 }
 
@@ -2398,7 +2406,7 @@ export function DramaStudio({
               </label>
               <label><span>像素</span>
                 <Select size="sm" value={project.megapixels} onChange={(event) => setCurrentProject({ ...project, megapixels: event.target.value })}>
-                  {MEGAPIXELS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                  {VIDEO_MEGAPIXELS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                 </Select>
               </label>
               <label><span>精度</span>

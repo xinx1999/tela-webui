@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
-  SAMPLERS, ASPECTS, MEGAPIXELS, basename, shortName, toast,
+  SAMPLERS, ASPECTS, basename, shortName, toast,
   alignedResolution, nearestAlignedFrames,
   H3_MAX_SINGLE_PASS_FRAMES, countPromptBeats, recommendedLongVideoBeats,
+  DEFAULT_VIDEO_MEGAPIXELS, megapixelOptionsForMode, normalizeMegapixels,
 } from "./api.js";
 import { Select, SelectField } from "./Select.jsx";
 import { AdvancedPanel } from "./AdvancedPanel.jsx";
@@ -595,14 +596,19 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
   const upscaleInputRef = useRef(null);
   const [previewRef, setPreviewRef] = useState(null);
   const [libraryPickerOpen, setLibraryPickerOpen] = useState(false);
+  const [frameLibraryTarget, setFrameLibraryTarget] = useState(null);
   const [promptAssistantOpen, setPromptAssistantOpen] = useState(false);
   const refSort = useDragSort((from, to) => setRefs((prev) => moveItem(prev, from, to)));
   const appliedPromptTemplateRef = useRef(null);
   const creatorPanelRef = useRef(null);
   const [submitRect, setSubmitRect] = useState(null);
   const activeWorkflow = getWorkflow(creative.workflow || "text");
+  const megapixelOptions = megapixelOptionsForMode(creative.mode);
+  const effectiveStepCount = Math.max(1, Math.round(Number(creative.steps) || 6));
   const showReferences = activeWorkflow.mode === "ref2va" || activeWorkflow.mode === "image";
   const showFrames = activeWorkflow.mode === "fl2va";
+  const frameLibraryPosition = frameLibraryTarget === "last" ? "last" : "first";
+  const frameLibraryLabel = frameLibraryPosition === "last" ? "尾帧" : "首帧";
   const showExtend = activeWorkflow.extend;
   const showStoryboard = activeWorkflow.storyboard;
   const showCharacter = activeWorkflow.id === "character";
@@ -642,6 +648,12 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
   };
   const wizardSteps = showUpscale ? UPSCALE_WIZARD_STEPS : WIZARD_STEPS;
   const goToStep = (next) => { if (typeof setStep === "function") setStep(next); };
+  useEffect(() => {
+    const normalized = normalizeMegapixels(creative.mode, creative.megapixels);
+    if (normalized !== String(creative.megapixels ?? "").trim()) {
+      set({ megapixels: normalized });
+    }
+  }, [creative.mode, creative.megapixels, set]);
   useEffect(() => {
     if (step > wizardSteps.length && typeof setStep === "function") {
       setStep(wizardSteps.length);
@@ -896,7 +908,7 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
 
   const resetAll = () => {
     set({
-      mode: "t2va", workflow: "text", aspect: "16:9", megapixels: "1", frames: 124, sampler: "lcm",
+      mode: "t2va", workflow: "text", aspect: "16:9", megapixels: DEFAULT_VIDEO_MEGAPIXELS, frames: 124, sampler: "lcm",
       steps: 6, cfg: 1, seed: -1, audio: "generate", spark: true,
       prompt: "", negativePrompt: "", checkpoint: creative.checkpoint, preset: "", textEncoder: "",
       imageVae: "", upscaler: "", customRes: false, customWidth: 1312, customHeight: 736,
@@ -1354,8 +1366,11 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
 
             {showFrames && (
               <div className="frame-drop-grid">
-                {[["首帧", firstFrame, setFirstFrame], ["尾帧", lastFrame, setLastFrame]].map(([label, current, setter]) => (
-                  <div key={label}
+                {[
+                  ["first", "首帧", firstFrame, setFirstFrame],
+                  ["last", "尾帧", lastFrame, setLastFrame],
+                ].map(([position, label, current, setter]) => (
+                  <div key={position}
                     className={`drop-zone frame-drop${current ? " has-preview" : ""}`}
                     onDragOver={(e) => e.preventDefault()}
                     onDrop={(e) => { e.preventDefault(); frameTargetRef.current = setter; onFiles(e.dataTransfer.files, setter); }}
@@ -1368,6 +1383,11 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
                         <div className="frame-caption">
                           <strong>{label}</strong>
                           <span title={current.name}>{current.name}</span>
+                          <button type="button" className="frame-library-swap"
+                            title={`从作品库更换${label}`}
+                            onClick={(e) => { e.stopPropagation(); setFrameLibraryTarget(position); }}>
+                            作品库
+                          </button>
                         </div>
                         <button type="button" className="frame-remove" title="移除图片"
                           onClick={(e) => { e.stopPropagation(); setter(null); }}>✕</button>
@@ -1377,6 +1397,10 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
                         <span className="frame-empty-icon" aria-hidden="true">＋</span>
                         <strong>{label}</strong>
                         <span>拖拽或点击上传图片</span>
+                        <button type="button" className="frame-library-link"
+                          onClick={(e) => { e.stopPropagation(); setFrameLibraryTarget(position); }}>
+                          从作品库选择
+                        </button>
                       </>
                     )}
                   </div>
@@ -1500,7 +1524,7 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
               </div>
               <div className="output-grid">
                 <SelectField label="画面比例" value={creative.aspect} onChange={(v) => set({ aspect: v })} options={ASPECTS} />
-                <SelectField label="输出像素" value={creative.megapixels} onChange={(v) => set({ megapixels: v })} options={MEGAPIXELS} />
+                <SelectField label="输出像素" value={creative.megapixels} onChange={(v) => set({ megapixels: v })} options={megapixelOptions} />
                 <div className="resolution-display">
                   <span>输出分辨率</span>
                   <strong>{resolution.width} × {resolution.height}</strong>
@@ -1589,13 +1613,16 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
               <div className="section-title-row"><h2>采样参数</h2><span className="section-meta">决定速度、稳定性与画面细节</span></div>
               {creative.mode === "image" && (
                 <small className="workflow-help">
-                  H3-Image 主模型会自动使用 checkpoint 内置的 6 步 PDD Euler；下面的采样器与步数只对非 Image 主模型生效。
+                  H3-Image 默认使用 checkpoint 内置的 6 步 PDD Euler；手动改成其他步数会覆盖内置调度，并可能影响速度与画质。
                 </small>
               )}
               <div className="sampling-grid">
                 <SelectField label="采样器" value={creative.sampler} onChange={(v) => set({ sampler: v })} options={SAMPLERS} />
-                <div className="form-field compact"><label>步数</label>
-                  <input type="number" min="1" max="200" value={creative.steps} onChange={(e) => set({ steps: e.target.value })} /></div>
+                <div className="form-field compact">
+                  <label>步数{creative.mode === "image" ? "（默认 6）" : ""}</label>
+                  <input type="number" min="1" max="200" value={creative.steps} onChange={(e) => set({ steps: e.target.value })} />
+                  {creative.mode === "image" && <small>6 = 内置 PDD；其他值 = 自定义调度</small>}
+                </div>
                 <div className="form-field compact"><label>CFG</label>
                   <input type="number" min="0" max="20" step="0.1" value={creative.cfg} onChange={(e) => set({ cfg: e.target.value })} /></div>
                 <div className="form-field compact seed-field">
@@ -1729,7 +1756,7 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
               <div><span>工作流</span><strong>{activeWorkflow.title}</strong></div>
               <div><span>主模型</span><strong title={creative.checkpoint}>{creative.checkpoint ? shortName(creative.checkpoint, 28) : "未选择"}</strong></div>
               <div><span>精度 / 量化</span><strong>{String(creative.precision || "int4").toUpperCase()} · {creative.quant || "自动"}</strong></div>
-              <div><span>步数 / 采样器</span><strong>{creative.mode === "image" ? "自动 PDD · 6 步" : `${creative.steps} 步 · ${creative.sampler}`}</strong></div>
+              <div><span>步数 / 采样器</span><strong>{creative.mode === "image" ? `${effectiveStepCount} 步 · ${effectiveStepCount === 6 ? "PDD 默认" : "自定义调度"}` : `${effectiveStepCount} 步 · ${creative.sampler}`}</strong></div>
               <div><span>CFG / SEED</span><strong>{creative.cfg} · {Number(creative.seed) === -1 ? "随机" : creative.seed}</strong></div>
               <div><span>音频 / Spark</span><strong>{AUDIO_LABELS[creative.audio] || creative.audio} · {creative.spark ? "开" : "关"}</strong></div>
               <div><span>文本编码器</span><strong title={creative.textEncoder}>{creative.textEncoder ? shortName(creative.textEncoder, 28) : "自动匹配"}</strong></div>
@@ -1908,6 +1935,33 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
         </div>
       </div>
     ) : null}
+    <LibraryAssetPicker
+      open={Boolean(frameLibraryTarget)}
+      jobs={jobs}
+      kinds={["image", "video"]}
+      multiple={false}
+      videoFramePosition={frameLibraryPosition}
+      eyebrow="FRAMES FROM LIBRARY"
+      title={`从作品库选择${frameLibraryLabel}`}
+      description={`图片作品会直接用作${frameLibraryLabel}；视频作品会自动抽取${frameLibraryLabel}。采用后会复制到上传目录，原作品删除也不影响当前任务。`}
+      emptyTitle="作品库里还没有可用素材"
+      emptyHint="先完成一次图片或视频生成，再回来选帧。"
+      footHint={`单选；图片直接采用，视频自动抽取${frameLibraryLabel}。`}
+      confirmLabel={`用作${frameLibraryLabel}`}
+      successMessage={`已设为${frameLibraryLabel}。`}
+      onClose={() => setFrameLibraryTarget(null)}
+      onAdopted={(items) => {
+        const item = items[0];
+        if (!item) return;
+        const setter = frameLibraryTarget === "last" ? setLastFrame : setFirstFrame;
+        setter({
+          path: item.path,
+          url: item.url,
+          name: item.name,
+          source_job_id: item.source_job_id,
+        });
+      }}
+    />
     <LibraryAssetPicker
       open={libraryPickerOpen}
       jobs={jobs}

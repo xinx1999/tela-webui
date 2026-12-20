@@ -4,6 +4,7 @@ import json
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -39,6 +40,7 @@ from webui.server import (
     build_watermark_filter,
     clean_ai_prompt,
     estimate_render_metrics,
+    extract_video_frame,
     has_bare_ai_prompt_separator,
     normalize_explicit_ai_segments,
     parse_ai_prompt_sections,
@@ -244,7 +246,7 @@ class RenderCommandTests(unittest.TestCase):
         self.assertEqual(normalized["watermark_text"], "xin")
         self.assertFalse(normalized["watermark"]["applies"])
 
-    def test_image_checkpoint_uses_builtin_schedule(self) -> None:
+    def test_image_default_six_steps_use_builtin_schedule(self) -> None:
         image_checkpoint = self.root / "minimax-h3-image-int4.safetensors"
         image_checkpoint.write_bytes(b"checkpoint")
         payload = {
@@ -252,12 +254,61 @@ class RenderCommandTests(unittest.TestCase):
             "prompt": "Still image.",
             "checkpoint": str(image_checkpoint),
             "sampler": "lcm",
-            "steps": 4,
+            "steps": 6,
             "cfg": 1.0,
             "width": 1024,
             "height": 1024,
             "knots": "0.3,0.6",
             "shift": "12/3",
+        }
+        command, normalized = build_render_command(
+            payload, self.settings, self.output_dir / "image.png"
+        )
+        self.assertTrue(normalized["auto_schedule"])
+        self.assertNotIn("--sampler", command)
+        self.assertNotIn("--steps", command)
+        self.assertNotIn("--knots", command)
+        self.assertNotIn("--shift", command)
+        self.assertEqual(argument_after(command, "--cfg"), "1.0")
+        self.assertEqual(argument_after(command, "--image-vae"), "auto")
+
+    def test_image_custom_steps_override_builtin_schedule(self) -> None:
+        image_checkpoint = self.root / "minimax-h3-image-int4.safetensors"
+        image_checkpoint.write_bytes(b"checkpoint")
+        payload = {
+            "mode": "image",
+            "prompt": "Still image.",
+            "checkpoint": str(image_checkpoint),
+            "sampler": "euler",
+            "steps": 8,
+            "cfg": 1.0,
+            "width": 1024,
+            "height": 1024,
+            "auto_schedule": True,
+        }
+        command, normalized = build_render_command(
+            payload, self.settings, self.output_dir / "image.png"
+        )
+        self.assertFalse(normalized["auto_schedule"])
+        self.assertEqual(normalized["steps"], 8)
+        self.assertEqual(argument_after(command, "--sampler"), "euler")
+        self.assertEqual(argument_after(command, "--steps"), "8")
+
+    def test_image_builtin_schedule_can_be_forced(self) -> None:
+        image_checkpoint = self.root / "custom-pdd-checkpoint.safetensors"
+        image_checkpoint.write_bytes(b"checkpoint")
+        payload = {
+            "mode": "image",
+            "prompt": "Still image.",
+            "checkpoint": str(image_checkpoint),
+            "sampler": "lcm",
+            "steps": 6,
+            "cfg": 1.0,
+            "width": 1024,
+            "height": 1024,
+            "knots": "0.3,0.6",
+            "shift": "12/3",
+            "auto_schedule": True,
         }
         command, normalized = build_render_command(
             payload, self.settings, self.output_dir / "image.png"
@@ -1464,6 +1515,120 @@ console.log("ok");
         self.assertIn("ok", completed.stdout)
 
 
+class MegapixelOptionTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if not shutil.which("node"):
+            raise unittest.SkipTest("node is required for megapixel option tests")
+        cls.root = Path(__file__).resolve().parents[1]
+
+    def test_mode_specific_options_defaults_and_normalization(self) -> None:
+        script = r"""
+import {
+  VIDEO_MEGAPIXELS,
+  IMAGE_MEGAPIXELS,
+  DEFAULT_VIDEO_MEGAPIXELS,
+  DEFAULT_IMAGE_MEGAPIXELS,
+  megapixelOptionsForMode,
+  defaultMegapixelsForMode,
+  normalizeMegapixels,
+} from "./webui/frontend/src/api.js";
+
+const errors = [];
+const values = (items) => items.map(([value]) => value);
+const equal = (actual, expected, label) => {
+  if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+    errors.push(`${label}: ${JSON.stringify(actual)} !== ${JSON.stringify(expected)}`);
+  }
+};
+
+equal(values(VIDEO_MEGAPIXELS), ["1", "1.5", "2", "4", "8", "16"], "video options");
+equal(values(IMAGE_MEGAPIXELS), ["2", "4", "6", "8", "16"], "image options");
+equal(DEFAULT_VIDEO_MEGAPIXELS, "1.5", "video default");
+equal(DEFAULT_IMAGE_MEGAPIXELS, "4", "image default");
+equal(defaultMegapixelsForMode("image"), "4", "image mode default");
+equal(defaultMegapixelsForMode("t2va"), "1.5", "video mode default");
+equal(megapixelOptionsForMode("image"), IMAGE_MEGAPIXELS, "image mode options");
+equal(megapixelOptionsForMode("ref2va"), VIDEO_MEGAPIXELS, "video mode options");
+
+equal(normalizeMegapixels("video", "1.5"), "1.5", "video 1.5");
+equal(normalizeMegapixels("video", 2), "2", "numeric video value");
+equal(normalizeMegapixels("video", "0.5"), "1.5", "removed video value");
+equal(normalizeMegapixels("video", "6"), "1.5", "image-only video value");
+equal(normalizeMegapixels("image", "4.0"), "4", "image numeric alias");
+equal(normalizeMegapixels("image", "6"), "6", "image 6");
+equal(normalizeMegapixels("image", "1.5"), "4", "video-only image value");
+equal(normalizeMegapixels("image", ""), "4", "empty image value");
+
+if (errors.length) {
+  console.error(errors.join("\n"));
+  process.exit(1);
+}
+console.log("ok");
+"""
+        completed = subprocess.run(
+            ["node", "--input-type=module", "-e", script],
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=120,
+        )
+        self.assertEqual(
+            completed.returncode,
+            0,
+            completed.stderr or completed.stdout,
+        )
+        self.assertIn("ok", completed.stdout)
+
+
+class ImageSchedulePayloadTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if not shutil.which("node"):
+            raise unittest.SkipTest("node is required for image schedule tests")
+        cls.root = Path(__file__).resolve().parents[1]
+
+    def test_current_steps_decide_builtin_schedule(self) -> None:
+        script = r"""
+import { usesImageBuiltinSchedule } from "./webui/frontend/src/api.js";
+
+const errors = [];
+const equal = (actual, expected, label) => {
+  if (actual !== expected) errors.push(`${label}: ${actual} !== ${expected}`);
+};
+
+equal(usesImageBuiltinSchedule("image", 6), true, "image default");
+equal(usesImageBuiltinSchedule("image", "6"), true, "image string default");
+equal(usesImageBuiltinSchedule("image", 25), false, "image custom steps");
+equal(usesImageBuiltinSchedule("image", ""), true, "image empty defaults to 6");
+equal(usesImageBuiltinSchedule("t2va", 6), false, "video is never image builtin");
+equal(usesImageBuiltinSchedule("image", 6, "lcm"), false, "custom sampler");
+equal(usesImageBuiltinSchedule("image", 6, "euler", "0.3,0.6"), false, "custom knots");
+equal(usesImageBuiltinSchedule("image", 6, "euler", "", "12/3"), false, "custom shift");
+
+if (errors.length) {
+  console.error(errors.join("\n"));
+  process.exit(1);
+}
+console.log("ok");
+"""
+        completed = subprocess.run(
+            ["node", "--input-type=module", "-e", script],
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=120,
+        )
+        self.assertEqual(
+            completed.returncode,
+            0,
+            completed.stderr or completed.stdout,
+        )
+        self.assertIn("ok", completed.stdout)
+
+
 class PresetTests(unittest.TestCase):
     def test_presets_are_found_next_to_tela_executable(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -1666,6 +1831,155 @@ class PromptAndWatermarkTests(unittest.TestCase):
             check=True,
         )
         return completed.stdout
+
+
+class FrameAdoptionTests(unittest.TestCase):
+    @staticmethod
+    def _make_color_video(path: Path) -> None:
+        subprocess.run(
+            [
+                FFMPEG,
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=red:s=160x120:r=10:d=1",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=green:s=160x120:r=10:d=1",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=blue:s=160x120:r=10:d=1",
+                "-filter_complex",
+                "[0:v][1:v][2:v]concat=n=3:v=1:a=0",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-pix_fmt",
+                "yuv420p",
+                str(path),
+            ],
+            check=True,
+        )
+
+    @staticmethod
+    def _frame_pixel(path: Path) -> tuple[int, int, int]:
+        completed = subprocess.run(
+            [
+                FFMPEG,
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-i",
+                str(path),
+                "-vf",
+                "crop=1:1:80:60,format=rgb24",
+                "-f",
+                "rawvideo",
+                "-",
+            ],
+            capture_output=True,
+            check=True,
+        )
+        return tuple(completed.stdout[:3])
+
+    @unittest.skipUnless(FFMPEG, "ffmpeg is required")
+    def test_extracts_first_and_last_frame_from_video(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            video = root / "source.mp4"
+            self._make_color_video(video)
+            first = root / "first.png"
+            last = root / "last.png"
+            extract_video_frame(video, first, "first", {"tela_path": ""})
+            extract_video_frame(video, last, "last", {"tela_path": ""})
+            first_red, first_green, first_blue = self._frame_pixel(first)
+            last_red, last_green, last_blue = self._frame_pixel(last)
+            self.assertGreater(first_red, 200)
+            self.assertLess(first_green, 60)
+            self.assertLess(first_blue, 60)
+            self.assertLess(last_red, 60)
+            self.assertLess(last_green, 60)
+            self.assertGreater(last_blue, 200)
+            with self.assertRaises(ApiError):
+                extract_video_frame(video, root / "bad.png", "middle", {"tela_path": ""})
+
+    @unittest.skipUnless(FFMPEG, "ffmpeg is required")
+    def test_job_frame_adoption_handles_video_and_image(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            video = root / "source.mp4"
+            self._make_color_video(video)
+            image = root / "still.png"
+            subprocess.run(
+                [
+                    FFMPEG,
+                    "-y",
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "color=c=green:s=160x120",
+                    "-frames:v",
+                    "1",
+                    str(image),
+                ],
+                check=True,
+            )
+
+            class FakeJobs:
+                def __init__(self, jobs: dict[str, dict[str, object]]) -> None:
+                    self.jobs = jobs
+                    self.lock = threading.Lock()
+
+            app = App.__new__(App)
+            app.jobs = FakeJobs(
+                {
+                    "job-video": {
+                        "id": "job-video",
+                        "status": "completed",
+                        "output_path": str(video),
+                        "output_extension": ".mp4",
+                        "expose_output": True,
+                        "delete_output": True,
+                    },
+                    "job-image": {
+                        "id": "job-image",
+                        "status": "completed",
+                        "output_path": str(image),
+                        "output_extension": ".png",
+                        "expose_output": True,
+                        "delete_output": True,
+                    },
+                }
+            )
+            app.settings = MemorySettings({"tela_path": ""})
+            uploads = root / "uploads"
+            with patch("webui.server.UPLOADS_DIR", uploads):
+                video_frame = app.adopt_job_frame("job-video", "last")
+                image_frame = app.adopt_job_frame("job-image", "first")
+
+            self.assertEqual(video_frame["name"], "asset-job-video-last.png")
+            self.assertEqual(video_frame["kind"], "image")
+            self.assertEqual(video_frame["source_kind"], "video")
+            self.assertEqual(video_frame["frame_position"], "last")
+            self.assertTrue(Path(video_frame["path"]).is_file())
+            self.assertGreater(
+                self._frame_pixel(Path(video_frame["path"]))[2],
+                200,
+            )
+            self.assertEqual(image_frame["name"], "asset-job-image.png")
+            self.assertEqual(image_frame["source_kind"], "image")
+            self.assertTrue(Path(image_frame["path"]).is_file())
 
 
 class JobPipelineTests(unittest.TestCase):

@@ -28,9 +28,13 @@ function formatDate(value) {
 }
 
 function adoptedName(job, payload) {
-  const title = String(job?.title || "").trim() || `作品 ${job?.id || ""}`;
-  const extension = String(job?.output_extension || "").toLowerCase()
-    || (String(payload?.name || "").match(/\.[a-z0-9]+$/i)?.[0] || "").toLowerCase();
+  let title = String(job?.title || "").trim() || `作品 ${job?.id || ""}`;
+  const jobExtension = String(job?.output_extension || "").toLowerCase();
+  const extension = (String(payload?.name || "").match(/\.[a-z0-9]+$/i)?.[0] || "").toLowerCase()
+    || jobExtension;
+  if (jobExtension && extension !== jobExtension && title.toLowerCase().endsWith(jobExtension)) {
+    title = title.slice(0, -jobExtension.length).trim() || title;
+  }
   return extension && !title.toLowerCase().endsWith(extension)
     ? `${title}${extension}`
     : title;
@@ -42,6 +46,15 @@ export function LibraryAssetPicker({
   kinds = ["image", "video", "audio"],
   usedJobIds = [],
   title = "从作品库选择参考素材",
+  eyebrow = "LIBRARY ASSETS",
+  description = "选择已完成的作品，采用后会保存为当前任务可用的参考素材副本。",
+  emptyTitle = "还没有可用于参考的作品",
+  emptyHint = "先完成一次图片或视频生成，再回来从作品库选择。",
+  footHint = "可多选；图片成为 Picture，视频成为 Video。",
+  confirmLabel = "添加到参考",
+  successMessage = "",
+  multiple = true,
+  videoFramePosition = "",
   onClose,
   onAdopted,
 }) {
@@ -91,11 +104,12 @@ export function LibraryAssetPicker({
 
   const toggle = (jobId) => {
     if (adopting || used.has(jobId)) return;
-    setSelected((previous) => (
-      previous.includes(jobId)
-        ? previous.filter((item) => item !== jobId)
-        : [...previous, jobId]
-    ));
+    setSelected((previous) => {
+      if (previous.includes(jobId)) {
+        return previous.filter((item) => item !== jobId);
+      }
+      return multiple ? [...previous, jobId] : [jobId];
+    });
   };
 
   const confirm = async () => {
@@ -108,8 +122,11 @@ export function LibraryAssetPicker({
     const failures = [];
     for (const item of chosen) {
       try {
+        const endpoint = item.kind === "video" && videoFramePosition
+          ? `/api/jobs/${encodeURIComponent(item.job.id)}/frame?position=${encodeURIComponent(videoFramePosition)}`
+          : `/api/jobs/${encodeURIComponent(item.job.id)}/adopt`;
         const payload = await postJson(
-          `/api/jobs/${encodeURIComponent(item.job.id)}/adopt`,
+          endpoint,
           {}
         );
         adopted.push({
@@ -124,10 +141,13 @@ export function LibraryAssetPicker({
     setAdopting(false);
     if (adopted.length) {
       onAdopted?.(adopted);
+      const success = successMessage || (multiple
+        ? `已从作品库添加 ${adopted.length} 个参考素材。`
+        : "已从作品库采用 1 个作品素材。");
       toast(
         failures.length
           ? `已添加 ${adopted.length} 个作品素材，${failures.length} 个失败。`
-          : `已从作品库添加 ${adopted.length} 个参考素材。`,
+          : success,
         failures.length ? "warning" : "success",
         failures.length ? 6500 : 4200
       );
@@ -148,9 +168,9 @@ export function LibraryAssetPicker({
       >
         <header className="asset-picker-head">
           <div>
-            <span className="eyebrow">LIBRARY ASSETS</span>
+            <span className="eyebrow">{eyebrow}</span>
             <h2>{title}</h2>
-            <p>选择已完成的作品，采用后会保存为当前任务可用的参考素材副本。</p>
+            <p>{description}</p>
           </div>
           <button
             type="button"
@@ -224,6 +244,9 @@ export function LibraryAssetPicker({
                       <strong>{job.title || job.id}</strong>
                       <small>
                         {workflowLabel(workflowForParams(job.params || {}))}
+                        {kind === "video" && videoFramePosition
+                          ? ` · 抽取${videoFramePosition === "last" ? "尾帧" : "首帧"}`
+                          : ""}
                         {formatDate(job.created_at) ? ` · ${formatDate(job.created_at)}` : ""}
                       </small>
                     </span>
@@ -233,8 +256,8 @@ export function LibraryAssetPicker({
             </div>
           ) : (
             <div className="asset-picker-empty">
-              <strong>还没有可用于参考的作品</strong>
-              <span>先完成一次图片或视频生成，再回来从作品库选择。</span>
+              <strong>{emptyTitle}</strong>
+              <span>{emptyHint}</span>
             </div>
           )}
         </div>
@@ -242,8 +265,10 @@ export function LibraryAssetPicker({
         <footer className="asset-picker-foot">
           <span>
             {selected.length
-              ? `已选 ${selected.length} 个素材，将按选择顺序加入参考列表。`
-              : "可多选；图片成为 Picture，视频成为 Video。"}
+              ? (multiple
+                ? `已选 ${selected.length} 个素材，将按选择顺序加入参考列表。`
+                : "已选 1 个作品。")
+              : footHint}
           </span>
           <div className="asset-picker-actions">
             <button type="button" className="mini-button" onClick={onClose} disabled={adopting}>
@@ -255,7 +280,7 @@ export function LibraryAssetPicker({
               onClick={confirm}
               disabled={!selected.length || adopting}
             >
-              {adopting ? "正在添加…" : "添加到参考"}
+              {adopting ? "正在采用…" : confirmLabel}
             </button>
           </div>
         </footer>

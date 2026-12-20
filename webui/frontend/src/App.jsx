@@ -3,6 +3,8 @@ import {
   api, postJson, alignedResolution, align32, ASPECTS,
   alignFramesUp, nearestAlignedFrames, basename, toast, uploadPreviewUrl,
   H3_MAX_SINGLE_PASS_FRAMES, countPromptBeats, recommendedLongVideoBeats,
+  DEFAULT_VIDEO_MEGAPIXELS, defaultMegapixelsForMode, normalizeMegapixels,
+  usesImageBuiltinSchedule,
 } from "./api.js";
 import { Topbar } from "./Topbar.jsx";
 import { CreatorPanel } from "./CreatorPanel.jsx";
@@ -29,7 +31,7 @@ const DEFAULTS = {
   mode: "t2va",
   workflow: DEFAULT_WORKFLOW,
   aspect: "16:9",
-  megapixels: "1",
+  megapixels: DEFAULT_VIDEO_MEGAPIXELS,
   frames: 124,
   sampler: "lcm",
   steps: 6,
@@ -432,6 +434,7 @@ export default function App() {
         ...prev,
         ...workflowPatch(flow.id),
         ...patch,
+        megapixels: defaultMegapixelsForMode(flow.mode),
       }));
       setLoras(pipelineLoraMap(models, patch));
       // 模型列表尚未加载完成时，checkpoints 为空属于正常加载中状态，
@@ -446,12 +449,13 @@ export default function App() {
       }
       return Boolean(patch.checkpoint);
     }
-    const preset = resolveQuickPreset(mode, 4, models, precision);
+    const preset = resolveQuickPreset(mode, mode === "image" ? 6 : 4, models, precision);
     if (!preset.base) {
       setCreative((prev) => ({
         ...prev,
         ...workflowPatch(flow.id),
-        ...(mode === "image" ? { storyboard: [] } : {}),
+        ...(mode === "image" ? { storyboard: [], steps: "6" } : {}),
+        megapixels: defaultMegapixelsForMode(flow.mode),
       }));
       if (notify) {
         const label = mode === "image"
@@ -477,6 +481,7 @@ export default function App() {
       quant: preset.quant,
       dwdAdapter: "",
       ...(mode === "image" ? { storyboard: [] } : {}),
+      megapixels: defaultMegapixelsForMode(flow.mode),
     }));
     const next = new Map();
     for (const item of models.loras) {
@@ -551,10 +556,12 @@ export default function App() {
       return;
     }
     applyWorkflow(example.workflow || "text");
+    const exampleMode = getWorkflow(example.workflow || "text").mode;
     setCreative((previous) => ({
       ...previous,
       ...EXAMPLE_MEDIA_RESET,
       ...(example.creative || {}),
+      megapixels: normalizeMegapixels(exampleMode, example.creative?.megapixels),
       prompt: example.prompt || "",
       negativePrompt: "",
     }));
@@ -688,7 +695,12 @@ export default function App() {
       });
     }
     missing = savedLoras.filter((entry) => !models.loras.some((item) => item.path === entry.path)).length;
-    setCreative({ ...DEFAULTS, ...recipe.creative });
+    const recipeMode = recipe.creative.mode || DEFAULTS.mode;
+    setCreative({
+      ...DEFAULTS,
+      ...recipe.creative,
+      megapixels: normalizeMegapixels(recipeMode, recipe.creative.megapixels),
+    });
     setLoras(nextLoras);
     setRefs((Array.isArray(recipe.refs) ? recipe.refs : []).map((item) => ({
       path: item.path || "",
@@ -765,6 +777,7 @@ export default function App() {
     }));
     const cleanPrompt = neutralizeTemplatePlaceholders(creative.prompt.trim());
     const cleanNegativePrompt = neutralizeTemplatePlaceholders(creative.negativePrompt.trim());
+    const stepCount = Math.max(1, Math.round(Number(creative.steps) || 6));
     const payload = {
       mode,
       workflow: creative.workflow,
@@ -779,7 +792,14 @@ export default function App() {
       height: resolution.height,
       frames: mode === "image" ? 1 : effectiveFrames,
       sampler: creative.sampler,
-      steps: Math.round(Number(creative.steps) || 6),
+      steps: stepCount,
+      auto_schedule: usesImageBuiltinSchedule(
+        mode,
+        stepCount,
+        creative.sampler,
+        creative.knots,
+        creative.shift,
+      ),
       cfg: Number(creative.cfg) || 1,
       seed: Math.round(Number(creative.seed) || -1),
       spark: creative.spark,
@@ -1282,6 +1302,7 @@ export default function App() {
       mode,
       workflow,
       precision,
+      megapixels: normalizeMegapixels(mode, prev.megapixels),
       prompt: params.prompt || "",
       negativePrompt: params.negative_prompt || "",
       checkpoint: params.checkpoint || prev.checkpoint,
@@ -1424,6 +1445,7 @@ export default function App() {
         ...(previous.workflow === "upscale" || previous.mode === "upscale"
           ? { upscaler: "" }
           : {}),
+        megapixels: DEFAULT_VIDEO_MEGAPIXELS,
         refmods: (alreadySelected ? existing : [...existing, token]).join(" "),
       };
     });

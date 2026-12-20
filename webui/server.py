@@ -1794,6 +1794,7 @@ H3_RECOMMENDED_WINDOW_FRAMES = 209
 H3_DEFAULT_WINDOW_OVERLAP = 39
 H3_VIDEO_SECONDS_PER_FRAME_MP_STEP = 0.55
 H3_IMAGE_SECONDS_PER_MP_STEP = 5.0
+H3_IMAGE_DEFAULT_STEPS = 6
 # W4A8/INT4 trades VRAM for speed: measured on sm_89 (RTX 4060 Laptop) it is
 # ~15% slower overall than INT8 (DiT ~22% slower, partly offset by a faster
 # 4-bit text encoder). The old 0.65 factor predicted the opposite.
@@ -3922,17 +3923,6 @@ def build_render_command(
             "视频换人缺少主模型。请选择 H3 Ref2VA（推荐 Singularity）checkpoint。"
         )
 
-    auto_schedule = payload.get("auto_schedule")
-    if auto_schedule is None:
-        checkpoint_name = Path(checkpoint).name.lower() if checkpoint else ""
-        auto_schedule = (
-            mode == "image"
-            and not preset
-            and ("image" in checkpoint_name or "ideogram" in checkpoint_name)
-        )
-    else:
-        auto_schedule = bool(auto_schedule) and mode == "image"
-
     try:
         width = int(payload.get("width") or 0)
         height = int(payload.get("height") or 0)
@@ -3950,7 +3940,8 @@ def build_render_command(
 
     try:
         frames = int(payload.get("frames") or 1)
-        steps = int(payload.get("steps") or 1)
+        default_steps = H3_IMAGE_DEFAULT_STEPS if mode == "image" else 1
+        steps = int(payload.get("steps") or default_steps)
         cfg = float(payload.get("cfg") if payload.get("cfg") is not None else 1.0)
         seed = int(payload.get("seed") if payload.get("seed") is not None else -1)
     except (TypeError, ValueError) as error:
@@ -3977,6 +3968,22 @@ def build_render_command(
         raise ApiError("CFG 应在 0 到 20 之间。")
     if seed < -1 or seed > 4294967295:
         raise ApiError("种子应为 -1 或 0 到 4294967295。")
+
+    auto_schedule_request = payload.get("auto_schedule")
+    if auto_schedule_request is None:
+        checkpoint_name = Path(checkpoint).name.lower() if checkpoint else ""
+        auto_schedule = (
+            mode == "image"
+            and steps == H3_IMAGE_DEFAULT_STEPS
+            and not preset
+            and ("image" in checkpoint_name or "ideogram" in checkpoint_name)
+        )
+    else:
+        auto_schedule = (
+            bool(auto_schedule_request)
+            and mode == "image"
+            and steps == H3_IMAGE_DEFAULT_STEPS
+        )
 
     sampler = str(payload.get("sampler") or "lcm")
     if sampler not in SAMPLERS:
@@ -4936,6 +4943,222 @@ def _find_ffmpeg(settings: dict[str, Any]) -> str:
     return ""
 
 
+def _find_ffprobe(settings: dict[str, Any], ffmpeg: str = "") -> str:
+    configured = shutil.which("ffprobe")
+    if configured:
+        return configured
+    candidates: list[Path] = []
+    if ffmpeg:
+        candidates.append(
+            Path(ffmpeg).with_name("ffprobe.exe" if os.name == "nt" else "ffprobe")
+        )
+    tela_path = str(settings.get("tela_path") or "").strip()
+    if tela_path:
+        tela = Path(tela_path)
+        candidates.extend(
+            (
+                tela.with_name("ffprobe.exe"),
+                tela.parent / "ffprobe.exe",
+                tela.parent.parent / "ffprobe.exe",
+            )
+        )
+    for candidate in candidates:
+        if candidate.is_file():
+            return str(candidate)
+    return ""
+
+
+def _frame_rate_value(value: Any) -> float:
+    text = str(value or "").strip()
+    if not text:
+        return 0.0
+    try:
+        if "/" in text:
+            numerator, denominator = text.split("/", 1)
+            denominator_value = float(denominator)
+            return float(numerator) / denominator_value if denominator_value else 0.0
+        return float(text)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _last_video_frame_timestamp(ffprobe: str, source: Path) -> float | None:
+    command = [
+        ffprobe,
+        "-v",
+        "error",
+        "-select_streams",
+        "v:0",
+        "-show_entries",
+        "stream=avg_frame_rate,nb_frames,duration",
+        "-show_entries",
+        "format=duration",
+        "-of",
+        "json",
+        str(source),
+    ]
+    try:
+        completed = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=15,
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if completed.returncode != 0:
+        return None
+    try:
+        payload = json.loads(completed.stdout or "{}")
+    except json.JSONDecodeError:
+        return None
+    streams = payload.get("streams")
+    stream = streams[0] if isinstance(streams, list) and streams else {}
+    if not isinstance(stream, dict):
+        stream = {}
+    fps = _frame_rate_value(stream.get("avg_frame_rate") or stream.get("r_frame_rate"))
+    try:
+        frames = int(stream.get("nb_frames") or 0)
+    except (TypeError, ValueError):
+        frames = 0
+    if frames > 0 and fps > 0:
+        return max(0.0, (frames - 1) / fps)
+    durations = [
+        stream.get("duration"),
+        (payload.get("format") or {}).get("duration")
+        if isinstance(payload.get("format"), dict)
+        else None,
+    ]
+    for raw_duration in durations:
+        try:
+            duration = float(raw_duration)
+        except (TypeError, ValueError):
+            continue
+        if duration <= 0:
+            continue
+        return max(0.0, duration - (1.0 / fps if fps > 0 else 0.05))
+    return None
+
+
+def extract_video_frame(
+    source: Path,
+    target: Path,
+    position: str,
+    settings: dict[str, Any],
+) -> None:
+    normalized = str(position or "first").strip().lower()
+    if normalized not in {"first", "last"}:
+        raise ApiError("帧位置必须是 first 或 last。")
+    ffmpeg = _find_ffmpeg(settings)
+    if not ffmpeg:
+        raise ApiError("找不到 ffmpeg，无法从视频作品抽取帧。", 500)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_name(
+        f".{target.stem}.{secrets.token_hex(4)}.tmp{target.suffix or '.png'}"
+    )
+    base = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error"]
+    if normalized == "first":
+        attempts = [
+            base
+            + [
+                "-i",
+                str(source),
+                "-map",
+                "0:v:0",
+                "-frames:v",
+                "1",
+                "-pix_fmt",
+                "rgb24",
+                str(temporary),
+            ]
+        ]
+    else:
+        ffprobe = _find_ffprobe(settings, ffmpeg)
+        timestamp = (
+            _last_video_frame_timestamp(ffprobe, source) if ffprobe else None
+        )
+        attempts = []
+        if timestamp is not None:
+            attempts.append(
+                base
+                + [
+                    "-ss",
+                    f"{timestamp:.6f}",
+                    "-i",
+                    str(source),
+                    "-map",
+                    "0:v:0",
+                    "-frames:v",
+                    "1",
+                    "-pix_fmt",
+                    "rgb24",
+                    str(temporary),
+                ]
+            )
+        attempts.append(
+            base
+            + [
+                "-sseof",
+                "-0.15",
+                "-i",
+                str(source),
+                "-map",
+                "0:v:0",
+                "-frames:v",
+                "1",
+                "-pix_fmt",
+                "rgb24",
+                str(temporary),
+            ]
+        )
+    errors: list[str] = []
+    try:
+        for command in attempts:
+            try:
+                completed = subprocess.run(
+                    command,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=60,
+                    creationflags=(
+                        subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+                    ),
+                )
+            except (OSError, subprocess.SubprocessError) as error:
+                errors.append(str(error))
+                continue
+            if (
+                completed.returncode == 0
+                and temporary.is_file()
+                and temporary.stat().st_size > 0
+            ):
+                os.replace(temporary, target)
+                return
+            detail = (completed.stderr or completed.stdout or "").strip()
+            errors.append(
+                detail.splitlines()[-1]
+                if detail
+                else f"退出码 {completed.returncode}"
+            )
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError:
+                pass
+        label = "首" if normalized == "first" else "尾"
+        detail = errors[-1] if errors else "ffmpeg 没有生成图片。"
+        raise ApiError(f"从视频抽取{label}帧失败：{detail}", 500)
+    finally:
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 def _find_watermark_font() -> Path | None:
     for candidate in WATERMARK_FONT_CANDIDATES:
         if candidate.is_file():
@@ -5214,7 +5437,7 @@ def _normalize_drama_series(payload: dict[str, Any], series_id: str = "") -> dic
         "title": _drama_text(payload.get("title"), 120) or "未命名短剧",
         "style": _drama_text(payload.get("style"), 6000),
         "aspect": _drama_text(payload.get("aspect"), 20) or "16:9",
-        "megapixels": _drama_text(payload.get("megapixels"), 20) or "1",
+        "megapixels": _drama_text(payload.get("megapixels"), 20) or "1.5",
         "precision": _drama_text(payload.get("precision"), 20) or "int4",
         "audio": _drama_text(payload.get("audio"), 40) or "generate",
         "state_carry": _drama_text(payload.get("state_carry"), 4000),
@@ -5254,7 +5477,7 @@ def _normalize_drama_project(payload: dict[str, Any], project_id: str = "") -> d
         "script": _drama_text(payload.get("script"), 12000),
         "style": _drama_text(payload.get("style"), 6000),
         "aspect": _drama_text(payload.get("aspect"), 20) or "16:9",
-        "megapixels": _drama_text(payload.get("megapixels"), 20) or "1",
+        "megapixels": _drama_text(payload.get("megapixels"), 20) or "1.5",
         "precision": _drama_text(payload.get("precision"), 20) or "int4",
         "audio": _drama_text(payload.get("audio"), 40) or "generate",
         "model": _normalize_drama_model(model),
@@ -6801,7 +7024,9 @@ class App:
         settings = self.settings.snapshot()
         return scan_refmods(Path(settings["models_dir"]))
 
-    def adopt_job_output(self, job_id: str) -> dict[str, Any]:
+    def _adoptable_job_output(
+        self, job_id: str
+    ) -> tuple[dict[str, Any], Path, str, str]:
         with self.jobs.lock:
             job = self.jobs.jobs.get(job_id)
             if not job:
@@ -6822,6 +7047,10 @@ class App:
         kind = ALLOWED_EXTENSIONS.get(extension, "")
         if not kind:
             raise ApiError("该任务输出类型不能作为参考素材。", 409)
+        return job, source, extension, kind
+
+    def adopt_job_output(self, job_id: str) -> dict[str, Any]:
+        _job, source, extension, kind = self._adoptable_job_output(job_id)
         UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
         target = UPLOADS_DIR / f"asset-{job_id}{extension}"
         if not target.is_file() or target.stat().st_size <= 0:
@@ -6855,6 +7084,40 @@ class App:
             "kind": kind,
             "size": target.stat().st_size,
             "source_job_id": job_id,
+        }
+
+    def adopt_job_frame(self, job_id: str, position: str) -> dict[str, Any]:
+        normalized = str(position or "first").strip().lower()
+        if normalized not in {"first", "last"}:
+            raise ApiError("帧位置必须是 first 或 last。")
+        _job, source, _extension, kind = self._adoptable_job_output(job_id)
+        if kind == "image":
+            value = self.adopt_job_output(job_id)
+            value["source_kind"] = "image"
+            value["frame_position"] = normalized
+            return value
+        if kind != "video":
+            raise ApiError("只有图片或视频作品可以作为首尾帧。", 409)
+        UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+        target = UPLOADS_DIR / f"asset-{job_id}-{normalized}.png"
+        if not target.is_file() or target.stat().st_size <= 0:
+            if target.is_file():
+                try:
+                    target.unlink()
+                except OSError:
+                    pass
+            extract_video_frame(source, target, normalized, self.settings.snapshot())
+        if not target.is_file() or target.stat().st_size <= 0:
+            raise ApiError("无法从视频作品保存首尾帧。", 500)
+        return {
+            "name": target.name,
+            "path": str(target.resolve()),
+            "url": "/api/uploads/" + urllib.parse.quote(target.name),
+            "kind": "image",
+            "size": target.stat().st_size,
+            "source_job_id": job_id,
+            "source_kind": "video",
+            "frame_position": normalized,
         }
 
     def delete_refmod(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -7284,6 +7547,14 @@ class WebUIHandler(BaseHTTPRequestHandler):
             self._drain_body()
             job_id = urllib.parse.unquote(adopt_match.group(1))
             self._send_json(201, self.app.adopt_job_output(job_id))
+            return
+        frame_match = re.fullmatch(r"/api/jobs/([^/]+)/frame", path)
+        if frame_match:
+            self._drain_body()
+            job_id = urllib.parse.unquote(frame_match.group(1))
+            query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            position = (query.get("position") or ["first"])[0]
+            self._send_json(201, self.app.adopt_job_frame(job_id, position))
             return
         if path == "/api/drama/projects":
             self._send_json(201, self.app.drama.create(self._read_json()))

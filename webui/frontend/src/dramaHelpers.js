@@ -1,4 +1,7 @@
-import { alignedResolution, alignFramesUp, basename } from "./api.js";
+import {
+  alignedResolution, alignFramesUp, basename, DEFAULT_VIDEO_MEGAPIXELS,
+  normalizeMegapixels,
+} from "./api.js";
 import { resolveQuickPreset } from "./ModelPanel.jsx";
 
 export const DRAMA_TABS = [
@@ -58,7 +61,7 @@ export function createDramaProject({
     script,
     style: "实拍电影短剧，统一人物身份与场景空间，自然表演，克制的手持镜头，真实皮肤与布料质感。",
     aspect: "16:9",
-    megapixels: "1",
+    megapixels: DEFAULT_VIDEO_MEGAPIXELS,
     precision,
     audio: "generate",
     model: quickVideoModel(models, precision),
@@ -91,7 +94,10 @@ export function createEpisodeFromProject(source, title = "新分集") {
     ...base,
     style: String(source.style || ""),
     aspect: String(source.aspect || base.aspect),
-    megapixels: String(source.megapixels || base.megapixels),
+    megapixels: normalizeMegapixels(
+      "t2va",
+      source.megapixels || base.megapixels
+    ),
     audio: String(source.audio || base.audio),
     model: source.model ? clone(source.model) : base.model,
     script: "",
@@ -252,7 +258,10 @@ export function projectFromExample(example, models, precision = "int4") {
     ? ""
     : text(example?.prompt || project.style);
   project.aspect = creative.aspect || project.aspect;
-  project.megapixels = creative.megapixels || project.megapixels;
+  project.megapixels = normalizeMegapixels(
+    "t2va",
+    creative.megapixels || project.megapixels
+  );
   project.audio = creative.audio || project.audio;
   project.model.sampler = creative.sampler || project.model.sampler;
   project.model.steps = numberText(creative.steps, project.model.steps);
@@ -301,7 +310,13 @@ export function projectFromJob(job, models, precision = "int4") {
     ? ""
     : text(params.prompt || project.style, 20000);
   project.aspect = ratioText(width, height);
-  project.megapixels = numberText(((width * height) / 1_000_000).toFixed(2), "1");
+  project.megapixels = normalizeMegapixels(
+    "t2va",
+    numberText(
+      ((width * height) / 1_000_000).toFixed(2),
+      DEFAULT_VIDEO_MEGAPIXELS
+    )
+  );
   project.audio = params.audio || project.audio;
   project.model = {
     ...project.model,
