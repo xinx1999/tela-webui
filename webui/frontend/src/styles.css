@@ -734,6 +734,8 @@ input, select, textarea { font-family: inherit; }
 .frame-caption { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-top: 1px solid var(--border-soft); background: var(--bg-soft); min-width: 0; }
 .frame-caption strong { margin: 0; padding: 2px 6px; border: 1px solid var(--accent-border); border-radius: 5px; background: var(--accent-soft); color: var(--accent); font-size: 11px; flex: none; }
 .frame-caption span { flex: 1; min-width: 0; color: var(--text-soft); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.library-drop { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; }
+.library-drop .frame-library-link { margin-top: 7px; }
 .frame-library-link {
   margin-top: 7px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 7px;
   background: rgba(6,10,13,.55); color: var(--text-soft); font-size: 11px; line-height: 1;

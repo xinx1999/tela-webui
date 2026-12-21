@@ -229,6 +229,7 @@ def _unprotect_secret(storage: str, token: str) -> str:
 class SettingsStore:
     def __init__(self) -> None:
         self.lock = threading.RLock()
+        self.key_warning = ""
         self.values = self._defaults()
         loaded = read_json(SETTINGS_FILE, {})
         if isinstance(loaded, dict):
@@ -239,6 +240,10 @@ class SettingsStore:
             token = str(loaded.get("ai_api_key_enc") or "").strip()
             if storage or token:
                 self.values["ai_api_key"] = _unprotect_secret(storage, token)
+                if storage == "dpapi" and token and not self.values["ai_api_key"]:
+                    self.key_warning = (
+                        "已保存的 AI API Key 无法解密（可能更换了 Windows 用户或机器），请重新填写。"
+                    )
             elif self.values.get("ai_api_key"):
                 # 旧版明文配置：首次启动时迁移为加密存储。
                 self._persist_locked()
@@ -347,6 +352,7 @@ class SettingsStore:
             "ai_base_url": os.environ.get("TELA_AI_BASE_URL", DEFAULT_AI_BASE_URL),
             "ai_api_key": os.environ.get("TELA_AI_API_KEY", ""),
             "ai_model": os.environ.get("TELA_AI_MODEL", DEFAULT_AI_MODEL),
+            "ai_auto_unload": os.environ.get("TELA_AI_AUTO_UNLOAD", "") == "1",
             "auto_shutdown": os.environ.get("TELA_AUTO_SHUTDOWN", ""),
             "shutdown_delay_s": "60",
             "desktop_notify": True,
@@ -369,6 +375,10 @@ class SettingsStore:
         value = self.snapshot()
         value["ai_api_key_set"] = bool(str(value.get("ai_api_key") or "").strip())
         value["ai_api_key"] = ""
+        if self.key_warning and not value["ai_api_key_set"]:
+            value["ai_api_key_error"] = self.key_warning
+        else:
+            value["ai_api_key_error"] = ""
         return value
 
     def update(self, incoming: dict[str, Any]) -> dict[str, Any]:
@@ -503,7 +513,13 @@ class SettingsStore:
                 candidate["ai_model"] = self._normalize_ai_model(
                     incoming.get("ai_model")
                 )
+            if "ai_auto_unload" in incoming:
+                candidate["ai_auto_unload"] = bool(incoming["ai_auto_unload"])
             self.values = candidate
+            if incoming.get("ai_api_key_clear") or (
+                "ai_api_key" in incoming and str(incoming.get("ai_api_key") or "").strip()
+            ):
+                self.key_warning = ""
             self._persist_locked()
             return self.public_snapshot()
 
@@ -540,5 +556,8 @@ def _ai_settings_from_payload(
         ),
         "ai_model": SettingsStore._normalize_ai_model(
             pick("ai_model", "model")
+        ),
+        "ai_auto_unload": bool(
+            pick("ai_auto_unload", default=fallback.get("ai_auto_unload", False))
         ),
     }

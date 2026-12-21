@@ -224,6 +224,11 @@ from .ai_prompts import (
     _AI_RANGE_TIMESTAMP_PATTERN,
     _AI_SEGMENT_INSTRUCTION_PATTERN,
 )
+from .llm_vram import (
+    auto_unload_local_llms,
+    status_local_llms,
+    unload_local_llms,
+)
 from .drama import (
     _drama_text,
     _drama_id,
@@ -418,6 +423,7 @@ class JobManager:
         self._last_progress_emit = 0.0
         self.shutdown_file = self.jobs_file.with_name("shutdown.json")
         self.shutdown_info: dict[str, Any] | None = None
+        self.shutdown_batch_failed = False
         pending = read_json(self.shutdown_file, None)
         if isinstance(pending, dict) and float(pending.get("scheduled_at") or 0) > time.time():
             self.shutdown_info = pending
@@ -913,6 +919,8 @@ class JobManager:
         log_lines.extend(f"[warning] {warning}" for warning in normalized.get("warnings", []))
         log_path.write_text("\n".join(log_lines) + "\n\n", encoding="utf-8")
         with self.lock:
+            if not any(item.get("status") in {"queued", "running"} for item in self.jobs.values()):
+                self.shutdown_batch_failed = False
             self.jobs[job_id] = job
         self._persist()
         self.queue.put(job_id)
@@ -1060,6 +1068,8 @@ class JobManager:
             )
         log_path.write_text("\n".join(log_lines) + "\n\n", encoding="utf-8")
         with self.lock:
+            if not any(item.get("status") in {"queued", "running"} for item in self.jobs.values()):
+                self.shutdown_batch_failed = False
             self.jobs[job_id] = job
         self._persist()
         self.queue.put(job_id)
@@ -1866,6 +1876,11 @@ class JobManager:
         mode = str(settings.get("auto_shutdown") or "").strip().lower()
         if mode not in {"success", "always"}:
             return
+        if job.get("status") == "failed" and mode == "success":
+            # 「仅全部成功」：本批任务出现失败后，即使后续任务成功也不应关机。
+            with self.lock:
+                self.shutdown_batch_failed = True
+            return
         if mode == "success" and job.get("status") != "completed":
             return
         with self.lock:
@@ -1875,6 +1890,9 @@ class JobManager:
                 item is not job and item.get("status") in {"queued", "running"}
                 for item in self.jobs.values()
             ):
+                return
+            if mode == "success" and getattr(self, "shutdown_batch_failed", False):
+                self.shutdown_batch_failed = False
                 return
             try:
                 delay = max(10, min(3600, int(settings.get("shutdown_delay_s") or 60)))
@@ -1897,18 +1915,42 @@ class JobManager:
         if os.name == "nt":
             command = ["shutdown", "/s", "/t", str(delay)]
         else:
-            command = ["shutdown", "-h", f"+{max(1, delay // 60)}"]
+            command = ["shutdown", "-h", f"+{max(1, math.ceil(delay / 60))}"]
         try:
-            subprocess.run(
+            result = subprocess.run(
                 command,
                 capture_output=True,
                 text=True,
                 timeout=15,
                 creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
             )
+            returncode = getattr(result, "returncode", 0)
+            if isinstance(returncode, int) and returncode != 0:
+                output = ""
+                for stream in (getattr(result, "stderr", ""), getattr(result, "stdout", "")):
+                    if isinstance(stream, str) and stream.strip():
+                        output = stream.strip()
+                        break
+                with self.lock:
+                    self.shutdown_info = None
+                    try:
+                        self.shutdown_file.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                    self._append_log(
+                        job,
+                        f"[power] 自动关机命令执行失败（退出码 {returncode}）"
+                        + (f"：{output}" if output else "")
+                        + "；Linux/macOS 需要相应权限才能执行 shutdown。",
+                    )
+                return
         except (OSError, subprocess.SubprocessError) as error:
             with self.lock:
                 self.shutdown_info = None
+                try:
+                    self.shutdown_file.unlink(missing_ok=True)
+                except OSError:
+                    pass
                 self._append_log(job, f"[power] 自动关机命令执行失败：{error}")
             return
         with self.lock:
@@ -1921,6 +1963,7 @@ class JobManager:
             if not info:
                 raise ApiError("当前没有待执行的自动关机。", 409)
             self.shutdown_info = None
+            self.shutdown_batch_failed = False
             try:
                 self.shutdown_file.unlink(missing_ok=True)
             except OSError:
@@ -1953,6 +1996,19 @@ class JobManager:
                 pass
         self.queue.put(None)
         self.worker.join(timeout=4)
+
+
+def _run_ai_request(
+    handler: Callable[[dict[str, Any]], dict[str, Any]],
+    payload: dict[str, Any],
+    settings: dict[str, Any],
+) -> dict[str, Any]:
+    """Run a full AI request (including validation retries) and release local
+    LLM VRAM afterwards when the ``ai_auto_unload`` setting is enabled."""
+    try:
+        return handler(payload)
+    finally:
+        auto_unload_local_llms(settings)
 
 
 class App:
@@ -2174,6 +2230,12 @@ class App:
 
     def update_ai_config(self, payload: dict[str, Any]) -> dict[str, Any]:
         return {"settings": self.settings.update_ai(payload)}
+
+    def llm_vram_status(self) -> dict[str, Any]:
+        return status_local_llms(self.settings.snapshot())
+
+    def unload_llm_vram(self) -> dict[str, Any]:
+        return unload_local_llms(self.settings.snapshot())
 
     def test_ai_config(self, payload: dict[str, Any]) -> dict[str, Any]:
         fallback = self.settings.snapshot()
@@ -2869,6 +2931,9 @@ class WebUIHandler(BaseHTTPRequestHandler):
         if path == "/api/system/power":
             self._send_json(200, self.app.power_status())
             return
+        if path == "/api/llm/status":
+            self._send_json(200, self.app.llm_vram_status())
+            return
         if path == "/api/uploads/stats":
             self._send_json(200, self.app.uploads_stats())
             return
@@ -3089,6 +3154,10 @@ class WebUIHandler(BaseHTTPRequestHandler):
         if path == "/api/system/shutdown/cancel":
             self._send_json(200, self.app.cancel_shutdown())
             return
+        if path == "/api/llm/unload":
+            self._drain_body()
+            self._send_json(200, self.app.unload_llm_vram())
+            return
         if path == "/api/ai/config":
             self._send_json(200, self.app.update_ai_config(self._read_json()))
             return
@@ -3099,10 +3168,24 @@ class WebUIHandler(BaseHTTPRequestHandler):
             self._send_json(200, self.app.list_ai_models(self._read_json()))
             return
         if path == "/api/prompt/assistant":
-            self._send_json(200, self.app.ai_prompt(self._read_json()))
+            self._send_json(
+                200,
+                _run_ai_request(
+                    self.app.ai_prompt,
+                    self._read_json(),
+                    self.app.settings.snapshot(),
+                ),
+            )
             return
         if path == "/api/drama/ai-storyboard":
-            self._send_json(200, self.app.ai_storyboard(self._read_json()))
+            self._send_json(
+                200,
+                _run_ai_request(
+                    self.app.ai_storyboard,
+                    self._read_json(),
+                    self.app.settings.snapshot(),
+                ),
+            )
             return
         delete_match = re.fullmatch(r"/api/jobs/([^/]+)/delete", path)
         if delete_match:

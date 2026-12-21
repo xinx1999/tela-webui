@@ -317,7 +317,14 @@ export function CompareView({
             ) : (
               <div className="compare-overlay" ref={overlayRef}>
                 <figure className="compare-layer compare-layer-base">
-                  {renderMedia(resultUrl, baseVideoHandlers, resultLabel, baseMediaRef)}
+                  <div className="compare-media-frame" style={mediaBox ? {
+                    left: mediaBox.left,
+                    top: mediaBox.top,
+                    width: mediaBox.width,
+                    height: mediaBox.height,
+                  } : undefined}>
+                    {renderMedia(resultUrl, baseVideoHandlers, resultLabel, baseMediaRef)}
+                  </div>
                 </figure>
                 <figure
                   className="compare-layer compare-layer-overlay"
@@ -329,7 +336,14 @@ export function CompareView({
                       }
                     : { opacity: opacity / 100 }}
                 >
-                  {renderMedia(sourceUrl, overlayVideoHandlers, sourceLabel)}
+                  <div className="compare-media-frame" style={mediaBox ? {
+                    left: mediaBox.left,
+                    top: mediaBox.top,
+                    width: mediaBox.width,
+                    height: mediaBox.height,
+                  } : undefined}>
+                    {renderMedia(sourceUrl, overlayVideoHandlers, sourceLabel)}
+                  </div>
                 </figure>
                 {mode === "curtain" ? (
                   <div
@@ -354,6 +368,11 @@ export function CompareView({
           {mode === "curtain" ? (
             <input
               className="compare-range"
+              style={mediaBox ? {
+                left: `${mediaBox.left}px`,
+                right: `${Math.max(0, mediaBox.cw - mediaBox.left - mediaBox.width)}px`,
+                width: "auto",
+              } : undefined}
               type="range"
               min="0"
               max="100"

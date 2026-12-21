@@ -61,6 +61,7 @@ Tela WebUI 是围绕 [Tela](https://github.com/sfumato-ai/tela) CLI 构建的本
 | **作品素材复用** | 参考素材、首尾帧和 RefMod 烘焙可直接选择作品库中已完成的图片或视频，并保存为独立上传副本 |
 | **本地模型管理** | 模型扫描、完整性检查、HTTPS 下载、缺失组件提示和引擎升级 |
 | **精度与加速配方** | INT4 / INT8 切换；4 步 AnyFlow2、6 步 Pika、8 步 Turbo；换人锁 6 步、图片固定 INT8 且默认 6 步可调；显存与内存预算提示 |
+| **本地 LLM 显存释放** | 检测 Ollama / LM Studio 已加载模型，一键卸载释放显存；可选 AI 调用后自动卸载 |
 
 ## 支持的工作流
 
@@ -368,6 +369,16 @@ python3 webui/server.py --open
 - **清空**：正向和负向提示词可分别一键清空。
 - 结果会先进入预览，可修改后再替换当前提示词。
 
+### 本地 LLM 显存释放
+
+如果提示词助手使用本机 Ollama 或 LM Studio 之类有界面/本地服务的模型，模型写完后仍会占用数 GB 显存，挤压 Tela 渲染。顶栏「AI 模型」弹窗底部提供 **本地 LLM 显存释放**：
+
+- 自动探测已配置 AI 接口所在的本地地址，以及 Ollama（`127.0.0.1:11434`）与 LM Studio（`127.0.0.1:1234`）默认端口；`GET /api/llm/status` 返回各服务是否运行、已加载的模型与估算显存。
+- 点 **释放本地 LLM 显存**（`POST /api/llm/unload`）：
+  - Ollama：对 `/api/ps` 中每个已加载模型发送 `POST /api/generate`（`keep_alive: 0`）立即卸载；
+  - LM Studio：优先调用 v1/v0 REST 卸载接口（`/api/v1/models/unload`、`/api/v0/models/unload`），失败时回退到 `lms unload --all`，并重新检测确认结果。
+- 开启 **AI 调用后自动卸载**（设置项 `ai_auto_unload`，也可用环境变量 `TELA_AI_AUTO_UNLOAD=1` 默认开启）后，每次提示词优化、一句话生成或剧本拆解结束（无论成功失败）都会自动释放本地 LLM 显存，再开始渲染；关闭时仅手动释放。
+
 ### 成片水印
 
 创作向导第 3 步提供水印设置：
@@ -570,6 +581,7 @@ tela-webui/
    ├─ drama.py                 # 短剧项目 / 系列存储与校验
    ├─ refmods.py               # RefMod 扫描、烘焙与元数据
    ├─ ai_prompts.py            # AI 提示词生成、校验与重试
+   ├─ llm_vram.py              # 本地 LLM（Ollama / LM Studio）显存探测与卸载
    ├─ events.py                # SSE EventBus 与帧编码
    ├─ tela_caps.py             # Tela 能力探测与版本门控
    ├─ tela_hud.py              # 采样 HUD ANSI 解析

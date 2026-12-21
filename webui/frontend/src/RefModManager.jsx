@@ -391,7 +391,7 @@ export function RefModManager({ modelsDir, jobs = [], onClose, onChanged, onUse 
               ) : null}
 
               <div
-                className="drop-zone compact-drop"
+                className="drop-zone compact-drop library-drop"
                 onDragOver={(event) => event.preventDefault()}
                 onDrop={(event) => {
                   event.preventDefault();
@@ -399,6 +399,7 @@ export function RefModManager({ modelsDir, jobs = [], onClose, onChanged, onUse 
                 }}
                 onClick={() => fileInputRef.current?.click()}
               >
+                <span className="frame-empty-icon" aria-hidden="true">＋</span>
                 <strong>添加参考素材</strong>
                 <span>图片、视频或音频；顺序会影响 bundle 内的 <code>Picture 1 / Video 1 / Audio 1</code></span>
                 <input
@@ -412,13 +413,10 @@ export function RefModManager({ modelsDir, jobs = [], onClose, onChanged, onUse 
                     event.target.value = "";
                   }}
                 />
-              </div>
-              <div className="asset-source-row compact">
-                <span>已生成的人物图或视频也可以直接复用</span>
                 <button
                   type="button"
-                  className="mini-button accent-outline"
-                  onClick={() => setLibraryPickerOpen(true)}
+                  className="frame-library-link"
+                  onClick={(event) => { event.stopPropagation(); setLibraryPickerOpen(true); }}
                 >
                   从作品库选择
                 </button>

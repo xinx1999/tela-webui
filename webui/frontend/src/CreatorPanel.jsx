@@ -538,7 +538,7 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
                     </div>
                   ) : (
                     <div
-                      className="drop-zone"
+                      className="drop-zone library-drop"
                       onDragOver={(event) => event.preventDefault()}
                       onDrop={(event) => {
                         event.preventDefault();
@@ -546,6 +546,7 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
                       }}
                       onClick={() => upscaleInputRef.current?.click()}
                     >
+                      <span className="frame-empty-icon" aria-hidden="true">＋</span>
                       <strong>添加要放大的图片或视频</strong>
                       <span>拖拽或点击上传；支持 PNG / JPG / WEBP / BMP / MP4 / MOV / WEBM / MKV</span>
                       <input
@@ -718,11 +719,12 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
             {showReferences && (
               <>
                 <div
-                  className="drop-zone"
+                  className="drop-zone library-drop"
                   onDragOver={(e) => e.preventDefault()}
                   onDrop={(e) => { e.preventDefault(); onFiles(e.dataTransfer.files); }}
                   onClick={() => fileInputRef.current?.click()}
                 >
+                  <span className="frame-empty-icon" aria-hidden="true">＋</span>
                   <strong>{activeWorkflow.mode === "image" ? "添加参考图片" : showCharacter ? "添加角色参考素材" : "添加参考素材"}</strong>
                   <span>
                     拖拽到此处，或点击上传
@@ -731,13 +733,10 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
                   <input ref={fileInputRef} type="file" multiple hidden
                     accept={activeWorkflow.mode === "image" ? "image/*" : "image/*,video/*,audio/*"}
                     onChange={(e) => { onFiles(e.target.files); e.target.value = ""; }} />
-                </div>
-                <div className="asset-source-row">
-                  <span>也可以直接采用作品库中已生成的图片或视频</span>
                   <button
                     type="button"
-                    className="mini-button accent-outline"
-                    onClick={() => setLibraryPickerOpen(true)}
+                    className="frame-library-link"
+                    onClick={(e) => { e.stopPropagation(); setLibraryPickerOpen(true); }}
                   >
                     从作品库选择
                   </button>

@@ -22,7 +22,7 @@ def _find_ffmpeg(settings: dict[str, Any]) -> str:
     names = ("ffmpeg.exe", "ffmpeg") if os.name == "nt" else ("ffmpeg", "ffmpeg.exe")
     candidates = tuple(
         folder / name
-        for folder in (tela.parent, tela.parent.parent, tela)
+        for folder in (tela.parent, tela.parent.parent)
         for name in names
     )
     for candidate in candidates:
@@ -45,7 +45,7 @@ def _find_ffprobe(settings: dict[str, Any], ffmpeg: str = "") -> str:
         names = ("ffprobe.exe", "ffprobe") if os.name == "nt" else ("ffprobe", "ffprobe.exe")
         candidates.extend(
             folder / name
-            for folder in (tela.parent, tela.parent.parent, tela)
+            for folder in (tela.parent, tela.parent.parent)
             for name in names
         )
     for candidate in candidates:

@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from "react";
-import { postJson, toast } from "./api.js";
+import React, { useEffect, useMemo, useState } from "react";
+import { api, formatBytes, postJson, toast } from "./api.js";
 import { Select } from "./Select.jsx";
 
 const DEFAULT_BASE_URL = "http://127.0.0.1:3425/v1";
@@ -22,6 +22,7 @@ export function AIConfigModal({ settings, onClose, onSaved }) {
     ai_base_url: settings?.ai_base_url || DEFAULT_BASE_URL,
     ai_api_key: settings?.ai_api_key || "",
     ai_model: initialModel,
+    ai_auto_unload: Boolean(settings?.ai_auto_unload),
   });
   const [customModel, setCustomModel] = useState(
     () => !PRESET_MODELS.includes(initialModel)
@@ -35,6 +36,45 @@ export function AIConfigModal({ settings, onClose, onSaved }) {
   const [loadingModels, setLoadingModels] = useState(false);
   const [saving, setSaving] = useState(false);
   const [testResult, setTestResult] = useState(null);
+  const [vramInfo, setVramInfo] = useState(null);
+  const [vramLoading, setVramLoading] = useState(false);
+  const [vramUnloading, setVramUnloading] = useState(false);
+  const [vramMessage, setVramMessage] = useState(null);
+
+  const loadedCount = Number(vramInfo?.loaded_count || 0);
+
+  const detectLocalLlm = async () => {
+    setVramLoading(true);
+    try {
+      const data = await api("/api/llm/status");
+      setVramInfo(data);
+    } catch (error) {
+      setVramInfo({ ok: false, error: error.message, services: [], loaded_count: 0 });
+    } finally {
+      setVramLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    detectLocalLlm();
+  }, []);
+
+  const unloadLocalLlm = async () => {
+    setVramUnloading(true);
+    setVramMessage(null);
+    try {
+      const data = await postJson("/api/llm/unload", {});
+      const text = data.message || "已请求释放本地 LLM 显存。";
+      setVramMessage({ ok: Boolean(data.ok), text });
+      toast(text, data.ok ? "success" : "error", data.ok ? 4200 : 7000);
+      await detectLocalLlm();
+    } catch (error) {
+      setVramMessage({ ok: false, text: error.message });
+      toast(error.message, "error", 7000);
+    } finally {
+      setVramUnloading(false);
+    }
+  };
 
   const modelChoices = useMemo(
     () => uniqueValues([...PRESET_MODELS, ...remoteModels, draft.ai_model]),
@@ -247,6 +287,9 @@ export function AIConfigModal({ settings, onClose, onSaved }) {
                   密钥仅保存在本机：Windows 使用 DPAPI 加密；其他平台优先系统 keyring，
                   不可用时以 0600 权限写入 <code>webui/data/settings.json</code>，不会写入提示词或交给渲染引擎。
                 </small>
+                {settings?.ai_api_key_error ? (
+                  <small className="ai-key-warning" role="alert">{settings.ai_api_key_error}</small>
+                ) : null}
               </div>
 
               <div className="settings-field ai-model-field">
@@ -312,6 +355,93 @@ export function AIConfigModal({ settings, onClose, onSaved }) {
                     </>
                   )}
                 </small>
+              </div>
+            </div>
+
+            <div className="llm-vram-panel">
+              <div className="llm-vram-head">
+                <div>
+                  <strong>本地 LLM 显存释放</strong>
+                  <small>
+                    Ollama / LM Studio 与 Tela 共用显卡时，卸载已加载的本地模型，把显存让给渲染。
+                  </small>
+                </div>
+                <button
+                  type="button"
+                  className="mini-button"
+                  onClick={detectLocalLlm}
+                  disabled={vramLoading || vramUnloading}
+                >
+                  {vramLoading ? "检测中…" : "重新检测"}
+                </button>
+              </div>
+
+              <div className="llm-vram-services">
+                {!vramInfo ? (
+                  <span className="llm-vram-empty">正在检测本地 LLM 服务…</span>
+                ) : vramInfo.error ? (
+                  <span className="llm-vram-empty error">{vramInfo.error}</span>
+                ) : (
+                  (vramInfo.services || []).map((service) => (
+                    <div
+                      key={`${service.id}-${service.url}`}
+                      className={`llm-vram-service${service.reachable ? " online" : ""}`}
+                    >
+                      <div className="llm-vram-service-head">
+                        <strong>{service.label || service.id}</strong>
+                        <code>{service.url}</code>
+                        <span className="llm-vram-state">
+                          {service.reachable
+                            ? (service.loaded?.length
+                              ? `已加载 ${service.loaded.length} 个模型`
+                              : "运行中 · 无已加载模型")
+                            : (service.error || "未运行")}
+                        </span>
+                      </div>
+                      {service.loaded?.length ? (
+                        <div className="llm-vram-models">
+                          {service.loaded.map((model) => (
+                            <span key={model.name}>
+                              {model.name}
+                              {model.vram_bytes ? ` · ${formatBytes(model.vram_bytes)}` : ""}
+                            </span>
+                          ))}
+                        </div>
+                      ) : null}
+                    </div>
+                  ))
+                )}
+              </div>
+
+              {vramMessage ? (
+                <div className={`ai-test-result${vramMessage.ok ? " ok" : " error"}`}>
+                  <strong>{vramMessage.ok ? "显存释放完成" : "显存释放未完全成功"}</strong>
+                  <span>{vramMessage.text}</span>
+                </div>
+              ) : null}
+
+              <div className="llm-vram-footer">
+                <label className="switch-row modal-switch llm-vram-switch">
+                  <span>
+                    <strong>AI 调用后自动卸载</strong>
+                    <small>提示词优化、一句话生成与剧本拆解完成后，自动释放本地 LLM 显存。</small>
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(draft.ai_auto_unload)}
+                    onChange={(event) => update("ai_auto_unload", event.target.checked)}
+                  />
+                  <span className="switch-track" />
+                </label>
+                <button
+                  type="button"
+                  className="mini-button accent-outline"
+                  onClick={unloadLocalLlm}
+                  disabled={vramUnloading || vramLoading || !loadedCount}
+                  title={loadedCount ? "卸载本地 LLM 已加载的模型" : "当前未检测到已加载的本地 LLM 模型"}
+                >
+                  {vramUnloading ? "释放中…" : "释放本地 LLM 显存"}
+                </button>
               </div>
             </div>
 

@@ -4063,3 +4063,167 @@ class PowerAndNotifySettingsTests(unittest.TestCase):
         self.assertEqual(updated["shutdown_delay_s"], "120")
         self.assertTrue(updated["desktop_notify"])
         self.assertTrue(updated["notify_sound"])
+
+
+class LocalLlmVramTests(unittest.TestCase):
+    def test_normalize_and_parse_helpers(self) -> None:
+        from webui.llm_vram import (
+            is_local_url,
+            normalize_service_base,
+            parse_lmstudio_models,
+            parse_ollama_ps,
+        )
+
+        self.assertEqual(
+            normalize_service_base("http://127.0.0.1:11434/v1/chat/completions"),
+            "http://127.0.0.1:11434",
+        )
+        self.assertTrue(is_local_url("http://127.0.0.1:1234"))
+        self.assertFalse(is_local_url("https://api.openai.com/v1"))
+
+        loaded = parse_ollama_ps(
+            {"models": [{"name": "qwen3:8b", "size_vram": 4096}, {"model": "llama3"}]}
+        )
+        self.assertEqual([item["name"] for item in loaded], ["qwen3:8b", "llama3"])
+        self.assertEqual(loaded[0]["vram_bytes"], 4096)
+
+        models = parse_lmstudio_models(
+            {
+                "data": [
+                    {"id": "a/loaded", "state": "loaded"},
+                    {"id": "b/idle", "state": "not-loaded"},
+                    {"key": "c/instances", "loaded_instances": [{"id": "i1"}]},
+                ]
+            }
+        )
+        self.assertTrue(models[0]["loaded"])
+        self.assertFalse(models[1]["loaded"])
+        self.assertEqual(models[2]["id"], "c/instances")
+        self.assertEqual(models[2]["instance_ids"], ["i1"])
+        self.assertTrue(models[2]["loaded"])
+
+    def test_status_detects_ollama_and_lmstudio(self) -> None:
+        from webui.llm_vram import status_local_llms
+
+        def fake_http(method, url, payload=None, *, timeout=1.2):
+            if url == "http://127.0.0.1:11434/api/ps":
+                return {"models": [{"name": "qwen3:8b", "size_vram": 4096}]}
+            if url == "http://127.0.0.1:1234/api/v1/models":
+                return {"models": [{"key": "lm/model", "loaded_instances": [{"id": "i1"}]}]}
+            raise OSError("connection refused")
+
+        with patch("webui.llm_vram._http_json", side_effect=fake_http):
+            data = status_local_llms({"ai_base_url": "http://127.0.0.1:3425/v1"})
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["loaded_count"], 2)
+        self.assertEqual(data["vram_bytes"], 4096)
+        ollama = next(item for item in data["services"] if item["id"] == "ollama")
+        lmstudio = next(item for item in data["services"] if item["id"] == "lmstudio")
+        self.assertEqual(ollama["loaded"][0]["name"], "qwen3:8b")
+        self.assertEqual(lmstudio["loaded"][0]["name"], "lm/model")
+
+    def test_unload_ollama_posts_keep_alive_zero(self) -> None:
+        from webui.llm_vram import unload_local_llms
+
+        calls = []
+
+        def fake_http(method, url, payload=None, *, timeout=1.2):
+            calls.append((method, url, payload))
+            if method == "GET" and url == "http://127.0.0.1:11434/api/ps":
+                return {"models": [{"name": "qwen3:8b", "size_vram": 2_000_000_000}]}
+            if method == "POST" and url == "http://127.0.0.1:11434/api/generate":
+                return {"done": True}
+            raise OSError("connection refused")
+
+        with patch("webui.llm_vram._http_json", side_effect=fake_http), patch(
+            "webui.llm_vram.shutil.which", return_value=None
+        ):
+            result = unload_local_llms({"ai_base_url": "http://127.0.0.1:3425/v1"})
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["unloaded_count"], 1)
+        self.assertEqual(result["freed_bytes"], 2_000_000_000)
+        self.assertIn(
+            (
+                "POST",
+                "http://127.0.0.1:11434/api/generate",
+                {"model": "qwen3:8b", "keep_alive": 0},
+            ),
+            calls,
+        )
+        self.assertIn("1.9 GB", result["message"])
+
+    def test_unload_lmstudio_falls_back_to_cli(self) -> None:
+        from webui.llm_vram import unload_local_llms
+
+        state = {"loaded": True}
+
+        def fake_http(method, url, payload=None, *, timeout=1.2):
+            if method == "GET" and url == "http://127.0.0.1:1234/api/v1/models":
+                models = (
+                    [{"key": "lm/model", "loaded_instances": [{"id": "i1"}]}]
+                    if state["loaded"]
+                    else []
+                )
+                return {"models": models}
+            raise OSError("connection refused")
+
+        def fake_run(args, **kwargs):
+            self.assertEqual(args, ["lms", "unload", "--all"])
+            state["loaded"] = False
+            return subprocess.CompletedProcess(args, 0, "", "")
+
+        with patch("webui.llm_vram._http_json", side_effect=fake_http), patch(
+            "webui.llm_vram.shutil.which",
+            side_effect=lambda name: "lms" if name == "lms" else None,
+        ), patch("webui.llm_vram.subprocess.run", side_effect=fake_run):
+            result = unload_local_llms({"ai_base_url": "http://127.0.0.1:3425/v1"})
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["unloaded_count"], 1)
+        self.assertEqual(result["results"][0]["method"], "cli")
+        self.assertEqual(result["results"][0]["unloaded"], ["lm/model"])
+
+    def test_auto_unload_respects_setting(self) -> None:
+        from webui.llm_vram import auto_unload_local_llms
+
+        with patch(
+            "webui.llm_vram.unload_local_llms",
+            return_value={"unloaded_count": 1, "message": "ok"},
+        ) as unload:
+            self.assertIsNone(auto_unload_local_llms({"ai_auto_unload": False}))
+            self.assertIsNone(auto_unload_local_llms({}))
+            unload.assert_not_called()
+            self.assertEqual(
+                auto_unload_local_llms({"ai_auto_unload": True})["unloaded_count"],
+                1,
+            )
+            unload.assert_called_once()
+        with patch(
+            "webui.llm_vram.unload_local_llms",
+            side_effect=RuntimeError("boom"),
+        ):
+            self.assertIsNone(auto_unload_local_llms({"ai_auto_unload": True}))
+
+    def test_ai_request_hook_unloads_even_on_failure(self) -> None:
+        from webui.server import _run_ai_request
+
+        settings = {"ai_auto_unload": True}
+
+        def failing(payload):
+            raise RuntimeError("boom")
+
+        with patch("webui.server.auto_unload_local_llms") as unload:
+            with self.assertRaises(RuntimeError):
+                _run_ai_request(failing, {}, settings)
+        unload.assert_called_once_with(settings)
+
+    def test_ai_auto_unload_setting_round_trips(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            settings_file = Path(temporary) / "settings.json"
+            with patch("webui.settings.SETTINGS_FILE", settings_file):
+                store = SettingsStore()
+                self.assertFalse(store.snapshot()["ai_auto_unload"])
+                public = store.update_ai({"ai_auto_unload": True})
+                self.assertTrue(public["ai_auto_unload"])
+                saved = json.loads(settings_file.read_text(encoding="utf-8"))
+                self.assertTrue(saved["ai_auto_unload"])
+                self.assertTrue(SettingsStore().snapshot()["ai_auto_unload"])
