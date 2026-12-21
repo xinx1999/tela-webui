@@ -169,9 +169,16 @@ export function SettingsModal({ settings, system, models, onClose, onSaved }) {
     deviceOptions.push([String(draft.device), `显卡 ${draft.device}`]);
   }
   deviceOptions.push(["auto", "自动"]);
+  const GPU_SUPPORT_LABELS = {
+    supported: "已支持",
+    untested: "未测试",
+    unsupported: "不支持",
+    cuda_error: "CUDA 异常",
+    no_kernel_image: "缺少内核镜像",
+  };
   const summary = [
     `引擎：${system.version || "未检测到"}`,
-    `显卡：${gpus.map((g) => `${g.name}(${Math.round(g.vram_total_mb / 1024)}GB)`).join("、") || "无"}`,
+    `显卡：${gpus.map((g) => `${g.name}(${Math.round(g.vram_total_mb / 1024)}GB${g.support ? ` · ${GPU_SUPPORT_LABELS[g.support] || g.support}` : ""})`).join("、") || "无"}`,
     `主模型：${models.checkpoints.length} · LoRA：${models.loras.length}`,
   ].join("\n");
 

@@ -1721,6 +1721,8 @@ def _gpu_entry(gpu: dict[str, Any], index: int) -> dict[str, Any]:
         "vram_free_mb": int(gpu.get("vram_free_mb") or 0),
         "driver_version": gpu.get("driver_version", ""),
         "support": gpu.get("support", ""),
+        "cc": int(gpu.get("cc") or 0),
+        "kernel_image_ok": bool(gpu.get("kernel_image_ok", True)),
     }
 
 
@@ -6760,7 +6762,14 @@ class App:
         return {"removed": removed, "bytes": freed}
 
     def engine_upgrade_info(self, force: bool = False) -> dict[str, Any]:
-        info = check_latest(force)
+        # 根据显卡驱动版本选 cu134 / cu128 安装包（CUDA 13.0+ 才可用 cu134）。
+        system = self.inspector.get().get("system", {})
+        gpu = system.get("gpu") if isinstance(system.get("gpu"), dict) else {}
+        try:
+            driver_version = int(gpu.get("driver_version") or 0)
+        except (TypeError, ValueError):
+            driver_version = 0
+        info = check_latest(force, driver_version)
         current = str(self.capabilities().get("version") or "").lstrip("v")
         info.update(
             {

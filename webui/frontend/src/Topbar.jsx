@@ -9,6 +9,27 @@ export function Topbar({
   const gpus = system.gpus || [];
   const telaOk = Boolean(system.version);
   const gpuOk = Boolean(gpu.ok);
+  // gpu.ok 只是 cuda_ok（驱动可用），还要看显卡是否被当前包支持：
+  // support = supported/untested/unsupported/cuda_error/no_kernel_image。
+  const gpuSupport = String(gpu.support || "");
+  const gpuSupported = gpuOk
+    && gpu.kernel_image_ok !== false
+    && gpuSupport !== "unsupported"
+    && gpuSupport !== "cuda_error"
+    && gpuSupport !== "no_kernel_image";
+  const gpuIssue = !gpuOk
+    ? "显卡不可用"
+    : gpuSupport === "no_kernel_image"
+      ? "缺少内核镜像"
+      : gpuSupport === "unsupported"
+        ? "显卡不受支持"
+        : gpuSupport === "cuda_error"
+          ? "CUDA 异常"
+          : "显卡不可用";
+  const cudaVersion = (value) => {
+    const num = Number(value) || 0;
+    return num > 0 ? `${Math.floor(num / 1000)}.${Math.floor((num % 1000) / 10)}` : "";
+  };
   const modelsOk = models.checkpoints.length > 0;
   const aiReady = Boolean(settings?.ai_base_url && settings?.ai_model);
   const [openMenu, setOpenMenu] = useState(null);
@@ -21,14 +42,16 @@ export function Topbar({
 
   const statusState = loading
     ? "checking"
-    : telaOk && gpuOk
+    : telaOk && gpuSupported
       ? (modelsOk ? "ok" : "warning")
       : "error";
   const statusLabel = loading
     ? "环境检测中…"
-    : telaOk && gpuOk
-      ? (modelsOk ? "环境就绪" : "未发现模型")
-      : "引擎异常";
+    : !telaOk
+      ? "引擎异常"
+      : !gpuSupported
+        ? "显卡异常"
+        : (modelsOk ? "环境就绪" : "未发现模型");
 
   useEffect(() => {
     if (!openMenu) return undefined;
@@ -116,16 +139,28 @@ export function Topbar({
             <dl className="status-list">
               <div>
                 <dt>渲染引擎</dt>
-                <dd data-state={loading ? "checking" : telaOk && gpuOk ? "ok" : "error"}>
-                  {loading ? "检测中…" : telaOk && gpuOk ? `Tela v${system.version}` : (system.error || "引擎异常")}
+                <dd data-state={loading ? "checking" : telaOk ? "ok" : "error"}>
+                  {loading ? "检测中…" : telaOk ? `Tela v${system.version}` : (system.error || "引擎异常")}
                 </dd>
               </div>
               <div>
                 <dt>显卡</dt>
-                <dd data-state={loading ? "checking" : gpuOk ? "ok" : "error"}>
-                  {loading ? "检测中…" : gpuOk ? `${gpuLabel} · ${vram}` : "显卡不可用"}
+                <dd data-state={loading ? "checking" : gpuSupported ? "ok" : "error"}>
+                  {loading ? "检测中…" : gpuSupported ? `${gpuLabel} · ${vram}` : gpuIssue}
                 </dd>
               </div>
+              {!loading && gpuSupported && gpuSupport === "untested" ? (
+                <div>
+                  <dt>兼容性</dt>
+                  <dd data-state="warning">未官方测试，可尝试生成</dd>
+                </div>
+              ) : null}
+              {!loading && cudaVersion(gpu.driver_version) ? (
+                <div>
+                  <dt>CUDA 驱动</dt>
+                  <dd>{cudaVersion(gpu.driver_version)}</dd>
+                </div>
+              ) : null}
               <div>
                 <dt>主模型</dt>
                 <dd data-state={loading ? "checking" : modelsOk ? "ok" : "warning"}>

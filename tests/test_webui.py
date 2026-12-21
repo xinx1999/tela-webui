@@ -51,6 +51,7 @@ from webui.server import (
     strip_prompt_placeholder_labels,
 )
 from webui.model_files import compute_model_readiness
+from webui.engine_upgrade import check_latest, select_windows_asset
 
 
 FFMPEG = shutil.which("ffmpeg")
@@ -2103,6 +2104,46 @@ class JobPipelineTests(unittest.TestCase):
         self.assertIn("step 1/2", logs["text"])
         self.assertIn("输出完成", logs["text"])
         self.assertTrue(self.jobs_file.is_file())
+
+
+class EngineUpgradeAssetTests(unittest.TestCase):
+    ASSETS = {
+        "tela-windows-x86_64-cu134.zip": {"url": "u134", "size": 1, "digest": "sha256:" + "a" * 64},
+        "tela-windows-x86_64-cu128.zip": {"url": "u128", "size": 1, "digest": "sha256:" + "b" * 64},
+        "tela-windows-x86_64.zip": {"url": "u0", "size": 1, "digest": "sha256:" + "c" * 64},
+    }
+
+    def test_driver_version_selects_cuda_archive(self) -> None:
+        # CUDA 13.0+ 驱动选 cu134；低于 CUDA 13 选 cu128。
+        self.assertEqual(select_windows_asset(self.ASSETS, 13000), "tela-windows-x86_64-cu134.zip")
+        self.assertEqual(select_windows_asset(self.ASSETS, 13040), "tela-windows-x86_64-cu134.zip")
+        self.assertEqual(select_windows_asset(self.ASSETS, 12080), "tela-windows-x86_64-cu128.zip")
+        self.assertEqual(select_windows_asset(self.ASSETS, 0), "tela-windows-x86_64-cu128.zip")
+
+    def test_fallback_when_suffixed_assets_missing(self) -> None:
+        only_default = {"tela-windows-x86_64.zip": self.ASSETS["tela-windows-x86_64.zip"]}
+        self.assertEqual(select_windows_asset(only_default, 13000), "tela-windows-x86_64.zip")
+        no_cu134 = {k: v for k, v in self.ASSETS.items() if "cu134" not in k}
+        self.assertEqual(select_windows_asset(no_cu134, 13000), "tela-windows-x86_64-cu128.zip")
+
+    def test_check_latest_picks_asset_by_driver(self) -> None:
+        fake_release = {
+            "ok": True,
+            "tag": "v0.5.26",
+            "version": "0.5.26",
+            "assets": self.ASSETS,
+            "release_url": "https://example/release",
+            "notes": "",
+        }
+        with patch("webui.engine_upgrade._fetch_release", return_value=fake_release):
+            cu134 = check_latest(driver_version=13000)
+            cu128 = check_latest(driver_version=12080)
+        self.assertEqual(cu134["asset"], "tela-windows-x86_64-cu134.zip")
+        self.assertEqual(cu134["url"], "u134")
+        self.assertEqual(cu134["sha256"], "a" * 64)
+        self.assertEqual(cu128["asset"], "tela-windows-x86_64-cu128.zip")
+        self.assertEqual(cu128["url"], "u128")
+        self.assertEqual(cu128["sha256"], "b" * 64)
 
 
 if __name__ == "__main__":

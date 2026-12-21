@@ -343,6 +343,32 @@ function PreflightPanel({
   if (!settings?.tela_exists) add("error", "找不到 Tela 可执行文件，请在模型路径中重新选择。", openSettings);
   else if (!system?.version) add("warning", system?.error || "Tela 引擎尚未就绪，请检查可执行文件与驱动。", openSettings);
 
+  // 显卡支持度：gpu.ok 只是 cuda_ok，还要看 support / kernel_image_ok。
+  const gpuInfo = system?.gpu || {};
+  const gpuSupport = String(gpuInfo.support || "");
+  const gpuError = gpuInfo.ok === false
+    ? "未检测到可用的 CUDA 显卡；请检查 NVIDIA 驱动是否安装并更新。"
+    : gpuSupport === "unsupported"
+      ? `当前显卡（${gpuInfo.name || "未知"}${gpuInfo.cc ? ` · sm_${gpuInfo.cc}` : ""}）不受当前 Tela 包支持；请确认显卡架构与安装包匹配。`
+      : gpuSupport === "no_kernel_image"
+        ? `当前 Tela 包缺少该显卡架构的内核镜像${gpuInfo.cc ? `（sm_${gpuInfo.cc}）` : ""}；请安装与显卡匹配的安装包。`
+        : gpuSupport === "cuda_error"
+          ? `CUDA 初始化失败${gpuInfo.kernel_image_error ? `：${gpuInfo.kernel_image_error}` : ""}；请检查显卡驱动。`
+          : gpuInfo.kernel_image_ok === false
+            ? "当前显卡的内核镜像不可用；请检查 Tela 安装包与驱动版本。"
+            : "";
+  if (system?.version && gpuError) add("error", gpuError, openSettings);
+  else if (system?.version && gpuSupport === "untested") {
+    add("warning", "当前显卡未经过 Tela 官方测试，可以尝试生成；若失败请关注实时日志。", openSettings);
+  } else if (system?.version) {
+    const media = system.media || {};
+    if (media.ffmpeg === false || media.ffprobe === false) {
+      add("warning", "未检测到 ffmpeg / ffprobe；水印叠加与部分媒体处理会不可用，请安装并加入 PATH。", openSettings);
+    } else if (system.ok === false && models.checkpoints.length > 0) {
+      add("warning", "Tela 环境自检未通过（可能缓存或暂存目录不可写）；请运行 tela doctor 查看详情。", openSettings);
+    }
+  }
+
   const readiness = modelReadiness?.[creative.mode];
   if (readiness) {
     for (const reason of readiness.reasons || []) add("error", reason, openSettings);

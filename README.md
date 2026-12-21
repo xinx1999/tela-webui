@@ -123,7 +123,7 @@ cd tela-webui
 
 **方式 A：用 WebUI 内的引擎升级（推荐）**
 
-启动 WebUI 后在设置里使用「引擎升级」。它会从 [Tela Releases](https://github.com/sfumato-ai/tela/releases/latest) 下载通用包 `tela-windows-x86_64.zip`，用 `SHA256SUMS.txt` 校验后解压替换，**不会动你的模型文件**。
+启动 WebUI 后在设置里使用「引擎升级」。它会从 [Tela Releases](https://github.com/sfumato-ai/tela/releases/latest) 自动选择 Windows 安装包（驱动支持 CUDA 13.0+ 时用 `tela-windows-x86_64-cu134.zip`，否则用 `tela-windows-x86_64-cu128.zip`），用 `SHA256SUMS.txt` 校验后解压替换，**不会动你的模型文件**。
 
 **方式 B：官方安装脚本**
 
@@ -137,9 +137,9 @@ irm https://raw.githubusercontent.com/sfumato-ai/tela/main/install.ps1 | iex
 
 | 包名 | 适用环境 |
 | --- | --- |
+| `tela-windows-x86_64-cu134.zip` | CUDA 13.0+ / R580+（推荐，启用 L2 cache hint） |
 | `tela-windows-x86_64-cu128.zip` | CUDA 12.8+ / R570+ |
-| `tela-windows-x86_64-cu134.zip` | CUDA 13.0+ / R580+ |
-| `tela-windows-x86_64.zip` | 通用包（引擎升级器用这个） |
+| `tela-windows-x86_64.zip` | 向后兼容别名，等同 cu128 |
 
 安装后验证：
 
@@ -147,7 +147,7 @@ irm https://raw.githubusercontent.com/sfumato-ai/tela/main/install.ps1 | iex
 bin\tela.exe doctor
 ```
 
-> 说明：方式 A 用的是不带 CUDA 后缀的通用包，方式 C 可按你的显卡驱动选 cu128 / cu134 专用包。三者都是官方发布，功能一致，只是捆绑的 CUDA 运行时不同。
+> 说明：方式 A 的引擎升级器会读取 `tela doctor` 的驱动版本自动选包——CUDA 13.0+ 选 `cu134`（启用 L2 cache hint，性能更好），否则选 `cu128`。不带 CUDA 后缀的 `tela-windows-x86_64.zip` 只是 `cu128` 的向后兼容别名。三者都是官方发布。
 
 ### 3. 下载模型权重
 

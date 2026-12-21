@@ -26,6 +26,16 @@ ASSET_NAME = "tela-windows-x86_64.zip"
 SUMS_NAME = "SHA256SUMS.txt"
 CACHE_SECONDS = 300
 
+# v0.5.26+ ships CUDA-suffixed Windows archives: cu134 is recommended for
+# CUDA 13.0+ (R580+) drivers, cu128 for CUDA 12.8+ (R570+); the suffix-less
+# archive is a backwards-compatible alias for cu128.
+WINDOWS_ASSETS = {
+    "cu134": "tela-windows-x86_64-cu134.zip",
+    "cu128": "tela-windows-x86_64-cu128.zip",
+    "default": "tela-windows-x86_64.zip",
+}
+CUDA13_DRIVER_VERSION = 13000
+
 _lock = threading.RLock()
 _state: dict[str, Any] = {
     "status": "idle",
@@ -71,60 +81,121 @@ def _http_get(url: str, timeout: float = 20.0) -> bytes:
         return result.stdout
 
 
-def check_latest(force: bool = False) -> dict[str, Any]:
-    """Return the newest Windows release and its checksum, using a short cache."""
+def select_windows_asset(assets: dict[str, Any], driver_version: int = 0) -> str:
+    """Pick the best Windows archive for the installed CUDA driver version.
+
+    ``driver_version`` is the raw CUDA driver version from ``tela doctor --json``
+    (for example ``13000`` for CUDA 13.0). Drivers below CUDA 13 stay on cu128;
+    the suffix-less archive is only used as a last-resort fallback.
+    """
+    try:
+        version = int(driver_version or 0)
+    except (TypeError, ValueError):
+        version = 0
+    order = (
+        ("cu134", "cu128", "default")
+        if version >= CUDA13_DRIVER_VERSION
+        else ("cu128", "default")
+    )
+    for key in order:
+        name = WINDOWS_ASSETS[key]
+        if name in assets:
+            return name
+    raise RuntimeError("最新发布缺少 Windows 安装包。")
+
+
+def _asset_sha256(name: str, release: dict[str, Any]) -> str:
+    assets = release["assets"]
+    # GitHub 已在 release asset 上提供 digest，优先使用，避免额外下载
+    # SHA256SUMS.txt 时受本地代理影响。
+    expected = str(assets.get(name, {}).get("digest") or "").strip().lower()
+    if expected.startswith("sha256:"):
+        expected = expected.split(":", 1)[1]
+    if not re.fullmatch(r"[0-9a-f]{64}", expected or ""):
+        sums_asset = assets.get(SUMS_NAME)
+        if not sums_asset:
+            raise RuntimeError("最新发布缺少校验文件。")
+        sums_text = _http_get(str(sums_asset["url"])).decode("utf-8", errors="replace")
+        for line in sums_text.splitlines():
+            parts = line.split()
+            if len(parts) >= 2 and parts[1].strip() == name:
+                expected = parts[0].strip().lower()
+                break
+    if not re.fullmatch(r"[0-9a-f]{64}", expected or ""):
+        raise RuntimeError("未找到 Windows 安装包的 SHA-256。")
+    return expected
+
+
+def _fetch_release(force: bool = False) -> dict[str, Any]:
+    """Fetch the latest release metadata (all Windows assets), short-cached."""
     with _lock:
         cached = _check_cache["value"]
         if not force and cached and time.time() - float(_check_cache["at"]) < CACHE_SECONDS:
-            return dict(cached)
+            return cached
     try:
         release = json.loads(_http_get(RELEASE_API).decode("utf-8"))
         tag = str(release.get("tag_name") or "").strip()
-        version = tag.lstrip("v")
-        assets = {
-            str(item.get("name")): item for item in release.get("assets", []) if isinstance(item, dict)
-        }
-        asset = assets.get(ASSET_NAME)
-        if not asset or not tag:
-            raise RuntimeError("最新发布缺少 Windows 安装包。")
-        # GitHub 已在 release asset 上提供 digest，优先使用，避免额外下载
-        # SHA256SUMS.txt 时受本地代理影响。
-        expected = str(asset.get("digest") or "").strip().lower()
-        if expected.startswith("sha256:"):
-            expected = expected.split(":", 1)[1]
-        if not re.fullmatch(r"[0-9a-f]{64}", expected or ""):
-            sums_asset = assets.get(SUMS_NAME)
-            if not sums_asset:
-                raise RuntimeError("最新发布缺少校验文件。")
-            sums_text = _http_get(str(sums_asset["browser_download_url"])).decode("utf-8", errors="replace")
-            for line in sums_text.splitlines():
-                parts = line.split()
-                if len(parts) >= 2 and parts[1].strip() == ASSET_NAME:
-                    expected = parts[0].strip().lower()
-                    break
-        if not re.fullmatch(r"[0-9a-f]{64}", expected or ""):
-            raise RuntimeError("未找到 Windows 安装包的 SHA-256。")
+        if not tag:
+            raise RuntimeError("最新发布缺少版本标签。")
+        assets: dict[str, dict[str, Any]] = {}
+        for item in release.get("assets", []):
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("name") or "")
+            if not name:
+                continue
+            assets[name] = {
+                "url": str(item.get("browser_download_url") or ""),
+                "size": int(item.get("size") or 0),
+                "digest": str(item.get("digest") or "").strip().lower(),
+            }
         value = {
             "ok": True,
-            "version": version,
             "tag": tag,
-            "asset": ASSET_NAME,
-            "url": str(asset["browser_download_url"]),
-            "size": int(asset.get("size") or 0),
-            "sha256": expected,
+            "version": tag.lstrip("v"),
+            "assets": assets,
             "release_url": str(release.get("html_url") or RELEASES_URL),
             "notes": str(release.get("body") or "")[:2000],
         }
     except Exception as error:
-        value = {
+        value = {"ok": False, "error": str(error)}
+    with _lock:
+        _check_cache["at"] = time.time()
+        _check_cache["value"] = value
+    return value
+
+
+def check_latest(force: bool = False, driver_version: int = 0) -> dict[str, Any]:
+    """Return the newest Windows release and its checksum, using a short cache."""
+    release = _fetch_release(force)
+    if not release.get("ok"):
+        return {
+            "ok": False,
+            "error": f"检查最新版本失败：{release.get('error') or '未知错误'}",
+            "release_url": RELEASES_URL,
+        }
+    try:
+        assets = release["assets"]
+        asset_name = select_windows_asset(assets, driver_version)
+        asset = assets[asset_name]
+        expected = _asset_sha256(asset_name, release)
+    except Exception as error:
+        return {
             "ok": False,
             "error": f"检查最新版本失败：{error}",
             "release_url": RELEASES_URL,
         }
-    with _lock:
-        _check_cache["at"] = time.time()
-        _check_cache["value"] = value
-    return dict(value)
+    return {
+        "ok": True,
+        "version": release["version"],
+        "tag": release["tag"],
+        "asset": asset_name,
+        "url": asset["url"],
+        "size": asset["size"],
+        "sha256": expected,
+        "release_url": release["release_url"],
+        "notes": release["notes"],
+    }
 
 
 def compare(current: str, latest: str) -> bool:
