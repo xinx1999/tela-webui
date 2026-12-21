@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   api, postJson, alignedResolution, align32, ASPECTS,
   alignFramesUp, nearestAlignedFrames, basename, toast, uploadPreviewUrl,
@@ -10,15 +10,38 @@ import { Topbar } from "./Topbar.jsx";
 import { CreatorPanel } from "./CreatorPanel.jsx";
 import { OutputPanel } from "./OutputPanel.jsx";
 import { RecentTasksPanel } from "./RecentTasksPanel.jsx";
-import { LibraryPage } from "./LibraryPage.jsx";
-import { ExamplePage } from "./ExamplePage.jsx";
-import { DramaStudio } from "./DramaStudio.jsx";
-import { SettingsModal } from "./SettingsModal.jsx";
-import { AIConfigModal } from "./AIConfigModal.jsx";
 import { ConfirmDialog } from "./ConfirmDialog.jsx";
-import { EngineUpgradeModal } from "./EngineUpgradeModal.jsx";
-import { RefModManager } from "./RefModManager.jsx";
 import { readRecipes, writeRecipes } from "./RecipeManager.jsx";
+
+// 路由级与弹窗级代码分割：首屏只加载创作台，作品库/短剧/示例与各类弹窗按需加载。
+const loadLibraryPage = () => import("./LibraryPage.jsx");
+const loadExamplePage = () => import("./ExamplePage.jsx");
+const loadDramaStudio = () => import("./DramaStudio.jsx");
+const LibraryPage = lazy(() => loadLibraryPage().then((module) => ({ default: module.LibraryPage })));
+const ExamplePage = lazy(() => loadExamplePage().then((module) => ({ default: module.ExamplePage })));
+const DramaStudio = lazy(() => loadDramaStudio().then((module) => ({ default: module.DramaStudio })));
+const SettingsModal = lazy(() => import("./SettingsModal.jsx").then((module) => ({ default: module.SettingsModal })));
+const AIConfigModal = lazy(() => import("./AIConfigModal.jsx").then((module) => ({ default: module.AIConfigModal })));
+const EngineUpgradeModal = lazy(() => import("./EngineUpgradeModal.jsx").then((module) => ({ default: module.EngineUpgradeModal })));
+const RefModManager = lazy(() => import("./RefModManager.jsx").then((module) => ({ default: module.RefModManager })));
+
+function ViewLoading({ label = "正在加载工作区…" }) {
+  return (
+    <div className="view-loading" role="status" aria-live="polite">
+      <span className="view-loading-spinner" aria-hidden="true" />
+      <span>{label}</span>
+    </div>
+  );
+}
+
+function ModalLoading({ label = "正在加载…" }) {
+  return (
+    <div className="modal-loading" role="status" aria-live="polite">
+      <span className="view-loading-spinner" aria-hidden="true" />
+      <span>{label}</span>
+    </div>
+  );
+}
 import {
   resolveQuickPreset, resolveInt4BranchPreset, QUICK_MODE_LABELS, loraVisibleFor,
   loraModifierForPrecision, isCharacterSwapModel,
@@ -26,13 +49,14 @@ import {
 import { neutralizeTemplatePlaceholders, storyboardFrameCount } from "./storyboard.js";
 import { DEFAULT_WORKFLOW, getWorkflow, workflowForMode, workflowForParams } from "./workflows.js";
 import { isDramaJobParams } from "./dramaHelpers.js";
+import { DEFAULT_CHAINED_UPSCALE } from "./UpscalePanel.jsx";
 
 const DEFAULTS = {
   mode: "t2va",
   workflow: DEFAULT_WORKFLOW,
   aspect: "16:9",
   megapixels: DEFAULT_VIDEO_MEGAPIXELS,
-  frames: 124,
+  frames: 209,
   sampler: "lcm",
   steps: 6,
   cfg: 1,
@@ -270,6 +294,9 @@ const FIX_PATCH_FIELD_MAP = {
   crf: "crf", pix_fmt: "pixFmt", ref_tokens: "refTokens", name: "name",
   video_vae: "videoVae", video_vae_decode: "videoVaeDecode", audio_vae: "audioVae",
   video_preset: "videoPreset", preview: "previewMode", remake: "remake",
+  chained_upscale: "chainedUpscale",
+  chunk_enabled: "upscaleChunkEnabled", chunk_seconds: "upscaleChunkSeconds",
+  chunk_threshold: "upscaleChunkThreshold",
 };
 
 function payloadFixToCreative(patch) {
@@ -335,10 +362,12 @@ export default function App() {
     extendClip: "", extendClipName: "", extendClipUrl: "",
     extendFrames: "", extendAt: "", extendNoAudio: false, extendSoft: false,
     upscaleSource: "", upscaleSourceName: "", upscaleSourceKind: "", upscaleSourceUrl: "",
-    upscaleSourceSize: 0, upscaleScale: "2", upscaleQuant: "auto", upscaleSeed: "-1",
+    upscaleSourceSize: 0, upscaleScale: "2", upscaleQuant: "auto", upscaleSeed: "123",
     upscaleVae: "", upscaleDetail: "1", upscaleInterval: "15", upscaleColorFix: "lab",
     upscaleBatch: "0", upscaleOverlap: "2", upscaleTile: "0", upscaleTileOverlap: "64",
     upscaleNoise: "1",
+    upscaleChunkEnabled: true, upscaleChunkSeconds: "30", upscaleChunkThreshold: "45",
+    chainedUpscale: { ...DEFAULT_CHAINED_UPSCALE },
   });
   const [loras, setLoras] = useState(new Map());
   const [refs, setRefs] = useState([]);
@@ -348,6 +377,7 @@ export default function App() {
   const [jobTotal, setJobTotal] = useState(0);
   const [selectedJobId, setSelectedJobId] = useState(null);
   const [logs, setLogs] = useState({ text: "", hudLines: [], hudStatus: "", jobId: "" });
+  const [sseConnected, setSseConnected] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [aiConfigOpen, setAiConfigOpen] = useState(false);
@@ -367,6 +397,26 @@ export default function App() {
     });
   }, [view]);
 
+  // 首屏渲染完成后空闲时预取懒加载工作区，切换视图时无需等待下载。
+  useEffect(() => {
+    let idleId = null;
+    let timer = null;
+    const preload = () => {
+      loadLibraryPage().catch(() => {});
+      loadDramaStudio().catch(() => {});
+      loadExamplePage().catch(() => {});
+    };
+    if (typeof window.requestIdleCallback === "function") {
+      idleId = window.requestIdleCallback(preload, { timeout: 2600 });
+    } else {
+      timer = window.setTimeout(preload, 1600);
+    }
+    return () => {
+      if (idleId !== null && typeof window.cancelIdleCallback === "function") window.cancelIdleCallback(idleId);
+      if (timer !== null) window.clearTimeout(timer);
+    };
+  }, []);
+
   // 全局快捷键：Ctrl/Cmd+S 保存短剧、/ 聚焦作品库搜索、1-4 切换主视图。
   useEffect(() => {
     const onKeyDown = (event) => {
@@ -382,7 +432,7 @@ export default function App() {
         return;
       }
       if (typing || event.ctrlKey || event.metaKey || event.altKey) return;
-      if (document.querySelector(".library-modal-backdrop, .asset-picker-backdrop, .modal-backdrop, .examples-modal-backdrop")) return;
+      if (document.querySelector(".library-modal-backdrop, .asset-picker-backdrop, .modal-backdrop, .examples-modal-backdrop, .compare-backdrop")) return;
       if (event.key === "/" && view === "library") {
         const input = document.querySelector(".library-search input");
         if (input instanceof HTMLInputElement) {
@@ -418,6 +468,7 @@ export default function App() {
     warnings: [],
     estimate: null,
     history: null,
+    chainedStage: null,
     error: "",
     loading: false,
   });
@@ -842,8 +893,11 @@ export default function App() {
         upscaler: creative.upscaler,
         scale: creative.upscaleScale || "2",
         upscaler_quant: creative.upscaleQuant || "auto",
-        upscaler_seed: creative.upscaleSeed || "-1",
+        upscaler_seed: creative.upscaleSeed || "123",
         upscaler_vae: creative.upscaleVae.trim(),
+        chunk_enabled: creative.upscaleChunkEnabled !== false,
+        chunk_seconds: String(creative.upscaleChunkSeconds || "30").trim(),
+        chunk_threshold: String(creative.upscaleChunkThreshold || "45").trim(),
         watermark_enabled: creative.watermarkEnabled !== false,
         watermark_text: String(creative.watermarkText || "xin").trim() || "xin",
         watermark_image: creative.watermarkImage !== false,
@@ -967,6 +1021,11 @@ export default function App() {
       extend_at: creative.extendAt === "" ? null : creative.extendAt,
       extend_no_audio: creative.extendNoAudio,
       extend_soft: creative.extendSoft,
+      chained_upscale: {
+        ...DEFAULT_CHAINED_UPSCALE,
+        ...(creative.chainedUpscale || {}),
+        enabled: Boolean(creative.chainedUpscale?.enabled),
+      },
       watermark_enabled: creative.watermarkEnabled !== false,
       watermark_text: String(creative.watermarkText || "xin").trim() || "xin",
       watermark_image: creative.watermarkImage !== false,
@@ -1007,7 +1066,7 @@ export default function App() {
     if (!settings || step !== 5) return undefined;
     if (!previewReady) {
       setPreviewState({
-        command: "", warnings: [], estimate: null, history: null, error: "", loading: false,
+        command: "", warnings: [], estimate: null, history: null, chainedStage: null, error: "", loading: false,
       });
       setPrecheckState({ ok: true, errors: [], warnings: [], conflicts: [], loading: false });
       return undefined;
@@ -1041,6 +1100,7 @@ export default function App() {
           warnings: result.warnings || [],
           estimate: result.estimate || null,
           history: result.history || null,
+          chainedStage: result.chained_stage || null,
           error: "",
           loading: false,
         });
@@ -1051,6 +1111,7 @@ export default function App() {
           warnings: [],
           estimate: null,
           history: null,
+          chainedStage: null,
           error: error.message,
           loading: false,
         });
@@ -1062,13 +1123,26 @@ export default function App() {
   const validate = useCallback(() => {
     if (!settings?.tela_exists) throw new Error("找不到 Tela 可执行文件，请先在模型路径设置中检查。");
     if (creative.workflow === "upscale" || creative.mode === "upscale") {
-      if (!creative.upscaleSource) throw new Error("请先上传要放大的图片或视频。");
+      if (!creative.upscaleSource) throw new Error("请先上传或从作品库选择要放大的图片或视频。");
       if (!String(creative.upscaler || "").trim()) throw new Error("请选择超分模型或别名。");
       const scale = Number(creative.upscaleScale || 2);
       if (!Number.isInteger(scale) || scale < 1 || scale > 8) {
         throw new Error("超分倍数应为 1 到 8 的整数。");
       }
+      if (creative.upscaleChunkEnabled !== false) {
+        const seconds = Number(creative.upscaleChunkSeconds || 30);
+        const threshold = Number(creative.upscaleChunkThreshold || 45);
+        if (!Number.isFinite(seconds) || seconds < 5 || seconds > 600) {
+          throw new Error("分块时长应在 5 到 600 秒之间。");
+        }
+        if (!Number.isFinite(threshold) || threshold < 10 || threshold > 3600) {
+          throw new Error("分块阈值应在 10 到 3600 秒之间。");
+        }
+      }
       return;
+    }
+    if (creative.chainedUpscale?.enabled && !String(creative.chainedUpscale.upscaler || "").trim()) {
+      throw new Error("已开启两阶段超分，请选择第二阶段超分模型。");
     }
     const storyboardShots = creative.storyboardEnabled ? creative.storyboard : [];
     if (creative.storyboardEnabled) {
@@ -1172,6 +1246,55 @@ export default function App() {
 
   useEffect(() => { refreshJobs().catch(() => {}); }, [refreshJobs]);
 
+  const selectedJobRef = useRef(selectedJobId);
+  useEffect(() => { selectedJobRef.current = selectedJobId; }, [selectedJobId]);
+
+  // SSE 实时推送任务快照、进度/HUD 与日志；断线时自动切回轮询兜底。
+  useEffect(() => {
+    if (typeof EventSource === "undefined") return undefined;
+    const source = new EventSource("/api/events");
+    const applySnapshot = (event) => {
+      try {
+        const payload = JSON.parse(event.data);
+        const list = payload.jobs || [];
+        setJobs(list);
+        setJobTotal(Number.isFinite(Number(payload.total)) ? Number(payload.total) : list.length);
+        setSseConnected(true);
+      } catch (_) { /* ignore malformed frame */ }
+    };
+    source.addEventListener("snapshot", applySnapshot);
+    source.addEventListener("jobs", applySnapshot);
+    source.addEventListener("progress", (event) => {
+      try {
+        const patch = JSON.parse(event.data);
+        setJobs((prev) => prev.map((job) => (job.id === patch.id ? { ...job, ...patch } : job)));
+        setLogs((prev) => (
+          prev.jobId === patch.id
+            ? { ...prev, hudLines: patch.hud_lines || [], hudStatus: patch.hud_status || "" }
+            : prev
+        ));
+      } catch (_) { /* ignore malformed frame */ }
+    });
+    source.addEventListener("log", (event) => {
+      try {
+        const entry = JSON.parse(event.data);
+        if (entry.id !== selectedJobRef.current) return;
+        setLogs((prev) => {
+          if (prev.jobId !== entry.id) return prev;
+          const lines = prev.text ? prev.text.split("\n") : [];
+          lines.push(entry.line || "");
+          return { ...prev, text: lines.slice(-360).join("\n") };
+        });
+      } catch (_) { /* ignore malformed frame */ }
+    });
+    source.onopen = () => setSseConnected(true);
+    source.onerror = () => setSseConnected(false);
+    return () => {
+      source.close();
+      setSseConnected(false);
+    };
+  }, []);
+
   const previousStatuses = useRef(new Map());
   useEffect(() => {
     for (const job of jobs) {
@@ -1258,6 +1381,7 @@ export default function App() {
 
   const pollTimer = useRef(null);
   useEffect(() => {
+    if (sseConnected) return undefined;
     pollTimer.current = window.setInterval(async () => {
       const current = jobsRef.current;
       const nowSeconds = Date.now() / 1000;
@@ -1272,14 +1396,21 @@ export default function App() {
       if (selectedJobId) await loadLogs(selectedJobId).catch(() => {});
     }, 2000);
     return () => window.clearInterval(pollTimer.current);
-  }, [selectedJobId, refreshJobs, loadLogs]);
+  }, [sseConnected, selectedJobId, refreshJobs, loadLogs]);
 
   useEffect(() => { if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight; }, [logs]);
 
   const applyPrecheckFix = useCallback((conflict) => {
-    const patch = payloadFixToCreative(conflict?.fix_patch);
+    const raw = conflict?.fix_patch || {};
+    const patch = payloadFixToCreative(raw);
     if (!Object.keys(patch).length) return;
-    setCreative((prev) => ({ ...prev, ...patch }));
+    setCreative((prev) => {
+      const next = { ...prev, ...patch };
+      if (raw.chained_upscale && typeof raw.chained_upscale === "object") {
+        next.chainedUpscale = { ...(prev.chainedUpscale || DEFAULT_CHAINED_UPSCALE), ...raw.chained_upscale };
+      }
+      return next;
+    });
     toast(`已应用修复：${conflict.fix_label || "参数已更新"}`, "success", 2600);
   }, []);
 
@@ -1402,6 +1533,9 @@ export default function App() {
         upscaleTile: modifierValue("tile", "0"),
         upscaleTileOverlap: modifierValue("tile-overlap", "64"),
         upscaleNoise: modifierValue("noise", "1"),
+        upscaleChunkEnabled: params.chunking?.enabled !== false,
+        upscaleChunkSeconds: String(params.chunking?.seconds ?? "30"),
+        upscaleChunkThreshold: String(params.chunking?.threshold ?? "45"),
         watermarkEnabled: params.watermark_enabled ?? params.watermark?.enabled ?? true,
         watermarkText: params.watermark_text ?? params.watermark?.text ?? "xin",
         watermarkImage: params.watermark_image ?? params.watermark?.image ?? true,
@@ -1459,7 +1593,7 @@ export default function App() {
       customRes: true,
       customWidth: width,
       customHeight: height,
-      frames: mode === "image" ? 124 : (Number(params.frames) || 124),
+      frames: mode === "image" ? 124 : (Number(params.frames) || 209),
       sampler: params.sampler || "lcm",
       steps: params.steps ?? 6,
       cfg: params.cfg ?? 1,
@@ -1528,6 +1662,7 @@ export default function App() {
       extendAt: params.extend_at ?? "",
       extendNoAudio: Boolean(params.extend_no_audio),
       extendSoft: Boolean(params.extend_soft),
+      chainedUpscale: { ...DEFAULT_CHAINED_UPSCALE, ...(params.chained_upscale || {}) },
       watermarkEnabled: params.watermark_enabled ?? params.watermark?.enabled ?? true,
       watermarkText: params.watermark_text ?? params.watermark?.text ?? "xin",
       watermarkImage: params.watermark_image ?? params.watermark?.image ?? true,
@@ -1629,6 +1764,7 @@ export default function App() {
           aria-hidden={view !== "library"}
           inert={view !== "library"}
         >
+          <Suspense fallback={<ViewLoading label="正在加载作品库…" />}>
           <LibraryPage
             jobs={jobs}
             selectedJobId={selectedJobId}
@@ -1657,6 +1793,7 @@ export default function App() {
             onRetry={onRetry}
             onRefresh={() => refreshJobs().catch(() => {})}
           />
+          </Suspense>
         </div>
         ) : null}
         {(visitedViews.has("examples") || view === "examples") ? (
@@ -1665,7 +1802,9 @@ export default function App() {
           aria-hidden={view !== "examples"}
           inert={view !== "examples"}
         >
-          <ExamplePage onApply={applyExample} />
+          <Suspense fallback={<ViewLoading label="正在加载示例库…" />}>
+            <ExamplePage onApply={applyExample} />
+          </Suspense>
         </div>
         ) : null}
         {(visitedViews.has("drama") || view === "drama") ? (
@@ -1674,6 +1813,7 @@ export default function App() {
           aria-hidden={view !== "drama"}
           inert={view !== "drama"}
         >
+          <Suspense fallback={<ViewLoading label="正在加载短剧工作区…" />}>
           <DramaStudio
             models={models}
             refmods={refmods}
@@ -1687,6 +1827,7 @@ export default function App() {
               setView("library");
             }}
           />
+          </Suspense>
         </div>
         ) : null}
         {(visitedViews.has("create") || createViewActive) ? (
@@ -1726,11 +1867,14 @@ export default function App() {
         ) : null}
       </div>
       {settingsOpen && (
+        <Suspense fallback={<ModalLoading label="正在加载设置…" />}>
         <SettingsModal settings={settings} system={system} models={models}
           onClose={() => setSettingsOpen(false)}
           onSaved={(payload) => { refresh(true); setSettingsOpen(false); toast("配置已保存，模型扫描完成。"); }} />
+        </Suspense>
       )}
       {aiConfigOpen && (
+        <Suspense fallback={<ModalLoading label="正在加载 AI 配置…" />}>
         <AIConfigModal
           settings={settings}
           onClose={() => setAiConfigOpen(false)}
@@ -1739,8 +1883,10 @@ export default function App() {
             setAiConfigOpen(false);
           }}
         />
+        </Suspense>
       )}
       {refModManagerOpen && (
+        <Suspense fallback={<ModalLoading label="正在加载 RefMod 管理器…" />}>
         <RefModManager
           modelsDir={settings?.models_dir || ""}
           jobs={jobs}
@@ -1748,8 +1894,10 @@ export default function App() {
           onChanged={refreshRefmods}
           onUse={useRefmod}
         />
+        </Suspense>
       )}
       {upgradeOpen && (
+        <Suspense fallback={<ModalLoading label="正在加载引擎升级…" />}>
         <EngineUpgradeModal
           open
           info={upgradeInfo}
@@ -1757,6 +1905,7 @@ export default function App() {
           onRefresh={loadUpgrade}
           onStart={startUpgrade}
         />
+        </Suspense>
       )}
       <ConfirmDialog
         open={Boolean(confirmDialog)}

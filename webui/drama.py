@@ -1,0 +1,525 @@
+"""Drama project/series normalization and persistence."""
+from __future__ import annotations
+
+import json
+import math
+import re
+import secrets
+import threading
+from pathlib import Path
+from typing import Any
+
+from .core import (
+    ApiError,
+    DRAMA_PROJECTS_DIR,
+    DRAMA_SERIES_DIR,
+    read_json,
+    utc_now,
+    write_json_atomic,
+)
+
+def _drama_text(value: Any, limit: int = 4000) -> str:
+    text = str(value or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+    return text[:limit]
+
+def _drama_id(value: Any, prefix: str) -> str:
+    text = str(value or "").strip()
+    if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", text):
+        return text
+    return f"{prefix}-{secrets.token_hex(6)}"
+
+def _drama_asset(raw: Any, kind: str) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    prefix = "character" if kind == "character" else "scene"
+    asset = {
+        "id": _drama_id(raw.get("id"), prefix),
+        "name": _drama_text(raw.get("name"), 120) or ("未命名角色" if kind == "character" else "未命名场景"),
+        "description": _drama_text(raw.get("description"), 6000),
+        "style": _drama_text(raw.get("style"), 2000),
+        "ref_path": _drama_text(raw.get("ref_path"), 2000),
+        "ref_url": _drama_text(raw.get("ref_url"), 2000),
+        "refmod": _drama_text(raw.get("refmod"), 500),
+        "generation_job_id": _drama_text(raw.get("generation_job_id"), 120),
+        "source_job_id": _drama_text(raw.get("source_job_id"), 120),
+        "status": _drama_text(raw.get("status"), 40) or "draft",
+    }
+    if kind == "character":
+        asset["appearance"] = _drama_text(raw.get("appearance"), 3000)
+        asset["voice"] = _drama_text(raw.get("voice"), 1000)
+    return asset
+
+def _drama_shot(raw: Any, index: int) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    prompt = _drama_text(raw.get("prompt"), 4000)
+    try:
+        seconds = float(raw.get("seconds") or 5)
+    except (TypeError, ValueError):
+        seconds = 5.0
+    if not math.isfinite(seconds):
+        seconds = 5.0
+    seconds = min(120.0, max(0.2, seconds))
+    character_ids = raw.get("character_ids")
+    if not isinstance(character_ids, list):
+        character_ids = []
+    cleaned_ids: list[str] = []
+    for item in character_ids[:16]:
+        value = _drama_text(item, 80)
+        if value and value not in cleaned_ids:
+            cleaned_ids.append(value)
+    return {
+        "id": _drama_id(raw.get("id"), f"shot-{index + 1}"),
+        "prompt": prompt,
+        "seconds": round(seconds, 2),
+        "chain": bool(raw.get("chain", index > 0)),
+        "character_ids": cleaned_ids,
+        "scene_id": _drama_text(raw.get("scene_id"), 80),
+        "negative_prompt": _drama_text(raw.get("negative_prompt"), 4000),
+        "seed": raw.get("seed") if raw.get("seed") not in (None, "") else None,
+        "steps": raw.get("steps") if raw.get("steps") not in (None, "") else None,
+        "cfg": raw.get("cfg") if raw.get("cfg") not in (None, "") else None,
+        "status": _drama_text(raw.get("status"), 40) or "draft",
+        "job_id": _drama_text(raw.get("job_id"), 120),
+        "output_url": _drama_text(raw.get("output_url"), 2000),
+        "output_path": _drama_text(raw.get("output_path"), 2000),
+        "output_name": _drama_text(raw.get("output_name"), 500),
+        "source_job_id": _drama_text(raw.get("source_job_id"), 120),
+        "keyframe_url": _drama_text(raw.get("keyframe_url"), 2000),
+        "keyframe_path": _drama_text(raw.get("keyframe_path"), 2000),
+        "keyframe_job_id": _drama_text(raw.get("keyframe_job_id"), 120),
+        "keyframe_status": _drama_text(raw.get("keyframe_status"), 40),
+    }
+
+def _drama_extension(raw: Any, index: int) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    try:
+        seconds = float(raw.get("seconds") or 5)
+    except (TypeError, ValueError):
+        seconds = 5.0
+    if not math.isfinite(seconds):
+        seconds = 5.0
+    return {
+        "id": _drama_id(raw.get("id"), f"extension-{index + 1}"),
+        "source_path": _drama_text(raw.get("source_path"), 2000),
+        "source_name": _drama_text(raw.get("source_name"), 500),
+        "source_url": _drama_text(raw.get("source_url"), 2000),
+        "prompt": _drama_text(raw.get("prompt"), 4000),
+        "seconds": round(min(120.0, max(0.2, seconds)), 2),
+        "status": _drama_text(raw.get("status"), 40) or "draft",
+        "job_id": _drama_text(raw.get("job_id"), 120),
+        "output_url": _drama_text(raw.get("output_url"), 2000),
+        "output_path": _drama_text(raw.get("output_path"), 2000),
+        "output_name": _drama_text(raw.get("output_name"), 500),
+        "created_at": _drama_text(raw.get("created_at"), 80),
+    }
+
+def _normalize_drama_model(model: Any) -> dict[str, Any]:
+    model = model if isinstance(model, dict) else {}
+    model_loras: list[dict[str, Any]] = []
+    raw_loras = model.get("loras")
+    if isinstance(raw_loras, list):
+        for raw in raw_loras[:32]:
+            if not isinstance(raw, dict):
+                continue
+            path = _drama_text(raw.get("path"), 2000)
+            if not path:
+                continue
+            try:
+                strength = float(raw.get("strength", 1.0))
+            except (TypeError, ValueError):
+                strength = 1.0
+            if not math.isfinite(strength):
+                strength = 1.0
+            modifier = _drama_text(raw.get("modifier"), 20).lower()
+            if modifier not in {"", "fold", "branch", "ref"}:
+                modifier = ""
+            model_loras.append(
+                {
+                    "path": path,
+                    "strength": round(min(5.0, max(0.0, strength)), 3),
+                    "modifier": modifier,
+                }
+            )
+    quant_value = model.get("quant")
+    if isinstance(quant_value, list):
+        quant_text = " ".join(_drama_text(item, 80) for item in quant_value[:16])
+    else:
+        quant_text = _drama_text(quant_value, 500)
+    return {
+        "checkpoint": _drama_text(model.get("checkpoint"), 2000),
+        "text_encoder": _drama_text(model.get("text_encoder"), 2000),
+        "sampler": _drama_text(model.get("sampler"), 60),
+        "steps": _drama_text(model.get("steps"), 20),
+        "cfg": _drama_text(model.get("cfg"), 20),
+        "preset": _drama_text(model.get("preset"), 500),
+        "knots": _drama_text(model.get("knots"), 2000),
+        "shift": _drama_text(model.get("shift"), 500),
+        "quant": quant_text,
+        "spark": bool(model.get("spark", True)),
+        "loras": model_loras,
+    }
+
+def _normalize_drama_series(payload: dict[str, Any], series_id: str = "") -> dict[str, Any]:
+    now = utc_now()
+    characters = payload.get("characters")
+    scenes = payload.get("scenes")
+    return {
+        "id": _drama_id(series_id or payload.get("id"), "series"),
+        "title": _drama_text(payload.get("title"), 120) or "未命名短剧",
+        "style": _drama_text(payload.get("style"), 6000),
+        "aspect": _drama_text(payload.get("aspect"), 20) or "16:9",
+        "megapixels": _drama_text(payload.get("megapixels"), 20) or "1.5",
+        "precision": _drama_text(payload.get("precision"), 20) or "int4",
+        "audio": _drama_text(payload.get("audio"), 40) or "generate",
+        "state_carry": _drama_text(payload.get("state_carry"), 4000),
+        "model": _normalize_drama_model(payload.get("model")),
+        "characters": [
+            item
+            for item in (
+                _drama_asset(raw, "character")
+                for raw in (characters if isinstance(characters, list) else [])[:64]
+            )
+            if item
+        ],
+        "scenes": [
+            item
+            for item in (
+                _drama_asset(raw, "scene")
+                for raw in (scenes if isinstance(scenes, list) else [])[:64]
+            )
+            if item
+        ],
+        "created_at": _drama_text(payload.get("created_at"), 80) or now,
+        "updated_at": now,
+    }
+
+def _normalize_drama_project(payload: dict[str, Any], project_id: str = "") -> dict[str, Any]:
+    now = utc_now()
+    characters = payload.get("characters")
+    scenes = payload.get("scenes")
+    shots = payload.get("shots")
+    extensions = payload.get("extensions")
+    model = payload.get("model")
+    project = {
+        "id": _drama_id(project_id or payload.get("id"), "drama"),
+        "series_id": _drama_id(payload.get("series_id"), "series") if payload.get("series_id") else "",
+        "title": _drama_text(payload.get("title"), 120) or "未命名短剧",
+        "script": _drama_text(payload.get("script"), 12000),
+        "style": _drama_text(payload.get("style"), 6000),
+        "aspect": _drama_text(payload.get("aspect"), 20) or "16:9",
+        "megapixels": _drama_text(payload.get("megapixels"), 20) or "1.5",
+        "precision": _drama_text(payload.get("precision"), 20) or "int4",
+        "audio": _drama_text(payload.get("audio"), 40) or "generate",
+        "model": _normalize_drama_model(model),
+        "characters": [
+            item
+            for item in (
+                _drama_asset(raw, "character")
+                for raw in (characters if isinstance(characters, list) else [])[:64]
+            )
+            if item
+        ],
+        "scenes": [
+            item
+            for item in (
+                _drama_asset(raw, "scene")
+                for raw in (scenes if isinstance(scenes, list) else [])[:64]
+            )
+            if item
+        ],
+        "shots": [
+            item
+            for item in (
+                _drama_shot(raw, index)
+                for index, raw in enumerate((shots if isinstance(shots, list) else [])[:128])
+            )
+            if item
+        ],
+        "extensions": [
+            item
+            for item in (
+                _drama_extension(raw, index)
+                for index, raw in enumerate((extensions if isinstance(extensions, list) else [])[:64])
+            )
+            if item
+        ],
+        "render_job_id": _drama_text(payload.get("render_job_id"), 120),
+        "render_status": _drama_text(payload.get("render_status"), 40),
+        "render_output_url": _drama_text(payload.get("render_output_url"), 2000),
+        "status": _drama_text(payload.get("status"), 40) or "draft",
+        "created_at": _drama_text(payload.get("created_at"), 80) or now,
+        "updated_at": now,
+    }
+    return project
+
+def validate_drama_project(project: dict[str, Any]) -> dict[str, Any]:
+    errors: list[str] = []
+    warnings: list[str] = []
+    model = project.get("model") if isinstance(project.get("model"), dict) else {}
+    checkpoint = project.get("checkpoint") or model.get("checkpoint")
+    if not checkpoint:
+        errors.append("请选择视频主模型。")
+
+    characters = project.get("characters") or []
+    scenes = project.get("scenes") or []
+    shots = project.get("shots") or []
+    extensions = project.get("extensions") or []
+    if not shots and not extensions:
+        errors.append("请先添加分镜或续写段。")
+    if shots:
+        if not project.get("style"):
+            warnings.append("未填写统一影像风格，各镜头的视觉一致性可能不足。")
+        missing_characters: list[str] = []
+        missing_scenes: list[str] = []
+        promptless_shots: list[int] = []
+        for index, shot in enumerate(shots, 1):
+            if not shot.get("prompt"):
+                promptless_shots.append(index)
+            for character_id in shot.get("character_ids") or []:
+                character = next(
+                    (item for item in characters if item.get("id") == character_id),
+                    None,
+                )
+                if character and not character.get("ref_path"):
+                    name = character.get("name") or "未命名角色"
+                    if name not in missing_characters:
+                        missing_characters.append(name)
+            if shot.get("scene_id"):
+                scene = next(
+                    (item for item in scenes if item.get("id") == shot.get("scene_id")),
+                    None,
+                )
+                if scene and not scene.get("ref_path"):
+                    name = scene.get("name") or "未命名场景"
+                    if name not in missing_scenes:
+                        missing_scenes.append(name)
+        if promptless_shots:
+            preview = "、".join(f"第 {i} 镜" for i in promptless_shots[:6])
+            more = f" 等 {len(promptless_shots)} 镜" if len(promptless_shots) > 6 else ""
+            errors.append(f"{preview}{more}缺少提示词。")
+        if missing_characters:
+            errors.append(f"以下角色还没有参考图：{'、'.join(missing_characters)}。请在「角色」页补齐。")
+        if missing_scenes:
+            errors.append(f"以下场景还没有参考图：{'、'.join(missing_scenes)}。请在「场景」页补齐。")
+        if not characters:
+            warnings.append("尚未创建角色，人物身份连续性会依赖提示词描述。")
+        if not scenes:
+            warnings.append("尚未创建场景，空间与光线连续性会依赖提示词描述。")
+        if all(not item.get("refmod") for item in characters):
+            warnings.append("角色尚未绑定 RefMod，跨镜头人物一致性可能不够稳定。")
+
+    for index, extension in enumerate(extensions, 1):
+        if not extension.get("source_path"):
+            errors.append(f"第 {index} 个续写段缺少前续视频。")
+        if not extension.get("prompt"):
+            errors.append(f"第 {index} 个续写段缺少提示词。")
+
+    status = "blocked" if errors else ("ready" if not warnings else "attention")
+    return {
+        "ok": not errors,
+        "status": status,
+        "errors": errors,
+        "warnings": warnings,
+        "counts": {
+            "characters": len(characters),
+            "scenes": len(scenes),
+            "shots": len(shots),
+            "extensions": len(extensions),
+        },
+    }
+
+def _extract_json_array(content: str) -> list[Any]:
+    """Extract the first JSON array from an AI response, tolerating code fences."""
+    text = str(content or "").strip()
+    if text.startswith("```"):
+        text = text[3:]
+        if text.lower().startswith("json"):
+            text = text[4:]
+        text = text.strip()
+        if text.endswith("```"):
+            text = text[:-3].strip()
+    start = text.find("[")
+    end = text.rfind("]")
+    if start < 0 or end <= start:
+        raise ApiError("AI 没有返回分镜列表（JSON 数组）。", 502)
+    try:
+        parsed = json.loads(text[start:end + 1])
+    except (ValueError, UnicodeDecodeError) as error:
+        raise ApiError("AI 返回的分镜格式无效，请重试。", 502) from error
+    return parsed if isinstance(parsed, list) else []
+
+def _normalize_ai_storyboard(
+    raw_shots: list[Any],
+    characters: list[dict[str, Any]],
+    scenes: list[dict[str, Any]],
+    max_shots: int = 24,
+) -> list[dict[str, Any]]:
+    """Turn AI-returned shot dicts into editable shot payloads, mapping names to ids."""
+    char_by_name = {
+        str(item.get("name", "")).strip(): str(item.get("id", ""))
+        for item in characters if isinstance(item, dict) and item.get("id")
+    }
+    scene_by_name = {
+        str(item.get("name", "")).strip(): str(item.get("id", ""))
+        for item in scenes if isinstance(item, dict) and item.get("id")
+    }
+    result: list[dict[str, Any]] = []
+    for raw in raw_shots[:max_shots]:
+        if not isinstance(raw, dict):
+            continue
+        prompt = _drama_text(raw.get("prompt") or raw.get("画面") or raw.get("shot"), 4000)
+        if not prompt:
+            continue
+        dialogue = _drama_text(raw.get("dialogue") or raw.get("台词"), 1200)
+        if dialogue and dialogue not in prompt:
+            prompt = f"{prompt}\n台词：{dialogue}"
+        raw_chars = raw.get("characters") or raw.get("角色") or []
+        if isinstance(raw_chars, str):
+            raw_chars = [part for part in re.split(r"[、,，/]", raw_chars) if part.strip()]
+        char_ids: list[str] = []
+        for name in raw_chars if isinstance(raw_chars, list) else []:
+            key = str(name).strip()
+            matched = char_by_name.get(key)
+            if not matched:
+                matched = next((cid for cname, cid in char_by_name.items() if key and (key in cname or cname in key)), "")
+            if matched and matched not in char_ids:
+                char_ids.append(matched)
+        scene_name = _drama_text(raw.get("scene") or raw.get("场景"), 120)
+        scene_id = scene_by_name.get(scene_name, "")
+        if not scene_id and scene_name:
+            scene_id = next((sid for sname, sid in scene_by_name.items() if scene_name in sname or sname in scene_name), "")
+        try:
+            seconds = float(raw.get("seconds") or raw.get("时长") or 5)
+        except (TypeError, ValueError):
+            seconds = 5.0
+        if not math.isfinite(seconds):
+            seconds = 5.0
+        result.append({
+            "prompt": prompt,
+            "seconds": round(min(15.0, max(1.0, seconds)), 2),
+            "character_ids": char_ids,
+            "scene_id": scene_id,
+        })
+    return result
+
+class DramaProjectStore:
+    def __init__(self, directory: Path | None = None) -> None:
+        self.directory = directory or DRAMA_PROJECTS_DIR
+        self.directory.mkdir(parents=True, exist_ok=True)
+        self.lock = threading.RLock()
+
+    def _path(self, project_id: str) -> Path:
+        value = str(project_id or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", value):
+            raise ApiError("短剧项目 ID 无效。", 400)
+        path = (self.directory / f"{value}.json").resolve()
+        if path.parent != self.directory.resolve():
+            raise ApiError("短剧项目路径无效。", 403)
+        return path
+
+    def list(self) -> list[dict[str, Any]]:
+        with self.lock:
+            projects = []
+            for path in self.directory.glob("*.json"):
+                value = read_json(path, None)
+                if isinstance(value, dict) and value.get("id"):
+                    projects.append(value)
+            projects.sort(key=lambda item: item.get("updated_at") or "", reverse=True)
+            return projects
+
+    def get(self, project_id: str) -> dict[str, Any]:
+        path = self._path(project_id)
+        value = read_json(path, None)
+        if not isinstance(value, dict):
+            raise ApiError("短剧项目不存在。", 404)
+        return value
+
+    def create(self, payload: dict[str, Any]) -> dict[str, Any]:
+        project = _normalize_drama_project(payload)
+        with self.lock:
+            write_json_atomic(self._path(project["id"]), project)
+        return project
+
+    def update(self, project_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        existing = self.get(project_id)
+        merged = {**existing, **payload, "id": project_id, "created_at": existing.get("created_at")}
+        project = _normalize_drama_project(merged, project_id)
+        with self.lock:
+            write_json_atomic(self._path(project_id), project)
+        return project
+
+    def delete(self, project_id: str) -> dict[str, Any]:
+        path = self._path(project_id)
+        if not path.is_file():
+            raise ApiError("短剧项目不存在。", 404)
+        with self.lock:
+            path.unlink()
+        return {"ok": True, "id": project_id}
+
+    def preflight(self, project_id: str) -> dict[str, Any]:
+        project = self.get(project_id)
+        validation = validate_drama_project(project)
+        validation["project"] = project
+        return validation
+
+class DramaSeriesStore:
+    """Shared asset library for a drama series (characters, scenes, style and model).
+
+    An episode project references a series by id; the series is the single source of
+    truth for reusable assets, so editing a character once updates every episode.
+    """
+
+    def __init__(self, directory: Path | None = None) -> None:
+        self.directory = directory or DRAMA_SERIES_DIR
+        self.directory.mkdir(parents=True, exist_ok=True)
+        self.lock = threading.RLock()
+
+    def _path(self, series_id: str) -> Path:
+        value = str(series_id or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", value):
+            raise ApiError("短剧系列 ID 无效。", 400)
+        path = (self.directory / f"{value}.json").resolve()
+        if path.parent != self.directory.resolve():
+            raise ApiError("短剧系列路径无效。", 403)
+        return path
+
+    def list(self) -> list[dict[str, Any]]:
+        with self.lock:
+            series = []
+            for path in self.directory.glob("*.json"):
+                value = read_json(path, None)
+                if isinstance(value, dict) and value.get("id"):
+                    series.append(value)
+            series.sort(key=lambda item: item.get("updated_at") or "", reverse=True)
+            return series
+
+    def get(self, series_id: str) -> dict[str, Any]:
+        path = self._path(series_id)
+        value = read_json(path, None)
+        if not isinstance(value, dict):
+            raise ApiError("短剧系列不存在。", 404)
+        return value
+
+    def create(self, payload: dict[str, Any]) -> dict[str, Any]:
+        series = _normalize_drama_series(payload)
+        with self.lock:
+            write_json_atomic(self._path(series["id"]), series)
+        return series
+
+    def update(self, series_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        existing = self.get(series_id)
+        merged = {**existing, **payload, "id": series_id, "created_at": existing.get("created_at")}
+        series = _normalize_drama_series(merged, series_id)
+        with self.lock:
+            write_json_atomic(self._path(series_id), series)
+        return series
+
+    def delete(self, series_id: str) -> dict[str, Any]:
+        path = self._path(series_id)
+        if not path.is_file():
+            raise ApiError("短剧系列不存在。", 404)
+        with self.lock:
+            path.unlink()
+        return {"ok": True, "id": series_id}

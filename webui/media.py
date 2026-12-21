@@ -1,0 +1,582 @@
+"""ffmpeg/ffprobe discovery, video frame extraction and watermark overlay."""
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Any
+
+from .core import ApiError, WATERMARK_FONT_CANDIDATES
+
+def _find_ffmpeg(settings: dict[str, Any]) -> str:
+    configured = shutil.which("ffmpeg")
+    if configured:
+        return configured
+    tela_path = str(settings.get("tela_path") or "").strip()
+    if not tela_path:
+        return ""
+    tela = Path(tela_path)
+    candidates = (
+        tela.with_name("ffmpeg.exe"),
+        tela.parent / "ffmpeg.exe",
+        tela.parent.parent / "ffmpeg.exe",
+    )
+    for candidate in candidates:
+        if candidate.is_file():
+            return str(candidate)
+    return ""
+
+def _find_ffprobe(settings: dict[str, Any], ffmpeg: str = "") -> str:
+    configured = shutil.which("ffprobe")
+    if configured:
+        return configured
+    candidates: list[Path] = []
+    if ffmpeg:
+        candidates.append(
+            Path(ffmpeg).with_name("ffprobe.exe" if os.name == "nt" else "ffprobe")
+        )
+    tela_path = str(settings.get("tela_path") or "").strip()
+    if tela_path:
+        tela = Path(tela_path)
+        candidates.extend(
+            (
+                tela.with_name("ffprobe.exe"),
+                tela.parent / "ffprobe.exe",
+                tela.parent.parent / "ffprobe.exe",
+            )
+        )
+    for candidate in candidates:
+        if candidate.is_file():
+            return str(candidate)
+    return ""
+
+def _frame_rate_value(value: Any) -> float:
+    text = str(value or "").strip()
+    if not text:
+        return 0.0
+    try:
+        if "/" in text:
+            numerator, denominator = text.split("/", 1)
+            denominator_value = float(denominator)
+            return float(numerator) / denominator_value if denominator_value else 0.0
+        return float(text)
+    except (TypeError, ValueError):
+        return 0.0
+
+def _last_video_frame_timestamp(ffprobe: str, source: Path) -> float | None:
+    command = [
+        ffprobe,
+        "-v",
+        "error",
+        "-select_streams",
+        "v:0",
+        "-show_entries",
+        "stream=avg_frame_rate,nb_frames,duration",
+        "-show_entries",
+        "format=duration",
+        "-of",
+        "json",
+        str(source),
+    ]
+    try:
+        completed = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=15,
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if completed.returncode != 0:
+        return None
+    try:
+        payload = json.loads(completed.stdout or "{}")
+    except json.JSONDecodeError:
+        return None
+    streams = payload.get("streams")
+    stream = streams[0] if isinstance(streams, list) and streams else {}
+    if not isinstance(stream, dict):
+        stream = {}
+    fps = _frame_rate_value(stream.get("avg_frame_rate") or stream.get("r_frame_rate"))
+    try:
+        frames = int(stream.get("nb_frames") or 0)
+    except (TypeError, ValueError):
+        frames = 0
+    if frames > 0 and fps > 0:
+        return max(0.0, (frames - 1) / fps)
+    durations = [
+        stream.get("duration"),
+        (payload.get("format") or {}).get("duration")
+        if isinstance(payload.get("format"), dict)
+        else None,
+    ]
+    for raw_duration in durations:
+        try:
+            duration = float(raw_duration)
+        except (TypeError, ValueError):
+            continue
+        if duration <= 0:
+            continue
+        return max(0.0, duration - (1.0 / fps if fps > 0 else 0.05))
+    return None
+
+def extract_video_frame(
+    source: Path,
+    target: Path,
+    position: str,
+    settings: dict[str, Any],
+    *,
+    find_ffmpeg: Any = None,
+    find_ffprobe: Any = None,
+) -> None:
+    normalized = str(position or "first").strip().lower()
+    if normalized not in {"first", "last"}:
+        raise ApiError("帧位置必须是 first 或 last。")
+    ffmpeg = (find_ffmpeg or _find_ffmpeg)(settings)
+    if not ffmpeg:
+        raise ApiError("找不到 ffmpeg，无法从视频作品抽取帧。", 500)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_name(
+        f".{target.stem}.{secrets.token_hex(4)}.tmp{target.suffix or '.png'}"
+    )
+    base = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error"]
+    if normalized == "first":
+        attempts = [
+            base
+            + [
+                "-i",
+                str(source),
+                "-map",
+                "0:v:0",
+                "-frames:v",
+                "1",
+                "-pix_fmt",
+                "rgb24",
+                str(temporary),
+            ]
+        ]
+    else:
+        ffprobe = (find_ffprobe or _find_ffprobe)(settings, ffmpeg)
+        timestamp = (
+            _last_video_frame_timestamp(ffprobe, source) if ffprobe else None
+        )
+        attempts = []
+        if timestamp is not None:
+            attempts.append(
+                base
+                + [
+                    "-ss",
+                    f"{timestamp:.6f}",
+                    "-i",
+                    str(source),
+                    "-map",
+                    "0:v:0",
+                    "-frames:v",
+                    "1",
+                    "-pix_fmt",
+                    "rgb24",
+                    str(temporary),
+                ]
+            )
+        attempts.append(
+            base
+            + [
+                "-sseof",
+                "-0.15",
+                "-i",
+                str(source),
+                "-map",
+                "0:v:0",
+                "-frames:v",
+                "1",
+                "-pix_fmt",
+                "rgb24",
+                str(temporary),
+            ]
+        )
+    errors: list[str] = []
+    try:
+        for command in attempts:
+            try:
+                completed = subprocess.run(
+                    command,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=60,
+                    creationflags=(
+                        subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+                    ),
+                )
+            except (OSError, subprocess.SubprocessError) as error:
+                errors.append(str(error))
+                continue
+            if (
+                completed.returncode == 0
+                and temporary.is_file()
+                and temporary.stat().st_size > 0
+            ):
+                os.replace(temporary, target)
+                return
+            detail = (completed.stderr or completed.stdout or "").strip()
+            errors.append(
+                detail.splitlines()[-1]
+                if detail
+                else f"退出码 {completed.returncode}"
+            )
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError:
+                pass
+        label = "首" if normalized == "first" else "尾"
+        detail = errors[-1] if errors else "ffmpeg 没有生成图片。"
+        raise ApiError(f"从视频抽取{label}帧失败：{detail}", 500)
+    finally:
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+def _find_watermark_font() -> Path | None:
+    for candidate in WATERMARK_FONT_CANDIDATES:
+        if candidate.is_file():
+            return candidate
+    return None
+
+def _escape_ffmpeg_filter_path(path: Path) -> str:
+    return str(path.resolve()).replace("\\", "/").replace(":", r"\:").replace("'", r"\'")
+
+def build_watermark_filter(font_path: Path, text_path: Path) -> str:
+    font = _escape_ffmpeg_filter_path(font_path)
+    text = _escape_ffmpeg_filter_path(text_path)
+    return (
+        f"drawtext=fontfile='{font}':textfile='{text}':"
+        "fontcolor=0x9AA0A6@0.72:fontsize=32:"
+        "x=w-tw-24:y=h-th-24:"
+        "shadowcolor=black@0.40:shadowx=1:shadowy=1"
+    )
+
+def apply_watermark_to_file(
+    output_path: Path,
+    watermark: dict[str, Any],
+    settings: dict[str, Any],
+    *,
+    find_ffmpeg: Any = None,
+) -> tuple[bool, str]:
+    if not watermark.get("applies"):
+        return False, ""
+    if not output_path.is_file() or output_path.stat().st_size <= 0:
+        return False, "输出文件不存在或为空，水印未添加。"
+    ffmpeg = (find_ffmpeg or _find_ffmpeg)(settings)
+    if not ffmpeg:
+        return False, "找不到 ffmpeg，水印未添加。"
+    font = _find_watermark_font()
+    if font is None:
+        return False, "找不到可用字体，水印未添加。"
+
+    token = secrets.token_hex(4)
+    text_path = output_path.with_name(f".{output_path.stem}.watermark-{token}.txt")
+    temporary = output_path.with_name(f"{output_path.stem}.watermark-{token}{output_path.suffix}")
+    try:
+        text_path.write_text(str(watermark.get("text") or "xin"), encoding="utf-8")
+        filter_value = build_watermark_filter(font, text_path)
+        media_kind = str(watermark.get("media_kind") or "video")
+        if media_kind == "image":
+            command = [
+                ffmpeg,
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-i",
+                str(output_path),
+                "-vf",
+                filter_value,
+                "-frames:v",
+                "1",
+                "-update",
+                "1",
+                str(temporary),
+            ]
+        else:
+            command = [
+                ffmpeg,
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-i",
+                str(output_path),
+                "-vf",
+                filter_value,
+                "-map",
+                "0:v:0",
+                "-map",
+                "0:a?",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-crf",
+                "18",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "copy",
+            ]
+            if output_path.suffix.lower() in {".mp4", ".mov"}:
+                command.extend(["-movflags", "+faststart"])
+            command.append(str(temporary))
+        completed = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=3600,
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+        )
+        if completed.returncode != 0:
+            detail = (completed.stderr or completed.stdout or "").strip()
+            if len(detail) > 500:
+                detail = detail[-500:]
+            return False, f"ffmpeg 水印处理失败：{detail or f'退出码 {completed.returncode}'}"
+        if not temporary.is_file() or temporary.stat().st_size <= 0:
+            return False, "ffmpeg 未生成水印输出文件。"
+        os.replace(temporary, output_path)
+        return True, ""
+    except (OSError, subprocess.SubprocessError, ValueError) as error:
+        return False, f"水印处理异常：{error}"
+    finally:
+        for path in (text_path, temporary):
+            try:
+                if path.is_file():
+                    path.unlink()
+            except OSError:
+                pass
+
+def probe_media_duration(
+    source: Path,
+    settings: dict[str, Any],
+    *,
+    find_ffprobe: Any = None,
+    find_ffmpeg: Any = None,
+) -> float | None:
+    """Return the duration of a media file in seconds (None when unknown)."""
+    ffmpeg = (find_ffmpeg or _find_ffmpeg)(settings)
+    ffprobe = (find_ffprobe or _find_ffprobe)(settings, ffmpeg)
+    if not ffprobe:
+        return None
+    command = [
+        ffprobe,
+        "-v",
+        "error",
+        "-show_entries",
+        "format=duration",
+        "-of",
+        "default=noprint_wrappers=1:nokey=1",
+        str(source),
+    ]
+    try:
+        completed = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=20,
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if completed.returncode == 0:
+        try:
+            value = float((completed.stdout or "").strip().splitlines()[0])
+            if value > 0:
+                return value
+        except (ValueError, IndexError):
+            pass
+    timestamp = _last_video_frame_timestamp(ffprobe, source)
+    return (timestamp + 1.0 / 24.0) if timestamp is not None else None
+
+
+def _media_has_audio(ffprobe: str, source: Path) -> bool:
+    command = [
+        ffprobe,
+        "-v",
+        "error",
+        "-select_streams",
+        "a",
+        "-show_entries",
+        "stream=index",
+        "-of",
+        "csv=p=0",
+        str(source),
+    ]
+    try:
+        completed = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=20,
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return completed.returncode == 0 and bool((completed.stdout or "").strip())
+
+
+def split_video_chunks(
+    source: Path,
+    chunk_dir: Path,
+    chunk_seconds: float,
+    settings: dict[str, Any],
+    *,
+    find_ffmpeg: Any = None,
+    find_ffprobe: Any = None,
+) -> list[Path]:
+    """Losslessly split a video into fixed-length segments with ffmpeg."""
+    ffmpeg = (find_ffmpeg or _find_ffmpeg)(settings)
+    if not ffmpeg:
+        raise ApiError("找不到 ffmpeg，无法对长视频自动分块。", 500)
+    chunk_dir.mkdir(parents=True, exist_ok=True)
+    for stale in chunk_dir.glob("chunk_*.mp4"):
+        try:
+            stale.unlink()
+        except OSError:
+            pass
+    pattern = str(chunk_dir / "chunk_%04d.mp4")
+    command = [
+        ffmpeg,
+        "-y",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-i",
+        str(source),
+        "-map",
+        "0:v:0",
+        "-map",
+        "0:a?",
+        "-c",
+        "copy",
+        "-f",
+        "segment",
+        "-segment_time",
+        f"{float(chunk_seconds):.3f}",
+        "-reset_timestamps",
+        "1",
+        "-avoid_negative_ts",
+        "make_zero",
+        pattern,
+    ]
+    try:
+        completed = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=1800,
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        raise ApiError(f"长视频分块失败：{error}", 500) from error
+    if completed.returncode != 0:
+        detail = (completed.stderr or completed.stdout or "").strip()
+        if len(detail) > 500:
+            detail = detail[-500:]
+        raise ApiError(f"长视频分块失败：{detail or f'退出码 {completed.returncode}'}", 500)
+    chunks = sorted(chunk_dir.glob("chunk_*.mp4"), key=lambda item: item.name)
+    if not chunks:
+        raise ApiError("长视频分块未生成任何分段文件。", 500)
+    return chunks
+
+
+def concat_video_chunks(
+    chunks: list[Path],
+    output_path: Path,
+    settings: dict[str, Any],
+    *,
+    original_audio: Path | None = None,
+    find_ffmpeg: Any = None,
+    find_ffprobe: Any = None,
+) -> None:
+    """Losslessly concatenate upscaled chunks, keeping the original audio track."""
+    if not chunks:
+        raise ApiError("没有可拼接的超分分段。", 500)
+    ffmpeg = (find_ffmpeg or _find_ffmpeg)(settings)
+    if not ffmpeg:
+        raise ApiError("找不到 ffmpeg，无法拼接超分分段。", 500)
+    ffprobe = (find_ffprobe or _find_ffprobe)(settings, ffmpeg)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = output_path.with_name(f".{output_path.stem}.{secrets.token_hex(4)}.concat{output_path.suffix}")
+    list_path = output_path.with_name(f".{output_path.stem}.{secrets.token_hex(4)}.concat.txt")
+    lines = []
+    for chunk in chunks:
+        escaped = str(chunk.resolve()).replace("\\", "/").replace("'", "'\\''")
+        lines.append(f"file '{escaped}'")
+    list_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    command = [
+        ffmpeg,
+        "-y",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-f",
+        "concat",
+        "-safe",
+        "0",
+        "-i",
+        str(list_path),
+    ]
+    keep_original_audio = bool(
+        original_audio
+        and original_audio.is_file()
+        and ffprobe
+        and _media_has_audio(ffprobe, original_audio)
+    )
+    if keep_original_audio:
+        command.extend(["-i", str(original_audio), "-map", "0:v:0", "-map", "1:a:0?"])
+    else:
+        command.extend(["-map", "0:v:0", "-map", "0:a:0?"])
+    command.extend(["-c", "copy"])
+    if output_path.suffix.lower() in {".mp4", ".mov"}:
+        command.extend(["-movflags", "+faststart"])
+    command.append(str(temporary))
+    try:
+        completed = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=1800,
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+        )
+        if completed.returncode != 0:
+            detail = (completed.stderr or completed.stdout or "").strip()
+            if len(detail) > 500:
+                detail = detail[-500:]
+            raise ApiError(f"超分分段拼接失败：{detail or f'退出码 {completed.returncode}'}", 500)
+        if not temporary.is_file() or temporary.stat().st_size <= 0:
+            raise ApiError("超分分段拼接未生成输出文件。", 500)
+        os.replace(temporary, output_path)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise ApiError(f"超分分段拼接异常：{error}", 500) from error
+    finally:
+        for path in (temporary, list_path):
+            try:
+                if path.is_file():
+                    path.unlink()
+            except OSError:
+                pass

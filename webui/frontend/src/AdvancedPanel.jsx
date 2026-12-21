@@ -2,6 +2,7 @@ import React from "react";
 import { toast } from "./api.js";
 import { Select } from "./Select.jsx";
 import { ComboField } from "./ComboField.jsx";
+import { DEFAULT_CHAINED_UPSCALE } from "./UpscalePanel.jsx";
 
 function Field({ label, value, onChange, placeholder, hint, type = "text", step, disabled = false, list }) {
   return (
@@ -31,6 +32,11 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
   const flags = new Set(capabilities?.probed ? capabilities.flags || [] : []);
   const supports = (flag) => !capabilities?.probed || flags.has(flag);
   const flow = workflow || { id: "text", title: "文生视频" };
+  const chained = { ...DEFAULT_CHAINED_UPSCALE, ...(creative.chainedUpscale || {}) };
+  const setChained = (patch) => set({ chainedUpscale: { ...chained, ...patch } });
+  const chainedUpscaler = String(chained.upscaler || "").toLowerCase();
+  const chainedRelay = chainedUpscaler.includes("relayvsr");
+  const chainedSeed = chainedUpscaler.includes("seedvr2");
   const isDub = flow.id === "dub";
   const isVideo = flow.id !== "image" && !isDub;
   const isStoryboard = flow.id === "storyboard";
@@ -240,6 +246,69 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
                 onChange={(event) => set({ remake: event.target.checked ? "on" : "" })} />
               <span className="switch-track" />
             </label>
+          </Group>
+        )}
+
+        {flow.id !== "upscale" && (
+          <Group title="两阶段超分（生成后自动超分）">
+            <label className="switch-row inline advanced-switch">
+              <span>
+                <strong>启用第二阶段超分</strong>
+                <small>阶段 1 正常生成；完成后自动用 --upscaler 对成片或图片做 AI 超分并输出最终结果。阶段 2 失败时会保留第一阶段成片（*_stage1_saved）。</small>
+              </span>
+              <input type="checkbox" checked={Boolean(chained.enabled)} disabled={!supports("--upscaler")}
+                onChange={(event) => setChained({ enabled: event.target.checked })} />
+              <span className="switch-track" />
+            </label>
+            {chained.enabled ? (
+              <>
+                <ComboField
+                  label="第二阶段超分模型"
+                  value={chained.upscaler || ""}
+                  onChange={(v) => setChained({ upscaler: v })}
+                  placeholder="relayvsr / seedvr2 / seedvr2-7b"
+                  options={[
+                    { value: "relayvsr", label: "RelayVSR（快速、低显存）" },
+                    { value: "seedvr2", label: "SeedVR2 3B" },
+                    { value: "seedvr2-7b", label: "SeedVR2 7B" },
+                    ...(models?.upscalers || []).map((item) => ({ value: item.path, label: item.name, title: item.path })),
+                  ]}
+                  hint="选择模型别名或本地超分文件。"
+                  disabled={!supports("--upscaler")}
+                />
+                <Choice label="超分倍数" value={String(chained.scale || "2")} onChange={(v) => setChained({ scale: v || "2" })} options={[["1", "x1"], ["2", "x2"], ["4", "x4"]]} disabled={!supports("--upscaler")} />
+                <Choice label="超分量化" value={chained.upscaler_quant || "auto"} onChange={(v) => setChained({ upscaler_quant: v })} options={[["auto", "auto"], ["int8", "int8"], ["bf16", "bf16"]]} disabled={!supports("--upscaler")} />
+                <Field label="超分种子" value={chained.upscaler_seed ?? "-1"} onChange={(v) => setChained({ upscaler_seed: v })} hint="−1 表示随机。" />
+                {chainedRelay ? (
+                  <>
+                    <Field label="细节强度 detail" value={chained.upscaler_detail ?? "1"} onChange={(v) => setChained({ upscaler_detail: v })} hint="0–1，RelayVSR 专用。" />
+                    <Field label="关键帧间隔 interval" value={chained.upscaler_interval ?? "15"} onChange={(v) => setChained({ upscaler_interval: v })} hint="1–1000，RelayVSR 专用。" />
+                  </>
+                ) : null}
+                {chainedSeed ? (
+                  <>
+                    <Choice label="校色 color-fix" value={chained.upscaler_color_fix || "lab"} onChange={(v) => setChained({ upscaler_color_fix: v || "lab" })} options={[["lab", "lab"], ["wavelet", "wavelet"], ["adain", "adain"], ["off", "off"]]} />
+                    <Field label="空间分块 tile" value={chained.upscaler_tile ?? "0"} onChange={(v) => setChained({ upscaler_tile: v })} hint="0 自动；显存不足时尝试 512/768。" />
+                    <Field label="分块重叠 tile-overlap" value={chained.upscaler_tile_overlap ?? "64"} onChange={(v) => setChained({ upscaler_tile_overlap: v })} hint="默认 64。" />
+                  </>
+                ) : null}
+                {chainedRelay && isVideo ? (
+                  <>
+                    <label className="switch-row inline advanced-switch">
+                      <span>
+                        <strong>长视频自动分块</strong>
+                        <small>超过阈值时按分块时长无损拆分，逐段超分后无损拼接并保留原音轨。</small>
+                      </span>
+                      <input type="checkbox" checked={chained.chunk_enabled !== false}
+                        onChange={(event) => setChained({ chunk_enabled: event.target.checked })} />
+                      <span className="switch-track" />
+                    </label>
+                    <Field label="分块时长（秒）" value={chained.chunk_seconds ?? "30"} onChange={(v) => setChained({ chunk_seconds: v })} hint="5–600 秒，默认 30。" disabled={chained.chunk_enabled === false} />
+                    <Field label="分块阈值（秒）" value={chained.chunk_threshold ?? "45"} onChange={(v) => setChained({ chunk_threshold: v })} hint="超过该时长才分块，默认 45。" disabled={chained.chunk_enabled === false} />
+                  </>
+                ) : null}
+              </>
+            ) : null}
           </Group>
         )}
 

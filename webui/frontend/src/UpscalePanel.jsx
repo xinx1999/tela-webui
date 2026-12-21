@@ -2,6 +2,26 @@ import React, { useMemo } from "react";
 import { UPSCALER_PRESETS, basename, formatBytes } from "./api.js";
 import { Select } from "./Select.jsx";
 
+export const DEFAULT_CHAINED_UPSCALE = {
+  enabled: false,
+  upscaler: "",
+  scale: "2",
+  upscaler_quant: "auto",
+  upscaler_seed: "-1",
+  upscaler_vae: "",
+  upscaler_detail: "1",
+  upscaler_interval: "15",
+  upscaler_color_fix: "lab",
+  upscaler_batch: "0",
+  upscaler_overlap: "2",
+  upscaler_tile: "0",
+  upscaler_tile_overlap: "64",
+  upscaler_noise: "1",
+  chunk_enabled: true,
+  chunk_seconds: "30",
+  chunk_threshold: "45",
+};
+
 function selectedFamily(value) {
   const text = String(value || "").toLowerCase();
   if (text.includes("seedvr2")) return "seedvr2";
@@ -31,22 +51,12 @@ export function UpscaleModelStep({ creative, set, models, system, settings }) {
   const selected = String(creative.upscaler || "");
   const family = selectedFamily(selected);
   const sevenB = isSevenB(selected);
+  const selectedBase = /[\\/]/.test(selected)
+    ? selected
+    : selected.split(":")[0].toLowerCase();
 
-  const presetValues = new Set(UPSCALER_PRESETS.map((item) => item.value));
-  const options = [
-    ...UPSCALER_PRESETS,
-    ...items
-      .filter((item) => !presetValues.has(item.name))
-      .map((item) => ({
-        value: item.path,
-        label: item.name,
-        hint: item.relative || item.path,
-        family: selectedFamily(item.name),
-      })),
-  ].filter((item) => !(
-    item.value === "seedvr2-7b"
-    && vramGb > 0
-    && vramGb <= 8
+  const presets = UPSCALER_PRESETS.filter((item) => (
+    item.value === "relayvsr" || item.value === "seedvr2"
   ));
 
   return (
@@ -60,8 +70,8 @@ export function UpscaleModelStep({ creative, set, models, system, settings }) {
       </div>
 
       <div className="upscale-preset-grid">
-        {options.map((item) => {
-          const active = selected === item.value;
+        {presets.map((item) => {
+          const active = selectedBase === item.value;
           return (
             <button
               type="button"
@@ -150,7 +160,7 @@ export function UpscaleOptions({ creative, set, resolution }) {
           </div>
           <div>
             <strong title={creative.upscaleSource}>{sourceName || "尚未选择"}</strong>
-            <span>{creative.upscaleSource || "回到第 2 步上传图片或视频"}</span>
+            <span>{creative.upscaleSource || "回到第 2 步上传或从作品库选择"}</span>
             <small>{creative.upscaleSourceSize ? formatBytes(creative.upscaleSourceSize) : ""}</small>
           </div>
         </div>
@@ -189,7 +199,7 @@ export function UpscaleOptions({ creative, set, resolution }) {
             <input
               type="number"
               min="-1"
-              value={creative.upscaleSeed ?? "-1"}
+              value={creative.upscaleSeed ?? "123"}
               onChange={(event) => set({ upscaleSeed: event.target.value })}
             />
             <small>−1 表示随机。</small>
@@ -311,6 +321,53 @@ export function UpscaleOptions({ creative, set, resolution }) {
                   value={creative.upscaleNoise ?? "1"}
                   onChange={(event) => set({ upscaleNoise: event.target.value })}
                 />
+              </label>
+            </div>
+          </div>
+        ) : null}
+
+        {isRelay && sourceKind === "video" ? (
+          <div className="upscale-family-block">
+            <div className="section-title-row">
+              <h3>长视频自动分块</h3>
+              <span className="section-meta">RelayVSR 专用 · 逐段超分后无损拼接并保留原音轨</span>
+            </div>
+            <label className="switch-row inline">
+              <span>
+                <strong>超过阈值自动分块</strong>
+                <small>默认视频超过 45 秒时按 30 秒无损拆分，逐段超分后再无损拼接，避免长视频显存不足。</small>
+              </span>
+              <input
+                type="checkbox"
+                checked={creative.upscaleChunkEnabled !== false}
+                onChange={(event) => set({ upscaleChunkEnabled: event.target.checked })}
+              />
+              <span className="switch-track" />
+            </label>
+            <div className="upscale-options-grid">
+              <label className="settings-field">
+                <span>分块时长（秒）</span>
+                <input
+                  type="number"
+                  min="5"
+                  max="600"
+                  value={creative.upscaleChunkSeconds ?? "30"}
+                  disabled={creative.upscaleChunkEnabled === false}
+                  onChange={(event) => set({ upscaleChunkSeconds: event.target.value })}
+                />
+                <small>5–600 秒，默认 30。</small>
+              </label>
+              <label className="settings-field">
+                <span>触发阈值（秒）</span>
+                <input
+                  type="number"
+                  min="10"
+                  max="3600"
+                  value={creative.upscaleChunkThreshold ?? "45"}
+                  disabled={creative.upscaleChunkEnabled === false}
+                  onChange={(event) => set({ upscaleChunkThreshold: event.target.value })}
+                />
+                <small>超过该时长才分块，默认 45。</small>
               </label>
             </div>
           </div>

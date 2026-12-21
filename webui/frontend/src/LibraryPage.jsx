@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { STATUS_LABELS, api, postJson, toast } from "./api.js";
 import { workflowForParams, workflowLabel } from "./workflows.js";
 import { Select } from "./Select.jsx";
@@ -6,6 +6,9 @@ import { moveItem, useDragSort } from "./useDragSort.js";
 import { DEFAULT_PAGE_SIZE, PAGE_SIZES, Pagination } from "./Pagination.jsx";
 import { ConfirmDialog } from "./ConfirmDialog.jsx";
 import { useFocusTrap } from "./useFocusTrap.js";
+import { comparePairForJob } from "./comparePair.js";
+
+const CompareView = lazy(() => import("./CompareView.jsx").then((module) => ({ default: module.CompareView })));
 
 const LIBRARY_ORDER_KEY = "tela.library.order";
 const LIBRARY_VIEW_STATE_KEY = "tela.library.view-state";
@@ -106,6 +109,16 @@ function isImageJob(job) {
     return [".png", ".jpg", ".jpeg", ".webp", ".bmp"].includes(job.output_extension);
   }
   return params.mode === "image";
+}
+
+const QUICK_UPSCALE_EXTENSIONS = new Set([
+  ".png", ".jpg", ".jpeg", ".webp", ".bmp",
+  ".mp4", ".mov", ".webm", ".mkv",
+]);
+
+function canQuickUpscale(job) {
+  if (!job || job.status !== "completed" || !job.output_available || !job.output_url) return false;
+  return QUICK_UPSCALE_EXTENSIONS.has(String(job.output_extension || "").toLowerCase());
 }
 
 function useLiveElapsed(job) {
@@ -364,7 +377,9 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
   const [sort, setSort] = useState(initialState.sort);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [previewId, setPreviewId] = useState(null);
+  const [upscalingId, setUpscalingId] = useState(null);
   const [promptId, setPromptId] = useState(null);
+  const [comparePair, setComparePair] = useState(null);
   const [manualOrder, setManualOrder] = useState(readSavedOrder);
   const [page, setPage] = useState(initialState.page);
   const [pageSize, setPageSize] = useState(initialState.pageSize);
@@ -549,6 +564,44 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
   const allPageSelected = orderedJobs.length > 0 && orderedJobs.every((job) => Boolean(selectedJobs[job.id]));
   const deletableSelected = selectedList.filter((job) => !["queued", "running"].includes(job.status));
   const downloadableSelected = selectedList.filter((job) => job.output_available && job.output_url);
+
+  const quickUpscale = async (job) => {
+    if (upscalingId || !canQuickUpscale(job)) return;
+    setUpscalingId(job.id);
+    try {
+      const adopted = await postJson(`/api/jobs/${encodeURIComponent(job.id)}/adopt`, {});
+      const extension = String(job.output_extension || "").toLowerCase();
+      const title = String(job.title || "").trim() || `作品 ${job.id}`;
+      const sourceName = extension && !title.toLowerCase().endsWith(extension)
+        ? `${title}${extension}`
+        : title;
+      await postJson("/api/jobs", {
+        kind: "upscale",
+        source: adopted.path,
+        source_name: sourceName,
+        source_url: adopted.url || "",
+        upscaler: "relayvsr",
+        scale: "2",
+        upscaler_quant: "auto",
+        upscaler_seed: "123",
+        upscaler_detail: "1",
+        upscaler_interval: "15",
+        watermark_enabled: true,
+        watermark_text: "xin",
+        watermark_image: true,
+        watermark_video: true,
+        chunk_enabled: true,
+        chunk_seconds: "30",
+        chunk_threshold: "45",
+      });
+      toast("已加入快速超分队列（RelayVSR x2）。", "success");
+      onRefresh?.();
+    } catch (error) {
+      toast(`快速超分提交失败：${error.message}`, "error", 6500);
+    } finally {
+      setUpscalingId(null);
+    }
+  };
 
   const toggleSelectJob = (job) => {
     setSelectedJobs((previous) => {
@@ -883,22 +936,44 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
                       </div>
                     ) : null}
                     <div className="library-actions">
-                      <button
-                        type="button"
-                        className="mini-button library-primary-action"
-                        onClick={() => {
-                          if (selectMode) {
-                            toggleSelectJob(job);
-                            return;
-                          }
-                          if (job.output_available) setPreviewId(job.id);
-                          else if (active) onOpen?.(job);
-                          else toast("该任务还没有可预览的输出。", "warning");
-                        }}
-                      >
-                        {selectMode ? (checked ? "已选择" : "选择") : active ? "查看进度" : "预览"}
-                      </button>
+                      <div className="library-main-actions">
+                        <button
+                          type="button"
+                          className="mini-button library-primary-action"
+                          onClick={() => {
+                            if (selectMode) {
+                              toggleSelectJob(job);
+                              return;
+                            }
+                            if (job.output_available) setPreviewId(job.id);
+                            else if (active) onOpen?.(job);
+                            else toast("该任务还没有可预览的输出。", "warning");
+                          }}
+                        >
+                          {selectMode ? (checked ? "已选择" : "选择") : active ? "查看进度" : "预览"}
+                        </button>
+                        {!selectMode && canQuickUpscale(job) && (
+                          <button
+                            type="button"
+                            className="mini-button accent-outline library-upscale-action"
+                            disabled={Boolean(upscalingId)}
+                            title="快速超分：RelayVSR x2，结果加入队列"
+                            onClick={() => quickUpscale(job)}
+                          >
+                            {upscalingId === job.id ? "提交中…" : "超分"}
+                          </button>
+                        )}
+                      </div>
                       <div className="library-secondary-actions">
+                        {comparePairForJob(job) && (
+                          <button
+                            type="button"
+                            className="library-icon-button accent"
+                            title="对比源文件与结果"
+                            aria-label="对比源文件与结果"
+                            onClick={() => setComparePair(comparePairForJob(job))}
+                          >◐</button>
+                        )}
                         {job.params && (
                           <button
                             type="button"
@@ -1038,6 +1113,9 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
             <div className="library-modal-foot">
               <JobMeta job={previewJob} />
               <div className="library-actions">
+                {comparePairForJob(previewJob) && (
+                  <button type="button" className="mini-button accent-outline" onClick={() => setComparePair(comparePairForJob(previewJob))}>对比视图</button>
+                )}
                 {previewJob.params && (
                   <button type="button" className="mini-button" onClick={() => { setPreviewId(null); setPromptId(previewJob.id); }}>查看提示词</button>
                 )}
@@ -1046,6 +1124,17 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
                 )}
                 {previewJob.params && onRetry && (
                   <button type="button" className="mini-button accent-outline" onClick={() => { setPreviewId(null); onRetry(previewJob); }}>重试</button>
+                )}
+                {canQuickUpscale(previewJob) && (
+                  <button
+                    type="button"
+                    className="mini-button accent-outline"
+                    disabled={Boolean(upscalingId)}
+                    title="快速超分：RelayVSR x2，结果加入队列"
+                    onClick={() => quickUpscale(previewJob)}
+                  >
+                    {upscalingId === previewJob.id ? "提交中…" : "快速超分"}
+                  </button>
                 )}
                 {previewJob.output_available && (
                   <a className="mini-button" href={previewJob.output_url} download>下载</a>
@@ -1060,6 +1149,12 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
       )}
 
       {promptJob && <LibraryPromptModal job={promptJob} onClose={() => setPromptId(null)} />}
+
+      {comparePair ? (
+        <Suspense fallback={null}>
+          <CompareView open onClose={() => setComparePair(null)} {...comparePair} />
+        </Suspense>
+      ) : null}
 
       <ConfirmDialog
         open={batchConfirmOpen}

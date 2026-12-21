@@ -188,7 +188,7 @@ export const IMAGE_MEGAPIXELS = [
   ["16", "16.0 MP"],
 ];
 
-export const DEFAULT_VIDEO_MEGAPIXELS = "1.5";
+export const DEFAULT_VIDEO_MEGAPIXELS = "1";
 export const DEFAULT_IMAGE_MEGAPIXELS = "4";
 
 export function megapixelOptionsForMode(mode) {
