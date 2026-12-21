@@ -1,5 +1,8 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { STATUS_LABELS } from "./api.js";
+import { comparePairForJob } from "./comparePair.js";
+
+const CompareView = lazy(() => import("./CompareView.jsx").then((module) => ({ default: module.CompareView })));
 
 const ANSI_COLOR_RE = /\x1b\[([0-9;]*)m/g;
 const ANSI_OTHER_RE = /\x1b\[(?!\d+(?:;\d+)*m)[0-9;?]*[ -/]*[@-~]/g;
@@ -96,6 +99,8 @@ export function OutputPanel({
   onCancel, onReuse, onDelete, onRetry,
 }) {
   const isRunning = selectedJob && ["queued", "running"].includes(selectedJob.status);
+  const [compareOpen, setCompareOpen] = useState(false);
+  const comparePair = useMemo(() => comparePairForJob(selectedJob), [selectedJob]);
   const [logsOpen, setLogsOpen] = useState(() => {
     try {
       return window.localStorage.getItem(LOG_VISIBILITY_KEY) !== "0";
@@ -132,6 +137,7 @@ export function OutputPanel({
     observer.observe(container);
     return () => observer.disconnect();
   }, [hudRows, hudCols]);
+  useEffect(() => { setCompareOpen(false); }, [selectedJob?.id]);
   const elapsed = useJobElapsed(selectedJob);
   const timerText = !selectedJob
     ? "--:--"
@@ -209,6 +215,7 @@ export function OutputPanel({
             <div className="progress-copy">
               <span className={`stage-status${selectedJob.status === "running" ? " live" : ""}`}>
                 {STATUS_LABELS[selectedJob.status] || selectedJob.status}
+                {selectedJob.stage_label ? <em className="stage-label"> · {selectedJob.stage_label}</em> : null}
               </span>
               <strong className="stage-percent">{percent}%</strong>
             </div>
@@ -218,9 +225,15 @@ export function OutputPanel({
             ) : null}
           </div>
         )}
-        {(isRunning || (selectedJob?.params && onReuse) || (selectedJob && onDelete && !isRunning) || (selectedJob && onRetry && !isRunning)) && (
+        {(isRunning || comparePair || selectedJob?.stage1_output_available || (selectedJob?.params && onReuse) || (selectedJob && onDelete && !isRunning) || (selectedJob && onRetry && !isRunning)) && (
           <div className="stage-actions">
             {isRunning && <button className="mini-button" onClick={() => onCancel(selectedJob.id)}>停止任务</button>}
+            {comparePair && !isRunning && (
+              <button className="mini-button accent-outline" onClick={() => setCompareOpen(true)}>对比视图</button>
+            )}
+            {selectedJob?.stage1_output_available && (
+              <a className="mini-button" href={selectedJob.stage1_output_url} target="_blank" rel="noreferrer">查看第一阶段成片</a>
+            )}
             {selectedJob?.params && onReuse && (
               <button className="mini-button" onClick={() => onReuse(selectedJob)}>复用此任务参数</button>
             )}
@@ -268,6 +281,11 @@ export function OutputPanel({
           {logs.text || "等待任务启动…"}
         </pre>
       </section>
+      {comparePair && compareOpen ? (
+        <Suspense fallback={null}>
+          <CompareView open onClose={() => setCompareOpen(false)} {...comparePair} />
+        </Suspense>
+      ) : null}
     </aside>
   );
 }
