@@ -380,11 +380,12 @@ class SettingsStore:
 
     @staticmethod
     def _default_ram_budget() -> str:
-        """按物理内存向上取整到内存预算档位。
+        """给 Tela 的内存预算留出系统余量。
 
-        Tela 的 auto 预算会预留约 12.5% 物理内存；在 16 GB 机器上只留 1.97 GiB，
-        解码阶段遇到其他程序占用时 headroom 会归零。默认给到与物理内存匹配的档位，
-        把预留量压到接近 0，避免长视频在最后一步白跑。
+        ``--ram-budget`` 是 Tela 允许使用的 host RAM 上限，不是"越大越好"：
+        Tela 会按这个上限的 12.5% 预留 headroom，上限设成物理内存满值时，
+        解码前进程 RSS 很容易顶满预算，可用余量反而小于预留量而失败。
+        桌面系统要留出 OS/浏览器余量；16 GiB 机器默认给 8gb 更稳，低内存机器再配合 spill-dir。
         """
         total_gb = 0.0
         try:
@@ -414,9 +415,18 @@ class SettingsStore:
                 total_gb = float(pages * page_size) / (1024 ** 3)
         except (AttributeError, OSError, TypeError, ValueError):
             return ""
-        for option in (8, 16, 32, 64):
-            if total_gb <= option + 0.5:
-                return f"{option}gb"
+        # (物理内存上限, 给 Tela 的预算)。预算明显低于物理内存，留出 OS 余量。
+        # 16 GiB 桌面机默认 8gb，给系统/浏览器留足空间，避免 decode 阶段 headroom 归零。
+        for limit_gb, budget_gb in (
+            (4.5, 3),
+            (8.5, 6),
+            (16.5, 8),
+            (24.5, 16),
+            (34.0, 24),
+            (68.0, 48),
+        ):
+            if total_gb <= limit_gb:
+                return f"{budget_gb}gb"
         return "64gb"
 
     def _defaults(self) -> dict[str, Any]:
@@ -2323,7 +2333,8 @@ def diagnose_job_error(job: dict[str, Any]) -> dict[str, str]:
             "主机内存不足",
             "解码阶段系统内存余量不足（日志含 host RAM / headroom）。"
             "点「一键重试」会自动缩小分辨率与帧数降载；也可关闭其他程序，"
-            "或在设置中把内存预算调到与物理内存匹配的档位后重试。",
+            "或在设置里把内存预算调低到 12GB/8GB/6GB（桌面系统不要设成物理内存满值），"
+            "并配置内存换出目录到NVMe后重试。",
             ("host ram", "headroom", "decoded video frames", "ram-budget"),
         ),
         (
@@ -5109,6 +5120,98 @@ def public_job(job: dict[str, Any]) -> dict[str, Any]:
     return value
 
 
+# 与前端 workflows.js 的 workflowLabel(shortTitle) 保持一致，供作品库服务端筛选。
+JOB_WORKFLOW_LABELS = {
+    "text": "文生视频",
+    "frames": "首尾帧",
+    "character": "视频换人",
+    "reference": "参考生视频",
+    "storyboard": "短剧分镜",
+    "extend": "续写",
+    "dub": "配音重制",
+    "edit": "局部重绘",
+    "image": "图片创作",
+    "upscale": "超分",
+}
+
+
+def _job_basename(value: Any) -> str:
+    return str(value or "").replace("\\", "/").rsplit("/", 1)[-1].strip()
+
+
+def _job_workflow_id(params: dict[str, Any]) -> str:
+    """Mirror workflows.js workflowForParams so the library can filter server-side."""
+    if params.get("kind") == "upscale" or params.get("mode") == "upscale":
+        return "upscale"
+    mode = params.get("mode") or "t2va"
+    if params.get("workflow") == "character":
+        return "character"
+    refmods = params.get("refmods")
+    if isinstance(refmods, list):
+        has_refmods = len(refmods) > 0
+    else:
+        has_refmods = bool(str(refmods or "").split())
+    storyboard = params.get("storyboard")
+    if isinstance(storyboard, list) and len(storyboard) > 0:
+        return "storyboard"
+    if params.get("extend_clip"):
+        return "extend"
+    if params.get("dub"):
+        return "dub"
+    if params.get("canvas"):
+        return "edit"
+    if mode == "ref2va" and has_refmods:
+        return "character"
+    if mode == "ref2va":
+        return "reference"
+    if mode == "image":
+        return "image"
+    if mode == "fl2va":
+        return "frames"
+    return "text"
+
+
+def _job_is_image(job: dict[str, Any]) -> bool:
+    """Mirror LibraryPage.jsx isImageJob."""
+    params = job.get("params") if isinstance(job.get("params"), dict) else {}
+    if params.get("kind") == "upscale" or params.get("mode") == "upscale":
+        return params.get("source_kind") == "image"
+    extension = str(job.get("output_extension") or "").lower()
+    if extension:
+        return extension in UPSCALE_IMAGE_EXTENSIONS
+    return params.get("mode") == "image"
+
+
+def _job_lora_names(params: dict[str, Any]) -> list[str]:
+    loras = params.get("loras")
+    if not isinstance(loras, list):
+        return []
+    names = []
+    for item in loras:
+        name = _job_basename(item.get("path") if isinstance(item, dict) else "")
+        if name:
+            names.append(name)
+    return names
+
+
+def _query_int(
+    query: dict[str, list[str]],
+    name: str,
+    default: int,
+    minimum: int = 0,
+    maximum: int | None = None,
+) -> int:
+    raw = (query.get(name) or [""])[0]
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return default
+    value = max(minimum, value)
+    if maximum is not None:
+        value = min(maximum, value)
+    return value
+
+
 def _pid_alive(pid: Any) -> bool:
     try:
         value = int(pid)
@@ -6167,9 +6270,27 @@ class JobManager:
             write_json_atomic(self.jobs_file, persisted)
 
     def list_jobs(self, include_internal: bool = False) -> list[dict[str, Any]]:
+        return self.list_jobs_page(include_internal=include_internal)["jobs"]
+
+    def list_jobs_page(
+        self,
+        include_internal: bool = False,
+        offset: int = 0,
+        limit: int = 200,
+        category: str = "",
+        workflow: str = "",
+        checkpoint: str = "",
+        lora: str = "",
+        status: str = "",
+    ) -> dict[str, Any]:
+        """分页返回任务列表，并附带分类计数与筛选项。
+
+        不带参数调用时等价于旧的 ``list_jobs()``（按创建时间倒序的前 200 条），
+        作品库通过 offset/limit 与筛选参数逐页读取，不再受 200 条上限限制。
+        """
         self._reconcile_orphans()
         with self.lock:
-            ordered = sorted(
+            jobs = sorted(
                 (
                     job
                     for job in self.jobs.values()
@@ -6178,7 +6299,66 @@ class JobManager:
                 key=lambda job: job.get("created_at") or "",
                 reverse=True,
             )
-            return [public_job(job) for job in ordered[:200]]
+
+        # 分类计数与筛选项基于全部任务，不受当前筛选与分页影响。
+        counts = {"all": len(jobs), "video": 0, "image": 0}
+        workflows: set[str] = set()
+        checkpoints: set[str] = set()
+        loras: set[str] = set()
+        for job in jobs:
+            counts["image" if _job_is_image(job) else "video"] += 1
+            params = job.get("params") if isinstance(job.get("params"), dict) else {}
+            label = JOB_WORKFLOW_LABELS.get(_job_workflow_id(params), "")
+            if label:
+                workflows.add(label)
+            checkpoint_name = _job_basename(params.get("checkpoint"))
+            if checkpoint_name:
+                checkpoints.add(checkpoint_name)
+            loras.update(_job_lora_names(params))
+
+        def matches(job: dict[str, Any]) -> bool:
+            params = job.get("params") if isinstance(job.get("params"), dict) else {}
+            if category == "image" and not _job_is_image(job):
+                return False
+            if category == "video" and _job_is_image(job):
+                return False
+            if workflow and JOB_WORKFLOW_LABELS.get(_job_workflow_id(params), "") != workflow:
+                return False
+            if checkpoint and _job_basename(params.get("checkpoint")) != checkpoint:
+                return False
+            if lora and lora not in _job_lora_names(params):
+                return False
+            job_status = job.get("status")
+            if status == "success" and job_status != "completed":
+                return False
+            if status == "failed" and job_status != "failed":
+                return False
+            if status == "active" and job_status not in {"queued", "running"}:
+                return False
+            return True
+
+        if category or workflow or checkpoint or lora or status:
+            filtered = [job for job in jobs if matches(job)]
+        else:
+            filtered = jobs
+
+        total = len(filtered)
+        offset = max(0, offset)
+        limit = max(1, limit)
+        page = filtered[offset : offset + limit]
+        return {
+            "jobs": [public_job(job) for job in page],
+            "total": total,
+            "offset": offset,
+            "limit": limit,
+            "has_more": offset + len(page) < total,
+            "counts": counts,
+            "facets": {
+                "workflows": sorted(workflows),
+                "checkpoints": sorted(checkpoints),
+                "loras": sorted(loras),
+            },
+        }
 
     def get_job(self, job_id: str) -> dict[str, Any]:
         self._reconcile_orphans()
@@ -7675,7 +7855,18 @@ class WebUIHandler(BaseHTTPRequestHandler):
             self._send_json(200, self.app.bootstrap(True))
             return
         if path == "/api/jobs":
-            self._send_json(200, {"jobs": self.app.jobs.list_jobs()})
+            self._send_json(
+                200,
+                self.app.jobs.list_jobs_page(
+                    offset=_query_int(query, "offset", 0),
+                    limit=_query_int(query, "limit", 200, minimum=1, maximum=200),
+                    category=(query.get("category") or [""])[0].strip().lower(),
+                    workflow=(query.get("workflow") or [""])[0].strip(),
+                    checkpoint=(query.get("checkpoint") or [""])[0].strip(),
+                    lora=(query.get("lora") or [""])[0].strip(),
+                    status=(query.get("status") or [""])[0].strip().lower(),
+                ),
+            )
             return
         if path == "/api/drama/projects":
             self._send_json(200, {"projects": self.app.drama.list()})

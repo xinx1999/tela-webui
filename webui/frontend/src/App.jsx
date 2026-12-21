@@ -36,7 +36,7 @@ const DEFAULTS = {
   sampler: "lcm",
   steps: 6,
   cfg: 1,
-  seed: 42,
+  seed: -1,
   audio: "generate",
   spark: true,
   precision: "int4",
@@ -296,6 +296,7 @@ export default function App() {
   const [firstFrame, setFirstFrame] = useState(null);
   const [lastFrame, setLastFrame] = useState(null);
   const [jobs, setJobs] = useState([]);
+  const [jobTotal, setJobTotal] = useState(0);
   const [selectedJobId, setSelectedJobId] = useState(null);
   const [logs, setLogs] = useState({ text: "", hudLines: [], hudStatus: "", jobId: "" });
   const [submitting, setSubmitting] = useState(false);
@@ -1036,7 +1037,9 @@ export default function App() {
 
   const refreshJobs = useCallback(async () => {
     const payload = await api("/api/jobs");
-    setJobs(payload.jobs || []);
+    const list = payload.jobs || [];
+    setJobs(list);
+    setJobTotal(Number.isFinite(Number(payload.total)) ? Number(payload.total) : list.length);
   }, []);
 
   useEffect(() => { refreshJobs().catch(() => {}); }, [refreshJobs]);
@@ -1457,7 +1460,7 @@ export default function App() {
 
   return (
     <div className="app-shell">
-      <Topbar system={system} models={models} settings={settings} view={view} onNavigate={setView} jobCount={jobs.length}
+      <Topbar system={system} models={models} settings={settings} view={view} onNavigate={setView} jobCount={jobTotal}
         onRefresh={() => refresh(true)} onOpenSettings={() => setSettingsOpen(true)}
         onOpenAIConfig={() => setAiConfigOpen(true)} onCleanupUploads={cleanupUploads}
         onUpgrade={() => { setUpgradeInfo(null); setUpgradeOpen(true); }}
@@ -1478,6 +1481,10 @@ export default function App() {
               return;
             }
             setSelectedJobId(job.id);
+            // 作品库分页后可能打开不在最近任务列表里的旧作品，先并入当前列表以便预览与操作。
+            setJobs((previous) => (
+              previous.some((item) => item.id === job.id) ? previous : [job, ...previous]
+            ));
             loadLogs(job.id).catch(() => {});
             setView("create");
           }}
@@ -1485,6 +1492,7 @@ export default function App() {
           onDelete={onDeleteJob}
           onCancel={onCancel}
           onRetry={onRetry}
+          onRefresh={() => refreshJobs().catch(() => {})}
         />
       ) : view === "examples" ? (
         <ExamplePage onApply={applyExample} />

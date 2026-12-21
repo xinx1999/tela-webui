@@ -225,10 +225,11 @@ class RenderCommandTests(unittest.TestCase):
         )
         self.assertEqual(diagnosis["code"], "host_ram")
         self.assertIn("一键重试", diagnosis["hint"])
+        self.assertIn("调低", diagnosis["hint"])
 
         self.assertIn(
             SettingsStore._default_ram_budget(),
-            {"8gb", "16gb", "32gb", "64gb", ""},
+            {"3gb", "6gb", "8gb", "12gb", "16gb", "24gb", "48gb", "64gb", ""},
         )
         with patch("webui.server.read_json", return_value={"ram_budget": ""}):
             migrated = SettingsStore()
@@ -2320,6 +2321,131 @@ class JobPipelineTests(unittest.TestCase):
         self.assertEqual(retried["params"]["width"] % 32, 0)
         self.assertEqual(retried["params"]["height"] % 32, 0)
         self.assertEqual(retried["params"]["seed"], 42)
+
+
+class JobListPaginationTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        self.settings = MemorySettings(
+            {
+                "models_dir": str(self.root / "models"),
+                "output_dir": str(self.root / "outputs"),
+                "offline": True,
+            }
+        )
+        self.manager = JobManager(self.settings, jobs_file=self.root / "jobs.json")
+        with self.manager.lock:
+            self.manager.jobs.clear()
+            self.manager.jobs.update(
+                {
+                    "job-1": {
+                        "id": "job-1",
+                        "title": "文生视频",
+                        "status": "completed",
+                        "created_at": "2026-01-01T00:00:00Z",
+                        "output_extension": ".mp4",
+                        "params": {
+                            "mode": "t2va",
+                            "checkpoint": "C:/models/ckptA.safetensors",
+                            "loras": [{"path": "C:/loras/lora1.safetensors"}],
+                        },
+                    },
+                    "job-2": {
+                        "id": "job-2",
+                        "title": "图片",
+                        "status": "completed",
+                        "created_at": "2026-01-02T00:00:00Z",
+                        "output_extension": ".png",
+                        "params": {"mode": "image", "checkpoint": "C:/models/ckptB.safetensors"},
+                    },
+                    "job-3": {
+                        "id": "job-3",
+                        "title": "换人",
+                        "status": "failed",
+                        "created_at": "2026-01-03T00:00:00Z",
+                        "output_extension": ".mp4",
+                        "params": {"mode": "ref2va", "workflow": "character"},
+                    },
+                    "job-4": {
+                        "id": "job-4",
+                        "title": "超分",
+                        "status": "completed",
+                        "created_at": "2026-01-04T00:00:00Z",
+                        "output_extension": ".png",
+                        "params": {"kind": "upscale", "mode": "upscale", "source_kind": "image"},
+                    },
+                    "job-5": {
+                        "id": "job-5",
+                        "title": "首尾帧",
+                        "status": "queued",
+                        "created_at": "2026-01-05T00:00:00Z",
+                        "params": {"mode": "fl2va"},
+                    },
+                    "job-refmod": {
+                        "id": "job-refmod",
+                        "title": "RefMod",
+                        "kind": "refmod",
+                        "status": "completed",
+                        "created_at": "2026-01-06T00:00:00Z",
+                        "params": {},
+                    },
+                }
+            )
+
+    def tearDown(self) -> None:
+        self.manager.shutdown()
+        self.temporary.cleanup()
+
+    def test_default_page_is_sorted_and_reports_counts_and_facets(self) -> None:
+        page = self.manager.list_jobs_page()
+        self.assertEqual([job["id"] for job in page["jobs"]], ["job-5", "job-4", "job-3", "job-2", "job-1"])
+        self.assertEqual(page["total"], 5)
+        self.assertFalse(page["has_more"])
+        self.assertEqual(page["counts"], {"all": 5, "video": 3, "image": 2})
+        self.assertEqual(
+            page["facets"]["workflows"],
+            sorted(["文生视频", "图片创作", "视频换人", "超分", "首尾帧"]),
+        )
+        self.assertEqual(page["facets"]["checkpoints"], ["ckptA.safetensors", "ckptB.safetensors"])
+        self.assertEqual(page["facets"]["loras"], ["lora1.safetensors"])
+
+    def test_offset_and_limit_slice_the_list(self) -> None:
+        first = self.manager.list_jobs_page(offset=0, limit=2)
+        self.assertEqual([job["id"] for job in first["jobs"]], ["job-5", "job-4"])
+        self.assertTrue(first["has_more"])
+        second = self.manager.list_jobs_page(offset=2, limit=2)
+        self.assertEqual([job["id"] for job in second["jobs"]], ["job-3", "job-2"])
+        self.assertTrue(second["has_more"])
+        last = self.manager.list_jobs_page(offset=4, limit=2)
+        self.assertEqual([job["id"] for job in last["jobs"]], ["job-1"])
+        self.assertFalse(last["has_more"])
+        self.assertEqual(last["total"], 5)
+
+    def test_filters_apply_without_changing_global_counts(self) -> None:
+        image = self.manager.list_jobs_page(category="image")
+        self.assertEqual([job["id"] for job in image["jobs"]], ["job-4", "job-2"])
+        self.assertEqual(image["total"], 2)
+        self.assertEqual(image["counts"], {"all": 5, "video": 3, "image": 2})
+
+        character = self.manager.list_jobs_page(workflow="视频换人")
+        self.assertEqual([job["id"] for job in character["jobs"]], ["job-3"])
+
+        by_checkpoint = self.manager.list_jobs_page(checkpoint="ckptA.safetensors")
+        self.assertEqual([job["id"] for job in by_checkpoint["jobs"]], ["job-1"])
+
+        by_lora = self.manager.list_jobs_page(lora="lora1.safetensors")
+        self.assertEqual([job["id"] for job in by_lora["jobs"]], ["job-1"])
+
+        failed = self.manager.list_jobs_page(status="failed")
+        self.assertEqual([job["id"] for job in failed["jobs"]], ["job-3"])
+
+        active = self.manager.list_jobs_page(status="active")
+        self.assertEqual([job["id"] for job in active["jobs"]], ["job-5"])
+
+        combined = self.manager.list_jobs_page(category="video", status="success")
+        self.assertEqual([job["id"] for job in combined["jobs"]], ["job-1"])
+        self.assertEqual(combined["total"], 1)
 
 
 class EngineUpgradeAssetTests(unittest.TestCase):

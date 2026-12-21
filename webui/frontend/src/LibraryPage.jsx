@@ -1,10 +1,12 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { STATUS_LABELS, basename, toast } from "./api.js";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { STATUS_LABELS, api, toast } from "./api.js";
 import { workflowForParams, workflowLabel } from "./workflows.js";
 import { Select } from "./Select.jsx";
 import { moveItem, useDragSort } from "./useDragSort.js";
 
 const LIBRARY_ORDER_KEY = "tela.library.order";
+const LIBRARY_PAGE_SIZE_KEY = "tela.library.page-size";
+const PAGE_SIZES = [12, 24, 48];
 const MODE_LABELS = { t2va: "文本生视频", fl2va: "首尾帧", ref2va: "参考驱动", image: "H3 生图", upscale: "独立超分" };
 
 function readSavedOrder() {
@@ -14,6 +16,31 @@ function readSavedOrder() {
   } catch {
     return [];
   }
+}
+
+function readPageSize() {
+  try {
+    const value = Number(window.localStorage.getItem(LIBRARY_PAGE_SIZE_KEY));
+    return PAGE_SIZES.includes(value) ? value : 24;
+  } catch {
+    return 24;
+  }
+}
+
+function pageNumbers(current, total) {
+  if (total <= 7) return Array.from({ length: total }, (_, index) => index + 1);
+  const pages = new Set([1, total, current, current - 1, current + 1]);
+  if (current <= 3) [2, 3, 4].forEach((value) => pages.add(value));
+  if (current >= total - 2) [total - 1, total - 2, total - 3].forEach((value) => pages.add(value));
+  const sorted = [...pages].filter((value) => value >= 1 && value <= total).sort((a, b) => a - b);
+  const out = [];
+  let previous = 0;
+  for (const value of sorted) {
+    if (value - previous > 1) out.push(0);
+    out.push(value);
+    previous = value;
+  }
+  return out;
 }
 
 function formatElapsed(seconds) {
@@ -138,7 +165,128 @@ function JobThumb({ job }) {
     : <img src={job.output_url} alt={job.title} loading="lazy" />;
 }
 
-export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, onCancel, onRetry }) {
+function collectPrompts(job) {
+  const params = job?.params || {};
+  const prompt = String(params.prompt || "").trim();
+  const negative = String(params.negative_prompt || "").trim();
+  const shots = (Array.isArray(params.storyboard) ? params.storyboard : [])
+    .map((shot, index) => ({
+      index: index + 1,
+      seconds: Number(shot?.seconds) || 0,
+      prompt: String(shot?.prompt || "").trim(),
+      negative: String(shot?.prompt_neg || shot?.negative_prompt || "").trim(),
+    }))
+    .filter((shot) => shot.prompt || shot.negative);
+  return { prompt, negative, shots };
+}
+
+function PromptBlock({ label, text, onCopy }) {
+  return (
+    <div className="library-prompt-block">
+      <div className="library-prompt-block-head">
+        <strong>{label}</strong>
+        <span>{text.length} 字符 · {text ? text.split("\n").length : 0} 行</span>
+        {text ? (
+          <button type="button" className="mini-button" onClick={() => onCopy(text)}>复制</button>
+        ) : null}
+      </div>
+      <pre className="library-prompt-text">{text}</pre>
+    </div>
+  );
+}
+
+function LibraryPromptModal({ job, onClose }) {
+  const { prompt, negative, shots } = useMemo(() => collectPrompts(job), [job]);
+  const hasAny = Boolean(prompt || negative || shots.length);
+
+  useEffect(() => {
+    const onKeyDown = (event) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+
+  const copy = async (text, label) => {
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      toast(`${label}已复制。`, "success", 2200);
+    } catch {
+      toast("复制失败，请手动选择文本复制。", "warning");
+    }
+  };
+
+  const copyAll = () => {
+    const parts = [];
+    if (prompt) parts.push(`【正面提示词】\n${prompt}`);
+    if (negative) parts.push(`【负面提示词】\n${negative}`);
+    if (shots.length) {
+      parts.push(`【分段故事板 · ${shots.length} 镜】\n${shots
+        .map((shot) => `${shot.index}. ${shot.seconds ? `（${Math.round(shot.seconds)} 秒）` : ""}\n${shot.prompt}${shot.negative ? `\n[负面] ${shot.negative}` : ""}`)
+        .join("\n\n")}`);
+    }
+    copy(parts.join("\n\n"), "全部提示词");
+  };
+
+  return (
+    <div className="library-modal-backdrop" onClick={onClose}>
+      <div className="library-modal library-prompt-modal" role="dialog" aria-modal="true" aria-label="查看提示词" onClick={(event) => event.stopPropagation()}>
+        <div className="library-modal-head">
+          <div>
+            <span className="eyebrow">PROMPT</span>
+            <h2 title={job.title || job.id}>查看提示词 · {job.title || job.id}</h2>
+          </div>
+          <button type="button" className="icon-button" onClick={onClose} aria-label="关闭提示词">✕</button>
+        </div>
+        <div className="library-prompt-body">
+          {hasAny ? (
+            <>
+              {prompt ? <PromptBlock label="正面提示词" text={prompt} onCopy={(text) => copy(text, "正面提示词")} /> : null}
+              {negative ? <PromptBlock label="负面提示词" text={negative} onCopy={(text) => copy(text, "负面提示词")} /> : null}
+              {shots.length ? (
+                <div className="library-prompt-block">
+                  <div className="library-prompt-block-head">
+                    <strong>分段故事板 · {shots.length} 镜</strong>
+                    <span>每镜独立提示词</span>
+                  </div>
+                  {shots.map((shot) => (
+                    <div className="library-prompt-shot" key={shot.index}>
+                      <div className="library-prompt-shot-label">
+                        第 {shot.index} 镜{shot.seconds ? ` · ${Math.round(shot.seconds)} 秒` : ""}
+                        <button type="button" className="mini-button" onClick={() => copy(`${shot.prompt}${shot.negative ? `\n\n[负面] ${shot.negative}` : ""}`, `第 ${shot.index} 镜提示词`)}>复制</button>
+                      </div>
+                      <pre className="library-prompt-text">{shot.prompt}</pre>
+                      {shot.negative ? (
+                        <div className="library-prompt-shot-negative">
+                          <span>负面</span>
+                          <pre className="library-prompt-text">{shot.negative}</pre>
+                        </div>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+            </>
+          ) : (
+            <div className="library-prompt-empty">该任务没有提示词（例如独立超分任务）。</div>
+          )}
+        </div>
+        <div className="library-modal-foot">
+          <span className="library-prompt-foot-meta">
+            {hasAny ? `正面 ${prompt.length} · 负面 ${negative.length} · 分镜 ${shots.length}` : "无提示词"}
+          </span>
+          <div className="library-actions">
+            {hasAny ? <button type="button" className="mini-button" onClick={copyAll}>复制全部</button> : null}
+            <button type="button" className="mini-button accent-outline" onClick={onClose}>关闭</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, onCancel, onRetry, onRefresh }) {
   const [filter, setFilter] = useState("all");
   const [workflowFilter, setWorkflowFilter] = useState("");
   const [checkpointFilter, setCheckpointFilter] = useState("");
@@ -146,7 +294,21 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
   const [statusFilter, setStatusFilter] = useState("");
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [previewId, setPreviewId] = useState(null);
+  const [promptId, setPromptId] = useState(null);
   const [manualOrder, setManualOrder] = useState(readSavedOrder);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(readPageSize);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState("");
+  const [reloadTick, setReloadTick] = useState(0);
+  const [library, setLibrary] = useState({
+    items: [],
+    total: 0,
+    counts: { all: 0, video: 0, image: 0 },
+    facets: { workflows: [], checkpoints: [], loras: [] },
+  });
+  const gridRef = useRef(null);
 
   useEffect(() => {
     try {
@@ -156,10 +318,90 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
     }
   }, [manualOrder]);
 
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(LIBRARY_PAGE_SIZE_KEY, String(pageSize));
+    } catch {
+      // 忽略本地存储不可用。
+    }
+  }, [pageSize]);
+
+  // 筛选条件或每页数量变化时回到第一页。
+  useEffect(() => {
+    setPage(1);
+  }, [filter, workflowFilter, checkpointFilter, loraFilter, statusFilter, pageSize]);
+
+  const queryString = useMemo(() => {
+    const search = new URLSearchParams();
+    search.set("offset", String((page - 1) * pageSize));
+    search.set("limit", String(pageSize));
+    if (filter !== "all") search.set("category", filter);
+    if (workflowFilter) search.set("workflow", workflowFilter);
+    if (checkpointFilter) search.set("checkpoint", checkpointFilter);
+    if (loraFilter) search.set("lora", loraFilter);
+    if (statusFilter) search.set("status", statusFilter);
+    return search.toString();
+  }, [page, pageSize, filter, workflowFilter, checkpointFilter, loraFilter, statusFilter]);
+
+  // jobs 变化（新增、删除、重试或轮询刷新）时重新拉取当前页；
+  // 只有翻页/筛选/重试才进入加载态，后台静默刷新不闪烁。
+  const lastRequestKeyRef = useRef("");
+  useEffect(() => {
+    let cancelled = false;
+    const requestKey = `${queryString}|${reloadTick}`;
+    if (lastRequestKeyRef.current !== requestKey) {
+      lastRequestKeyRef.current = requestKey;
+      setLoading(true);
+    }
+    api(`/api/jobs?${queryString}`)
+      .then((payload) => {
+        if (cancelled) return;
+        const items = Array.isArray(payload?.jobs) ? payload.jobs : [];
+        setLibrary({
+          items,
+          total: Number(payload?.total) || 0,
+          counts: payload?.counts || { all: 0, video: 0, image: 0 },
+          facets: payload?.facets || { workflows: [], checkpoints: [], loras: [] },
+        });
+        setLoadError("");
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        setLoadError(error?.message || "作品库加载失败。");
+      })
+      .finally(() => {
+        if (cancelled) return;
+        setLoading(false);
+        setRefreshing(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [queryString, jobs, reloadTick]);
+
+  const handleRefresh = () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    onRefresh?.();
+    setReloadTick((tick) => tick + 1);
+  };
+
+  const totalPages = Math.max(1, Math.ceil(library.total / pageSize));
+
+  // 删除后当前页可能越界，自动退回最后一页。
+  useEffect(() => {
+    if (loading) return;
+    if (page > totalPages) setPage(totalPages);
+  }, [loading, page, totalPages]);
+
+  useEffect(() => {
+    if (gridRef.current) gridRef.current.scrollTop = 0;
+  }, [page, filter, workflowFilter, checkpointFilter, loraFilter, statusFilter]);
+
   const orderedJobs = useMemo(() => {
     const savedRank = new Map(manualOrder.map((id, index) => [id, index]));
-    const baseRank = new Map(jobs.map((job, index) => [job.id, index]));
-    return [...jobs].sort((a, b) => {
+    const baseRank = new Map(library.items.map((job, index) => [job.id, index]));
+    return [...library.items].sort((a, b) => {
       const aSaved = savedRank.has(a.id);
       const bSaved = savedRank.has(b.id);
       // 新生成（尚未记录在手动排序里）的作品始终排在最前，按任务列表顺序（从新到旧）。
@@ -167,56 +409,26 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
       if (aSaved && bSaved) return savedRank.get(a.id) - savedRank.get(b.id);
       return (baseRank.get(a.id) || 0) - (baseRank.get(b.id) || 0);
     });
-  }, [jobs, manualOrder]);
+  }, [library.items, manualOrder]);
 
+  // 手动排序按页保存：只重写当前页作品在全局顺序中的位置，其它页保持不变。
   const librarySort = useDragSort((from, to) => {
-    setManualOrder(() => moveItem(orderedJobs, from, to).map((job) => job.id));
+    const pageIds = orderedJobs.map((job) => job.id);
+    const reordered = moveItem(pageIds, from, to);
+    setManualOrder((previous) => {
+      const pageSet = new Set(pageIds);
+      return [...reordered, ...previous.filter((id) => !pageSet.has(id))];
+    });
   });
 
-  const counts = useMemo(() => ({
-    all: jobs.length,
-    video: jobs.filter((job) => !isImageJob(job)).length,
-    image: jobs.filter((job) => isImageJob(job)).length,
-  }), [jobs]);
-
-  const facets = useMemo(() => {
-    const workflows = new Set();
-    const checkpoints = new Set();
-    const loras = new Set();
-    for (const job of jobs) {
-      const params = job.params || {};
-      workflows.add(workflowLabel(workflowForParams(params)));
-      if (params.checkpoint) checkpoints.add(basename(params.checkpoint));
-      for (const lora of Array.isArray(params.loras) ? params.loras : []) {
-        const name = basename(lora?.path || "");
-        if (name) loras.add(name);
-      }
-    }
-    return {
-      workflows: [...workflows].filter(Boolean).sort(),
-      checkpoints: [...checkpoints].filter(Boolean).sort(),
-      loras: [...loras].filter(Boolean).sort(),
-    };
-  }, [jobs]);
+  const counts = library.counts;
+  const facets = library.facets;
 
   const hasAdvancedFilters = Boolean(workflowFilter || checkpointFilter || loraFilter || statusFilter);
   const activeFilterCount = [workflowFilter, checkpointFilter, loraFilter, statusFilter].filter(Boolean).length;
 
-  const filtered = useMemo(() => orderedJobs.filter((job) => {
-    if (filter === "video" && isImageJob(job)) return false;
-    if (filter === "image" && !isImageJob(job)) return false;
-    const params = job.params || {};
-    if (workflowFilter && workflowLabel(workflowForParams(params)) !== workflowFilter) return false;
-    if (checkpointFilter && basename(params.checkpoint || "") !== checkpointFilter) return false;
-    if (loraFilter && !(Array.isArray(params.loras) ? params.loras : [])
-      .some((lora) => basename(lora?.path || "") === loraFilter)) return false;
-    if (statusFilter === "success" && job.status !== "completed") return false;
-    if (statusFilter === "failed" && job.status !== "failed") return false;
-    if (statusFilter === "active" && !["queued", "running"].includes(job.status)) return false;
-    return true;
-  }), [orderedJobs, filter, workflowFilter, checkpointFilter, loraFilter, statusFilter]);
-
-  const previewJob = previewId ? jobs.find((job) => job.id === previewId) || null : null;
+  const previewJob = previewId ? library.items.find((job) => job.id === previewId) || null : null;
+  const promptJob = promptId ? library.items.find((job) => job.id === promptId) || null : null;
 
   const filters = [
     ["all", "全部", counts.all],
@@ -231,7 +443,7 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
           <div className="library-head-copy">
             <span className="eyebrow">LIBRARY</span>
             <h1>作品库</h1>
-            <p>所有生成过的视频与图片都保存在这里，可随时预览、复用参数或下载；拖动卡片右上角的 ⠿ 可调整顺序。</p>
+            <p>所有生成过的视频与图片都保存在这里，可随时预览、复用参数或下载；拖动卡片右上角的 ⠿ 可调整当前页顺序。</p>
           </div>
           <div className="library-head-tools">
             <div className="library-filters">
@@ -254,6 +466,16 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
             >
               筛选{activeFilterCount ? <span>{activeFilterCount}</span> : null}
               <em aria-hidden="true">{filtersOpen || hasAdvancedFilters ? "▴" : "▾"}</em>
+            </button>
+            <button
+              type="button"
+              className={`library-filter library-refresh${refreshing ? " is-refreshing" : ""}`}
+              onClick={handleRefresh}
+              disabled={refreshing}
+              title="刷新作品库"
+              aria-label="刷新作品库"
+            >
+              <span className="library-refresh-icon" aria-hidden="true">↻</span>刷新
             </button>
           </div>
         </div>
@@ -307,9 +529,9 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
         </div>
         )}
 
-        {filtered.length > 0 ? (
-          <div className="library-grid">
-            {filtered.map((job, index) => {
+        {orderedJobs.length > 0 ? (
+          <div className={`library-grid${loading ? " is-loading" : ""}`} ref={gridRef} aria-busy={loading}>
+            {orderedJobs.map((job, index) => {
               const active = ["queued", "running"].includes(job.status);
               const imageJob = isImageJob(job);
               const videoSeconds = formatVideoSeconds(job.params?.frames);
@@ -372,6 +594,15 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
                           <button
                             type="button"
                             className="library-icon-button"
+                            title="查看提示词"
+                            aria-label="查看提示词"
+                            onClick={() => setPromptId(job.id)}
+                          >T</button>
+                        )}
+                        {job.params && (
+                          <button
+                            type="button"
+                            className="library-icon-button"
                             title="复用参数"
                             aria-label="复用参数"
                             onClick={() => onReuse?.(job)}
@@ -419,13 +650,65 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
               );
             })}
           </div>
+        ) : loading ? (
+          <div className="library-empty">
+            <strong>正在加载作品…</strong>
+          </div>
+        ) : loadError ? (
+          <div className="library-empty">
+            <strong>作品库加载失败</strong>
+            <span>{loadError}</span>
+            <button type="button" className="button model-path-button" onClick={() => setReloadTick((tick) => tick + 1)}>重试</button>
+          </div>
         ) : (
           <div className="library-empty">
-            <strong>{jobs.length ? (hasAdvancedFilters ? "没有符合筛选条件的作品" : "这个分类下还没有作品") : "作品库还是空的"}</strong>
+            <strong>{counts.all ? (hasAdvancedFilters ? "没有符合筛选条件的作品" : "这个分类下还没有作品") : "作品库还是空的"}</strong>
             <span>回到创作台生成第一个作品，完成后会自动收进作品库。</span>
             <button type="button" className="button model-path-button" onClick={() => onOpen?.(null)}>去创作</button>
           </div>
         )}
+
+        {library.total > 0 ? (
+          <nav className="library-pager" aria-label="作品库分页">
+            <span className="library-pager-summary">
+              共 {library.total} 个作品 · 第 {page} / {totalPages} 页
+            </span>
+            <div className="library-pager-controls">
+              <label className="library-pager-size">
+                <span>每页</span>
+                <Select size="sm" value={String(pageSize)} onChange={(event) => setPageSize(Number(event.target.value) || 24)}>
+                  {PAGE_SIZES.map((size) => <option key={size} value={size}>{size} 个</option>)}
+                </Select>
+              </label>
+              <button
+                type="button"
+                className="mini-button"
+                disabled={page <= 1 || loading}
+                onClick={() => setPage((current) => Math.max(1, current - 1))}
+              >上一页</button>
+              <div className="library-pager-pages">
+                {pageNumbers(page, totalPages).map((value, index) => (value === 0 ? (
+                  <span key={`gap-${index}`} className="library-pager-gap" aria-hidden="true">…</span>
+                ) : (
+                  <button
+                    key={value}
+                    type="button"
+                    className={`library-pager-page${value === page ? " active" : ""}`}
+                    aria-current={value === page ? "page" : undefined}
+                    disabled={loading && value !== page}
+                    onClick={() => setPage(value)}
+                  >{value}</button>
+                )))}
+              </div>
+              <button
+                type="button"
+                className="mini-button"
+                disabled={page >= totalPages || loading}
+                onClick={() => setPage((current) => Math.min(totalPages, current + 1))}
+              >下一页</button>
+            </div>
+          </nav>
+        ) : null}
       </section>
 
       {previewJob && (
@@ -451,6 +734,9 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
               <JobMeta job={previewJob} />
               <div className="library-actions">
                 {previewJob.params && (
+                  <button type="button" className="mini-button" onClick={() => { setPreviewId(null); setPromptId(previewJob.id); }}>查看提示词</button>
+                )}
+                {previewJob.params && (
                   <button type="button" className="mini-button" onClick={() => { setPreviewId(null); onReuse?.(previewJob); }}>复用参数</button>
                 )}
                 {previewJob.params && onRetry && (
@@ -467,6 +753,8 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
           </div>
         </div>
       )}
+
+      {promptJob && <LibraryPromptModal job={promptJob} onClose={() => setPromptId(null)} />}
     </div>
   );
 }

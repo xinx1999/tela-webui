@@ -375,11 +375,20 @@ export function SettingsModal({ settings, system, models, onClose, onSaved }) {
               <label>内存预算</label>
               <Select value={draft.ram_budget} onChange={(e) => setDraft({ ...draft, ram_budget: e.target.value })}>
                 <option value="">自动</option>
+                <option value="3gb">3 GB</option>
+                <option value="6gb">6 GB</option>
                 <option value="8gb">8 GB</option>
+                <option value="12gb">12 GB</option>
                 <option value="16gb">16 GB</option>
+                <option value="24gb">24 GB</option>
                 <option value="32gb">32 GB</option>
+                <option value="48gb">48 GB</option>
                 <option value="64gb">64 GB</option>
               </Select>
+              <small>
+                桌面系统建议比物理内存小 2–4 GB；预算越大，Tela 预留越多，解码余量反而越少。
+                内存紧张时请同时设置内存换出目录到 NVMe。
+              </small>
             </div>
           </div>
           <div className="settings-field">

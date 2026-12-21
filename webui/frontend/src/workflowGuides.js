@@ -254,7 +254,7 @@ export const WORKFLOW_GUIDES = {
       },
     ],
     materials: [
-      { name: "源图片或视频", hint: "上传到第 1 步的独立超分区域" },
+      { name: "源图片或视频", hint: "上传到第 2 步超分模型页面的源文件区域" },
     ],
     tips: [
       "放大前先完成剪辑和调色，避免放大后再反复转码。",

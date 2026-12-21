@@ -150,7 +150,7 @@ export function UpscaleOptions({ creative, set, resolution }) {
           </div>
           <div>
             <strong title={creative.upscaleSource}>{sourceName || "尚未选择"}</strong>
-            <span>{creative.upscaleSource || "回到第 1 步上传图片或视频"}</span>
+            <span>{creative.upscaleSource || "回到第 2 步上传图片或视频"}</span>
             <small>{creative.upscaleSourceSize ? formatBytes(creative.upscaleSourceSize) : ""}</small>
           </div>
         </div>

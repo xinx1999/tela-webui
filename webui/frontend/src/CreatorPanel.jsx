@@ -37,8 +37,8 @@ const WIZARD_STEPS = [
   { id: 5, title: "检查与生成", hint: "运行前检查并提交任务" },
 ];
 const UPSCALE_WIZARD_STEPS = [
-  { id: 1, title: "工作流与素材", hint: "选择独立超分并上传源图片或视频" },
-  { id: 2, title: "超分模型", hint: "选择 RelayVSR 或 SeedVR2 模型族" },
+  { id: 1, title: "工作流与素材", hint: "选择独立超分工作流" },
+  { id: 2, title: "超分模型", hint: "上传源文件并选择 RelayVSR 或 SeedVR2 模型族" },
   { id: 3, title: "超分参数", hint: "缩放、量化与模型专属参数" },
   { id: 4, title: "检查与超分", hint: "检查源文件与命令并提交任务" },
 ];
@@ -935,7 +935,7 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
   const resetAll = () => {
     set({
       mode: "t2va", workflow: "text", aspect: "16:9", megapixels: DEFAULT_VIDEO_MEGAPIXELS, frames: 124, sampler: "lcm",
-      steps: 6, cfg: 1, seed: 42, audio: "generate", spark: true,
+      steps: 6, cfg: 1, seed: -1, audio: "generate", spark: true,
       prompt: "", negativePrompt: "", checkpoint: creative.checkpoint, preset: "", textEncoder: "",
       imageVae: "", upscaler: "", customRes: false, customWidth: 1312, customHeight: 736,
       pins: "", keyframeUntil: "", knots: "", shift: "",
@@ -1031,72 +1031,6 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
 
             <WorkflowGuide workflow={activeWorkflow} onNext={() => goToStep(2)} />
 
-            {showUpscale && (
-              <div className="section-card upscale-source-upload">
-                <div className="section-title-row">
-                  <div>
-                    <h2>超分源文件</h2>
-                    <span className="section-meta">上传一张图片或一段视频；不会加载 DiT 主模型</span>
-                  </div>
-                  {creative.upscaleSource ? <span className="extension-badge">已添加</span> : null}
-                </div>
-                {creative.upscaleSource ? (
-                  <div className="upscale-selected">
-                    <div className="upscale-selected-preview">
-                      {creative.upscaleSourceKind === "video"
-                        ? <video src={creative.upscaleSourceUrl} muted preload="metadata" />
-                        : <img src={creative.upscaleSourceUrl} alt={creative.upscaleSourceName} />}
-                    </div>
-                    <div>
-                      <strong title={creative.upscaleSource}>
-                        {creative.upscaleSourceName || basename(creative.upscaleSource)}
-                      </strong>
-                      <span>{creative.upscaleSourceKind === "video" ? "视频 · 输出 MP4，保留 FPS / 音轨" : "图片 · 输出保持原图片格式"}</span>
-                    </div>
-                    <button
-                      type="button"
-                      className="mini-button danger-button"
-                      onClick={() => set({
-                        upscaleSource: "",
-                        upscaleSourceName: "",
-                        upscaleSourceKind: "",
-                        upscaleSourceUrl: "",
-                        upscaleSourceSize: 0,
-                      })}
-                    >
-                      移除
-                    </button>
-                  </div>
-                ) : (
-                  <div
-                    className="drop-zone"
-                    onDragOver={(event) => event.preventDefault()}
-                    onDrop={(event) => {
-                      event.preventDefault();
-                      onUpscaleFile(event.dataTransfer.files?.[0]);
-                    }}
-                    onClick={() => upscaleInputRef.current?.click()}
-                  >
-                    <strong>添加要放大的图片或视频</strong>
-                    <span>支持 PNG / JPG / WEBP / BMP / MP4 / MOV / WEBM / MKV</span>
-                    <input
-                      ref={upscaleInputRef}
-                      type="file"
-                      accept="image/*,video/*"
-                      hidden
-                      onChange={(event) => {
-                        onUpscaleFile(event.target.files?.[0]);
-                        event.target.value = "";
-                      }}
-                    />
-                  </div>
-                )}
-                <small className="workflow-help">
-                  独立超分不需要提示词、checkpoint、步数或 CFG；视频会保留原 FPS 与音轨。
-                </small>
-              </div>
-            )}
-
             {showStoryboard && (
               <div className="wizard-info-card workflow-info">
                 <strong>分段故事板</strong>
@@ -1110,13 +1044,78 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
         {step === 2 && (
           <div className="wizard-pane">
             {showUpscale ? (
-              <UpscaleModelStep
-                creative={creative}
-                set={set}
-                models={models}
-                system={system}
-                settings={settings}
-              />
+              <>
+                <div className="section-card upscale-source-upload">
+                  <div className="section-title-row">
+                    <div>
+                      <h2>超分源文件</h2>
+                      <span className="section-meta">上传一张图片或一段视频；不会加载 DiT 主模型</span>
+                    </div>
+                    {creative.upscaleSource ? <span className="extension-badge">已添加</span> : null}
+                  </div>
+                  {creative.upscaleSource ? (
+                    <div className="upscale-selected">
+                      <div className="upscale-selected-preview">
+                        {creative.upscaleSourceKind === "video"
+                          ? <video src={creative.upscaleSourceUrl} muted preload="metadata" />
+                          : <img src={creative.upscaleSourceUrl} alt={creative.upscaleSourceName} />}
+                      </div>
+                      <div>
+                        <strong title={creative.upscaleSource}>
+                          {creative.upscaleSourceName || basename(creative.upscaleSource)}
+                        </strong>
+                        <span>{creative.upscaleSourceKind === "video" ? "视频 · 输出 MP4，保留 FPS / 音轨" : "图片 · 输出保持原图片格式"}</span>
+                      </div>
+                      <button
+                        type="button"
+                        className="mini-button danger-button"
+                        onClick={() => set({
+                          upscaleSource: "",
+                          upscaleSourceName: "",
+                          upscaleSourceKind: "",
+                          upscaleSourceUrl: "",
+                          upscaleSourceSize: 0,
+                        })}
+                      >
+                        移除
+                      </button>
+                    </div>
+                  ) : (
+                    <div
+                      className="drop-zone"
+                      onDragOver={(event) => event.preventDefault()}
+                      onDrop={(event) => {
+                        event.preventDefault();
+                        onUpscaleFile(event.dataTransfer.files?.[0]);
+                      }}
+                      onClick={() => upscaleInputRef.current?.click()}
+                    >
+                      <strong>添加要放大的图片或视频</strong>
+                      <span>支持 PNG / JPG / WEBP / BMP / MP4 / MOV / WEBM / MKV</span>
+                      <input
+                        ref={upscaleInputRef}
+                        type="file"
+                        accept="image/*,video/*"
+                        hidden
+                        onChange={(event) => {
+                          onUpscaleFile(event.target.files?.[0]);
+                          event.target.value = "";
+                        }}
+                      />
+                    </div>
+                  )}
+                  <small className="workflow-help">
+                    独立超分不需要提示词、checkpoint、步数或 CFG；视频会保留原 FPS 与音轨。
+                  </small>
+                </div>
+                <UpscaleModelStep
+                  creative={creative}
+                  set={set}
+                  models={models}
+                  system={system}
+                  settings={settings}
+                />
+              </>
             ) : (
               <ModelStep
                 models={models}
