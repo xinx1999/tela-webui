@@ -108,7 +108,7 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
             <Field label="关键帧固定 pins" value={creative.pins} onChange={(v) => set({ pins: v })} placeholder="f0,none" hint="固定起始帧。" disabled={!supports("--pins")} />
             <Field label="关键帧延续" value={creative.keyframeUntil} onChange={(v) => set({ keyframeUntil: v })} type="number" step="0.05" hint="0–1 延续比例。" disabled={!supports("--keyframe-until")} />
             <Field label="关键帧间隔 knots" value={creative.knots} onChange={(v) => set({ knots: v })} placeholder="0.3,0.6" hint="逗号分隔数值。" disabled={!supports("--knots")} />
-            <Choice label="偏移校正 shift" value={creative.shift} onChange={(v) => set({ shift: v })} options={[["12/3", "12/3（默认）"], ["6/3", "6/3（8步加速）"], ["vid", "vid"], ["aud", "aud"]]} disabled={!supports("--shift")} />
+            <Choice label="偏移校正 shift" value={creative.shift} onChange={(v) => set({ shift: v })} options={[["", "跟随配方"], ["12/3", "12/3（默认）"], ["6/3", "6/3（8步加速）"], ["3/3", "3/3（静帧）"]]} disabled={!supports("--shift")} />
           </Group>
         )}
 

@@ -85,10 +85,3 @@ def supports_flag(capabilities: dict[str, Any] | None, flag: str) -> bool:
     return flag.lower() in {
         str(item).lower() for item in capabilities.get("flags", []) or []
     }
-
-
-def unsupported_flags(
-    capabilities: dict[str, Any] | None,
-    flags: list[str] | tuple[str, ...],
-) -> list[str]:
-    return [flag for flag in flags if not supports_flag(capabilities, flag)]

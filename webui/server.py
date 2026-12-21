@@ -2394,10 +2394,10 @@ def _parse_shift(value: Any) -> str:
     text = str(value).strip().lower()
     if not text or text in {"none", "off"}:
         return ""
-    if text in {"vid", "aud"}:
-        return text
-    if not re.fullmatch(r"\d+(?:\.\d+)?(?:/\d+(?:\.\d+)?)?", text):
-        raise ApiError("偏移校正需为数值或 vid/aud 比值（如 12/3）。")
+    # tela 的 --shift 严格要求 video/audio 两段数值（video/audio），
+    # 单值 vid/aud 会在引擎里触发 "wanted video/audio" 失败，不能放行。
+    if not re.fullmatch(r"\d+(?:\.\d+)?/\d+(?:\.\d+)?", text):
+        raise ApiError("偏移校正需为 video/audio 两段数值比值（如 12/3、6/3）。")
     return text
 
 
@@ -3923,6 +3923,19 @@ def build_render_command(
             "视频换人缺少主模型。请选择 H3 Ref2VA（推荐 Singularity）checkpoint。"
         )
 
+    # tela 明确禁止在自包含 INT4/NVFP4 checkpoint 上挂 :fold LoRA（会抛错）。
+    # preset 内置的 LoRA 无法被 WebUI 改写成 :branch，所以预量化主模型 + 含 fold 的 preset
+    # 必须拦截；提示改走该精度下的官方 8 步 / 6 步配方（用 :branch）。
+    if (
+        checkpoint
+        and _is_prequantized_checkpoint(checkpoint)
+        and _preset_has_fold_lora(preset, settings)
+    ):
+        raise ApiError(
+            "当前是预量化 INT4/NVFP4 主模型，而所选预设内置 :fold LoRA，Tela 会拒绝执行。"
+            "请改用该精度下的 8 步 / 6 步配方（LoRA 自动使用 :branch），或切换到 INT8 主模型后再用此预设。"
+        )
+
     try:
         width = int(payload.get("width") or 0)
         height = int(payload.get("height") or 0)
@@ -4481,7 +4494,16 @@ def build_render_command(
         str(seed),
     ]
     if not auto_schedule:
-        command.extend(["--sampler", sampler, "--steps", str(steps)])
+        command.extend(["--sampler", sampler])
+        # tela 规定 --steps 与 --knots 互斥（后者覆盖前者）。显式 knots 时
+        # 不再传 --steps，避免用户填的步数被引擎静默忽略。
+        if knots:
+            warnings.append(
+                "已提供关键帧间隔 knots，按 tela 规则不再传 --steps；"
+                "实际步数由 knots 的长度决定。"
+            )
+        else:
+            command.extend(["--steps", str(steps)])
     _append_supported_flag(
         command, "--spark", ("on" if spark else "off",), capabilities, warnings
     )
@@ -4758,6 +4780,24 @@ def build_render_command(
 def _is_prequantized_checkpoint(path: str) -> bool:
     name = Path(path).name.lower()
     return any(token in name for token in ("int4", "w4a4", "nvfp4"))
+
+
+def _preset_has_fold_lora(preset: str, settings: dict[str, Any]) -> bool:
+    """Whether a preset pins a :fold LoRA (incompatible with pre-quantized INT4/NVFP4)."""
+    if not preset:
+        return False
+    for item in parse_presets(settings):
+        if item.get("name") != preset:
+            continue
+        raw = str(item.get("values", {}).get("lora") or "").strip()
+        if raw.lower() in {"", "none", "off"}:
+            return False
+        # preset 里的 lora 形如 file.safetensors:1.0:fold；第三段是 modifier。
+        parts = raw.split(":")
+        modifier = parts[-1].strip().lower() if len(parts) >= 3 else ""
+        # 无显式 modifier 时 tela 默认 fold；显式 :fold 也是 fold。
+        return modifier in {"", "fold"}
+    return False
 
 
 def preview_render_command(

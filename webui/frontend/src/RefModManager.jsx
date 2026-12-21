@@ -20,8 +20,6 @@ const SIZE_OPTIONS = [
   ["2.0mp", "2.0 MP · 高细节"],
 ];
 
-const UPSCALE_SOURCE_EXTENSIONS = /^(png|jpg|jpeg|webp|bmp)$/i;
-
 function kindFromName(name) {
   const extension = String(name || "").split(".").pop().toLowerCase();
   if (/^(mp4|mov|webm|mkv)$/.test(extension)) return "video";

@@ -207,7 +207,7 @@ class RenderCommandTests(unittest.TestCase):
             "pins": "f0,none",
             "keyframe_until": 0.5,
             "knots": "0.3,0.6",
-            "shift": "vid",
+            "shift": "12/3",
             "loras": [
                 {"path": str(self.lora), "strength": 1.5, "modifier": "branch"},
             ],
@@ -220,7 +220,9 @@ class RenderCommandTests(unittest.TestCase):
         self.assertEqual(argument_after(command, "--pins"), "f0,none")
         self.assertEqual(argument_after(command, "--keyframe-until"), "0.5")
         self.assertEqual(argument_after(command, "--knots"), "0.3,0.6")
-        self.assertEqual(argument_after(command, "--shift"), "vid")
+        self.assertEqual(argument_after(command, "--shift"), "12/3")
+        # --steps 与 --knots 互斥：显式 knots 时不再传 --steps
+        self.assertNotIn("--steps", command)
         self.assertEqual(
             argument_after(command, "--lora"),
             f"{self.lora.resolve()}:1.5:branch",
@@ -465,6 +467,10 @@ class RenderCommandTests(unittest.TestCase):
             ("pix_fmt", "rgb"),
             ("metadata", "weird"),
             ("shift", "bad"),
+            # tela 的 --shift 只接受 video/audio 两段数值，单值 vid/aud 会被引擎拒绝
+            ("shift", "vid"),
+            ("shift", "aud"),
+            ("shift", "12"),
             ("window_rope", "sideways"),
             ("gpu_limit", "5"),
             ("quant", "dit"),
@@ -472,6 +478,46 @@ class RenderCommandTests(unittest.TestCase):
         ):
             with self.assertRaises(ApiError):
                 build_render_command({**base, key: value}, self.settings, self.output_dir / "x.mp4")
+
+    def test_int4_checkpoint_rejects_fold_lora_preset(self) -> None:
+        # tela 拒绝在自包含 INT4 checkpoint 上挂 :fold LoRA；Preset 内置的 fold
+        # 无法被 WebUI 改写，必须在后端拦截。
+        presets_dir = self.root / "presets"
+        presets_dir.mkdir(exist_ok=True)
+        (presets_dir / "fold-preset.txt").write_text(
+            "lora=anyflow2_h3_t2va_33b_4step_bf16.safetensors:1.0:fold\n"
+            "sampler=euler\nsteps=4\n",
+            encoding="utf-8",
+        )
+        branch_preset = presets_dir / "branch-preset.txt"
+        branch_preset.write_text(
+            "lora=anyflow2_h3_t2va_33b_4step_bf16.safetensors:1.0:branch\n",
+            encoding="utf-8",
+        )
+        int4_ckpt = self.root / "minimax-h3-fl2va-int4.safetensors"
+        int4_ckpt.write_bytes(b"fake")
+        base = {
+            "mode": "t2va",
+            "prompt": "A shot.",
+            "checkpoint": str(int4_ckpt),
+            "width": 736,
+            "height": 1312,
+            "frames": 73,
+        }
+        # preset 含 fold + INT4 checkpoint -> 拒绝
+        with self.assertRaises(ApiError):
+            build_render_command(
+                {**base, "preset": "fold-preset"},
+                self.settings,
+                self.output_dir / "x.mp4",
+            )
+        # preset 含 branch -> 放行（不会触发 fold 冲突）
+        cmd, _ = build_render_command(
+            {**base, "preset": "branch-preset"},
+            self.settings,
+            self.output_dir / "x.mp4",
+        )
+        self.assertIn("--preset", cmd)
 
     def test_storyboard_persists_per_shot_refs_and_chain(self) -> None:
         payload = {

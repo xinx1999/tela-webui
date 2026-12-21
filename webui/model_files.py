@@ -7,16 +7,6 @@ from typing import Any
 
 
 MAX_HEADER_BYTES = 100 * 1024 * 1024
-CHECKPOINT_ROLES = {
-    "t2va",
-    "fl2va",
-    "ref2va",
-    "hybrid",
-    "image",
-    "upscaler",
-    "unknown",
-}
-VIDEO_ROLES = {"t2va", "fl2va", "ref2va", "hybrid", "unknown"}
 
 ROLE_LABELS = {
     "t2va": "文本生视频",

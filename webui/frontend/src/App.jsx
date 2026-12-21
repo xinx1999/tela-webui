@@ -251,31 +251,6 @@ function playChime(failed = false) {
   }
 }
 
-function Icon({ name, size = 14 }) {
-  const paths = {
-    folder: "M3.5 7.5h6l2-2h9v13h-17zM3.5 9.5h17",
-    refresh: "M20 7v5h-5M18.4 16a8 8 0 1 1 .6-8.5L20 12",
-    plus: "M12 5v14M5 12h14",
-    upload: "M12 16V4m0 0L7 9m5-5 5 5M5 20h14",
-    play: "m8 5 11 7-11 7z",
-    stop: "M6 6h12v12H6z",
-    download: "M12 4v12m0 0 5-5m-5 5-5-5M5 20h14",
-    trash: "M5 7h14M9 7V4h6v3m2 0-1 13H8L7 7",
-    close: "m6 6 12 12M18 6 6 18",
-    copy: "M8 8h11v11H8zM16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3",
-    image: "M3 4h18v16H3zM8.5 9a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM5 18l5-5 3 3 2-2 4 4",
-    video: "M3 6h13v12H3zM16 10l5-3v10l-5-3z",
-    audio: "M5 10v4M9 2v16M13 5v14M17 3v2M20 6v2",
-    play2: "m8 5 11 7-11 7z",
-  };
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
-      strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-      <path d={paths[name] || ""} />
-    </svg>
-  );
-}
-
 export default function App() {
   const { data, loading, refresh, setData } = useBootstrap();
   const settings = data?.settings || null;

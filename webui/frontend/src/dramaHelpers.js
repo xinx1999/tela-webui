@@ -44,7 +44,9 @@ export function quickVideoModel(models, precision = "int4", steps = 6) {
     loras: preset.lora ? [{
       path: preset.lora.path,
       strength: 1,
-      modifier: precision === "int4" ? "branch" : "fold",
+      // modifier 必须跟随 preset 实际选用的精度：4 步 AnyFlow2 会强制切到 INT8
+      // checkpoint，此时应用 fold 而非 branch，避免出现 INT8 + branch 的非标准搭配。
+      modifier: preset.precision === "int4" ? "branch" : "fold",
     }] : [],
   };
 }

@@ -6,7 +6,6 @@ const QUICK_STEPS = [4, 6, 8];
 const QUICK_RECIPES = {
   4: { label: "极速", sampler: "euler", cfg: 1, shift: "12/3", knots: "" },
   6: { label: "均衡", sampler: "lcm", cfg: 1, shift: "", knots: "1.0,0.972973,0.923077,0.8,0.571429,0.333333,0.0" },
-  8: { label: "画质", sampler: "euler", cfg: 1, shift: "12/3", knots: "" },
 };
 const FL2VA_8STEP_RECIPE = {
   label: "画质",
@@ -223,6 +222,10 @@ export function resolveQuickPreset(mode, steps, models, precision = "int4", work
           ? FL2VA_8STEP_RECIPE
           : QUICK_RECIPES[steps] || QUICK_RECIPES[6];
   const effectiveSteps = Math.max(1, Math.round(Number(steps) || 6));
+  // 6 步 Pika 的 knots 来自 tela 官方 default.txt 的 Ref2VA 换人配方；
+  // 官方仅给 Ref2VA 背书，T2VA/FL2VA 借用它属于实验性用法（参数合法但无官方配方保证）。
+  const experimental = effectiveSteps === 6
+    && (normalizedMode === "t2va" || normalizedMode === "fl2va");
   const base = firstMatch(models.checkpoints || [], BASE_PATTERNS[normalizedPrecision][normalizedMode]);
   const lora = useAnyFlow2
     ? anyflow2Lora
@@ -239,6 +242,7 @@ export function resolveQuickPreset(mode, steps, models, precision = "int4", work
     preset: useAnyFlow2
       ? (normalizedMode === "ref2va" ? "anyflow2-ref2va" : "anyflow2-t2va")
       : "",
+    experimental,
   };
 }
 
@@ -307,6 +311,8 @@ export function ModelStep({
       toast(`已应用官方 ${preset.preset} 配方 · ${label} · ${preset.steps} 步${forcedInt8Note}：${preset.base.name} + ${preset.lora?.name || "preset 内置 LoRA"}`, "success", 6000);
     } else if (steps === 8 && creative.mode === "ref2va") {
       toast(`已应用 8 步实验性配方${label}（Tela 无官方 Ref2VA 8 步配方）：${preset.base.name} + ${preset.lora?.name || "无匹配 LoRA"}`, "warning", 6000);
+    } else if (preset.experimental) {
+      toast(`已应用 ${label} · 6 步实验性配方（该 Pika 调度是 Tela 官方 Ref2VA 换人配方，文生视频/首尾帧无官方 6 步背书）：${preset.base.name}${preset.lora ? ` + ${preset.lora.name}` : ""}`, "warning", 7000);
     } else if (preset.lora) {
       toast(`已应用 ${label} · ${preset.steps} 步${preset.recipe.label}：${preset.base.name} + ${preset.lora.name}`, "success", 5500);
     } else if (creative.mode === "image") {
@@ -417,7 +423,7 @@ export function ModelStep({
             ? "图片创作固定使用 INT8 主模型，不支持 INT4；默认 6 步 PDD，可在采样参数里改步数。"
             : creative.workflow === "character"
               ? "视频换人固定使用 H3 Ref2VA + Pika 6 步（官方唯一换人配方，4/8 步无官方换人方案）；可切 INT4，LoRA 会自动用 branch。切换会重新匹配主模型、文本编码器与量化参数。"
-              : "切换精度会重新匹配主模型、文本编码器与量化参数。"}
+              : "切换精度会重新匹配主模型、文本编码器与量化参数。文生视频/首尾帧的 6 步 Pika 调度借用自官方 Ref2VA 配方，属实验性；官方推荐 4 步 AnyFlow2 或 8 步 Turbo。"}
           <span>当前 quant：{creative.quant || "自动"}</span>
         </div>
         <div className="quick-preset-grid">
@@ -431,7 +437,7 @@ export function ModelStep({
               title={preset.base ? `使用 ${preset.base.name}${preset.lora ? ` + ${preset.lora.name}` : ""}` : "当前模式没有可用主模型"}
             >
               <strong>{preset.steps}步</strong>
-              <span>{preset.recipe.label}</span>
+              <span>{preset.recipe.label}{preset.experimental ? " · 实验性" : ""}</span>
             </button>
           ))}
         </div>
