@@ -1,13 +1,23 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { STATUS_LABELS, api, toast } from "./api.js";
+import { STATUS_LABELS, api, postJson, toast } from "./api.js";
 import { workflowForParams, workflowLabel } from "./workflows.js";
 import { Select } from "./Select.jsx";
 import { moveItem, useDragSort } from "./useDragSort.js";
+import { DEFAULT_PAGE_SIZE, PAGE_SIZES, Pagination } from "./Pagination.jsx";
+import { ConfirmDialog } from "./ConfirmDialog.jsx";
+import { useFocusTrap } from "./useFocusTrap.js";
 
 const LIBRARY_ORDER_KEY = "tela.library.order";
-const LIBRARY_PAGE_SIZE_KEY = "tela.library.page-size";
-const PAGE_SIZES = [12, 24, 48];
+const LIBRARY_VIEW_STATE_KEY = "tela.library.view-state";
 const MODE_LABELS = { t2va: "文本生视频", fl2va: "首尾帧", ref2va: "参考驱动", image: "H3 生图", upscale: "独立超分" };
+const SORT_OPTIONS = [
+  ["newest", "最新优先"],
+  ["oldest", "最早优先"],
+  ["elapsed", "耗时最长"],
+  ["manual", "手动排序"],
+];
+const ORIGIN_FILTERS = ["all", "studio", "drama"];
+const MEDIA_FILTERS = ["all", "video", "image"];
 
 function readSavedOrder() {
   try {
@@ -18,29 +28,39 @@ function readSavedOrder() {
   }
 }
 
-function readPageSize() {
+function readLibraryState() {
+  const base = {
+    filter: "all",
+    originFilter: "all",
+    workflowFilter: "",
+    checkpointFilter: "",
+    loraFilter: "",
+    statusFilter: "",
+    query: "",
+    sort: "newest",
+    page: 1,
+    pageSize: DEFAULT_PAGE_SIZE,
+  };
   try {
-    const value = Number(window.localStorage.getItem(LIBRARY_PAGE_SIZE_KEY));
-    return PAGE_SIZES.includes(value) ? value : 24;
+    const parsed = JSON.parse(window.sessionStorage.getItem(LIBRARY_VIEW_STATE_KEY) || "null");
+    if (!parsed || typeof parsed !== "object") return base;
+    const pageValue = Number(parsed.page);
+    const sizeValue = Number(parsed.pageSize);
+    return {
+      filter: MEDIA_FILTERS.includes(parsed.filter) ? parsed.filter : "all",
+      originFilter: ORIGIN_FILTERS.includes(parsed.originFilter) ? parsed.originFilter : "all",
+      workflowFilter: typeof parsed.workflowFilter === "string" ? parsed.workflowFilter : "",
+      checkpointFilter: typeof parsed.checkpointFilter === "string" ? parsed.checkpointFilter : "",
+      loraFilter: typeof parsed.loraFilter === "string" ? parsed.loraFilter : "",
+      statusFilter: typeof parsed.statusFilter === "string" ? parsed.statusFilter : "",
+      query: typeof parsed.query === "string" ? parsed.query : "",
+      sort: SORT_OPTIONS.some(([id]) => id === parsed.sort) ? parsed.sort : "newest",
+      page: Number.isFinite(pageValue) && pageValue >= 1 ? Math.floor(pageValue) : 1,
+      pageSize: PAGE_SIZES.includes(sizeValue) ? sizeValue : DEFAULT_PAGE_SIZE,
+    };
   } catch {
-    return 24;
+    return base;
   }
-}
-
-function pageNumbers(current, total) {
-  if (total <= 7) return Array.from({ length: total }, (_, index) => index + 1);
-  const pages = new Set([1, total, current, current - 1, current + 1]);
-  if (current <= 3) [2, 3, 4].forEach((value) => pages.add(value));
-  if (current >= total - 2) [total - 1, total - 2, total - 3].forEach((value) => pages.add(value));
-  const sorted = [...pages].filter((value) => value >= 1 && value <= total).sort((a, b) => a - b);
-  const out = [];
-  let previous = 0;
-  for (const value of sorted) {
-    if (value - previous > 1) out.push(0);
-    out.push(value);
-    previous = value;
-  }
-  return out;
 }
 
 function formatElapsed(seconds) {
@@ -141,6 +161,7 @@ function JobMeta({ job }) {
 }
 
 function JobThumb({ job }) {
+  const videoRef = useRef(null);
   if (!job.output_available) {
     const active = ["queued", "running"].includes(job.status);
     if (active) {
@@ -160,9 +181,35 @@ function JobThumb({ job }) {
       </div>
     );
   }
-  return isVideo(job)
-    ? <video src={job.output_url} preload="metadata" muted playsInline />
-    : <img src={job.output_url} alt={job.title} loading="lazy" />;
+  if (isVideo(job)) {
+    return (
+      <video
+        ref={videoRef}
+        src={job.output_url}
+        preload="metadata"
+        muted
+        loop
+        playsInline
+        onMouseEnter={() => {
+          const node = videoRef.current;
+          if (!node) return;
+          node.muted = true;
+          node.play?.().catch(() => {});
+        }}
+        onMouseLeave={() => {
+          const node = videoRef.current;
+          if (!node) return;
+          node.pause?.();
+          try {
+            node.currentTime = 0;
+          } catch {
+            // 忽略尚未加载元数据时的跳转异常。
+          }
+        }}
+      />
+    );
+  }
+  return <img src={job.output_url} alt={job.title} loading="lazy" />;
 }
 
 function collectPrompts(job) {
@@ -198,14 +245,7 @@ function PromptBlock({ label, text, onCopy }) {
 function LibraryPromptModal({ job, onClose }) {
   const { prompt, negative, shots } = useMemo(() => collectPrompts(job), [job]);
   const hasAny = Boolean(prompt || negative || shots.length);
-
-  useEffect(() => {
-    const onKeyDown = (event) => {
-      if (event.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
+  const dialogRef = useFocusTrap(true, onClose);
 
   const copy = async (text, label) => {
     if (!text) return;
@@ -231,7 +271,15 @@ function LibraryPromptModal({ job, onClose }) {
 
   return (
     <div className="library-modal-backdrop" onClick={onClose}>
-      <div className="library-modal library-prompt-modal" role="dialog" aria-modal="true" aria-label="查看提示词" onClick={(event) => event.stopPropagation()}>
+      <div
+        ref={dialogRef}
+        className="library-modal library-prompt-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label="查看提示词"
+        tabIndex={-1}
+        onClick={(event) => event.stopPropagation()}
+      >
         <div className="library-modal-head">
           <div>
             <span className="eyebrow">PROMPT</span>
@@ -286,29 +334,59 @@ function LibraryPromptModal({ job, onClose }) {
   );
 }
 
+function SkeletonGrid() {
+  return (
+    <div className="library-grid library-skeleton-grid" aria-busy="true" aria-label="正在加载作品">
+      {Array.from({ length: 8 }, (_, index) => (
+        <div className="library-skeleton-card" key={index}>
+          <div className="library-skeleton-thumb shimmer" />
+          <div className="library-skeleton-line shimmer" />
+          <div className="library-skeleton-line short shimmer" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, onCancel, onRetry, onRefresh }) {
-  const [filter, setFilter] = useState("all");
-  const [workflowFilter, setWorkflowFilter] = useState("");
-  const [checkpointFilter, setCheckpointFilter] = useState("");
-  const [loraFilter, setLoraFilter] = useState("");
-  const [statusFilter, setStatusFilter] = useState("");
+  const initialStateRef = useRef(null);
+  if (!initialStateRef.current) initialStateRef.current = readLibraryState();
+  const initialState = initialStateRef.current;
+
+  const [filter, setFilter] = useState(initialState.filter);
+  const [originFilter, setOriginFilter] = useState(initialState.originFilter);
+  const [workflowFilter, setWorkflowFilter] = useState(initialState.workflowFilter);
+  const [checkpointFilter, setCheckpointFilter] = useState(initialState.checkpointFilter);
+  const [loraFilter, setLoraFilter] = useState(initialState.loraFilter);
+  const [statusFilter, setStatusFilter] = useState(initialState.statusFilter);
+  const [queryInput, setQueryInput] = useState(initialState.query);
+  const [appliedQuery, setAppliedQuery] = useState(initialState.query.trim());
+  const [sort, setSort] = useState(initialState.sort);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [previewId, setPreviewId] = useState(null);
   const [promptId, setPromptId] = useState(null);
   const [manualOrder, setManualOrder] = useState(readSavedOrder);
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(readPageSize);
+  const [page, setPage] = useState(initialState.page);
+  const [pageSize, setPageSize] = useState(initialState.pageSize);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [reloadTick, setReloadTick] = useState(0);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedJobs, setSelectedJobs] = useState({});
+  const [batchConfirmOpen, setBatchConfirmOpen] = useState(false);
+  const [batchBusy, setBatchBusy] = useState(false);
   const [library, setLibrary] = useState({
     items: [],
     total: 0,
+    totalAll: 0,
     counts: { all: 0, video: 0, image: 0 },
+    originCounts: { all: 0, studio: 0, drama: 0 },
     facets: { workflows: [], checkpoints: [], loras: [] },
   });
   const gridRef = useRef(null);
+  const searchInputRef = useRef(null);
+  const previewModalRef = useFocusTrap(Boolean(previewId && library.items.some((job) => job.id === previewId)), () => setPreviewId(null));
 
   useEffect(() => {
     try {
@@ -318,30 +396,58 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
     }
   }, [manualOrder]);
 
+  // 搜索输入防抖，避免每次按键都请求服务端。
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setAppliedQuery(queryInput.trim());
+    }, 260);
+    return () => window.clearTimeout(timer);
+  }, [queryInput]);
+
+  // 把筛选/排序/分页写入 sessionStorage，刷新页面后仍回到原位置。
   useEffect(() => {
     try {
-      window.localStorage.setItem(LIBRARY_PAGE_SIZE_KEY, String(pageSize));
+      window.sessionStorage.setItem(LIBRARY_VIEW_STATE_KEY, JSON.stringify({
+        filter,
+        originFilter,
+        workflowFilter,
+        checkpointFilter,
+        loraFilter,
+        statusFilter,
+        query: queryInput,
+        sort,
+        page,
+        pageSize,
+      }));
     } catch {
-      // 忽略本地存储不可用。
+      // 会话存储不可用时忽略。
     }
-  }, [pageSize]);
+  }, [filter, originFilter, workflowFilter, checkpointFilter, loraFilter, statusFilter, queryInput, sort, page, pageSize]);
 
-  // 筛选条件或每页数量变化时回到第一页。
+  // 筛选条件或每页数量变化时回到第一页（首次挂载保留还原的页码）。
+  const filterResetReadyRef = useRef(false);
   useEffect(() => {
+    if (!filterResetReadyRef.current) {
+      filterResetReadyRef.current = true;
+      return;
+    }
     setPage(1);
-  }, [filter, workflowFilter, checkpointFilter, loraFilter, statusFilter, pageSize]);
+  }, [filter, originFilter, workflowFilter, checkpointFilter, loraFilter, statusFilter, appliedQuery, pageSize]);
 
   const queryString = useMemo(() => {
     const search = new URLSearchParams();
     search.set("offset", String((page - 1) * pageSize));
     search.set("limit", String(pageSize));
+    if (originFilter !== "all") search.set("origin", originFilter);
     if (filter !== "all") search.set("category", filter);
     if (workflowFilter) search.set("workflow", workflowFilter);
     if (checkpointFilter) search.set("checkpoint", checkpointFilter);
     if (loraFilter) search.set("lora", loraFilter);
     if (statusFilter) search.set("status", statusFilter);
+    if (appliedQuery) search.set("q", appliedQuery);
+    if (sort === "oldest" || sort === "elapsed") search.set("sort", sort);
     return search.toString();
-  }, [page, pageSize, filter, workflowFilter, checkpointFilter, loraFilter, statusFilter]);
+  }, [page, pageSize, originFilter, filter, workflowFilter, checkpointFilter, loraFilter, statusFilter, appliedQuery, sort]);
 
   // jobs 变化（新增、删除、重试或轮询刷新）时重新拉取当前页；
   // 只有翻页/筛选/重试才进入加载态，后台静默刷新不闪烁。
@@ -360,7 +466,9 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
         setLibrary({
           items,
           total: Number(payload?.total) || 0,
+          totalAll: Number(payload?.total_all) || 0,
           counts: payload?.counts || { all: 0, video: 0, image: 0 },
+          originCounts: payload?.origin_counts || { all: 0, studio: 0, drama: 0 },
           facets: payload?.facets || { workflows: [], checkpoints: [], loras: [] },
         });
         setLoadError("");
@@ -396,9 +504,10 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
 
   useEffect(() => {
     if (gridRef.current) gridRef.current.scrollTop = 0;
-  }, [page, filter, workflowFilter, checkpointFilter, loraFilter, statusFilter]);
+  }, [page, originFilter, filter, workflowFilter, checkpointFilter, loraFilter, statusFilter, appliedQuery, sort]);
 
   const orderedJobs = useMemo(() => {
+    if (sort !== "manual") return library.items;
     const savedRank = new Map(manualOrder.map((id, index) => [id, index]));
     const baseRank = new Map(library.items.map((job, index) => [job.id, index]));
     return [...library.items].sort((a, b) => {
@@ -409,10 +518,13 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
       if (aSaved && bSaved) return savedRank.get(a.id) - savedRank.get(b.id);
       return (baseRank.get(a.id) || 0) - (baseRank.get(b.id) || 0);
     });
-  }, [library.items, manualOrder]);
+  }, [library.items, manualOrder, sort]);
+
+  const dragEnabled = sort === "manual" && !selectMode;
 
   // 手动排序按页保存：只重写当前页作品在全局顺序中的位置，其它页保持不变。
   const librarySort = useDragSort((from, to) => {
+    if (!dragEnabled) return;
     const pageIds = orderedJobs.map((job) => job.id);
     const reordered = moveItem(pageIds, from, to);
     setManualOrder((previous) => {
@@ -422,16 +534,111 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
   });
 
   const counts = library.counts;
+  const originCounts = library.originCounts;
   const facets = library.facets;
 
   const hasAdvancedFilters = Boolean(workflowFilter || checkpointFilter || loraFilter || statusFilter);
   const activeFilterCount = [workflowFilter, checkpointFilter, loraFilter, statusFilter].filter(Boolean).length;
+  const hasAnyFilter = originFilter !== "all" || filter !== "all" || hasAdvancedFilters || Boolean(appliedQuery);
 
   const previewJob = previewId ? library.items.find((job) => job.id === previewId) || null : null;
   const promptJob = promptId ? library.items.find((job) => job.id === promptId) || null : null;
 
+  const selectedList = Object.values(selectedJobs);
+  const selectedCount = selectedList.length;
+  const allPageSelected = orderedJobs.length > 0 && orderedJobs.every((job) => Boolean(selectedJobs[job.id]));
+  const deletableSelected = selectedList.filter((job) => !["queued", "running"].includes(job.status));
+  const downloadableSelected = selectedList.filter((job) => job.output_available && job.output_url);
+
+  const toggleSelectJob = (job) => {
+    setSelectedJobs((previous) => {
+      const next = { ...previous };
+      if (next[job.id]) delete next[job.id];
+      else next[job.id] = job;
+      return next;
+    });
+  };
+
+  const toggleSelectPage = () => {
+    setSelectedJobs((previous) => {
+      const next = { ...previous };
+      if (allPageSelected) orderedJobs.forEach((job) => { delete next[job.id]; });
+      else orderedJobs.forEach((job) => { next[job.id] = job; });
+      return next;
+    });
+  };
+
+  const exitSelectMode = () => {
+    setSelectMode(false);
+    setSelectedJobs({});
+    setBatchConfirmOpen(false);
+  };
+
+  const batchDownload = () => {
+    if (!downloadableSelected.length) {
+      toast("选中的作品里没有可下载的输出文件。", "warning");
+      return;
+    }
+    downloadableSelected.forEach((job, index) => {
+      window.setTimeout(() => {
+        const anchor = document.createElement("a");
+        anchor.href = job.output_url;
+        anchor.download = "";
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+      }, index * 180);
+    });
+    toast(`已开始下载 ${downloadableSelected.length} 个作品。`, "success");
+  };
+
+  const requestBatchDelete = () => {
+    if (!selectedCount) return;
+    const skipped = selectedCount - deletableSelected.length;
+    if (!deletableSelected.length) {
+      toast("选中的作品都在排队或生成中，请先停止后再删除。", "warning");
+      return;
+    }
+    if (skipped > 0) {
+      toast(`已跳过 ${skipped} 个排队/生成中的作品。`, "warning");
+    }
+    setBatchConfirmOpen(true);
+  };
+
+  const confirmBatchDelete = async () => {
+    if (batchBusy) return;
+    setBatchBusy(true);
+    let deleted = 0;
+    let failed = 0;
+    for (const job of deletableSelected) {
+      try {
+        await postJson(`/api/jobs/${encodeURIComponent(job.id)}/delete`, {});
+        deleted += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+    setBatchBusy(false);
+    setBatchConfirmOpen(false);
+    setSelectMode(false);
+    setSelectedJobs({});
+    onRefresh?.();
+    setReloadTick((tick) => tick + 1);
+    if (failed) {
+      toast(`已删除 ${deleted} 个作品，${failed} 个删除失败。`, "warning", 6000);
+    } else {
+      toast(`已删除 ${deleted} 个作品。`, "success");
+    }
+  };
+
+  const originFilters = [
+    ["all", "全部作品", originCounts.all],
+    ["studio", "创作台", originCounts.studio],
+    ["drama", "短剧", originCounts.drama],
+  ];
+
   const filters = [
-    ["all", "全部", counts.all],
+    ["all", "全部类型", counts.all],
     ["video", "视频", counts.video],
     ["image", "图片", counts.image],
   ];
@@ -443,16 +650,18 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
           <div className="library-head-copy">
             <span className="eyebrow">LIBRARY</span>
             <h1>作品库</h1>
-            <p>所有生成过的视频与图片都保存在这里，可随时预览、复用参数或下载；拖动卡片右上角的 ⠿ 可调整当前页顺序。</p>
+            <p>按来源分为「创作台」与「短剧」两类作品，可随时预览、复用参数或下载；排序选「手动排序」后可拖动卡片右上角的 ⠿ 调整当前页顺序。</p>
           </div>
           <div className="library-head-tools">
-            <div className="library-filters">
-              {filters.map(([key, label, count]) => (
+            <div className="library-filters library-origin-filters" role="tablist" aria-label="作品分类">
+              {originFilters.map(([key, label, count]) => (
                 <button
                   key={key}
                   type="button"
-                  className={`library-filter${filter === key ? " active" : ""}`}
-                  onClick={() => setFilter(key)}
+                  role="tab"
+                  aria-selected={originFilter === key}
+                  className={`library-filter${originFilter === key ? " active" : ""}`}
+                  onClick={() => setOriginFilter(key)}
                 >
                   {label}<span>{count}</span>
                 </button>
@@ -469,6 +678,14 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
             </button>
             <button
               type="button"
+              className={`library-filter${selectMode ? " active" : ""}`}
+              onClick={() => (selectMode ? exitSelectMode() : setSelectMode(true))}
+              title="批量选择作品"
+            >
+              批量
+            </button>
+            <button
+              type="button"
               className={`library-filter library-refresh${refreshing ? " is-refreshing" : ""}`}
               onClick={handleRefresh}
               disabled={refreshing}
@@ -478,6 +695,71 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
               <span className="library-refresh-icon" aria-hidden="true">↻</span>刷新
             </button>
           </div>
+        </div>
+
+        <div className="library-toolbar">
+          <div className="library-search">
+            <span className="library-search-icon" aria-hidden="true">⌕</span>
+            <input
+              ref={searchInputRef}
+              type="search"
+              value={queryInput}
+              onChange={(event) => setQueryInput(event.target.value)}
+              placeholder="搜索标题 / 提示词 / 任务 ID（按 / 聚焦）"
+              aria-label="搜索作品"
+            />
+            {queryInput ? (
+              <button
+                type="button"
+                className="library-search-clear"
+                onClick={() => {
+                  setQueryInput("");
+                  setAppliedQuery("");
+                  searchInputRef.current?.focus();
+                }}
+                aria-label="清除搜索"
+              >✕</button>
+            ) : null}
+          </div>
+          <div className="library-sort">
+            <Select
+              size="sm"
+              value={sort}
+              aria-label="排序方式"
+              title="排序方式"
+              onChange={(event) => setSort(event.target.value)}
+            >
+              {SORT_OPTIONS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+            </Select>
+          </div>
+          <div className="library-type">
+            <Select
+              size="sm"
+              value={filter}
+              aria-label="作品类型"
+              title="作品类型"
+              onChange={(event) => setFilter(event.target.value)}
+            >
+              {filters.map(([key, label, count]) => (
+                <option key={key} value={key}>{label}（{count}）</option>
+              ))}
+            </Select>
+          </div>
+          {selectMode ? (
+            <div className="library-batch-actions">
+              <span className="library-batch-count">已选 {selectedCount} 个</span>
+              <button type="button" className="mini-button" onClick={toggleSelectPage}>
+                {allPageSelected ? "取消本页" : "全选本页"}
+              </button>
+              <button type="button" className="mini-button" disabled={!downloadableSelected.length} onClick={batchDownload}>
+                批量下载
+              </button>
+              <button type="button" className="mini-button danger-outline" disabled={!selectedCount} onClick={requestBatchDelete}>
+                批量删除
+              </button>
+              <button type="button" className="mini-button" onClick={exitSelectMode}>退出批量</button>
+            </div>
+          ) : null}
         </div>
 
         {(filtersOpen || hasAdvancedFilters) && (
@@ -510,6 +792,7 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
               <option value="active">排队 / 生成中</option>
               <option value="success">成功</option>
               <option value="failed">失败</option>
+              <option value="canceled">已取消 / 中断</option>
             </Select>
           </label>
           {hasAdvancedFilters && (
@@ -530,22 +813,28 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
         )}
 
         {orderedJobs.length > 0 ? (
-          <div className={`library-grid${loading ? " is-loading" : ""}`} ref={gridRef} aria-busy={loading}>
+          <div className={`library-grid${loading ? " is-loading" : ""}${selectMode ? " is-selecting" : ""}`} ref={gridRef} aria-busy={loading}>
             {orderedJobs.map((job, index) => {
               const active = ["queued", "running"].includes(job.status);
               const imageJob = isImageJob(job);
               const videoSeconds = formatVideoSeconds(job.params?.frames);
               const workflow = workflowForParams(job.params || {});
               const workflowName = workflowLabel(workflow);
+              const checked = Boolean(selectedJobs[job.id]);
+              const origin = job.origin === "drama" ? "drama" : "studio";
               return (
                 <article
                   key={job.id}
-                  className={`library-card${job.id === selectedJobId ? " selected" : ""}${librarySort.dragIndex === index ? " sorting-dragging" : ""}${librarySort.overIndex === index ? " sorting-over" : ""}`}
-                  {...librarySort.dropProps(index)}
+                  className={`library-card${job.id === selectedJobId ? " selected" : ""}${checked ? " is-checked" : ""}${dragEnabled && librarySort.dragIndex === index ? " sorting-dragging" : ""}${dragEnabled && librarySort.overIndex === index ? " sorting-over" : ""}`}
+                  {...(dragEnabled ? librarySort.dropProps(index) : {})}
                 >
                   <div
                     className={`library-thumb${job.output_available || active ? " clickable" : ""}`}
                     onClick={() => {
+                      if (selectMode) {
+                        toggleSelectJob(job);
+                        return;
+                      }
                       if (job.output_available) setPreviewId(job.id);
                       else if (active) onOpen?.(job);
                       else toast("该任务还没有可预览的输出。", "warning");
@@ -559,14 +848,30 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
                       <span className="library-workflow-badge" data-workflow={workflow} title={`工作流：${workflowName}`}>
                         {workflowName}
                       </span>
+                      <span className="library-origin-badge" data-origin={origin} title={`来源：${origin === "drama" ? "短剧创作" : "创作台"}`}>
+                        {origin === "drama" ? "短剧" : "创作台"}
+                      </span>
                       <span className="library-status" data-status={job.status}>
                         {STATUS_LABELS[job.status] || job.status}
                       </span>
                     </div>
-                    <span className="sort-handle library-sort-handle" aria-label="拖动排序" {...librarySort.handleProps(index)}>⠿</span>
-                    {job.output_available && (
+                    {selectMode ? (
+                      <button
+                        type="button"
+                        className={`library-select-check${checked ? " checked" : ""}`}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          toggleSelectJob(job);
+                        }}
+                        aria-pressed={checked}
+                        aria-label={checked ? "取消选择" : "选择该作品"}
+                      >{checked ? "✓" : ""}</button>
+                    ) : dragEnabled ? (
+                      <span className="sort-handle library-sort-handle" aria-label="拖动排序" {...librarySort.handleProps(index)}>⠿</span>
+                    ) : null}
+                    {job.output_available && !selectMode ? (
                       <span className="library-play" aria-hidden="true">{isVideo(job) ? "▶" : "⤢"}</span>
-                    )}
+                    ) : null}
                   </div>
                   <div className="library-info">
                     <strong className="library-title" title={job.title}>{job.title || job.id}</strong>
@@ -582,12 +887,16 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
                         type="button"
                         className="mini-button library-primary-action"
                         onClick={() => {
+                          if (selectMode) {
+                            toggleSelectJob(job);
+                            return;
+                          }
                           if (job.output_available) setPreviewId(job.id);
                           else if (active) onOpen?.(job);
                           else toast("该任务还没有可预览的输出。", "warning");
                         }}
                       >
-                        {active ? "查看进度" : "预览"}
+                        {selectMode ? (checked ? "已选择" : "选择") : active ? "查看进度" : "预览"}
                       </button>
                       <div className="library-secondary-actions">
                         {job.params && (
@@ -651,9 +960,7 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
             })}
           </div>
         ) : loading ? (
-          <div className="library-empty">
-            <strong>正在加载作品…</strong>
-          </div>
+          <SkeletonGrid />
         ) : loadError ? (
           <div className="library-empty">
             <strong>作品库加载失败</strong>
@@ -662,58 +969,56 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
           </div>
         ) : (
           <div className="library-empty">
-            <strong>{counts.all ? (hasAdvancedFilters ? "没有符合筛选条件的作品" : "这个分类下还没有作品") : "作品库还是空的"}</strong>
-            <span>回到创作台生成第一个作品，完成后会自动收进作品库。</span>
-            <button type="button" className="button model-path-button" onClick={() => onOpen?.(null)}>去创作</button>
+            <strong>{library.totalAll ? (hasAnyFilter ? "没有符合筛选条件的作品" : "这个分类下还没有作品") : "作品库还是空的"}</strong>
+            <span>
+              {appliedQuery
+                ? `没有找到与「${appliedQuery}」匹配的作品，试试更换关键词或清除筛选。`
+                : "回到创作台生成第一个作品，完成后会自动收进作品库。"}
+            </span>
+            {hasAnyFilter ? (
+              <button
+                type="button"
+                className="button model-path-button"
+                onClick={() => {
+                  setFilter("all");
+                  setOriginFilter("all");
+                  setWorkflowFilter("");
+                  setCheckpointFilter("");
+                  setLoraFilter("");
+                  setStatusFilter("");
+                  setQueryInput("");
+                  setAppliedQuery("");
+                }}
+              >清除全部条件</button>
+            ) : (
+              <button type="button" className="button model-path-button" onClick={() => onOpen?.(null)}>去创作</button>
+            )}
           </div>
         )}
 
-        {library.total > 0 ? (
-          <nav className="library-pager" aria-label="作品库分页">
-            <span className="library-pager-summary">
-              共 {library.total} 个作品 · 第 {page} / {totalPages} 页
-            </span>
-            <div className="library-pager-controls">
-              <label className="library-pager-size">
-                <span>每页</span>
-                <Select size="sm" value={String(pageSize)} onChange={(event) => setPageSize(Number(event.target.value) || 24)}>
-                  {PAGE_SIZES.map((size) => <option key={size} value={size}>{size} 个</option>)}
-                </Select>
-              </label>
-              <button
-                type="button"
-                className="mini-button"
-                disabled={page <= 1 || loading}
-                onClick={() => setPage((current) => Math.max(1, current - 1))}
-              >上一页</button>
-              <div className="library-pager-pages">
-                {pageNumbers(page, totalPages).map((value, index) => (value === 0 ? (
-                  <span key={`gap-${index}`} className="library-pager-gap" aria-hidden="true">…</span>
-                ) : (
-                  <button
-                    key={value}
-                    type="button"
-                    className={`library-pager-page${value === page ? " active" : ""}`}
-                    aria-current={value === page ? "page" : undefined}
-                    disabled={loading && value !== page}
-                    onClick={() => setPage(value)}
-                  >{value}</button>
-                )))}
-              </div>
-              <button
-                type="button"
-                className="mini-button"
-                disabled={page >= totalPages || loading}
-                onClick={() => setPage((current) => Math.min(totalPages, current + 1))}
-              >下一页</button>
-            </div>
-          </nav>
-        ) : null}
+        <Pagination
+          className="library-pager-main"
+          page={page}
+          pageSize={pageSize}
+          total={library.total}
+          unit="个作品"
+          disabled={loading}
+          onPageChange={setPage}
+          onPageSizeChange={(size) => setPageSize(size)}
+        />
       </section>
 
       {previewJob && (
         <div className="library-modal-backdrop" onClick={() => setPreviewId(null)}>
-          <div className="library-modal" onClick={(e) => e.stopPropagation()}>
+          <div
+            ref={previewModalRef}
+            className="library-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`预览 ${previewJob.title || previewJob.id}`}
+            tabIndex={-1}
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="library-modal-head">
               <div>
                 <span className="eyebrow">PREVIEW</span>
@@ -755,6 +1060,18 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
       )}
 
       {promptJob && <LibraryPromptModal job={promptJob} onClose={() => setPromptId(null)} />}
+
+      <ConfirmDialog
+        open={batchConfirmOpen}
+        title="批量删除作品"
+        message={`确定要删除选中的 ${deletableSelected.length} 个作品吗？`}
+        detail="对应的输出文件、日志和参数快照也会一并删除，此操作不可恢复。"
+        confirmLabel={batchBusy ? "正在删除…" : "确认删除"}
+        cancelLabel="取消"
+        tone="danger"
+        onConfirm={confirmBatchDelete}
+        onCancel={() => { if (!batchBusy) setBatchConfirmOpen(false); }}
+      />
     </div>
   );
 }

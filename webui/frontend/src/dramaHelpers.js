@@ -394,6 +394,8 @@ function videoBasePayload(project) {
   const { width, height } = alignedResolution(project.aspect, project.megapixels);
   return {
     mode: "t2va",
+    origin: "drama",
+    drama_project_id: project?.id || "",
     precision: project.precision || "int4",
     prompt: "",
     negative_prompt: "",
@@ -533,6 +535,8 @@ export function buildAssetImagePayload(project, asset, kind, models) {
   ];
   return {
     mode: "image",
+    origin: "drama",
+    drama_project_id: project?.id || "",
     precision: preset.precision,
     prompt: (kind === "character" ? characterPrompt : scenePrompt).filter(Boolean).join("\n"),
     negative_prompt: "低清晰度，畸形，多余肢体，错误手指，文字，字幕，标志，水印，模糊",
@@ -630,6 +634,8 @@ export function buildKeyframePayload(project, shot, models) {
     .map((path) => ({ path, name: basename(path), kind: "image" }));
   return {
     mode: "image",
+    origin: "drama",
+    drama_project_id: project?.id || "",
     precision: preset.precision,
     prompt: composeShotPrompt(project, shot),
     negative_prompt: "低清晰度，畸形，多余肢体，错误手指，文字，字幕，标志，水印，模糊",

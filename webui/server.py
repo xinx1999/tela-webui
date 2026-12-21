@@ -8,6 +8,7 @@ import os
 import queue
 import re
 import secrets
+import shlex
 import shutil
 import struct
 import subprocess
@@ -18,10 +19,11 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import webbrowser
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 try:
     from .model_files import (
@@ -32,7 +34,11 @@ try:
     from .model_downloads import ModelDownloadManager
     from .engine_upgrade import check_latest, compare, start_upgrade, status as upgrade_status
     from . import tela_pull
-    from .tela_caps import probe_tela_capabilities, supports_flag
+    from .tela_caps import (
+        derive_capabilities,
+        probe_tela_capabilities,
+        supports_flag,
+    )
     from .tela_hud import TelaHudParser, is_placeholder_frame, split_hud_row
     from .tela_runtime import prepare_tela_command
 except ImportError:
@@ -44,7 +50,11 @@ except ImportError:
     from model_downloads import ModelDownloadManager
     from engine_upgrade import check_latest, compare, start_upgrade, status as upgrade_status
     import tela_pull
-    from tela_caps import probe_tela_capabilities, supports_flag
+    from tela_caps import (
+        derive_capabilities,
+        probe_tela_capabilities,
+        supports_flag,
+    )
     from tela_hud import TelaHudParser, is_placeholder_frame, split_hud_row
     from tela_runtime import prepare_tela_command
 
@@ -1700,10 +1710,13 @@ class ModelInspector:
             tela = Path(settings["tela_path"])
             if not tela.is_file():
                 system["error"] = "找不到 Tela 可执行文件。"
-                system["capabilities"] = probe_tela_capabilities(
-                    tela,
-                    cwd=APP_ROOT,
-                    env=tela_environment(settings),
+                system["capabilities"] = derive_capabilities(
+                    probe_tela_capabilities(
+                        tela,
+                        cwd=APP_ROOT,
+                        env=tela_environment(settings),
+                    ),
+                    system,
                 )
             else:
                 try:
@@ -1717,10 +1730,13 @@ class ModelInspector:
                     system["error"] = str(error)
 
                 system["gpus"] = self._probe_gpus(tela, settings, system)
-                system["capabilities"] = probe_tela_capabilities(
-                    tela,
-                    cwd=APP_ROOT,
-                    env=tela_environment(settings),
+                system["capabilities"] = derive_capabilities(
+                    probe_tela_capabilities(
+                        tela,
+                        cwd=APP_ROOT,
+                        env=tela_environment(settings),
+                    ),
+                    system,
                 )
 
             validated = scan_and_validate_models(
@@ -3002,6 +3018,76 @@ def _parse_video_codec(value: Any) -> str:
     return text
 
 
+VIDEO_PRESET_NVENC = ("p1", "p2", "p3", "p4", "p5", "p6", "p7")
+VIDEO_PRESET_X264 = (
+    "ultrafast",
+    "superfast",
+    "veryfast",
+    "faster",
+    "fast",
+    "medium",
+    "slow",
+    "slower",
+    "veryslow",
+    "placebo",
+)
+PREVIEW_MODES = ("on", "off", "auto", "taeh3_12", "taeh3_24", "linear")
+
+
+def _parse_video_preset(value: Any) -> str:
+    if value is None:
+        return ""
+    text = str(value).strip().lower()
+    if not text or text == "auto":
+        return ""
+    if text not in VIDEO_PRESET_NVENC and text not in VIDEO_PRESET_X264:
+        raise ApiError(
+            "视频编码预设无效；NVENC 支持 p1–p7，libx264 支持 "
+            + "、".join(VIDEO_PRESET_X264)
+            + "。"
+        )
+    return text
+
+
+def _parse_preview_mode(value: Any) -> str:
+    if value is None:
+        return ""
+    text = str(value).strip().lower()
+    if not text or text == "auto":
+        return ""
+    if text not in PREVIEW_MODES:
+        raise ApiError(
+            "采样预览仅支持 on、off、auto、taeh3_12、taeh3_24 或 linear。"
+        )
+    return text
+
+
+def _parse_vae_path(value: Any, label: str) -> str:
+    if value is None:
+        return ""
+    text = str(value).strip()
+    if not text or text.lower() in {"auto", "off", "none"}:
+        return ""
+    path = Path(text)
+    if not path.is_file():
+        raise ApiError(f"找不到{label}：{text}")
+    return str(path.resolve())
+
+
+def _find_codecopsd_lora(models_dir: Path) -> str:
+    """Locate the CodecOPSD reference-encoding LoRA in `models/loras`."""
+    loras_dir = models_dir / "loras"
+    if not loras_dir.is_dir():
+        return ""
+    try:
+        for candidate in sorted(loras_dir.glob("*.safetensors")):
+            if "codecopsd" in candidate.name.lower() and candidate.is_file():
+                return str(candidate.resolve())
+    except OSError:
+        return ""
+    return ""
+
+
 def _parse_step_cache(value: Any) -> str:
     if value is None:
         return ""
@@ -3373,6 +3459,261 @@ def _append_supported_flag(
         )
     warnings.append(f"当前 Tela 不支持 {flag}，该参数已忽略。")
     return False
+
+
+@dataclass(frozen=True)
+class RenderFlagSpec:
+    """Declarative binding from a normalized payload field to a render CLI flag."""
+
+    flag: str
+    key: str
+    critical: bool = False
+    repeat: bool = False
+    emit_when_true: bool = False
+    allow_zero: bool = False
+    formatter: Callable[[Any], str] | None = None
+    condition: Callable[[dict[str, Any]], bool] | None = None
+
+
+# Ordered declaration of the render flags that simply mirror a normalized field.
+# Special cases (preset ordering, --steps/--knots mutex, --ref/--lora loops,
+# first/last frame, storyboard, extend, audio) stay explicit in build_render_command.
+RENDER_FLAG_SPECS: tuple[RenderFlagSpec, ...] = (
+    RenderFlagSpec("--checkpoint", "checkpoint", critical=True),
+    RenderFlagSpec(
+        "--remake",
+        "remake",
+        condition=lambda normalized: str(normalized.get("remake") or "").lower() == "on",
+        formatter=lambda value: "on",
+    ),
+    RenderFlagSpec("--prompt-neg", "negative_prompt", critical=True),
+    RenderFlagSpec("--text-encoder", "text_encoder", critical=True),
+    RenderFlagSpec(
+        "--image-vae",
+        "image_vae",
+        critical=True,
+        formatter=lambda value: value or "auto",
+        condition=lambda normalized: normalized.get("mode") == "image",
+    ),
+    # Explicit VAE paths must precede `--quant vae-video-dec=...` (tela resets
+    # the decode VAE to its default filename when the quant flag is parsed).
+    RenderFlagSpec("--video-vae", "video_vae"),
+    RenderFlagSpec("--video-vae-decode", "video_vae_decode"),
+    RenderFlagSpec("--audio-vae", "audio_vae"),
+    RenderFlagSpec("--pins", "pins"),
+    RenderFlagSpec("--keyframe-until", "keyframe_until"),
+    RenderFlagSpec(
+        "--knots", "knots", condition=lambda normalized: not normalized.get("auto_schedule")
+    ),
+    RenderFlagSpec(
+        "--shift", "shift", condition=lambda normalized: not normalized.get("auto_schedule")
+    ),
+    RenderFlagSpec("--upscaler", "upscaler", critical=True),
+    RenderFlagSpec("--latent-upscaler", "latent_upscaler", critical=True),
+    RenderFlagSpec("--canvas", "canvas", critical=True),
+    RenderFlagSpec("--mask", "mask", critical=True),
+    RenderFlagSpec(
+        "--denoise",
+        "denoise",
+        critical=True,
+        allow_zero=True,
+        formatter=lambda value: f"{float(value):g}",
+    ),
+    RenderFlagSpec("--diff-diffusion", "diff_diffusion"),
+    RenderFlagSpec("--facefix", "facefix", critical=True, emit_when_true=True),
+    RenderFlagSpec("--controlnet", "controlnet", critical=True),
+    RenderFlagSpec("--control", "control", critical=True),
+)
+
+RENDER_REPEATED_FLAG_SPECS: tuple[RenderFlagSpec, ...] = (
+    RenderFlagSpec("--dial", "dials", repeat=True),
+    RenderFlagSpec("--refmod", "refmods", repeat=True),
+    RenderFlagSpec("--quant", "quant", repeat=True),
+)
+
+RENDER_TAIL_FLAG_SPECS: tuple[RenderFlagSpec, ...] = (
+    RenderFlagSpec("--guidance", "guidance"),
+    RenderFlagSpec("--slg", "slg"),
+    RenderFlagSpec("--spectral", "spectral"),
+    RenderFlagSpec("--ref-tokens", "ref_tokens"),
+    RenderFlagSpec("--ref-mask", "ref_mask"),
+    RenderFlagSpec("--ref-vlm-drop", "ref_vlm_drop"),
+    RenderFlagSpec("--ref-cache", "ref_cache"),
+    RenderFlagSpec("--crf", "crf"),
+    RenderFlagSpec("--pix-fmt", "pix_fmt"),
+    RenderFlagSpec("--video-codec", "video_codec"),
+    RenderFlagSpec("--video-preset", "video_preset"),
+    RenderFlagSpec("--step-cache", "step_cache"),
+    RenderFlagSpec("--metadata", "metadata"),
+    RenderFlagSpec("--name", "name"),
+    RenderFlagSpec("--window-frames", "window_frames"),
+    RenderFlagSpec("--window-overlap", "window_overlap"),
+    RenderFlagSpec("--window-rope", "window_rope"),
+    RenderFlagSpec("--window-blend", "window_blend"),
+    RenderFlagSpec("--cuda-graph", "cuda_graph"),
+    RenderFlagSpec("--swiglu-quant", "swiglu_quant"),
+    RenderFlagSpec("--spark-reblock-reuse", "spark_reblock_reuse"),
+    RenderFlagSpec("--gpu-limit", "gpu_limit"),
+    RenderFlagSpec("--qkv-chunk", "qkv_chunk"),
+    RenderFlagSpec("--preload-codecs", "preload_codecs"),
+    RenderFlagSpec("--refiner-residency", "refiner_residency"),
+    RenderFlagSpec("--dub", "dub"),
+    RenderFlagSpec("--plato-key", "plato_key"),
+    RenderFlagSpec("--dwd-adapter", "dwd_adapter"),
+)
+
+
+def _apply_flag_specs(
+    command: list[str],
+    specs: tuple[RenderFlagSpec, ...],
+    normalized: dict[str, Any],
+    capabilities: dict[str, Any] | None,
+    warnings: list[str],
+) -> None:
+    """Append every flag declared in `specs`, honouring capability gating."""
+    for spec in specs:
+        if spec.condition is not None and not spec.condition(normalized):
+            continue
+        value = normalized.get(spec.key)
+        if spec.emit_when_true:
+            if value:
+                _append_supported_flag(
+                    command,
+                    spec.flag,
+                    (),
+                    capabilities,
+                    warnings,
+                    critical=spec.critical,
+                )
+            continue
+        if spec.repeat:
+            for item in value or []:
+                text = str(item).strip()
+                if text:
+                    _append_supported_flag(
+                        command,
+                        spec.flag,
+                        (text,),
+                        capabilities,
+                        warnings,
+                        critical=spec.critical,
+                    )
+            continue
+        if spec.allow_zero:
+            if value is None or value == "":
+                continue
+        elif spec.formatter is not None:
+            if value is None:
+                continue
+        elif not value:
+            continue
+        text = spec.formatter(value) if spec.formatter else str(value)
+        if not str(text).strip():
+            continue
+        _append_supported_flag(
+            command,
+            spec.flag,
+            (text,),
+            capabilities,
+            warnings,
+            critical=spec.critical,
+        )
+
+
+# Core flags owned by the WebUI contract; extra_args must not override them.
+EXTRA_ARGS_FORBIDDEN_FLAGS: frozenset[str] = frozenset(
+    {
+        "--models",
+        "--checkpoint",
+        "--text-encoder",
+        "--image-vae",
+        "--prompt",
+        "--prompt-neg",
+        "-o",
+        "--output",
+        "--device",
+        "--shots",
+        "--offline",
+        "-h",
+        "--help",
+        "--version",
+    }
+)
+_EXTRA_ARG_FLAG_RE = re.compile(r"^--[a-z0-9][a-z0-9-]*$|^-[a-zA-Z]$", re.IGNORECASE)
+
+
+def _parse_extra_args(value: Any) -> list[str]:
+    """Parse the user-supplied extra CLI args text into tokens."""
+    if value is None:
+        return []
+    if isinstance(value, (list, tuple)):
+        tokens = [str(item).strip() for item in value]
+    else:
+        text = str(value).strip()
+        if not text:
+            return []
+        try:
+            tokens = shlex.split(text, posix=True)
+        except ValueError as error:
+            raise ApiError(f"额外参数格式无效（引号未闭合？）：{error}") from error
+    cleaned = [token for token in tokens if token]
+    if len(cleaned) > 64:
+        raise ApiError("额外参数过长，请控制在 64 个参数以内。")
+    return cleaned
+
+
+def _extra_arg_flag_names(tokens: list[str]) -> list[str]:
+    names: list[str] = []
+    for token in tokens:
+        if not token.startswith("-"):
+            continue
+        name = token.split("=", 1)[0].lower()
+        if _EXTRA_ARG_FLAG_RE.match(name):
+            names.append(name)
+    return names
+
+
+def _audit_extra_args(
+    tokens: list[str],
+    existing_flags: list[str],
+    capabilities: dict[str, Any] | None = None,
+) -> tuple[list[str], list[str]]:
+    """Validate extra CLI tokens against the command the WebUI already built."""
+    warnings: list[str] = []
+    existing = {str(item).lower() for item in existing_flags}
+    provided_set = set(_extra_arg_flag_names(tokens))
+
+    forbidden = sorted(flag for flag in provided_set if flag in EXTRA_ARGS_FORBIDDEN_FLAGS)
+    if forbidden:
+        raise ApiError(
+            "额外参数不能包含 "
+            + "、".join(forbidden)
+            + "；这些参数由界面统一管理，请在对应设置中修改。"
+        )
+
+    combined = existing | provided_set
+    if ("--steps" in provided_set and "--knots" in combined) or (
+        "--knots" in provided_set and "--steps" in combined
+    ):
+        raise ApiError("额外参数与采样设置冲突：Tela 规定 --steps 与 --knots 互斥。")
+    if "--lora" in provided_set and "--lora" in existing:
+        warnings.append("额外参数中的 --lora 会追加在界面 LoRA 之后，Tela 以靠后的值为准。")
+
+    for flag in sorted(provided_set):
+        if flag in existing:
+            warnings.append(f"额外参数 {flag} 与界面设置重复，Tela 以靠后的值为准。")
+
+    if isinstance(capabilities, dict) and capabilities.get("probed"):
+        known = {str(item).lower() for item in (capabilities.get("flags") or [])}
+        unknown = sorted(flag for flag in provided_set if flag not in known)
+        if unknown:
+            warnings.append(
+                "额外参数中的 "
+                + "、".join(unknown)
+                + " 不在当前 Tela 参数表中，请确认拼写或引擎版本。"
+            )
+
+    return list(tokens), warnings
 
 
 def _upscale_source_kind(path: Path) -> str:
@@ -4290,6 +4631,9 @@ def build_render_command(
         if not vae_path.is_file():
             raise ApiError(f"找不到图像 VAE：{image_vae}")
         image_vae = str(vae_path.resolve())
+    video_vae = _parse_vae_path(payload.get("video_vae"), "视频 VAE")
+    video_vae_decode = _parse_vae_path(payload.get("video_vae_decode"), "视频解码 VAE")
+    audio_vae = _parse_vae_path(payload.get("audio_vae"), "音频 VAE")
 
     pins = _parse_pins(payload.get("pins"))
     keyframe_until = _parse_keyframe_until(payload.get("keyframe_until"))
@@ -4333,10 +4677,27 @@ def build_render_command(
     crf = _parse_crf(payload.get("crf"))
     pix_fmt = _parse_pix_fmt(payload.get("pix_fmt"))
     video_codec = _parse_video_codec(payload.get("video_codec"))
+    video_preset = _parse_video_preset(payload.get("video_preset"))
+    preview_mode = _parse_preview_mode(payload.get("preview"))
+    remake = _parse_onoff(payload.get("remake"))
+    if remake == "on" and not video_swap:
+        raise ApiError("Viggle Remake（--remake on）仅支持「视频换人」工作流。")
     step_cache = _parse_step_cache(payload.get("step_cache"))
     metadata = _parse_metadata(payload.get("metadata"))
     name_template = str(payload.get("name") or "").strip()
     ref_tokens = _parse_ref_tokens(payload.get("ref_tokens"))
+    auto_codec_lora = ""
+    if ref_tokens.startswith("codec") and not preset:
+        has_codec_lora = any(
+            "codecopsd" in Path(item["path"]).name.lower() for item in loras
+        )
+        if not has_codec_lora:
+            codec_lora = _find_codecopsd_lora(Path(settings["models_dir"]))
+            if codec_lora:
+                loras.append(
+                    {"path": codec_lora, "strength": 1.0, "modifier": "ref"}
+                )
+                auto_codec_lora = Path(codec_lora).name
     ref_mask = _parse_ref_mask(payload.get("ref_mask"))
     ref_vlm_drop = _parse_onoff(payload.get("ref_vlm_drop"))
     ref_cache = _parse_ref_cache(payload.get("ref_cache"))
@@ -4401,6 +4762,20 @@ def build_render_command(
         structural_warnings.append(
             "H3 主模型使用 INT8 文本编码器，已将 text=w4a8/int4/w4a4/nvfp4 "
             "自动纠正为 text=int8。"
+        )
+    if auto_codec_lora:
+        structural_warnings.append(
+            f"参考编码为 codec，已自动挂载 {auto_codec_lora}（强度 1.0，修饰符 ref）。"
+        )
+    elif ref_tokens.startswith("codec") and not preset and not any(
+        "codecopsd" in Path(item["path"]).name.lower() for item in loras
+    ):
+        structural_warnings.append(
+            "参考编码为 codec，但未找到 CodecOPSD LoRA；请安装 codecopsd_*.safetensors 到 loras 目录。"
+        )
+    if preview_mode == "off":
+        structural_warnings.append(
+            "已关闭采样预览（--preview off）：实时画面与 HUD 进度将不可用。"
         )
     if video_swap:
         if h3_ref2va_swap:
@@ -4509,6 +4884,7 @@ def build_render_command(
                     "多步采样器在长视频分窗模式下需要使用 pin 接缝策略。"
                 )
 
+    extra_args = _parse_extra_args(payload.get("extra_args"))
     normalized: dict[str, Any] = {
         "mode": mode,
         "workflow": workflow,
@@ -4532,6 +4908,9 @@ def build_render_command(
         "loras": loras,
         "text_encoder": text_encoder,
         "image_vae": image_vae if mode == "image" else "",
+        "video_vae": video_vae,
+        "video_vae_decode": video_vae_decode,
+        "audio_vae": audio_vae,
         "pins": pins,
         "keyframe_until": keyframe_until,
         "knots": knots,
@@ -4554,6 +4933,9 @@ def build_render_command(
         "crf": crf,
         "pix_fmt": pix_fmt,
         "video_codec": video_codec,
+        "video_preset": video_preset,
+        "preview": preview_mode,
+        "remake": remake,
         "step_cache": step_cache,
         "metadata": metadata,
         "name": name_template,
@@ -4588,6 +4970,7 @@ def build_render_command(
         "watermark_text": watermark["text"],
         "watermark_image": watermark["image"],
         "watermark_video": watermark["video"],
+        "extra_args": extra_args,
     }
 
     if storyboard:
@@ -4717,9 +5100,9 @@ def build_render_command(
     _append_supported_flag(
         command, "--spark", ("on" if spark else "off",), capabilities, warnings
     )
-    # Tela 的采样预览是 ANSI 虚拟屏幕，只有强制开启才会往管道输出 HUD 帧。
+    # Tela 的采样预览是 ANSI 虚拟屏幕；默认 on 才会往管道输出 HUD 帧。
     _append_supported_flag(
-        command, "--preview", ("on",), capabilities, warnings
+        command, "--preview", (preview_mode or "on",), capabilities, warnings
     )
 
     device = str(settings.get("device", "0"))
@@ -4742,119 +5125,9 @@ def build_render_command(
             _append_supported_flag(
                 command, flag, (value,), capabilities, warnings
             )
-    if checkpoint:
-        _append_supported_flag(
-            command,
-            "--checkpoint",
-            (checkpoint,),
-            capabilities,
-            warnings,
-            critical=True,
-        )
-    if negative_prompt:
-        _append_supported_flag(
-            command,
-            "--prompt-neg",
-            (negative_prompt,),
-            capabilities,
-            warnings,
-            critical=True,
-        )
-    if text_encoder:
-        _append_supported_flag(
-            command,
-            "--text-encoder",
-            (text_encoder,),
-            capabilities,
-            warnings,
-            critical=True,
-        )
-    if mode == "image":
-        _append_supported_flag(
-            command,
-            "--image-vae",
-            (image_vae or "auto",),
-            capabilities,
-            warnings,
-            critical=True,
-        )
-    for flag, value in (
-        ("--pins", pins),
-        ("--keyframe-until", keyframe_until),
-    ):
-        if value:
-            _append_supported_flag(
-                command, flag, (value,), capabilities, warnings
-            )
-    if not auto_schedule:
-        for flag, value in (
-            ("--knots", knots),
-            ("--shift", shift),
-        ):
-            if value:
-                _append_supported_flag(
-                    command, flag, (value,), capabilities, warnings
-                )
-    if upscaler:
-        _append_supported_flag(
-            command,
-            "--upscaler",
-            (upscaler,),
-            capabilities,
-            warnings,
-            critical=True,
-        )
-    if latent_upscaler:
-        _append_supported_flag(
-            command,
-            "--latent-upscaler",
-            (latent_upscaler,),
-            capabilities,
-            warnings,
-            critical=True,
-        )
-    if canvas:
-        _append_supported_flag(
-            command, "--canvas", (canvas,), capabilities, warnings, critical=True
-        )
-    if mask:
-        _append_supported_flag(
-            command, "--mask", (mask,), capabilities, warnings, critical=True
-        )
-    if denoise is not None:
-        _append_supported_flag(
-            command,
-            "--denoise",
-            (f"{denoise:g}",),
-            capabilities,
-            warnings,
-            critical=True,
-        )
-    if diff_diffusion:
-        _append_supported_flag(
-            command,
-            "--diff-diffusion",
-            (diff_diffusion,),
-            capabilities,
-            warnings,
-        )
-    if facefix:
-        _append_supported_flag(
-            command, "--facefix", (), capabilities, warnings, critical=True
-        )
-    if controlnet:
-        _append_supported_flag(
-            command,
-            "--controlnet",
-            (controlnet,),
-            capabilities,
-            warnings,
-            critical=True,
-        )
-    if control:
-        _append_supported_flag(
-            command, "--control", (control,), capabilities, warnings, critical=True
-        )
+    _apply_flag_specs(
+        command, RENDER_FLAG_SPECS, normalized, capabilities, warnings
+    )
     for reference in references:
         reference_spec = reference["path"]
         if h3_ref2va_swap and reference.get("kind") == "video":
@@ -4940,52 +5213,24 @@ def build_render_command(
         _append_supported_flag(
             command, "--lora", ("none",), capabilities, warnings
         )
-    for flag, values in (
-        ("--dial", dials),
-        ("--refmod", refmods),
-        ("--quant", quants),
-    ):
-        for value in values:
-            _append_supported_flag(
-                command, flag, (value,), capabilities, warnings
-            )
-    for flag, value in (
-        ("--guidance", guidance),
-        ("--slg", slg),
-        ("--spectral", spectral),
-        ("--ref-tokens", ref_tokens),
-        ("--ref-mask", ref_mask),
-        ("--ref-vlm-drop", ref_vlm_drop),
-        ("--ref-cache", ref_cache),
-        ("--crf", crf),
-        ("--pix-fmt", pix_fmt),
-        ("--video-codec", video_codec),
-        ("--step-cache", step_cache),
-        ("--metadata", metadata),
-        ("--name", name_template),
-        ("--window-frames", window_frames),
-        ("--window-overlap", window_overlap),
-        ("--window-rope", window_rope),
-        ("--window-blend", window_blend),
-        ("--cuda-graph", cuda_graph),
-        ("--swiglu-quant", swiglu),
-        ("--spark-reblock-reuse", spark_reblock),
-        ("--gpu-limit", gpu_limit),
-        ("--qkv-chunk", qkv_chunk),
-        ("--preload-codecs", preload_codecs),
-        ("--refiner-residency", refiner_residency),
-        ("--dub", dub),
-        ("--plato-key", plato_key),
-        ("--dwd-adapter", dwd_adapter),
-    ):
-        if value:
-            _append_supported_flag(
-                command, flag, (value,), capabilities, warnings
-            )
+    _apply_flag_specs(
+        command, RENDER_REPEATED_FLAG_SPECS, normalized, capabilities, warnings
+    )
+    _apply_flag_specs(
+        command, RENDER_TAIL_FLAG_SPECS, normalized, capabilities, warnings
+    )
     if settings.get("offline"):
         _append_supported_flag(
             command, "--offline", (), capabilities, warnings
         )
+    if extra_args:
+        audited, extra_warnings = _audit_extra_args(
+            extra_args,
+            [item for item in command if item.startswith("-")],
+            capabilities,
+        )
+        command.extend(audited)
+        warnings.extend(extra_warnings)
     command.extend(["-o", str(output_path)])
     normalized["warnings"] = list(dict.fromkeys(warnings))
     metrics = estimate_render_metrics(normalized)
@@ -5017,6 +5262,324 @@ def _preset_has_fold_lora(preset: str, settings: dict[str, Any]) -> bool:
         # 无显式 modifier 时 tela 默认 fold；显式 :fold 也是 fold。
         return modifier in {"", "fold"}
     return False
+
+
+# Payload field -> (flag, fix value, fix label) for capabilities that
+# build_render_command treats as critical (an unsupported flag aborts the render).
+PRECHECK_CRITICAL_CAPABILITY_FIELDS: tuple[tuple[str, str, Any, str], ...] = (
+    ("checkpoint", "--checkpoint", "", "清空主模型"),
+    ("negative_prompt", "--prompt-neg", "", "清空负向提示词"),
+    ("text_encoder", "--text-encoder", "", "清除文本编码器"),
+    ("image_vae", "--image-vae", "", "清除图像 VAE"),
+    ("upscaler", "--upscaler", "", "关闭像素超分"),
+    ("latent_upscaler", "--latent-upscaler", "", "关闭潜空间超分"),
+    ("canvas", "--canvas", "", "清除画布素材"),
+    ("mask", "--mask", "", "清除遮罩"),
+    ("denoise", "--denoise", "", "清除重绘强度"),
+    ("facefix", "--facefix", False, "关闭人脸修复"),
+    ("controlnet", "--controlnet", "", "清除 ControlNet"),
+    ("control", "--control", "", "清除控制素材"),
+)
+
+
+def _precheck_conflict(
+    code: str,
+    severity: str,
+    message: str,
+    fix_label: str = "",
+    fix_patch: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    item: dict[str, Any] = {"code": code, "severity": severity, "message": message}
+    if fix_label and fix_patch:
+        item["fix_label"] = fix_label
+        item["fix_patch"] = dict(fix_patch)
+    return item
+
+
+def _precheck_float(value: Any, default: float | None = None) -> float | None:
+    if value is None or value == "":
+        return default
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _precheck_clean(value: Any) -> str:
+    text = str(value or "").strip()
+    return "" if text.lower() in {"off", "none"} else text
+
+
+def precheck_render_payload(
+    payload: dict[str, Any],
+    settings: dict[str, Any],
+    capabilities: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Collect render conflicts without building the command.
+
+    Returns `{ok, errors, warnings, conflicts}`; each conflict may carry a
+    `fix_label` + `fix_patch` (payload-shaped fields) for one-click repair.
+    """
+    errors: list[dict[str, Any]] = []
+    warnings: list[dict[str, Any]] = []
+
+    def add(
+        severity: str,
+        code: str,
+        message: str,
+        fix_label: str = "",
+        fix_patch: dict[str, Any] | None = None,
+    ) -> None:
+        item = _precheck_conflict(code, severity, message, fix_label, fix_patch)
+        (errors if severity == "error" else warnings).append(item)
+
+    mode = str(payload.get("mode") or "").strip().lower()
+    if mode not in {"ref2va", "fl2va", "t2va", "image"}:
+        add("error", "mode_invalid", "未知生成模式。")
+        return {"ok": False, "errors": errors, "warnings": warnings, "conflicts": list(errors)}
+
+    workflow = str(payload.get("workflow") or "").strip().lower()
+    video_swap = workflow == "character"
+    raw_storyboard = payload.get("storyboard")
+    storyboard_active = isinstance(raw_storyboard, list) and len(raw_storyboard) > 0
+    prompt = str(payload.get("prompt") or "").strip()
+    negative_prompt = str(payload.get("negative_prompt") or "").strip()
+    refs = payload.get("refs") if isinstance(payload.get("refs"), list) else []
+    refmods = payload.get("refmods") if isinstance(payload.get("refmods"), list) else []
+    checkpoint = str(payload.get("checkpoint") or "").strip()
+    preset = str(payload.get("preset") or "").strip()
+    canvas = str(payload.get("canvas") or "").strip()
+    mask = str(payload.get("mask") or "").strip()
+    dub = str(payload.get("dub") or "").strip()
+    extend_clip = str(payload.get("extend_clip") or "").strip()
+    extend_soft = bool(payload.get("extend_soft"))
+    facefix = bool(payload.get("facefix"))
+    latent_upscaler_raw = str(payload.get("latent_upscaler") or "").strip()
+    upscaler_raw = str(payload.get("upscaler") or "").strip()
+    spectral = str(payload.get("spectral") or "").strip()
+    controlnet = str(payload.get("controlnet") or "").strip()
+    dwd_adapter = str(payload.get("dwd_adapter") or "").strip()
+    audio = str(payload.get("audio") or "generate").strip().lower()
+
+    # --- Mode / media dependencies ---
+    if storyboard_active and mode == "image":
+        add("error", "storyboard_image", "H3-Image 模式不支持故事板分镜。",
+            "关闭故事板", {"storyboard": []})
+    if storyboard_active and video_swap:
+        add("error", "storyboard_swap", "视频换人暂不支持故事板分镜。",
+            "关闭故事板", {"storyboard": []})
+    if not storyboard_active and not prompt:
+        add("error", "prompt_missing", "请填写正向提示词。")
+    if mode == "ref2va" and not refs and not refmods:
+        add("error", "ref2va_refs_missing",
+            "Ref2VA 至少需要一张参考图、一个视频、一段音频，或一个已烘焙的 RefMod。",
+            "切换为文生视频", {"mode": "t2va", "workflow": "text"})
+    if (
+        mode == "fl2va"
+        and not str(payload.get("first_frame") or "").strip()
+        and not str(payload.get("last_frame") or "").strip()
+    ):
+        add("error", "fl2va_frames_missing", "FL2VA 模式至少需要首帧或尾帧图片。",
+            "切换为文生视频", {"mode": "t2va", "workflow": "text"})
+    if mode == "image" and any(
+        isinstance(item, dict) and str(item.get("kind") or "") != "image" for item in refs
+    ):
+        add("error", "image_refs_invalid", "H3-Image 模式仅接受图片参考素材。")
+    if not checkpoint:
+        add("error", "checkpoint_missing", "还没有可用的主模型，请先选择主模型。")
+    elif video_swap and not _is_character_swap_checkpoint(checkpoint):
+        add("error", "swap_model_invalid",
+            "视频换人需要使用 H3 Ref2VA（推荐 Singularity）主模型。",
+            "清空主模型", {"checkpoint": ""})
+    if video_swap:
+        video_refs = [
+            item for item in refs if isinstance(item, dict) and item.get("kind") == "video"
+        ]
+        image_refs = [
+            item for item in refs if isinstance(item, dict) and item.get("kind") == "image"
+        ]
+        if not video_refs:
+            add("error", "swap_video_missing", "视频换人需要上传一段带表演的参考视频。")
+        elif len(video_refs) > 1:
+            add("error", "swap_video_multiple", "视频换人一次只能使用一段表演参考视频。")
+        if not image_refs and not refmods:
+            add("error", "swap_image_missing", "视频换人需要人物参考图或角色 RefMod。")
+    if str(payload.get("remake") or "").strip().lower() == "on" and not video_swap:
+        add("error", "remake_requires_swap",
+            "Viggle Remake（--remake on）仅支持「视频换人」工作流。",
+            "关闭 Remake", {"remake": ""})
+
+    # --- Numeric ranges ---
+    steps_raw = payload.get("steps")
+    try:
+        steps_value = int(steps_raw) if steps_raw not in (None, "") else (6 if mode == "image" else 1)
+    except (TypeError, ValueError):
+        steps_value = 1
+    cfg = _precheck_float(payload.get("cfg"), 1.0)
+    if cfg is None:
+        cfg = 1.0
+    if steps_value < 1 or steps_value > 200:
+        add("error", "steps_range", "采样步数应在 1 到 200 之间。")
+    if cfg < 0 or cfg > 20:
+        add("error", "cfg_range", "CFG 应在 0 到 20 之间。")
+    if cfg > 1.0 and not storyboard_active and not negative_prompt:
+        add("error", "cfg_requires_negative",
+            "CFG 大于 1.0 时必须填写负向提示词（Tela 要求）。",
+            "将 CFG 设为 1.0", {"cfg": 1.0, "guidance": "", "slg": ""})
+
+    # --- Long video windowing ---
+    try:
+        frames_value = int(payload.get("frames") or 1)
+    except (TypeError, ValueError):
+        frames_value = 1
+    if mode == "image":
+        frames_value = 1
+    long_video = (
+        mode != "image"
+        and not storyboard_active
+        and frames_value > H3_MAX_SINGLE_PASS_FRAMES
+    )
+    if long_video:
+        beat_count = count_prompt_window_beats(prompt)
+        if beat_count < 2:
+            add("error", "long_video_beats_missing",
+                f"视频约 {frames_value / H3_FPS:.1f} 秒，超过约 22 秒单次稳定上限；"
+                f"请在正向提示词中用 || 拆成至少 2 段（建议约 {recommend_long_video_beats(frames_value)} 段）。")
+        if cfg > 1:
+            add("error", "long_video_cfg_gt1", "长视频分窗模式不支持 CFG > 1.0。",
+                "将 CFG 设为 1.0", {"cfg": 1})
+        raw_frames = str(payload.get("window_frames") or "").strip()
+        raw_overlap = str(payload.get("window_overlap") or "").strip()
+        frames_auto = raw_frames in {"", "0"}
+        overlap_auto = raw_overlap in {"", "0"}
+        if frames_auto != overlap_auto:
+            add("error", "window_half_filled",
+                "长视频自动分窗需要将窗口帧数与窗口重叠同时留空，或同时填写手动值。",
+                "清空窗口参数（自动）", {"window_frames": "", "window_overlap": ""})
+        else:
+            try:
+                window_frames_value = int(raw_frames) if raw_frames else 0
+                window_overlap_value = int(raw_overlap) if raw_overlap else 0
+            except ValueError:
+                window_frames_value, window_overlap_value = 0, 0
+            if window_frames_value and window_overlap_value >= window_frames_value:
+                add("error", "window_overlap_too_big", "窗口重叠必须小于窗口帧数。",
+                    "清空窗口参数（自动）", {"window_frames": "", "window_overlap": ""})
+            elif window_frames_value > H3_MAX_SINGLE_PASS_FRAMES:
+                add("error", "window_frames_too_big",
+                    f"单个窗口不能超过约 22 秒（{H3_MAX_SINGLE_PASS_FRAMES} 帧）。",
+                    "清空窗口参数（自动）", {"window_frames": "", "window_overlap": ""})
+
+    # --- Local edit / facefix ---
+    denoise = _precheck_float(payload.get("denoise"), None)
+    if denoise is not None and denoise < 1 and not canvas:
+        add("error", "denoise_needs_canvas", "局部重绘需要在画布上进行，请先提供画布素材。",
+            "清除重绘强度", {"denoise": ""})
+    if facefix and not (canvas and mask):
+        add("error", "facefix_needs_canvas_mask", "人脸修复需要同时提供画布与遮罩。",
+            "关闭人脸修复", {"facefix": False})
+
+    # --- Extend / dub ---
+    if extend_clip and storyboard_active:
+        add("error", "extend_storyboard", "故事板分镜与视频续写暂不支持同时使用，请二选一。",
+            "清除续写视频", {"extend_clip": ""})
+    if extend_clip and dub:
+        add("error", "extend_dub", "视频续写与配音视频不能同时使用。",
+            "清除续写视频", {"extend_clip": ""})
+    if extend_clip and canvas and not extend_soft:
+        add("error", "extend_canvas_soft",
+            "视频续写与画布重绘同时使用时，需要开启续写软引导（:soft）。",
+            "开启续写软引导", {"extend_soft": True})
+    if not extend_clip and (
+        str(payload.get("extend_frames") or "").strip()
+        or payload.get("extend_at") not in (None, "")
+        or payload.get("extend_no_audio")
+        or extend_soft
+    ):
+        add("error", "extend_options_without_clip", "已填写续写选项，但还没有选择前续视频。",
+            "清空续写选项",
+            {"extend_frames": "", "extend_at": None, "extend_no_audio": False, "extend_soft": False})
+    if workflow == "dub" and not dub:
+        add("error", "dub_missing", "配音重制需要先上传源视频。")
+
+    # --- Format checks ---
+    for field, parser, label in (
+        ("pins", _parse_pins, "关键帧固定"),
+        ("knots", _parse_knots, "关键帧间隔"),
+        ("shift", _parse_shift, "偏移校正"),
+        ("video_preset", _parse_video_preset, "视频编码预设"),
+        ("preview", _parse_preview_mode, "采样预览"),
+    ):
+        raw = payload.get(field)
+        if raw in (None, ""):
+            continue
+        try:
+            parser(raw)
+        except ApiError as error:
+            add("error", f"{field}_invalid", error.message, f"清除{label}", {field: ""})
+
+    # --- Latent upscaler mutex (mirrors tela guards) ---
+    if latent_upscaler_raw.lower() not in {"", "off", "none"}:
+        try:
+            latent_spec = _normalize_latent_upscaler_spec(
+                payload.get("latent_upscaler"), Path(settings["models_dir"])
+            )
+            _validate_latent_upscaler(
+                latent_spec,
+                mode=mode,
+                upscaler=_precheck_clean(upscaler_raw),
+                facefix=facefix,
+                spectral=_precheck_clean(spectral),
+                dub=dub,
+                extend_clip=extend_clip,
+                extend_soft=extend_soft,
+                window_frames=str(payload.get("window_frames") or ""),
+                controlnet=_precheck_clean(controlnet),
+                denoise=denoise,
+                dwd_adapter=dwd_adapter,
+                steps=steps_value,
+                knots=str(payload.get("knots") or ""),
+            )
+        except ApiError as error:
+            add("error", "latent_upscaler_conflict", error.message,
+                "关闭潜空间超分", {"latent_upscaler": ""})
+
+    # --- Pre-quantized checkpoint vs preset LoRA ---
+    if (
+        checkpoint
+        and _is_prequantized_checkpoint(checkpoint)
+        and _preset_has_fold_lora(preset, settings)
+    ):
+        add("error", "prequant_preset_fold",
+            "当前是预量化 INT4/NVFP4 主模型，所选预设内置 :fold LoRA，Tela 会拒绝执行。",
+            "清除预设", {"preset": ""})
+
+    # --- Fixable warnings ---
+    if (
+        mode == "ref2va"
+        and audio == "generate"
+        and any(isinstance(item, dict) and item.get("kind") == "video" for item in refs)
+    ):
+        add("warning", "ref_video_audio_generate",
+            "当前包含参考视频且音频模式为“自动生成”。如需沿用参考视频的声音，请改为“沿用参考音频”。",
+            "沿用参考音频", {"audio": "forced"})
+
+    # --- Engine capability gating (critical flags only) ---
+    if isinstance(capabilities, dict) and capabilities.get("probed"):
+        for field, flag, fix_value, label in PRECHECK_CRITICAL_CAPABILITY_FIELDS:
+            raw = payload.get(field)
+            if field == "image_vae" and mode != "image":
+                continue
+            if not raw:
+                continue
+            if supports_flag(capabilities, flag):
+                continue
+            add("error", f"unsupported_{field}",
+                f"当前 Tela 不支持 {flag}，无法应用所选功能；请升级 Tela 或关闭该选项。",
+                label, {field: fix_value})
+
+    conflicts = [*errors, *warnings]
+    return {"ok": not errors, "errors": errors, "warnings": warnings, "conflicts": conflicts}
 
 
 def preview_render_command(
@@ -5095,7 +5658,7 @@ def public_job_params(params: Any) -> Any:
     return value
 
 
-def public_job(job: dict[str, Any]) -> dict[str, Any]:
+def public_job(job: dict[str, Any], origin: str | None = None) -> dict[str, Any]:
     value = {
         key: item
         for key, item in job.items()
@@ -5103,6 +5666,7 @@ def public_job(job: dict[str, Any]) -> dict[str, Any]:
     }
     value["params"] = public_job_params(job.get("params"))
     value["kind"] = job.get("kind") or "render"
+    value["origin"] = _job_origin(job) if origin is None else origin
     output_path = Path(job.get("output_path") or "")
     value["output_available"] = output_path.is_file()
     if (
@@ -5192,6 +5756,78 @@ def _job_lora_names(params: dict[str, Any]) -> list[str]:
         if name:
             names.append(name)
     return names
+
+
+JOB_ORIGIN_STUDIO = "studio"
+JOB_ORIGIN_DRAMA = "drama"
+
+
+def _normalized_origin(payload: Any) -> str:
+    value = payload.get("origin") if isinstance(payload, dict) else ""
+    text = str(value or "").strip().lower()
+    return JOB_ORIGIN_DRAMA if text == JOB_ORIGIN_DRAMA else JOB_ORIGIN_STUDIO
+
+
+def _job_origin(job: dict[str, Any], drama_job_ids: set[str] | None = None) -> str:
+    """Return which workspace created a job: ``studio`` (创作台) or ``drama`` (短剧)."""
+    explicit = str(job.get("origin") or "").strip().lower()
+    if explicit in {JOB_ORIGIN_STUDIO, JOB_ORIGIN_DRAMA}:
+        return explicit
+    params = job.get("params") if isinstance(job.get("params"), dict) else {}
+    params_origin = str(params.get("origin") or "").strip().lower()
+    if params_origin in {JOB_ORIGIN_STUDIO, JOB_ORIGIN_DRAMA}:
+        return params_origin
+    if drama_job_ids and str(job.get("id") or "") in drama_job_ids:
+        return JOB_ORIGIN_DRAMA
+    return JOB_ORIGIN_STUDIO
+
+
+def collect_drama_job_ids(
+    projects: Any = None,
+    series_list: Any = None,
+) -> set[str]:
+    """Collect job ids that belong to short-drama projects/series.
+
+    Only generation references count (asset generation, shot render/keyframe,
+    extension, episode render). ``source_job_id`` is deliberately ignored:
+    picking a 创作台 work from the library as a drama reference must not
+    reclassify that original work as a drama output.
+    """
+    ids: set[str] = set()
+
+    def add(value: Any) -> None:
+        text = str(value or "").strip()
+        if text:
+            ids.add(text)
+
+    def visit_assets(items: Any) -> None:
+        if not isinstance(items, list):
+            return
+        for asset in items:
+            if isinstance(asset, dict):
+                add(asset.get("generation_job_id"))
+
+    if isinstance(projects, list):
+        for project in projects:
+            if not isinstance(project, dict):
+                continue
+            add(project.get("render_job_id"))
+            visit_assets(project.get("characters"))
+            visit_assets(project.get("scenes"))
+            for shot in project.get("shots") or []:
+                if isinstance(shot, dict):
+                    add(shot.get("job_id"))
+                    add(shot.get("keyframe_job_id"))
+            for extension in project.get("extensions") or []:
+                if isinstance(extension, dict):
+                    add(extension.get("job_id"))
+    if isinstance(series_list, list):
+        for series in series_list:
+            if not isinstance(series, dict):
+                continue
+            visit_assets(series.get("characters"))
+            visit_assets(series.get("scenes"))
+    return ids
 
 
 def _query_int(
@@ -6163,6 +6799,8 @@ class JobManager:
         self.current_process: subprocess.Popen[str] | None = None
         self.current_id: str | None = None
         self.stop_event = threading.Event()
+        # 由 App 注入：返回所有被短剧项目/系列引用的生成任务 id，用于归类旧任务。
+        self.drama_job_ids_provider: Any = None
         self._load()
         self.worker = threading.Thread(target=self._worker_loop, name="tela-worker", daemon=True)
         self.worker.start()
@@ -6282,11 +6920,18 @@ class JobManager:
         checkpoint: str = "",
         lora: str = "",
         status: str = "",
+        origin: str = "",
+        q: str = "",
+        sort: str = "newest",
     ) -> dict[str, Any]:
         """分页返回任务列表，并附带分类计数与筛选项。
 
         不带参数调用时等价于旧的 ``list_jobs()``（按创建时间倒序的前 200 条），
         作品库通过 offset/limit 与筛选参数逐页读取，不再受 200 条上限限制。
+
+        计数与筛选项按「除自身维度外」的其他条件动态收敛：选中「短剧」后，
+        视频/图片计数和工作流、主模型、LoRA 选项只反映短剧作品，避免出现
+        顶部计数与筛选结果互相矛盾。
         """
         self._reconcile_orphans()
         with self.lock:
@@ -6300,59 +6945,163 @@ class JobManager:
                 reverse=True,
             )
 
-        # 分类计数与筛选项基于全部任务，不受当前筛选与分页影响。
-        counts = {"all": len(jobs), "video": 0, "image": 0}
+        provider = self.drama_job_ids_provider
+        drama_ids = set(provider() or ()) if callable(provider) else set()
+        origins = {job.get("id"): _job_origin(job, drama_ids) for job in jobs}
+
+        def job_params(job: dict[str, Any]) -> dict[str, Any]:
+            params = job.get("params")
+            return params if isinstance(params, dict) else {}
+
+        def workflow_label(job: dict[str, Any]) -> str:
+            return JOB_WORKFLOW_LABELS.get(_job_workflow_id(job_params(job)), "")
+
+        def checkpoint_name(job: dict[str, Any]) -> str:
+            return _job_basename(job_params(job).get("checkpoint"))
+
+        def lora_names(job: dict[str, Any]) -> list[str]:
+            return _job_lora_names(job_params(job))
+
+        query_tokens = [token for token in str(q or "").strip().lower().split() if token]
+
+        def job_search_text(job: dict[str, Any]) -> str:
+            params = job_params(job)
+            return " ".join(
+                (
+                    str(job.get("title") or ""),
+                    str(job.get("id") or ""),
+                    str(params.get("prompt") or ""),
+                    str(params.get("negative_prompt") or ""),
+                    str(params.get("name") or ""),
+                )
+            ).lower()
+
+        def match_query(job: dict[str, Any]) -> bool:
+            if not query_tokens:
+                return True
+            haystack = job_search_text(job)
+            return all(token in haystack for token in query_tokens)
+
+        def match_origin(job: dict[str, Any]) -> bool:
+            if origin not in {JOB_ORIGIN_STUDIO, JOB_ORIGIN_DRAMA}:
+                return True
+            return origins.get(job.get("id")) == origin
+
+        def match_category(job: dict[str, Any]) -> bool:
+            if category == "image":
+                return _job_is_image(job)
+            if category == "video":
+                return not _job_is_image(job)
+            return True
+
+        def match_workflow(job: dict[str, Any]) -> bool:
+            return not workflow or workflow_label(job) == workflow
+
+        def match_checkpoint(job: dict[str, Any]) -> bool:
+            return not checkpoint or checkpoint_name(job) == checkpoint
+
+        def match_lora(job: dict[str, Any]) -> bool:
+            return not lora or lora in lora_names(job)
+
+        def match_status(job: dict[str, Any]) -> bool:
+            job_status = job.get("status")
+            if status == "success":
+                return job_status == "completed"
+            if status == "failed":
+                return job_status == "failed"
+            if status == "active":
+                return job_status in {"queued", "running"}
+            if status == "canceled":
+                return job_status in {"canceled", "interrupted"}
+            return True
+
+        predicates = {
+            "origin": match_origin,
+            "category": match_category,
+            "workflow": match_workflow,
+            "checkpoint": match_checkpoint,
+            "lora": match_lora,
+            "status": match_status,
+            "q": match_query,
+        }
+
+        def matches(job: dict[str, Any], skip: tuple[str, ...] = ()) -> bool:
+            return all(
+                predicate(job)
+                for name, predicate in predicates.items()
+                if name not in skip
+            )
+
+        # 分类计数与筛选项基于全部任务，但会按其他已选条件收敛。
+        counts = {"all": 0, "video": 0, "image": 0}
+        origin_counts = {"all": 0, JOB_ORIGIN_STUDIO: 0, JOB_ORIGIN_DRAMA: 0}
         workflows: set[str] = set()
         checkpoints: set[str] = set()
         loras: set[str] = set()
         for job in jobs:
-            counts["image" if _job_is_image(job) else "video"] += 1
-            params = job.get("params") if isinstance(job.get("params"), dict) else {}
-            label = JOB_WORKFLOW_LABELS.get(_job_workflow_id(params), "")
-            if label:
-                workflows.add(label)
-            checkpoint_name = _job_basename(params.get("checkpoint"))
-            if checkpoint_name:
-                checkpoints.add(checkpoint_name)
-            loras.update(_job_lora_names(params))
+            if matches(job, skip=("category",)):
+                counts["all"] += 1
+                counts["image" if _job_is_image(job) else "video"] += 1
+            if matches(job, skip=("origin",)):
+                job_origin = origins.get(job.get("id")) or JOB_ORIGIN_STUDIO
+                origin_counts["all"] += 1
+                origin_counts[job_origin] += 1
+            if matches(job, skip=("workflow",)):
+                label = workflow_label(job)
+                if label:
+                    workflows.add(label)
+            if matches(job, skip=("checkpoint",)):
+                name = checkpoint_name(job)
+                if name:
+                    checkpoints.add(name)
+            if matches(job, skip=("lora",)):
+                loras.update(lora_names(job))
 
-        def matches(job: dict[str, Any]) -> bool:
-            params = job.get("params") if isinstance(job.get("params"), dict) else {}
-            if category == "image" and not _job_is_image(job):
-                return False
-            if category == "video" and _job_is_image(job):
-                return False
-            if workflow and JOB_WORKFLOW_LABELS.get(_job_workflow_id(params), "") != workflow:
-                return False
-            if checkpoint and _job_basename(params.get("checkpoint")) != checkpoint:
-                return False
-            if lora and lora not in _job_lora_names(params):
-                return False
-            job_status = job.get("status")
-            if status == "success" and job_status != "completed":
-                return False
-            if status == "failed" and job_status != "failed":
-                return False
-            if status == "active" and job_status not in {"queued", "running"}:
-                return False
-            return True
+        # 已选中的值即使暂时没有匹配项也保留在选项里，避免下拉框显示为空。
+        if workflow:
+            workflows.add(workflow)
+        if checkpoint:
+            checkpoints.add(checkpoint)
+        if lora:
+            loras.add(lora)
 
-        if category or workflow or checkpoint or lora or status:
-            filtered = [job for job in jobs if matches(job)]
-        else:
-            filtered = jobs
+        filtered = [job for job in jobs if matches(job)]
+        sort_key = str(sort or "newest").strip().lower()
+        if sort_key == "oldest":
+            filtered = sorted(
+                filtered,
+                key=lambda job: job.get("created_at") or "",
+            )
+        elif sort_key == "elapsed":
+            def elapsed_value(job: dict[str, Any]) -> float:
+                if job.get("status") == "running" and job.get("started_epoch"):
+                    return max(0.0, time.time() - float(job["started_epoch"]))
+                return float(job.get("elapsed_s") or 0)
 
+            filtered = sorted(
+                filtered,
+                key=lambda job: (
+                    elapsed_value(job),
+                    job.get("created_at") or "",
+                ),
+                reverse=True,
+            )
         total = len(filtered)
         offset = max(0, offset)
         limit = max(1, limit)
         page = filtered[offset : offset + limit]
         return {
-            "jobs": [public_job(job) for job in page],
+            "jobs": [
+                public_job(job, origin=origins.get(job.get("id")))
+                for job in page
+            ],
             "total": total,
+            "total_all": len(jobs),
             "offset": offset,
             "limit": limit,
             "has_more": offset + len(page) < total,
             "counts": counts,
+            "origin_counts": origin_counts,
             "facets": {
                 "workflows": sorted(workflows),
                 "checkpoints": sorted(checkpoints),
@@ -6471,6 +7220,7 @@ class JobManager:
         job: dict[str, Any] = {
             "id": job_id,
             "kind": str(normalized.get("kind") or "render"),
+            "origin": str(normalized.get("origin") or JOB_ORIGIN_STUDIO),
             "title": clean_title,
             "status": "queued",
             "progress": 0,
@@ -6529,6 +7279,7 @@ class JobManager:
             output_path,
             capabilities=capabilities,
         )
+        normalized["origin"] = _normalized_origin(payload)
         title = f"超分 · {normalized.get('source_name') or Path(source).name}"
         return self._create_command_job(
             command,
@@ -6582,6 +7333,11 @@ class JobManager:
             output_path,
             capabilities=capabilities,
         )
+        origin = _normalized_origin(payload)
+        normalized["origin"] = origin
+        drama_project_id = str(payload.get("drama_project_id") or "").strip()
+        if origin == JOB_ORIGIN_DRAMA and drama_project_id:
+            normalized["drama_project_id"] = drama_project_id[:120]
         if normalized["checkpoint"]:
             valid, message, _ = checkpoint_mode_check(
                 Path(normalized["checkpoint"]),
@@ -6596,6 +7352,8 @@ class JobManager:
             title = title[:71] + "…"
         job: dict[str, Any] = {
             "id": job_id,
+            "kind": "render",
+            "origin": origin,
             "title": title,
             "status": "queued",
             "progress": 0,
@@ -7071,6 +7829,10 @@ class App:
         self.jobs = JobManager(self.settings)
         self.drama = DramaProjectStore()
         self.drama_series = DramaSeriesStore()
+        self.jobs.drama_job_ids_provider = lambda: collect_drama_job_ids(
+            self.drama.list(),
+            self.drama_series.list(),
+        )
         self.downloads = ModelDownloadManager(
             self.settings,
             DATA_DIR / "model_downloads.json",
@@ -7234,6 +7996,15 @@ class App:
             return tela_pull.cancel()
         except RuntimeError as error:
             raise ApiError(str(error), 409) from error
+
+    def precheck_command(self, payload: dict[str, Any]) -> dict[str, Any]:
+        if str(payload.get("kind") or "").strip().lower() == "upscale":
+            return {"ok": True, "errors": [], "warnings": [], "conflicts": []}
+        return precheck_render_payload(
+            payload,
+            self.settings.snapshot(),
+            self.capabilities(),
+        )
 
     def preview_command(self, payload: dict[str, Any]) -> dict[str, Any]:
         result = preview_render_command(
@@ -7865,6 +8636,9 @@ class WebUIHandler(BaseHTTPRequestHandler):
                     checkpoint=(query.get("checkpoint") or [""])[0].strip(),
                     lora=(query.get("lora") or [""])[0].strip(),
                     status=(query.get("status") or [""])[0].strip().lower(),
+                    origin=(query.get("origin") or [""])[0].strip().lower(),
+                    q=(query.get("q") or [""])[0].strip()[:200],
+                    sort=(query.get("sort") or ["newest"])[0].strip().lower(),
                 ),
             )
             return
@@ -8017,6 +8791,9 @@ class WebUIHandler(BaseHTTPRequestHandler):
         path = urllib.parse.urlsplit(self.path).path
         if path == "/api/upload":
             self._send_json(201, self._upload())
+            return
+        if path == "/api/precheck":
+            self._send_json(200, self.app.precheck_command(self._read_json()))
             return
         if path == "/api/preview":
             self._send_json(200, self.app.preview_command(self._read_json()))

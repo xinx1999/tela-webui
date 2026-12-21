@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { postJson, toast } from "./api.js";
 import { workflowForParams, workflowLabel } from "./workflows.js";
+import { Pagination, usePagination } from "./Pagination.jsx";
+import { useFocusTrap } from "./useFocusTrap.js";
 
 const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".webp", ".bmp"]);
 const VIDEO_EXTENSIONS = new Set([".mp4", ".mov", ".webm", ".mkv"]);
@@ -83,6 +85,14 @@ export function LibraryAssetPicker({
     () => new Set(usedJobKey.split("|").filter(Boolean)),
     [usedJobKey]
   );
+  const pager = usePagination(visibleAssets, {
+    resetKey: `${open}|${filter}`,
+    sizeResetKey: String(open),
+  });
+
+  const trapRef = useFocusTrap(open, () => {
+    if (!adopting) onClose?.();
+  });
 
   useEffect(() => {
     if (!open) return undefined;
@@ -90,15 +100,6 @@ export function LibraryAssetPicker({
     setFilter("all");
     return undefined;
   }, [open]);
-
-  useEffect(() => {
-    if (!open) return undefined;
-    const handleKeyDown = (event) => {
-      if (event.key === "Escape" && !adopting) onClose?.();
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [open, adopting, onClose]);
 
   if (!open) return null;
 
@@ -160,10 +161,12 @@ export function LibraryAssetPicker({
   return (
     <div className="asset-picker-backdrop" onMouseDown={() => !adopting && onClose?.()}>
       <section
+        ref={trapRef}
         className="asset-picker"
         role="dialog"
         aria-modal="true"
         aria-label={title}
+        tabIndex={-1}
         onMouseDown={(event) => event.stopPropagation()}
       >
         <header className="asset-picker-head">
@@ -213,47 +216,61 @@ export function LibraryAssetPicker({
 
         <div className="asset-picker-body">
           {visibleAssets.length ? (
-            <div className="asset-picker-grid">
-              {visibleAssets.map(({ job, kind }) => {
-                const isSelected = selected.includes(job.id);
-                const isUsed = used.has(job.id);
-                return (
-                  <button
-                    type="button"
-                    key={job.id}
-                    className={`asset-picker-card${isSelected ? " selected" : ""}${isUsed ? " used" : ""}`}
-                    onClick={() => toggle(job.id)}
-                    disabled={adopting || isUsed}
-                    title={isUsed ? "该作品已经添加" : job.title || job.id}
-                  >
-                    <span className="asset-picker-thumb">
-                      {kind === "image" ? (
-                        <img src={job.output_url} alt={job.title || job.id} loading="lazy" />
-                      ) : kind === "video" ? (
-                        <video src={job.output_url} muted preload="metadata" />
-                      ) : (
-                        <span className="asset-picker-audio">♪</span>
-                      )}
-                      <span className={`ref-kind-badge ref-kind-${kind}`}>
-                        {KIND_LABELS[kind]}
+            <>
+              <div className="asset-picker-grid">
+                {pager.pageItems.map(({ job, kind }) => {
+                  const isSelected = selected.includes(job.id);
+                  const isUsed = used.has(job.id);
+                  return (
+                    <button
+                      type="button"
+                      key={job.id}
+                      className={`asset-picker-card${isSelected ? " selected" : ""}${isUsed ? " used" : ""}`}
+                      onClick={() => toggle(job.id)}
+                      disabled={adopting || isUsed}
+                      title={isUsed ? "该作品已经添加" : job.title || job.id}
+                    >
+                      <span className="asset-picker-thumb">
+                        {kind === "image" ? (
+                          <img src={job.output_url} alt={job.title || job.id} loading="lazy" />
+                        ) : kind === "video" ? (
+                          <video src={job.output_url} muted preload="metadata" />
+                        ) : (
+                          <span className="asset-picker-audio">♪</span>
+                        )}
+                        <span className={`ref-kind-badge ref-kind-${kind}`}>
+                          {KIND_LABELS[kind]}
+                        </span>
+                        {isSelected ? <span className="asset-picker-check">✓</span> : null}
+                        {isUsed ? <span className="asset-picker-used">已添加</span> : null}
                       </span>
-                      {isSelected ? <span className="asset-picker-check">✓</span> : null}
-                      {isUsed ? <span className="asset-picker-used">已添加</span> : null}
-                    </span>
-                    <span className="asset-picker-copy">
-                      <strong>{job.title || job.id}</strong>
-                      <small>
-                        {workflowLabel(workflowForParams(job.params || {}))}
-                        {kind === "video" && videoFramePosition
-                          ? ` · 抽取${videoFramePosition === "last" ? "尾帧" : "首帧"}`
-                          : ""}
-                        {formatDate(job.created_at) ? ` · ${formatDate(job.created_at)}` : ""}
-                      </small>
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
+                      <span className="asset-picker-copy">
+                        <strong>{job.title || job.id}</strong>
+                        <small>
+                          {workflowLabel(workflowForParams(job.params || {}))}
+                          {kind === "video" && videoFramePosition
+                            ? ` · 抽取${videoFramePosition === "last" ? "尾帧" : "首帧"}`
+                            : ""}
+                          {formatDate(job.created_at) ? ` · ${formatDate(job.created_at)}` : ""}
+                        </small>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              {pager.total > pager.pageSize ? (
+                <Pagination
+                  className="asset-picker-pager"
+                  page={pager.page}
+                  pageSize={pager.pageSize}
+                  total={pager.total}
+                  unit="个可用作品"
+                  disabled={adopting}
+                  onPageChange={pager.setPage}
+                  onPageSizeChange={pager.setPageSize}
+                />
+              ) : null}
+            </>
           ) : (
             <div className="asset-picker-empty">
               <strong>{emptyTitle}</strong>

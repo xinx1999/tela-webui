@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
+import { useFocusTrap } from "./useFocusTrap.js";
 
 export function ConfirmDialog({
   open,
@@ -12,23 +13,13 @@ export function ConfirmDialog({
   onCancel,
 }) {
   const [busy, setBusy] = useState(false);
-  const cancelRef = useRef(null);
+  const trapRef = useFocusTrap(open, () => {
+    if (!busy) onCancel?.();
+  });
 
   useEffect(() => {
-    if (!open) return undefined;
-    setBusy(false);
-    const focusTimer = window.setTimeout(() => cancelRef.current?.focus(), 30);
-    return () => window.clearTimeout(focusTimer);
+    if (open) setBusy(false);
   }, [open]);
-
-  useEffect(() => {
-    if (!open) return undefined;
-    const onKeyDown = (event) => {
-      if (event.key === "Escape" && !busy) onCancel?.();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, busy, onCancel]);
 
   if (!open) return null;
 
@@ -49,11 +40,13 @@ export function ConfirmDialog({
       onClick={() => { if (!busy) onCancel?.(); }}
     >
       <div
+        ref={trapRef}
         className="confirm-card"
         role="alertdialog"
         aria-modal="true"
         aria-labelledby="confirm-dialog-title"
         aria-describedby={message || detail ? "confirm-dialog-desc" : undefined}
+        tabIndex={-1}
         onClick={(event) => event.stopPropagation()}
       >
         <div className={`confirm-badge${tone === "danger" ? " danger" : ""}`} aria-hidden="true">
@@ -70,7 +63,6 @@ export function ConfirmDialog({
         </div>
         <div className="confirm-actions">
           <button
-            ref={cancelRef}
             type="button"
             className="button secondary-button"
             onClick={() => onCancel?.()}

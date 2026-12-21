@@ -252,6 +252,54 @@ function playChime(failed = false) {
   }
 }
 
+// Map precheck `fix_patch` keys (payload/snake_case) back to creative state fields.
+const FIX_PATCH_FIELD_MAP = {
+  mode: "mode", workflow: "workflow", prompt: "prompt", negative_prompt: "negativePrompt",
+  checkpoint: "checkpoint", preset: "preset", steps: "steps", cfg: "cfg", seed: "seed",
+  sampler: "sampler", audio: "audio", spark: "spark", frames: "frames",
+  guidance: "guidance", slg: "slg", spectral: "spectral",
+  latent_upscaler: "latentUpscaler", upscaler: "upscaler",
+  canvas: "canvas", mask: "mask", denoise: "denoise",
+  facefix: "facefix", controlnet: "controlnet", control: "control",
+  pins: "pins", keyframe_until: "keyframeUntil", knots: "knots", shift: "shift",
+  window_frames: "windowFrames", window_overlap: "windowOverlap",
+  window_rope: "windowRope", window_blend: "windowBlend",
+  video_codec: "videoCodec", metadata: "metadata", refiner_residency: "refinerResidency",
+  extend_frames: "extendFrames", extend_at: "extendAt",
+  extend_no_audio: "extendNoAudio", extend_soft: "extendSoft",
+  crf: "crf", pix_fmt: "pixFmt", ref_tokens: "refTokens", name: "name",
+  video_vae: "videoVae", video_vae_decode: "videoVaeDecode", audio_vae: "audioVae",
+  video_preset: "videoPreset", preview: "previewMode", remake: "remake",
+};
+
+function payloadFixToCreative(patch) {
+  const next = {};
+  for (const [key, value] of Object.entries(patch || {})) {
+    if (key === "storyboard") {
+      next.storyboard = Array.isArray(value) ? value : [];
+      next.storyboardEnabled = Array.isArray(value) && value.length > 0;
+      continue;
+    }
+    if (key === "extend_clip") {
+      next.extendClip = value || "";
+      next.extendClipName = "";
+      next.extendClipUrl = "";
+      continue;
+    }
+    if (key === "extend_at") {
+      next.extendAt = value === null || value === undefined ? "" : value;
+      continue;
+    }
+    if (["dials", "refmods", "quant"].includes(key) && Array.isArray(value)) {
+      next[FIX_PATCH_FIELD_MAP[key] || key] = value.join(" ");
+      continue;
+    }
+    const mapped = FIX_PATCH_FIELD_MAP[key];
+    if (mapped) next[mapped] = value;
+  }
+  return next;
+}
+
 export default function App() {
   const { data, loading, refresh, setData } = useBootstrap();
   const settings = data?.settings || null;
@@ -273,6 +321,7 @@ export default function App() {
     watermarkImage: DEFAULTS.watermarkImage,
     watermarkVideo: DEFAULTS.watermarkVideo,
     checkpoint: "", preset: "", textEncoder: "", imageVae: "", upscaler: "", latentUpscaler: "",
+    videoVae: "", videoVaeDecode: "", audioVae: "", videoPreset: "", previewMode: "", remake: "",
     customRes: false, customWidth: 1312, customHeight: 736,
     pins: "", keyframeUntil: "", knots: "", shift: "",
     canvas: "", mask: "", denoise: "", diffDiffusion: "", controlnet: "", control: "", facefix: false,
@@ -281,7 +330,7 @@ export default function App() {
     refTokens: "", refMask: "", refVlmDrop: "", refCache: "",
     windowFrames: "", windowOverlap: "", windowRope: "", windowBlend: "",
     cudaGraph: "", swiglu: "", sparkReblock: "", gpuLimit: "", qkvChunk: "", preloadCodecs: "",
-    refinerResidency: "", dub: "", dubName: "", dubUrl: "", platoKey: "", dwdAdapter: "",
+    refinerResidency: "", dub: "", dubName: "", dubUrl: "", platoKey: "", dwdAdapter: "", extraArgs: "",
     storyboardEnabled: false, storyboard: [],
     extendClip: "", extendClipName: "", extendClipUrl: "",
     extendFrames: "", extendAt: "", extendNoAudio: false, extendSoft: false,
@@ -307,6 +356,53 @@ export default function App() {
   const [upgradeInfo, setUpgradeInfo] = useState(null);
   const [step, setStep] = useState(1);
   const [view, setView] = useState("create");
+  // 主视图首次访问才挂载，之后常驻保活，切回时保留筛选、页码与滚动位置。
+  const [visitedViews, setVisitedViews] = useState(() => new Set(["create"]));
+  useEffect(() => {
+    setVisitedViews((previous) => {
+      if (previous.has(view)) return previous;
+      const next = new Set(previous);
+      next.add(view);
+      return next;
+    });
+  }, [view]);
+
+  // 全局快捷键：Ctrl/Cmd+S 保存短剧、/ 聚焦作品库搜索、1-4 切换主视图。
+  useEffect(() => {
+    const onKeyDown = (event) => {
+      const target = event.target;
+      const typing = target instanceof HTMLElement && (
+        ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) || target.isContentEditable
+      );
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "s") {
+        if (view === "drama") {
+          event.preventDefault();
+          window.dispatchEvent(new CustomEvent("tela:drama-save"));
+        }
+        return;
+      }
+      if (typing || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (document.querySelector(".library-modal-backdrop, .asset-picker-backdrop, .modal-backdrop, .examples-modal-backdrop")) return;
+      if (event.key === "/" && view === "library") {
+        const input = document.querySelector(".library-search input");
+        if (input instanceof HTMLInputElement) {
+          event.preventDefault();
+          input.focus();
+          input.select();
+        }
+        return;
+      }
+      if (["1", "2", "3", "4"].includes(event.key)) {
+        const targetView = { "1": "create", "2": "drama", "3": "library", "4": "examples" }[event.key];
+        if (targetView) {
+          event.preventDefault();
+          setView(targetView);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [view]);
   const [dramaImport, setDramaImport] = useState(null);
   const [promptLanguage, setPromptLanguage] = useState(() => {
     try {
@@ -323,6 +419,13 @@ export default function App() {
     estimate: null,
     history: null,
     error: "",
+    loading: false,
+  });
+  const [precheckState, setPrecheckState] = useState({
+    ok: true,
+    errors: [],
+    warnings: [],
+    conflicts: [],
     loading: false,
   });
   const fileInputRef = useRef(null);
@@ -777,6 +880,12 @@ export default function App() {
       preset: creative.preset,
       text_encoder: creative.textEncoder,
       image_vae: creative.imageVae,
+      video_vae: String(creative.videoVae || "").trim(),
+      video_vae_decode: String(creative.videoVaeDecode || "").trim(),
+      audio_vae: String(creative.audioVae || "").trim(),
+      video_preset: creative.videoPreset || "",
+      preview: creative.previewMode || "",
+      remake: creative.remake || "",
       width: resolution.width,
       height: resolution.height,
       frames: mode === "image" ? 1 : effectiveFrames,
@@ -838,6 +947,7 @@ export default function App() {
       dub: creative.dub.trim(),
       plato_key: creative.platoKey.trim(),
       dwd_adapter: creative.dwdAdapter.trim(),
+      extra_args: String(creative.extraArgs || "").trim(),
       storyboard: creative.storyboardEnabled
         ? creative.storyboard.map((shot) => ({
             prompt: neutralizeTemplatePlaceholders(String(shot.prompt || "").trim()),
@@ -899,20 +1009,38 @@ export default function App() {
       setPreviewState({
         command: "", warnings: [], estimate: null, history: null, error: "", loading: false,
       });
+      setPrecheckState({ ok: true, errors: [], warnings: [], conflicts: [], loading: false });
       return undefined;
     }
     const requestId = previewRequest.current + 1;
     previewRequest.current = requestId;
     setPreviewState((prev) => ({ ...prev, loading: true }));
+    setPrecheckState((prev) => ({ ...prev, loading: true }));
     const timer = window.setTimeout(async () => {
+      const payload = collectPayload();
+      let precheck;
       try {
-        const payload = await postJson("/api/preview", collectPayload());
+        precheck = await postJson("/api/precheck", payload);
+      } catch (error) {
+        const conflict = { code: "precheck_failed", severity: "error", message: error.message };
+        precheck = { ok: false, errors: [conflict], warnings: [], conflicts: [conflict] };
+      }
+      if (previewRequest.current !== requestId) return;
+      setPrecheckState({
+        ok: Boolean(precheck.ok),
+        errors: precheck.errors || [],
+        warnings: precheck.warnings || [],
+        conflicts: precheck.conflicts || [],
+        loading: false,
+      });
+      try {
+        const result = await postJson("/api/preview", payload);
         if (previewRequest.current !== requestId) return;
         setPreviewState({
-          command: payload.command || "",
-          warnings: payload.warnings || [],
-          estimate: payload.estimate || null,
-          history: payload.history || null,
+          command: result.command || "",
+          warnings: result.warnings || [],
+          estimate: result.estimate || null,
+          history: result.history || null,
           error: "",
           loading: false,
         });
@@ -1148,12 +1276,32 @@ export default function App() {
 
   useEffect(() => { if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight; }, [logs]);
 
+  const applyPrecheckFix = useCallback((conflict) => {
+    const patch = payloadFixToCreative(conflict?.fix_patch);
+    if (!Object.keys(patch).length) return;
+    setCreative((prev) => ({ ...prev, ...patch }));
+    toast(`已应用修复：${conflict.fix_label || "参数已更新"}`, "success", 2600);
+  }, []);
+
   const onSubmit = async () => {
     if (submitting) return;
-    try { validate(); } catch (error) { toast(error.message, "warning"); return; }
     const payload = collectPayload();
     setSubmitting(true);
     try {
+      const precheck = await postJson("/api/precheck", payload);
+      setPrecheckState({
+        ok: Boolean(precheck.ok),
+        errors: precheck.errors || [],
+        warnings: precheck.warnings || [],
+        conflicts: precheck.conflicts || [],
+        loading: false,
+      });
+      if (!precheck.ok) {
+        const count = (precheck.errors || []).length;
+        toast(`提交前发现 ${count} 项参数冲突，请在「运行前检查」中点击一键修复或调整参数。`, "warning", 6500);
+        return;
+      }
+      try { validate(); } catch (error) { toast(error.message, "warning"); return; }
       const job = await postJson("/api/jobs", payload);
       setSelectedJobId(job.id);
       toast(`任务 ${job.id} 已加入队列。`, "success");
@@ -1301,6 +1449,12 @@ export default function App() {
       preset: params.preset || "",
       textEncoder: params.text_encoder || "",
       imageVae: params.image_vae || "",
+      videoVae: params.video_vae || "",
+      videoVaeDecode: params.video_vae_decode || "",
+      audioVae: params.audio_vae || "",
+      videoPreset: params.video_preset || "",
+      previewMode: params.preview || "",
+      remake: params.remake || "",
       upscaler: params.upscaler || "",
       customRes: true,
       customWidth: width,
@@ -1355,6 +1509,7 @@ export default function App() {
       dubUrl: uploadPreviewUrl(params.dub, params.dub_url),
       platoKey: params.plato_key || "",
       dwdAdapter: params.dwd_adapter || "",
+      extraArgs: params.extra_args || "",
       storyboardEnabled: Array.isArray(params.storyboard) && params.storyboard.length > 0,
       storyboard: (Array.isArray(params.storyboard) ? params.storyboard : []).map((shot) => ({
         prompt: shot.prompt || "",
@@ -1457,6 +1612,7 @@ export default function App() {
   };
 
   const selectedJob = jobs.find((j) => j.id === selectedJobId) || null;
+  const createViewActive = view !== "library" && view !== "examples" && view !== "drama";
 
   return (
     <div className="app-shell">
@@ -1465,79 +1621,110 @@ export default function App() {
         onOpenAIConfig={() => setAiConfigOpen(true)} onCleanupUploads={cleanupUploads}
         onUpgrade={() => { setUpgradeInfo(null); setUpgradeOpen(true); }}
         updateAvailable={Boolean(upgradeInfo?.update_available)} loading={loading} />
-      {view === "library" ? (
-        <LibraryPage
-          jobs={jobs}
-          selectedJobId={selectedJobId}
-          onOpen={(job) => {
-            if (!job) { setView("create"); return; }
-            if (isDramaJobParams(job.params || {})) {
-              setDramaImport({
-                kind: "job",
-                job,
-                token: `job-open-${job.id}-${Date.now()}`,
-              });
-              setView("drama");
-              return;
-            }
-            setSelectedJobId(job.id);
-            // 作品库分页后可能打开不在最近任务列表里的旧作品，先并入当前列表以便预览与操作。
-            setJobs((previous) => (
-              previous.some((item) => item.id === job.id) ? previous : [job, ...previous]
-            ));
-            loadLogs(job.id).catch(() => {});
-            setView("create");
-          }}
-          onReuse={reuseJob}
-          onDelete={onDeleteJob}
-          onCancel={onCancel}
-          onRetry={onRetry}
-          onRefresh={() => refreshJobs().catch(() => {})}
-        />
-      ) : view === "examples" ? (
-        <ExamplePage onApply={applyExample} />
-      ) : view === "drama" ? (
-        <DramaStudio
-          models={models}
-          refmods={refmods}
-          jobs={jobs}
-          settings={settings}
-          initialImport={dramaImport}
-          onImportHandled={() => setDramaImport(null)}
-          onOpenJob={(jobId) => {
-            setSelectedJobId(jobId);
-            loadLogs(jobId).catch(() => {});
-            setView("library");
-          }}
-        />
-      ) : (
-        <div className="main-grid wizard-grid">
-          <CreatorPanel creative={creative} set={set} resolution={resolution} alignedFrames={effectiveFrames}
-            models={models} loras={loras} setLoras={setLoras} refs={refs} setRefs={setRefs}
-            firstFrame={firstFrame} setFirstFrame={setFirstFrame} lastFrame={lastFrame} setLastFrame={setLastFrame}
-            fileInputRef={fileInputRef} preview={previewState.command} previewMeta={previewState}
-            modelReadiness={modelReadiness} invalidModels={invalidModels}
-            onSubmit={onSubmit} submitting={submitting} jobs={jobs}
-            onCancel={onCancel} settings={settings} system={system} onOpenSettings={() => setSettingsOpen(true)}
-            refmods={refmods}
-            onOpenRefModManager={() => setRefModManagerOpen(true)}
-            onUseRefmod={useRefmod}
-            onModeChange={(mode) => applyModeDefault(mode, { notify: true })}
-            onWorkflowChange={applyWorkflow}
-            recipes={recipes}
-            onSaveRecipe={saveRecipe}
-            onApplyRecipe={applyRecipe}
-            onDeleteRecipe={deleteRecipe}
-            loading={loading}
-            promptLanguage={promptLanguage}
-            onPromptLanguageChange={changePromptLanguage}
-            step={step} setStep={setStep} />
-          <OutputPanel selectedJobId={selectedJobId} setSelectedJobId={selectJob}
-            logs={logs} logRef={logRef} selectedJob={selectedJob}
-            onCancel={onCancel} onReuse={reuseJob} onDelete={onDeleteJob} onRetry={onRetry} />
-          <RecentTasksPanel jobs={jobs} selectedJobId={selectedJobId} onSelect={selectJob} onNavigate={setView} />
+      {/* 主视图首次访问才挂载，之后常驻：切回页面时保留筛选、页码与滚动位置。 */}
+      <div className="view-stack">
+        {(visitedViews.has("library") || view === "library") ? (
+        <div
+          className={`view-layer${view === "library" ? " is-active" : ""}`}
+          aria-hidden={view !== "library"}
+          inert={view !== "library"}
+        >
+          <LibraryPage
+            jobs={jobs}
+            selectedJobId={selectedJobId}
+            onOpen={(job) => {
+              if (!job) { setView("create"); return; }
+              if (isDramaJobParams(job.params || {})) {
+                setDramaImport({
+                  kind: "job",
+                  job,
+                  token: `job-open-${job.id}-${Date.now()}`,
+                });
+                setView("drama");
+                return;
+              }
+              setSelectedJobId(job.id);
+              // 作品库分页后可能打开不在最近任务列表里的旧作品，先并入当前列表以便预览与操作。
+              setJobs((previous) => (
+                previous.some((item) => item.id === job.id) ? previous : [job, ...previous]
+              ));
+              loadLogs(job.id).catch(() => {});
+              setView("create");
+            }}
+            onReuse={reuseJob}
+            onDelete={onDeleteJob}
+            onCancel={onCancel}
+            onRetry={onRetry}
+            onRefresh={() => refreshJobs().catch(() => {})}
+          />
         </div>
-      )}
+        ) : null}
+        {(visitedViews.has("examples") || view === "examples") ? (
+        <div
+          className={`view-layer${view === "examples" ? " is-active" : ""}`}
+          aria-hidden={view !== "examples"}
+          inert={view !== "examples"}
+        >
+          <ExamplePage onApply={applyExample} />
+        </div>
+        ) : null}
+        {(visitedViews.has("drama") || view === "drama") ? (
+        <div
+          className={`view-layer${view === "drama" ? " is-active" : ""}`}
+          aria-hidden={view !== "drama"}
+          inert={view !== "drama"}
+        >
+          <DramaStudio
+            models={models}
+            refmods={refmods}
+            jobs={jobs}
+            settings={settings}
+            initialImport={dramaImport}
+            onImportHandled={() => setDramaImport(null)}
+            onOpenJob={(jobId) => {
+              setSelectedJobId(jobId);
+              loadLogs(jobId).catch(() => {});
+              setView("library");
+            }}
+          />
+        </div>
+        ) : null}
+        {(visitedViews.has("create") || createViewActive) ? (
+        <div
+          className={`view-layer${createViewActive ? " is-active" : ""}`}
+          aria-hidden={!createViewActive}
+          inert={!createViewActive}
+        >
+          <div className="main-grid wizard-grid">
+            <CreatorPanel creative={creative} set={set} resolution={resolution} alignedFrames={effectiveFrames}
+              models={models} loras={loras} setLoras={setLoras} refs={refs} setRefs={setRefs}
+              firstFrame={firstFrame} setFirstFrame={setFirstFrame} lastFrame={lastFrame} setLastFrame={setLastFrame}
+              fileInputRef={fileInputRef} preview={previewState.command} previewMeta={previewState}
+              precheck={precheckState} onApplyFix={applyPrecheckFix}
+              modelReadiness={modelReadiness} invalidModels={invalidModels}
+              onSubmit={onSubmit} submitting={submitting} jobs={jobs}
+              onCancel={onCancel} settings={settings} system={system} onOpenSettings={() => setSettingsOpen(true)}
+              refmods={refmods}
+              onOpenRefModManager={() => setRefModManagerOpen(true)}
+              onUseRefmod={useRefmod}
+              onModeChange={(mode) => applyModeDefault(mode, { notify: true })}
+              onWorkflowChange={applyWorkflow}
+              recipes={recipes}
+              onSaveRecipe={saveRecipe}
+              onApplyRecipe={applyRecipe}
+              onDeleteRecipe={deleteRecipe}
+              loading={loading}
+              promptLanguage={promptLanguage}
+              onPromptLanguageChange={changePromptLanguage}
+              step={step} setStep={setStep} />
+            <OutputPanel selectedJobId={selectedJobId} setSelectedJobId={selectJob}
+              logs={logs} logRef={logRef} selectedJob={selectedJob}
+              onCancel={onCancel} onReuse={reuseJob} onDelete={onDeleteJob} onRetry={onRetry} />
+            <RecentTasksPanel jobs={jobs} selectedJobId={selectedJobId} onSelect={selectJob} onNavigate={setView} />
+          </div>
+        </div>
+        ) : null}
+      </div>
       {settingsOpen && (
         <SettingsModal settings={settings} system={system} models={models}
           onClose={() => setSettingsOpen(false)}

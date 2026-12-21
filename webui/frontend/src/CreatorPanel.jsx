@@ -320,6 +320,7 @@ function probeVideoURL(url) {
 function PreflightPanel({
   creative, refs, firstFrame, lastFrame, settings, system, models, refmods = [],
   modelReadiness, invalidModels, resolution, alignedFrames, onOpenSettings, previewMeta, loading = false,
+  precheck = null, onApplyFix,
 }) {
   if (loading) {
     return (
@@ -337,7 +338,24 @@ function PreflightPanel({
   }
   if (!settings) return null;
   const issues = [];
-  const add = (level, text, action) => issues.push({ level, text, action });
+  const normalizeIssue = (text) => String(text || "").replace(/[\s，。；、：:（）()]/g, "");
+  const sameAction = (a, b) => Boolean(a && b && a.label === b.label && a.onClick === b.onClick);
+  const hasAction = (action) => issues.some((item) => sameAction(item.action, action));
+  const add = (level, text, action) => {
+    const key = normalizeIssue(text);
+    const existing = issues.find((item) => {
+      const other = normalizeIssue(item.text);
+      return other === key || other.includes(key) || key.includes(other);
+    });
+    if (existing) {
+      if (!existing.action && action && !hasAction(action)) existing.action = action;
+      if (level === "error") existing.level = "error";
+      if (String(text).length > String(existing.text).length) existing.text = text;
+      return;
+    }
+    // 同一动作（如「打开模型路径」）只在第一条相关问题上展示一次，避免重复按钮。
+    issues.push({ level, text, action: action && hasAction(action) ? null : action });
+  };
   const openSettings = onOpenSettings ? { label: "打开模型路径", onClick: onOpenSettings } : null;
 
   if (!settings?.tela_exists) add("error", "找不到 Tela 可执行文件，请在模型路径中重新选择。", openSettings);
@@ -554,6 +572,16 @@ function PreflightPanel({
     }
   }
 
+  for (const conflict of precheck?.conflicts || []) {
+    add(
+      conflict.severity === "error" ? "error" : "warning",
+      conflict.message,
+      conflict.fix_label && conflict.fix_patch
+        ? { label: conflict.fix_label, onClick: () => onApplyFix?.(conflict) }
+        : null
+    );
+  }
+
   const errors = issues.filter((item) => item.level === "error");
   const warnings = issues.filter((item) => item.level === "warning");
   const state = errors.length ? "error" : warnings.length ? "warn" : "ok";
@@ -604,7 +632,8 @@ function PreflightPanel({
 
 export function CreatorPanel({ creative, set, resolution, alignedFrames,
   loras, setLoras, refs, setRefs, firstFrame, setFirstFrame, lastFrame, setLastFrame,
-  fileInputRef, preview, previewMeta, modelReadiness, invalidModels,
+  fileInputRef, preview, previewMeta, precheck = null, onApplyFix,
+  modelReadiness, invalidModels,
   onSubmit, submitting, jobs, onCancel,
   settings, system, models, onOpenSettings, onModeChange, onWorkflowChange,
   refmods = [], onOpenRefModManager, onUseRefmod, step = 1, setStep,
@@ -944,8 +973,9 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
       crf: "", pixFmt: "", videoCodec: "", stepCache: "", metadata: "", name: "",
       refTokens: "", refMask: "", refVlmDrop: "", refCache: "",
       windowFrames: "", windowOverlap: "", windowRope: "", windowBlend: "",
+      videoVae: "", videoVaeDecode: "", audioVae: "", videoPreset: "", previewMode: "", remake: "",
       cudaGraph: "", swiglu: "", sparkReblock: "", gpuLimit: "", qkvChunk: "", preloadCodecs: "",
-      refinerResidency: "", dub: "", dubName: "", dubUrl: "", platoKey: "", dwdAdapter: "",
+      refinerResidency: "", dub: "", dubName: "", dubUrl: "", platoKey: "", dwdAdapter: "", extraArgs: "",
       storyboardEnabled: false, storyboard: [],
       extendClip: "", extendClipName: "", extendClipUrl: "",
       extendFrames: "", extendAt: "", extendNoAudio: false, extendSoft: false,
@@ -1826,6 +1856,8 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
               alignedFrames={alignedFrames}
               onOpenSettings={onOpenSettings}
               previewMeta={previewMeta}
+              precheck={precheck}
+              onApplyFix={onApplyFix}
               loading={loading}
             />
             )}

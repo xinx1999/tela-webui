@@ -186,10 +186,19 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
         )}
 
         <Group title="量化与编码">
-            <Field label="量化 quant" value={creative.quant} onChange={(v) => set({ quant: v })} placeholder="dit=int8" hint="空格分隔，如 dit=int8 attn=fp8。" disabled={!supports("--quant")} />
+            <Field label="量化 quant" value={creative.quant} onChange={(v) => set({ quant: v })} placeholder="dit=int8" hint="空格分隔，如 dit=int8 attn=fp8 vae-video-dec=int8:bf16 text=int4。" disabled={!supports("--quant")} />
             <Field label="CRF" value={creative.crf} onChange={(v) => set({ crf: v })} type="number" hint="0–51，越小越清晰。" disabled={!supports("--crf")} />
             <Choice label="像素格式" value={creative.pixFmt} onChange={(v) => set({ pixFmt: v })} options={[["yuv420p", "yuv420p"], ["yuv444p", "yuv444p"]]} disabled={!supports("--pix-fmt")} />
             <Choice label="视频编码器" value={creative.videoCodec} onChange={(v) => set({ videoCodec: v })} options={[["auto", "auto（默认）"], ["libx264", "libx264（CPU）"], ["h264_nvenc", "h264_nvenc（显卡）"]]} disabled={!supports("--video-codec")} />
+            <Choice label="编码预设" value={creative.videoPreset || ""} onChange={(v) => set({ videoPreset: v })} options={
+              creative.videoCodec === "h264_nvenc"
+                ? [["p1", "p1（最快）"], ["p2", "p2"], ["p3", "p3"], ["p4", "p4（推荐）"], ["p5", "p5"], ["p6", "p6"], ["p7", "p7（最慢）"]]
+                : [["ultrafast", "ultrafast"], ["superfast", "superfast"], ["veryfast", "veryfast"], ["faster", "faster"], ["fast", "fast"], ["medium", "medium（默认）"], ["slow", "slow"], ["slower", "slower"], ["veryslow", "veryslow"], ["placebo", "placebo"]]
+            } disabled={!supports("--video-preset")} />
+            <Choice label="采样预览" value={creative.previewMode || ""} onChange={(v) => set({ previewMode: v })} options={[["on", "on（实时 HUD，默认）"], ["off", "off（关闭预览）"], ["auto", "auto"], ["taeh3_12", "taeh3_12"], ["taeh3_24", "taeh3_24"], ["linear", "linear"]]} disabled={!supports("--preview")} />
+            <ComboField label="视频 VAE" value={creative.videoVae || ""} onChange={(v) => set({ videoVae: v })} placeholder="自动" options={(models?.vaes || []).filter((item) => item.kind === "video" || item.kind === "unknown").map((item) => ({ value: item.path, label: item.name, title: item.path }))} hint="留空自动；显式路径会排在 --quant vae-video-dec 之前。" disabled={!supports("--video-vae")} />
+            <ComboField label="视频解码 VAE" value={creative.videoVaeDecode || ""} onChange={(v) => set({ videoVaeDecode: v })} placeholder="自动" options={(models?.vaes || []).filter((item) => item.kind === "video" || item.kind === "unknown").map((item) => ({ value: item.path, label: item.name, title: item.path }))} hint="fp16 解码需对应权重；留空跟随 --quant vae-video-dec。" disabled={!supports("--video-vae-decode")} />
+            <ComboField label="音频 VAE" value={creative.audioVae || ""} onChange={(v) => set({ audioVae: v })} placeholder="自动" options={(models?.vaes || []).filter((item) => item.kind === "audio" || item.kind === "unknown").map((item) => ({ value: item.path, label: item.name, title: item.path }))} hint="留空自动。" disabled={!supports("--audio-vae")} />
             <Choice label="元数据" value={creative.metadata} onChange={(v) => set({ metadata: v })} options={[["embed", "embed"], ["sidecar", "sidecar"], ["none", "none"]]} disabled={!supports("--metadata")} />
             <Field label="输出命名" value={creative.name} onChange={(v) => set({ name: v })} placeholder="job-{seed}" hint="文件名模板。" disabled={!supports("--name")} />
         </Group>
@@ -218,6 +227,24 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
             <Field label="QKV 分块" value={creative.qkvChunk} onChange={(v) => set({ qkvChunk: v })} hint="auto / off / N。" disabled={!supports("--qkv-chunk")} />
             <Choice label="预加载编解码" value={creative.preloadCodecs} onChange={(v) => set({ preloadCodecs: v })} options={[["on", "on"], ["off", "off"]]} disabled={!supports("--preload-codecs")} />
             <Choice label="Refiner 驻留" value={creative.refinerResidency} onChange={(v) => set({ refinerResidency: v })} options={[["host", "host"]]} disabled={!supports("--refiner-residency")} />
+        </Group>
+
+        {isCharacter && (
+          <Group title="Viggle Remake">
+            <label className="switch-row inline advanced-switch">
+              <span>
+                <strong>Remake 模式（--remake on）</strong>
+                <small>Viggle Remake 6 步换人/编辑管线；配合关键帧固定 pins 与 keyframe-until 使用。</small>
+              </span>
+              <input type="checkbox" checked={creative.remake === "on"} disabled={!supports("--remake")}
+                onChange={(event) => set({ remake: event.target.checked ? "on" : "" })} />
+              <span className="switch-track" />
+            </label>
+          </Group>
+        )}
+
+        <Group title="额外参数（高级）">
+            <Field label="extra_args" value={creative.extraArgs || ""} onChange={(v) => set({ extraArgs: v })} placeholder="--video-preset p4" hint="原样追加到 tela render 末尾；--models/--checkpoint/-o/--device/--prompt 等核心参数不可覆盖，--steps 与 --knots 互斥。" />
         </Group>
 
         {showModelIntegration && (

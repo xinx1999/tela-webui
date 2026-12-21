@@ -1,10 +1,12 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   api, postJson, toast, basename, alignFramesUp,
   ASPECTS, VIDEO_MEGAPIXELS, SAMPLERS, normalizeMegapixels,
 } from "./api.js";
 import { ConfirmDialog } from "./ConfirmDialog.jsx";
 import { Select } from "./Select.jsx";
+import { Pagination, usePagination } from "./Pagination.jsx";
+import { useFocusTrap } from "./useFocusTrap.js";
 import { LibraryAssetPicker } from "./LibraryAssetPicker.jsx";
 import {
   DRAMA_TABS,
@@ -29,6 +31,8 @@ import {
   recomputeShotChain,
   splitScriptToShots,
 } from "./dramaHelpers.js";
+
+const EMPTY_LIST = [];
 
 const STATUS_TEXT = {
   draft: "草稿",
@@ -107,7 +111,63 @@ function hydrateProjectFromSeries(project, seriesList) {
 }
 
 const DRAMA_TAB_KEY = "tela.drama.tab";
+const DRAMA_SETTINGS_OPEN_KEY = "tela.drama.settings-open";
 const EPISODE_CN_DIGITS = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九"];
+
+function readSettingsOpen() {
+  try {
+    return window.sessionStorage.getItem(DRAMA_SETTINGS_OPEN_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function rememberSettingsOpen(open) {
+  try {
+    window.sessionStorage.setItem(DRAMA_SETTINGS_OPEN_KEY, open ? "1" : "0");
+  } catch {
+    // 本地存储不可用时仅保留本次会话。
+  }
+}
+
+function formatUpdatedAt(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const now = new Date();
+  const pad = (number) => String(number).padStart(2, "0");
+  const sameYear = date.getFullYear() === now.getFullYear();
+  const sameDay = sameYear && date.getMonth() === now.getMonth() && date.getDate() === now.getDate();
+  const clock = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  if (sameDay) return `今天 ${clock}`;
+  return `${sameYear ? "" : `${date.getFullYear()}-`}${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${clock}`;
+}
+
+const SHOT_BUSY_STATUSES = ["queued", "running", "generating", "submitting"];
+const SHOT_FAILED_STATUSES = ["failed", "canceled", "interrupted"];
+
+function shotStage(shot) {
+  if (!shot) return "draft";
+  if (shot.output_url || shot.status === "completed" || shot.status === "rendered") return "done";
+  if (SHOT_BUSY_STATUSES.includes(shot.status)) return "busy";
+  if (SHOT_FAILED_STATUSES.includes(shot.status)) return "failed";
+  return "draft";
+}
+
+function episodeStage(project) {
+  if (!project) return "draft";
+  if (project.render_output_url || ["rendered", "completed"].includes(project.status)) return "done";
+  if (SHOT_BUSY_STATUSES.includes(project.status)) return "busy";
+  if (SHOT_FAILED_STATUSES.includes(project.status)) return "failed";
+  return "draft";
+}
+
+function seriesStage(series) {
+  const episodes = series?.episodes || [];
+  if (episodes.some((item) => episodeStage(item) === "done")) return "done";
+  if (episodes.some((item) => episodeStage(item) === "busy")) return "busy";
+  if (episodes.some((item) => episodeStage(item) === "failed")) return "failed";
+  return "draft";
+}
 
 function parseEpisodeNumberToken(token) {
   const raw = String(token || "").trim();
@@ -445,6 +505,9 @@ function NamePromptDialog({
   inherit = false, onInheritChange, inheritLabel = "",
 }) {
   const inputRef = useRef(null);
+  const trapRef = useFocusTrap(open, () => {
+    if (!busy) onCancel?.();
+  });
   const trimmed = String(value || "").trim();
   const customError = typeof validate === "function" ? String(validate(trimmed) || "") : "";
   const error = !trimmed
@@ -459,15 +522,6 @@ function NamePromptDialog({
     }, 40);
     return () => window.clearTimeout(focusTimer);
   }, [open]);
-
-  useEffect(() => {
-    if (!open) return undefined;
-    const onKeyDown = (event) => {
-      if (event.key === "Escape" && !busy) onCancel?.();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, busy, onCancel]);
 
   if (!open) return null;
 
@@ -486,10 +540,12 @@ function NamePromptDialog({
       }}
     >
       <section
+        ref={trapRef}
         className="modal-card drama-prompt-card"
         role="dialog"
         aria-modal="true"
         aria-label={title}
+        tabIndex={-1}
         onMouseDown={(event) => event.stopPropagation()}
       >
         <header className="modal-header">
@@ -515,6 +571,7 @@ function NamePromptDialog({
               <input
                 id="drama-name-input"
                 ref={inputRef}
+                data-autofocus="true"
                 value={value}
                 placeholder={placeholder}
                 onChange={(event) => onChange(event.target.value)}
@@ -569,6 +626,25 @@ function NamePromptDialog({
   );
 }
 
+function FilterChips({ options, value, onChange, ariaLabel = "状态筛选" }) {
+  return (
+    <div className="drama-filter-chips" role="tablist" aria-label={ariaLabel}>
+      {options.map(([id, label, count]) => (
+        <button
+          key={id}
+          type="button"
+          role="tab"
+          aria-selected={value === id}
+          className={`drama-filter-chip${value === id ? " active" : ""}`}
+          onClick={() => onChange(id)}
+        >
+          {label}<span>{count}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function SeriesCard({ series, onOpen, onDelete }) {
   const episodes = series.episodes || [];
   const first = episodes[0] || {};
@@ -579,6 +655,9 @@ function SeriesCard({ series, onOpen, onDelete }) {
     (inner, shot) => inner + alignFramesUp(Math.round((Number(shot.seconds) || 5) * 24)), 0
   ), 0) / 24;
   const rendered = episodes.filter((item) => ["rendered", "completed"].includes(item.status)).length;
+  const latestUpdated = episodes.reduce((latest, item) => (
+    String(item.updated_at || "") > String(latest || "") ? item.updated_at : latest
+  ), "");
   const handleKeyDown = (event) => {
     if (event.target !== event.currentTarget) return;
     if (event.key === "Enter" || event.key === " ") {
@@ -624,6 +703,7 @@ function SeriesCard({ series, onOpen, onDelete }) {
           <span>{first.aspect || "—"} · {first.megapixels || "—"} MP</span>
           <span>{totalSeconds.toFixed(0)} 秒总时长</span>
           {rendered ? <span className="ok">已成片 {rendered} 集</span> : null}
+          {latestUpdated ? <span className="drama-updated-at">更新 {formatUpdatedAt(latestUpdated)}</span> : null}
         </div>
       </div>
     </article>
@@ -631,7 +711,17 @@ function SeriesCard({ series, onOpen, onDelete }) {
 }
 
 function DramaSeriesHome({ series, onCreate, onOpen, onDelete, onRefresh, refreshing }) {
+  const [statusFilter, setStatusFilter] = useState("all");
   const totalEpisodes = series.reduce((sum, item) => sum + item.episodes.length, 0);
+  const stageCounts = series.reduce((acc, item) => {
+    const stage = seriesStage(item);
+    acc[stage] = (acc[stage] || 0) + 1;
+    return acc;
+  }, {});
+  const filtered = statusFilter === "all"
+    ? series
+    : series.filter((item) => seriesStage(item) === statusFilter);
+  const pager = usePagination(filtered, { resetKey: statusFilter });
   return (
     <>
       <header className="drama-list-head">
@@ -646,11 +736,46 @@ function DramaSeriesHome({ series, onCreate, onOpen, onDelete, onRefresh, refres
         </div>
       </header>
       {series.length ? (
-        <div className="drama-series-grid">
-          {series.map((item) => (
-            <SeriesCard key={item.name} series={item} onOpen={onOpen} onDelete={onDelete} />
-          ))}
-        </div>
+        <>
+          <FilterChips
+            ariaLabel="按短剧状态筛选"
+            value={statusFilter}
+            onChange={setStatusFilter}
+            options={[
+              ["all", "全部", series.length],
+              ["done", "已成片", stageCounts.done || 0],
+              ["busy", "制作中", stageCounts.busy || 0],
+              ["failed", "有失败", stageCounts.failed || 0],
+              ["draft", "草稿", stageCounts.draft || 0],
+            ]}
+          />
+          {filtered.length ? (
+            <>
+              <div className="drama-series-grid">
+                {pager.pageItems.map((item) => (
+                  <SeriesCard key={item.name} series={item} onOpen={onOpen} onDelete={onDelete} />
+                ))}
+              </div>
+              {pager.total > pager.pageSize ? (
+                <Pagination
+                  className="drama-pager"
+                  page={pager.page}
+                  pageSize={pager.pageSize}
+                  total={pager.total}
+                  unit="部短剧"
+                  onPageChange={pager.setPage}
+                  onPageSizeChange={pager.setPageSize}
+                />
+              ) : null}
+            </>
+          ) : (
+            <div className="drama-empty-state drama-list-empty">
+              <strong>没有符合筛选的短剧</strong>
+              <span>当前状态筛选下没有匹配的短剧，试试切换到其他状态。</span>
+              <button type="button" className="mini-button" onClick={() => setStatusFilter("all")}>查看全部短剧</button>
+            </div>
+          )}
+        </>
       ) : (
         <div className="drama-empty-state drama-list-empty">
           <strong>还没有短剧</strong>
@@ -670,6 +795,7 @@ function EpisodeCard({ project, onOpen, onDelete }) {
   const duration = totalFrames / 24;
   const previewUrl = project.render_output_url
     || (project.shots || []).find((shot) => shot.output_url)?.output_url || "";
+  const updatedLabel = formatUpdatedAt(project.updated_at);
   const handleKeyDown = (event) => {
     if (event.target !== event.currentTarget) return;
     if (event.key === "Enter" || event.key === " ") {
@@ -697,6 +823,7 @@ function EpisodeCard({ project, onOpen, onDelete }) {
       <div className="drama-episode-info">
         <strong>{project.episodeLabel}</strong>
         <small>{shotCount} 镜 · {duration.toFixed(1)} 秒</small>
+        {updatedLabel ? <small className="drama-episode-updated">更新 {updatedLabel}</small> : null}
       </div>
       <button
         type="button"
@@ -710,9 +837,23 @@ function EpisodeCard({ project, onOpen, onDelete }) {
 }
 
 function DramaEpisodes({ seriesName, episodes, onOpen, onBack, onCreateEpisode, onDelete, onRefresh, refreshing }) {
+  const [statusFilter, setStatusFilter] = useState("all");
   const ordered = [...episodes].sort(
     (a, b) => episodeNumber(a.episodeLabel) - episodeNumber(b.episodeLabel)
   );
+  const stageCounts = ordered.reduce((acc, item) => {
+    const stage = episodeStage(item);
+    acc[stage] = (acc[stage] || 0) + 1;
+    return acc;
+  }, {});
+  const filtered = statusFilter === "all"
+    ? ordered
+    : ordered.filter((item) => episodeStage(item) === statusFilter);
+  const pager = usePagination(filtered, {
+    resetKey: `${seriesName}|${statusFilter}`,
+    sizeResetKey: seriesName,
+  });
+  const renderedCount = ordered.filter((item) => episodeStage(item) === "done").length;
   return (
     <>
       <header className="drama-list-head drama-episodes-head">
@@ -720,7 +861,7 @@ function DramaEpisodes({ seriesName, episodes, onOpen, onBack, onCreateEpisode, 
           <button type="button" className="mini-button drama-back-link" onClick={onBack}>← 全部短剧</button>
           <span className="eyebrow">EPISODES</span>
           <h1>{seriesName}</h1>
-          <p>{episodes.length} 集 · 点击分集进入角色、场景与分镜编辑</p>
+          <p>{episodes.length} 集{renderedCount ? ` · 已成片 ${renderedCount} 集` : ""} · 点击分集进入角色、场景与分镜编辑</p>
         </div>
         <div className="drama-list-actions">
           <button type="button" className="button model-path-button" onClick={onCreateEpisode}>＋ 新建一集</button>
@@ -728,16 +869,53 @@ function DramaEpisodes({ seriesName, episodes, onOpen, onBack, onCreateEpisode, 
         </div>
       </header>
       {ordered.length ? (
-        <div className="drama-episode-grid">
-          {ordered.map((item) => (
-            <EpisodeCard key={item.id} project={item} onOpen={onOpen} onDelete={onDelete} />
-          ))}
-          <button type="button" className="drama-episode-add" onClick={onCreateEpisode}>
-            <span className="drama-episode-add-mark" aria-hidden="true">＋</span>
-            <strong>新建下一集</strong>
-            <small>继续写后续剧情</small>
-          </button>
-        </div>
+        <>
+          <FilterChips
+            ariaLabel="按分集状态筛选"
+            value={statusFilter}
+            onChange={setStatusFilter}
+            options={[
+              ["all", "全部", ordered.length],
+              ["done", "已成片", stageCounts.done || 0],
+              ["busy", "制作中", stageCounts.busy || 0],
+              ["failed", "失败", stageCounts.failed || 0],
+              ["draft", "草稿", stageCounts.draft || 0],
+            ]}
+          />
+          {filtered.length ? (
+            <>
+              <div className="drama-episode-grid">
+                {pager.pageItems.map((item) => (
+                  <EpisodeCard key={item.id} project={item} onOpen={onOpen} onDelete={onDelete} />
+                ))}
+                {pager.page === pager.totalPages && statusFilter === "all" ? (
+                  <button type="button" className="drama-episode-add" onClick={onCreateEpisode}>
+                    <span className="drama-episode-add-mark" aria-hidden="true">＋</span>
+                    <strong>新建下一集</strong>
+                    <small>继续写后续剧情</small>
+                  </button>
+                ) : null}
+              </div>
+              {pager.total > pager.pageSize ? (
+                <Pagination
+                  className="drama-pager"
+                  page={pager.page}
+                  pageSize={pager.pageSize}
+                  total={pager.total}
+                  unit="集"
+                  onPageChange={pager.setPage}
+                  onPageSizeChange={pager.setPageSize}
+                />
+              ) : null}
+            </>
+          ) : (
+            <div className="drama-empty-state drama-list-empty">
+              <strong>没有符合筛选的分集</strong>
+              <span>当前状态筛选下没有匹配的分集。</span>
+              <button type="button" className="mini-button" onClick={() => setStatusFilter("all")}>查看全部分集</button>
+            </div>
+          )}
+        </>
       ) : (
         <div className="drama-empty-state drama-list-empty drama-episodes-empty">
           <span className="drama-empty-mark" aria-hidden="true">＋</span>
@@ -963,20 +1141,17 @@ function AssetCard({
 
 function AssetPreviewModal({ preview, onClose }) {
   const closeRef = useRef(null);
+  const hasPreview = Boolean(preview?.asset?.ref_url);
+  const trapRef = useFocusTrap(hasPreview, onClose);
 
   useEffect(() => {
+    if (!hasPreview) return undefined;
     const previousOverflow = document.body.style.overflow;
-    const onKeyDown = (event) => {
-      if (event.key === "Escape") onClose();
-    };
     document.body.style.overflow = "hidden";
-    window.addEventListener("keydown", onKeyDown);
-    closeRef.current?.focus();
     return () => {
       document.body.style.overflow = previousOverflow;
-      window.removeEventListener("keydown", onKeyDown);
     };
-  }, [onClose]);
+  }, [hasPreview]);
 
   const asset = preview?.asset;
   if (!asset?.ref_url) return null;
@@ -991,10 +1166,12 @@ function AssetPreviewModal({ preview, onClose }) {
       }}
     >
       <section
+        ref={trapRef}
         className="drama-asset-preview-modal"
         role="dialog"
         aria-modal="true"
         aria-label={`${asset.name}${label}参考图预览`}
+        tabIndex={-1}
       >
         <header className="drama-asset-preview-modal-head">
           <div>
@@ -1005,6 +1182,7 @@ function AssetPreviewModal({ preview, onClose }) {
             ref={closeRef}
             type="button"
             className="icon-button"
+            data-autofocus="true"
             onClick={onClose}
             aria-label="关闭预览"
           >
@@ -1021,6 +1199,7 @@ function AssetPreviewModal({ preview, onClose }) {
 
 function ShotCard({
   index, total, shot, characters, scenes, onChange, onMove, onDelete, onRender, busy,
+  selectable = false, checked = false, onToggleSelect,
 }) {
   const [expanded, setExpanded] = useState(() => !String(shot.prompt || "").trim());
   const selectedAssets = [
@@ -1034,8 +1213,21 @@ function ShotCard({
     scenes,
   }, shot);
   return (
-    <article className={`drama-shot-card${expanded ? " expanded" : ""}`}>
+    <article
+      id={`drama-shot-${shot.id}`}
+      className={`drama-shot-card${expanded ? " expanded" : ""}${checked ? " selected" : ""}`}
+    >
       <header className="drama-shot-head">
+        {selectable ? (
+          <label className="drama-shot-select" title={`选择镜头 ${index + 1}`}>
+            <input
+              type="checkbox"
+              checked={checked}
+              onChange={() => onToggleSelect?.()}
+              aria-label={`选择镜头 ${index + 1}`}
+            />
+          </label>
+        ) : null}
         <button
           type="button"
           className="drama-shot-toggle"
@@ -1410,6 +1602,12 @@ export function DramaStudio({
   const [view, setView] = useState("list");
   const [activeSeries, setActiveSeries] = useState("");
   const [newDialogMode, setNewDialogMode] = useState("series");
+  const [shotFilter, setShotFilter] = useState("all");
+  const [shotSelectMode, setShotSelectMode] = useState(false);
+  const [selectedShotIds, setSelectedShotIds] = useState([]);
+  const [batchShotSeconds, setBatchShotSeconds] = useState(5);
+  const [shotJumpValue, setShotJumpValue] = useState("");
+  const [settingsOpen, setSettingsOpen] = useState(readSettingsOpen);
   const projectRef = useRef(null);
   const tabMemoryRef = useRef(readDramaTabMemory());
   const watchersRef = useRef([]);
@@ -1419,6 +1617,93 @@ export function DramaStudio({
   const handlingRef = useRef(new Set());
   const processedImportRef = useRef("");
   const dirtyRef = useRef(false);
+  const pageRef = useRef(null);
+  const scrollMemoryRef = useRef({});
+  const scrollKeyRef = useRef("");
+  const pendingShotJumpRef = useRef(0);
+
+  // 角色 / 场景 / 分镜 / 续写列表分页：默认每页 20 条，切换项目自动回到第 1 页并重置为 20 条。
+  const projectResetKey = project?.id || "";
+  const characterPager = usePagination(project?.characters || EMPTY_LIST, {
+    resetKey: projectResetKey,
+    sizeResetKey: projectResetKey,
+  });
+  const scenePager = usePagination(project?.scenes || EMPTY_LIST, {
+    resetKey: projectResetKey,
+    sizeResetKey: projectResetKey,
+  });
+  const shotList = project?.shots || EMPTY_LIST;
+  const shotEntries = useMemo(() => {
+    const entries = shotList.map((shot, index) => ({ shot, index }));
+    if (shotFilter === "all") return entries;
+    return entries.filter((entry) => shotStage(entry.shot) === shotFilter);
+  }, [shotList, shotFilter]);
+  const shotPager = usePagination(shotEntries, {
+    resetKey: `${projectResetKey}|${shotFilter}`,
+    sizeResetKey: projectResetKey,
+  });
+  const extensionPager = usePagination(project?.extensions || EMPTY_LIST, {
+    resetKey: projectResetKey,
+    sizeResetKey: projectResetKey,
+  });
+
+  const scrollKey = `${view}|${view === "episodes"
+    ? activeSeries
+    : view === "detail"
+      ? `${project?.id || ""}|${activeTab}`
+      : ""}`;
+
+  // 记住各内部视图的滚动位置；切项目或首次进入某个视图时回到顶部。
+  useEffect(() => {
+    scrollKeyRef.current = scrollKey;
+    const saved = scrollMemoryRef.current[scrollKey] || 0;
+    const restore = () => {
+      if (pageRef.current) pageRef.current.scrollTop = saved;
+    };
+    const frame = window.requestAnimationFrame(() => {
+      restore();
+      window.requestAnimationFrame(restore);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [scrollKey]);
+
+  // 分镜“跳到第 N 镜”：筛选切换后等列表刷新，再翻页并滚动定位。
+  useEffect(() => {
+    const target = pendingShotJumpRef.current;
+    if (!target) return;
+    const position = shotEntries.findIndex((entry) => entry.index === target - 1);
+    if (position < 0) return;
+    pendingShotJumpRef.current = 0;
+    shotPager.setPage(Math.floor(position / shotPager.pageSize) + 1);
+    window.requestAnimationFrame(() => {
+      document.getElementById(`drama-shot-${shotEntries[position].shot.id}`)?.scrollIntoView({
+        block: "center",
+        behavior: "smooth",
+      });
+    });
+  }, [shotEntries, shotPager.pageSize]);
+
+  // 切换项目时清空分镜多选与筛选。
+  useEffect(() => {
+    setSelectedShotIds([]);
+    setShotSelectMode(false);
+    setShotFilter("all");
+    setShotJumpValue("");
+  }, [projectResetKey]);
+
+  // 镜头被删除后，把已选列表里不存在的 id 清理掉。
+  useEffect(() => {
+    setSelectedShotIds((previous) => {
+      if (!previous.length) return previous;
+      const ids = new Set(shotList.map((shot) => shot.id));
+      const next = previous.filter((id) => ids.has(id));
+      return next.length === previous.length ? previous : next;
+    });
+  }, [shotList]);
+
+  const handlePageScroll = (event) => {
+    scrollMemoryRef.current[scrollKeyRef.current] = event.currentTarget.scrollTop;
+  };
 
   const closeAssetPreview = useCallback(() => {
     setAssetPreview(null);
@@ -1706,6 +1991,21 @@ export function DramaStudio({
       setBusy(next);
     }
   }, []);
+
+  const saveProjectNow = useCallback(() => runBusy("save-project", async () => {
+    await persistNow(projectRef.current, { quiet: false });
+    toast("短剧项目已保存。", "success", 3200);
+  }), [persistNow, runBusy]);
+
+  // Ctrl/Cmd+S 保存当前短剧项目（由 App 统一派发事件）。
+  useEffect(() => {
+    const onSaveShortcut = () => {
+      if (view !== "detail" || !projectRef.current) return;
+      saveProjectNow();
+    };
+    window.addEventListener("tela:drama-save", onSaveShortcut);
+    return () => window.removeEventListener("tela:drama-save", onSaveShortcut);
+  }, [saveProjectNow, view]);
 
   const finishWatcher = useCallback(async (watch, job) => {
     const finalStatus = ["completed", "failed", "canceled", "interrupted"].includes(job.status);
@@ -2478,9 +2778,23 @@ export function DramaStudio({
 
   if (loading) {
     return (
-      <div className="drama-page drama-loading">
-        <span className="drama-spinner" />
-        <strong>正在加载短剧项目…</strong>
+      <div className="drama-page drama-loading-page" aria-busy="true" aria-label="正在加载短剧项目">
+        <div className="drama-skeleton-head">
+          <span className="drama-skeleton-line shimmer w-20" />
+          <span className="drama-skeleton-line shimmer w-45 tall" />
+          <span className="drama-skeleton-line shimmer w-35" />
+        </div>
+        <div className="drama-skeleton-grid">
+          {Array.from({ length: 6 }).map((_, index) => (
+            <div className="drama-skeleton-card" key={index}>
+              <div className="drama-skeleton-cover shimmer" />
+              <div className="drama-skeleton-body">
+                <span className="drama-skeleton-line shimmer w-70" />
+                <span className="drama-skeleton-line shimmer w-45" />
+              </div>
+            </div>
+          ))}
+        </div>
       </div>
     );
   }
@@ -2568,7 +2882,7 @@ export function DramaStudio({
   if (view === "list" || (!project && view !== "episodes")) {
     const seriesList = groupDramaSeries(projects);
     return (
-      <div className="drama-page">
+      <div className="drama-page" ref={pageRef} onScroll={handlePageScroll}>
         <DramaSeriesHome
           series={seriesList}
           onCreate={openNewSeriesDialog}
@@ -2613,7 +2927,7 @@ export function DramaStudio({
     const group = groupDramaSeries(projects).find((item) => item.name === activeSeries);
     const episodes = group ? group.episodes : [];
     return (
-      <div className="drama-page">
+      <div className="drama-page" ref={pageRef} onScroll={handlePageScroll}>
         <DramaEpisodes
           seriesName={activeSeries}
           episodes={episodes}
@@ -2671,20 +2985,111 @@ export function DramaStudio({
     0
   );
   const readiness = dramaAssetReadiness(project);
+  const modelName = project.model?.checkpoint
+    ? basename(project.model.checkpoint).replace(/\.[^.]+$/, "")
+    : "";
   const modelLabel = [
+    modelName,
     project.precision?.toUpperCase(),
     `${project.model?.steps || 6} 步`,
     String(project.model?.sampler || "lcm").toUpperCase(),
     (project.model?.loras || []).length ? `${project.model.loras.length} LoRA` : "",
   ].filter(Boolean).join(" · ");
+  const shotStats = (project.shots || []).reduce((acc, shot) => {
+    acc.total += 1;
+    acc[shotStage(shot)] += 1;
+    return acc;
+  }, { total: 0, done: 0, busy: 0, failed: 0, draft: 0 });
 
-  const saveProjectNow = () => runBusy("save-project", async () => {
-    await persistNow(projectRef.current, { quiet: false });
-    toast("短剧项目已保存。", "success", 3200);
-  });
+  const toggleSelectShot = (shotId) => {
+    setSelectedShotIds((previous) => (
+      previous.includes(shotId)
+        ? previous.filter((id) => id !== shotId)
+        : [...previous, shotId]
+    ));
+  };
+
+  const toggleSelectCurrentPage = () => {
+    const pageIds = shotPager.pageItems.map((entry) => entry.shot.id);
+    if (!pageIds.length) return;
+    const allSelected = pageIds.every((id) => selectedShotIds.includes(id));
+    setSelectedShotIds((previous) => (
+      allSelected
+        ? previous.filter((id) => !pageIds.includes(id))
+        : [...new Set([...previous, ...pageIds])]
+    ));
+  };
+
+  const addShot = () => {
+    const last = project.shots[project.shots.length - 1];
+    setCurrentProject({ ...project, shots: [...project.shots, createShot(last)] });
+    setShotFilter("all");
+    pendingShotJumpRef.current = project.shots.length + 1;
+  };
+
+  const jumpToShot = () => {
+    const total = project.shots.length;
+    const target = Math.round(Number(shotJumpValue));
+    if (!total || !Number.isFinite(target)) return;
+    const clamped = Math.max(1, Math.min(total, target));
+    setShotJumpValue("");
+    const position = shotEntries.findIndex((entry) => entry.index === clamped - 1);
+    if (position < 0) {
+      pendingShotJumpRef.current = clamped;
+      setShotFilter("all");
+      return;
+    }
+    shotPager.setPage(Math.floor(position / shotPager.pageSize) + 1);
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        document.getElementById(`drama-shot-${shotEntries[position].shot.id}`)?.scrollIntoView({
+          block: "center",
+          behavior: "smooth",
+        });
+      });
+    });
+  };
+
+  const applyBatchShotSeconds = () => {
+    const current = projectRef.current;
+    if (!current || !selectedShotIds.length) return;
+    const seconds = Math.max(0.2, Math.min(120, Number(batchShotSeconds) || 5));
+    const selectedSet = new Set(selectedShotIds);
+    setCurrentProject({
+      ...current,
+      shots: current.shots.map((shot) => (
+        selectedSet.has(shot.id) ? { ...shot, seconds, status: "draft" } : shot
+      )),
+    });
+    toast(`已把选中的 ${selectedSet.size} 个镜头时长设为 ${seconds} 秒。`, "success", 3600);
+  };
+
+  const requestBatchDeleteShots = () => {
+    if (!selectedShotIds.length) return;
+    const selectedSet = new Set(selectedShotIds);
+    setConfirmDialog({
+      title: "批量删除镜头",
+      message: `确定要删除选中的 ${selectedSet.size} 个镜头吗？`,
+      detail: "删除后无法恢复，剩余镜头会重新排列并刷新承接关系。",
+      confirmLabel: "确认删除",
+      cancelLabel: "取消",
+      tone: "danger",
+      onConfirm: () => {
+        const current = projectRef.current;
+        if (current) {
+          setCurrentProject({
+            ...current,
+            shots: recomputeShotChain(current.shots.filter((shot) => !selectedSet.has(shot.id))),
+          });
+        }
+        setSelectedShotIds([]);
+        setConfirmDialog(null);
+      },
+    });
+  };
 
   return (
-    <div className="drama-page">
+    <div className="drama-page" ref={pageRef} onScroll={handlePageScroll}>
       <section className="drama-head">
         <div className="drama-head-title">
           <span className="eyebrow">{activeSeries ? activeSeries : "DRAMA STUDIO"}</span>
@@ -2745,10 +3150,18 @@ export function DramaStudio({
       <PreflightPanel preflight={preflight} onRefresh={() => runPreflight(projectRef.current)} />
 
       <section className="drama-overview">
-        <details className="drama-settings">
+        <details
+          className="drama-settings"
+          open={settingsOpen}
+          onToggle={(event) => {
+            const nextOpen = event.currentTarget.open;
+            setSettingsOpen(nextOpen);
+            rememberSettingsOpen(nextOpen);
+          }}
+        >
           <summary>
             <span>项目设定</span>
-            <em>{project.aspect} · {project.megapixels} MP · {modelLabel} · 点击展开</em>
+            <em>{project.aspect} · {project.megapixels} MP · {modelLabel} · {settingsOpen ? "点击收起" : "点击展开"}</em>
           </summary>
           <div className="drama-settings-body">
             <label className="drama-wide-field">
@@ -2917,30 +3330,44 @@ export function DramaStudio({
                 onClick={() => {
                   const next = createCharacter(`角色 ${project.characters.length + 1}`);
                   setCurrentProject({ ...project, characters: [...project.characters, next] });
+                  characterPager.setPage(Math.max(1, Math.ceil((project.characters.length + 1) / characterPager.pageSize)));
                 }}
               >
                 ＋ 添加角色
               </button>
             </header>
             {project.characters.length ? (
-              <div className="drama-asset-grid">
-                {project.characters.map((character) => (
-                  <AssetCard
-                    key={character.id}
-                    kind="character"
-                    asset={character}
-                    refmods={refmods}
-                    busy={Boolean(busy[`asset-upload-${character.id}`] || busy[`asset-generate-${character.id}`])}
-                    progress={assetProgress[assetProgressKey(project.id, character.id)]}
-                    onChange={(patch) => updateAsset("character", character.id, patch)}
-                    onDelete={() => deleteAsset("character", character.id)}
-                    onUpload={(file) => uploadAssetImage("character", character.id, file)}
-                    onGenerate={() => generateAssetImage("character", character.id)}
-                    onPreview={setAssetPreview}
-                    onSelectLibrary={() => setAssetLibraryTarget({ kind: "character", id: character.id })}
+              <>
+                <div className="drama-asset-grid">
+                  {characterPager.pageItems.map((character) => (
+                    <AssetCard
+                      key={character.id}
+                      kind="character"
+                      asset={character}
+                      refmods={refmods}
+                      busy={Boolean(busy[`asset-upload-${character.id}`] || busy[`asset-generate-${character.id}`])}
+                      progress={assetProgress[assetProgressKey(project.id, character.id)]}
+                      onChange={(patch) => updateAsset("character", character.id, patch)}
+                      onDelete={() => deleteAsset("character", character.id)}
+                      onUpload={(file) => uploadAssetImage("character", character.id, file)}
+                      onGenerate={() => generateAssetImage("character", character.id)}
+                      onPreview={setAssetPreview}
+                      onSelectLibrary={() => setAssetLibraryTarget({ kind: "character", id: character.id })}
+                    />
+                  ))}
+                </div>
+                {characterPager.total > characterPager.pageSize ? (
+                  <Pagination
+                    className="drama-pager"
+                    page={characterPager.page}
+                    pageSize={characterPager.pageSize}
+                    total={characterPager.total}
+                    unit="个角色"
+                    onPageChange={characterPager.setPage}
+                    onPageSizeChange={characterPager.setPageSize}
                   />
-                ))}
-              </div>
+                ) : null}
+              </>
             ) : (
               <div className="drama-empty-state">
                 <strong>还没有角色</strong>
@@ -2964,30 +3391,44 @@ export function DramaStudio({
                 onClick={() => {
                   const next = createScene(`场景 ${project.scenes.length + 1}`);
                   setCurrentProject({ ...project, scenes: [...project.scenes, next] });
+                  scenePager.setPage(Math.max(1, Math.ceil((project.scenes.length + 1) / scenePager.pageSize)));
                 }}
               >
                 ＋ 添加场景
               </button>
             </header>
             {project.scenes.length ? (
-              <div className="drama-asset-grid">
-                {project.scenes.map((scene) => (
-                  <AssetCard
-                    key={scene.id}
-                    kind="scene"
-                    asset={scene}
-                    refmods={refmods}
-                    busy={Boolean(busy[`asset-upload-${scene.id}`] || busy[`asset-generate-${scene.id}`])}
-                    progress={assetProgress[assetProgressKey(project.id, scene.id)]}
-                    onChange={(patch) => updateAsset("scene", scene.id, patch)}
-                    onDelete={() => deleteAsset("scene", scene.id)}
-                    onUpload={(file) => uploadAssetImage("scene", scene.id, file)}
-                    onGenerate={() => generateAssetImage("scene", scene.id)}
-                    onPreview={setAssetPreview}
-                    onSelectLibrary={() => setAssetLibraryTarget({ kind: "scene", id: scene.id })}
+              <>
+                <div className="drama-asset-grid">
+                  {scenePager.pageItems.map((scene) => (
+                    <AssetCard
+                      key={scene.id}
+                      kind="scene"
+                      asset={scene}
+                      refmods={refmods}
+                      busy={Boolean(busy[`asset-upload-${scene.id}`] || busy[`asset-generate-${scene.id}`])}
+                      progress={assetProgress[assetProgressKey(project.id, scene.id)]}
+                      onChange={(patch) => updateAsset("scene", scene.id, patch)}
+                      onDelete={() => deleteAsset("scene", scene.id)}
+                      onUpload={(file) => uploadAssetImage("scene", scene.id, file)}
+                      onGenerate={() => generateAssetImage("scene", scene.id)}
+                      onPreview={setAssetPreview}
+                      onSelectLibrary={() => setAssetLibraryTarget({ kind: "scene", id: scene.id })}
+                    />
+                  ))}
+                </div>
+                {scenePager.total > scenePager.pageSize ? (
+                  <Pagination
+                    className="drama-pager"
+                    page={scenePager.page}
+                    pageSize={scenePager.pageSize}
+                    total={scenePager.total}
+                    unit="个场景"
+                    onPageChange={scenePager.setPage}
+                    onPageSizeChange={scenePager.setPageSize}
                   />
-                ))}
-              </div>
+                ) : null}
+              </>
             ) : (
               <div className="drama-empty-state">
                 <strong>还没有场景</strong>
@@ -3006,16 +3447,7 @@ export function DramaStudio({
                 <p>{project.shots.length} 镜 · 约 {(totalFrames / 24).toFixed(1)} 秒 · {totalFrames} 帧。勾选角色和场景后，每镜会自动带上对应参考图。</p>
               </div>
               <div className="drama-section-actions">
-                <button
-                  type="button"
-                  className="mini-button"
-                  onClick={() => {
-                    const last = project.shots[project.shots.length - 1];
-                    setCurrentProject({ ...project, shots: [...project.shots, createShot(last)] });
-                  }}
-                >
-                  ＋ 添加镜头
-                </button>
+                <button type="button" className="mini-button" onClick={addShot}>＋ 添加镜头</button>
                 <button
                   type="button"
                   className="button model-path-button"
@@ -3026,6 +3458,28 @@ export function DramaStudio({
                 </button>
               </div>
             </header>
+
+            {project.shots.length ? (
+              <div className="drama-shot-overview">
+                <div
+                  className="drama-shot-progress"
+                  role="img"
+                  aria-label={`成片进度 ${shotStats.done}/${shotStats.total}`}
+                >
+                  <span
+                    style={{
+                      width: `${shotStats.total ? Math.round((shotStats.done / shotStats.total) * 100) : 0}%`,
+                    }}
+                  />
+                </div>
+                <div className="drama-shot-progress-meta">
+                  <span className="ok">已成片 {shotStats.done}/{shotStats.total}</span>
+                  {shotStats.busy ? <span className="busy">生成中 {shotStats.busy}</span> : null}
+                  {shotStats.failed ? <span className="error">失败 {shotStats.failed}</span> : null}
+                  <span>草稿 {shotStats.draft}</span>
+                </div>
+              </div>
+            ) : null}
 
             {project.render_job_id || project.render_output_url ? (
               <div className="drama-render-panel">
@@ -3052,30 +3506,162 @@ export function DramaStudio({
             ) : null}
 
             {project.shots.length ? (
-              <div className="drama-shot-list">
-                {project.shots.map((shot, index) => (
-                  <ShotCard
-                    key={shot.id}
-                    index={index}
-                    total={project.shots.length}
-                    shot={shot}
-                    characters={project.characters}
-                    scenes={project.scenes}
-                    onChange={(patch) => updateShot(shot.id, patch)}
-                    onMove={(direction) => moveShot(shot.id, direction)}
-                    onDelete={() => deleteShot(shot.id)}
-                    onRender={() => renderShot(shot.id)}
-                    busy={Boolean(busy[`shot-render-${shot.id}`])}
+              <>
+                <div className="drama-shot-toolbar">
+                  <FilterChips
+                    ariaLabel="按分镜状态筛选"
+                    value={shotFilter}
+                    onChange={setShotFilter}
+                    options={[
+                      ["all", "全部", shotStats.total],
+                      ["draft", "草稿", shotStats.draft],
+                      ["busy", "生成中", shotStats.busy],
+                      ["failed", "失败", shotStats.failed],
+                      ["done", "已成片", shotStats.done],
+                    ]}
                   />
-                ))}
-              </div>
+                  <div className="drama-shot-toolbar-right">
+                    <div className="drama-shot-jump">
+                      <input
+                        type="number"
+                        min="1"
+                        max={project.shots.length}
+                        value={shotJumpValue}
+                        placeholder="镜号"
+                        aria-label="跳到第几镜"
+                        onChange={(event) => setShotJumpValue(event.target.value)}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") {
+                            event.preventDefault();
+                            jumpToShot();
+                          }
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="mini-button"
+                        onClick={jumpToShot}
+                        disabled={!String(shotJumpValue).trim()}
+                      >
+                        跳到
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      className={`mini-button${shotSelectMode ? " accent-outline" : ""}`}
+                      onClick={() => {
+                        setShotSelectMode((value) => !value);
+                        setSelectedShotIds([]);
+                      }}
+                    >
+                      {shotSelectMode ? "退出批量" : "批量选择"}
+                    </button>
+                  </div>
+                </div>
+
+                {shotSelectMode ? (
+                  <div className="drama-shot-batch">
+                    <span className="drama-batch-count">已选 {selectedShotIds.length} 镜</span>
+                    <button type="button" className="mini-button" onClick={toggleSelectCurrentPage}>
+                      本页全选/取消
+                    </button>
+                    <label className="drama-batch-seconds">
+                      <span>时长</span>
+                      <input
+                        type="number"
+                        min="0.2"
+                        max="120"
+                        step="0.5"
+                        value={batchShotSeconds}
+                        onChange={(event) => setBatchShotSeconds(Number(event.target.value) || 0.2)}
+                      />
+                      <em>秒</em>
+                    </label>
+                    <button
+                      type="button"
+                      className="mini-button"
+                      disabled={!selectedShotIds.length}
+                      onClick={applyBatchShotSeconds}
+                    >
+                      设为该时长
+                    </button>
+                    <button
+                      type="button"
+                      className="mini-button danger-outline"
+                      disabled={!selectedShotIds.length}
+                      onClick={requestBatchDeleteShots}
+                    >
+                      删除所选
+                    </button>
+                    {selectedShotIds.length ? (
+                      <button type="button" className="mini-button" onClick={() => setSelectedShotIds([])}>
+                        清空选择
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                {shotEntries.length ? (
+                  <>
+                    <div className="drama-shot-list">
+                      {shotPager.pageItems.map((entry) => {
+                        const { shot, index } = entry;
+                        return (
+                          <ShotCard
+                            key={shot.id}
+                            index={index}
+                            total={project.shots.length}
+                            shot={shot}
+                            characters={project.characters}
+                            scenes={project.scenes}
+                            onChange={(patch) => updateShot(shot.id, patch)}
+                            onMove={(direction) => {
+                              const destination = index + direction;
+                              moveShot(shot.id, direction);
+                              // 跨页移动时跟随镜头切换页码，避免它从当前页“消失”。
+                              if (shotFilter === "all" && destination >= 0 && destination < project.shots.length) {
+                                shotPager.setPage(Math.floor(destination / shotPager.pageSize) + 1);
+                              }
+                            }}
+                            onDelete={() => deleteShot(shot.id)}
+                            onRender={() => renderShot(shot.id)}
+                            busy={Boolean(busy[`shot-render-${shot.id}`])}
+                            selectable={shotSelectMode}
+                            checked={selectedShotIds.includes(shot.id)}
+                            onToggleSelect={() => toggleSelectShot(shot.id)}
+                          />
+                        );
+                      })}
+                    </div>
+                    {shotPager.total > shotPager.pageSize ? (
+                      <Pagination
+                        className="drama-pager"
+                        page={shotPager.page}
+                        pageSize={shotPager.pageSize}
+                        total={shotPager.total}
+                        unit="个分镜"
+                        onPageChange={shotPager.setPage}
+                        onPageSizeChange={shotPager.setPageSize}
+                      />
+                    ) : null}
+                  </>
+                ) : (
+                  <div className="drama-empty-state">
+                    <strong>没有符合筛选的镜头</strong>
+                    <span>当前状态筛选下没有匹配的分镜。</span>
+                    <button type="button" className="mini-button" onClick={() => setShotFilter("all")}>
+                      查看全部分镜
+                    </button>
+                  </div>
+                )}
+              </>
             ) : (
               <div className="drama-empty-state">
                 <strong>分镜台还是空的</strong>
                 <span>添加第一镜，写清主体动作、景别、镜头运动、光线与声音。</span>
-                <button type="button" className="mini-button accent-outline" onClick={() => {
-                  setCurrentProject({ ...project, shots: [createShot()] });
-                }}>添加第一镜</button>
+                <button type="button" className="mini-button accent-outline" onClick={addShot}>
+                  添加第一镜
+                </button>
               </div>
             )}
           </section>
@@ -3092,34 +3678,50 @@ export function DramaStudio({
               <button
                 type="button"
                 className="button model-path-button"
-                onClick={() => setCurrentProject({
-                  ...project,
-                  extensions: [...project.extensions, createExtension()],
-                })}
+                onClick={() => {
+                  setCurrentProject({
+                    ...project,
+                    extensions: [...project.extensions, createExtension()],
+                  });
+                  extensionPager.setPage(Math.max(1, Math.ceil((project.extensions.length + 1) / extensionPager.pageSize)));
+                }}
               >
                 ＋ 新建续写段
               </button>
             </header>
             {project.extensions.length ? (
-              <div className="drama-extension-list">
-                {project.extensions.map((extension) => (
-                  <ExtensionCard
-                    key={extension.id}
-                    extension={extension}
-                    characters={project.characters}
-                    scenes={project.scenes}
-                    busy={Boolean(busy[`extension-upload-${extension.id}`] || busy[`extension-render-${extension.id}`])}
-                    onUpdate={(patch) => updateExtension(extension.id, patch)}
-                    onUpload={(file) => uploadExtensionSource(extension.id, file)}
-                    onRender={() => submitExtension(extension.id)}
-                    onDelete={() => setCurrentProject({
-                      ...project,
-                      extensions: project.extensions.filter((item) => item.id !== extension.id),
-                    })}
-                    onContinue={() => continueExtension(extension)}
+              <>
+                <div className="drama-extension-list">
+                  {extensionPager.pageItems.map((extension) => (
+                    <ExtensionCard
+                      key={extension.id}
+                      extension={extension}
+                      characters={project.characters}
+                      scenes={project.scenes}
+                      busy={Boolean(busy[`extension-upload-${extension.id}`] || busy[`extension-render-${extension.id}`])}
+                      onUpdate={(patch) => updateExtension(extension.id, patch)}
+                      onUpload={(file) => uploadExtensionSource(extension.id, file)}
+                      onRender={() => submitExtension(extension.id)}
+                      onDelete={() => setCurrentProject({
+                        ...project,
+                        extensions: project.extensions.filter((item) => item.id !== extension.id),
+                      })}
+                      onContinue={() => continueExtension(extension)}
+                    />
+                  ))}
+                </div>
+                {extensionPager.total > extensionPager.pageSize ? (
+                  <Pagination
+                    className="drama-pager"
+                    page={extensionPager.page}
+                    pageSize={extensionPager.pageSize}
+                    total={extensionPager.total}
+                    unit="段续写"
+                    onPageChange={extensionPager.setPage}
+                    onPageSizeChange={extensionPager.setPageSize}
                   />
-                ))}
-              </div>
+                ) : null}
+              </>
             ) : (
               <div className="drama-empty-state">
                 <strong>还没有续写片段</strong>

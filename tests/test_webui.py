@@ -40,6 +40,7 @@ from webui.server import (
     build_ai_prompt_messages,
     build_render_command,
     build_watermark_filter,
+    collect_drama_job_ids,
     clean_ai_prompt,
     diagnose_job_error,
     estimate_render_metrics,
@@ -48,6 +49,7 @@ from webui.server import (
     normalize_explicit_ai_segments,
     parse_ai_prompt_sections,
     parse_presets,
+    precheck_render_payload,
     requested_ai_segment_count,
     scan_model_directory,
     split_ai_prompt_beats,
@@ -56,6 +58,13 @@ from webui.server import (
 from webui.model_files import compute_model_readiness
 from webui.engine_upgrade import check_latest, select_windows_asset
 from webui import engine_upgrade, tela_pull
+from webui.tela_caps import (
+    derive_capabilities,
+    parse_version,
+    supports_capability,
+    supports_flag,
+    version_at_least,
+)
 
 
 FFMPEG = shutil.which("ffmpeg")
@@ -2447,6 +2456,126 @@ class JobListPaginationTests(unittest.TestCase):
         self.assertEqual([job["id"] for job in combined["jobs"]], ["job-1"])
         self.assertEqual(combined["total"], 1)
 
+    def test_origin_classification_and_contextual_facets(self) -> None:
+        with self.manager.lock:
+            self.manager.jobs["job-drama"] = {
+                "id": "job-drama",
+                "title": "短剧场景图",
+                "origin": "drama",
+                "status": "completed",
+                "created_at": "2026-01-07T00:00:00Z",
+                "output_extension": ".png",
+                "params": {
+                    "mode": "image",
+                    "origin": "drama",
+                    "checkpoint": "C:/models/ckptD.safetensors",
+                    "loras": [],
+                },
+            }
+            self.manager.jobs["job-legacy-drama"] = {
+                "id": "job-legacy-drama",
+                "title": "旧短剧镜头",
+                "status": "canceled",
+                "created_at": "2026-01-08T00:00:00Z",
+                "output_extension": ".mp4",
+                "params": {"mode": "t2va", "checkpoint": "C:/models/ckptA.safetensors"},
+            }
+            # 旧任务没有 origin 字段时，由短剧项目引用反推。
+            self.manager.drama_job_ids_provider = lambda: {"job-legacy-drama"}
+
+        page = self.manager.list_jobs_page()
+        self.assertEqual(
+            page["origin_counts"],
+            {"all": 7, "studio": 5, "drama": 2},
+        )
+        self.assertEqual(page["total_all"], 7)
+        self.assertEqual(page["jobs"][0]["origin"], "drama")
+        self.assertEqual(
+            [job["id"] for job in page["jobs"] if job["origin"] == "studio"],
+            ["job-5", "job-4", "job-3", "job-2", "job-1"],
+        )
+
+        drama = self.manager.list_jobs_page(origin="drama")
+        self.assertEqual([job["id"] for job in drama["jobs"]], ["job-legacy-drama", "job-drama"])
+        self.assertEqual(drama["total"], 2)
+        # 切到短剧后，类型计数与筛选项只反映短剧作品。
+        self.assertEqual(drama["counts"], {"all": 2, "video": 1, "image": 1})
+        self.assertEqual(drama["facets"]["workflows"], ["图片创作", "文生视频"])
+        self.assertEqual(
+            drama["facets"]["checkpoints"],
+            ["ckptA.safetensors", "ckptD.safetensors"],
+        )
+        self.assertEqual(drama["facets"]["loras"], [])
+        # 来源计数不受当前来源筛选影响，方便直接切换分类。
+        self.assertEqual(drama["origin_counts"], {"all": 7, "studio": 5, "drama": 2})
+
+        studio_video = self.manager.list_jobs_page(origin="studio", category="video")
+        self.assertEqual([job["id"] for job in studio_video["jobs"]], ["job-5", "job-3", "job-1"])
+        self.assertEqual(studio_video["counts"], {"all": 5, "video": 3, "image": 2})
+
+        canceled = self.manager.list_jobs_page(status="canceled")
+        self.assertEqual([job["id"] for job in canceled["jobs"]], ["job-legacy-drama"])
+
+    def test_query_search_and_sort_options(self) -> None:
+        with self.manager.lock:
+            self.manager.jobs["job-1"]["params"]["prompt"] = "雨夜 街道 霓虹"
+            self.manager.jobs["job-1"]["elapsed_s"] = 42.5
+            self.manager.jobs["job-2"]["elapsed_s"] = 120.0
+            self.manager.jobs["job-3"]["elapsed_s"] = 8.0
+
+        # 多个关键词需要同时命中（标题 / 提示词 / ID / 负向提示词）。
+        search = self.manager.list_jobs_page(q="雨夜 霓虹")
+        self.assertEqual([job["id"] for job in search["jobs"]], ["job-1"])
+        self.assertEqual(search["total"], 1)
+        self.assertEqual(search["counts"], {"all": 1, "video": 1, "image": 0})
+        self.assertEqual(search["facets"]["workflows"], ["文生视频"])
+
+        by_id = self.manager.list_jobs_page(q="JOB-3")
+        self.assertEqual([job["id"] for job in by_id["jobs"]], ["job-3"])
+
+        search_image = self.manager.list_jobs_page(q="图片")
+        self.assertEqual([job["id"] for job in search_image["jobs"]], ["job-2"])
+        self.assertEqual(search_image["counts"], {"all": 1, "video": 0, "image": 1})
+        self.assertEqual(search_image["origin_counts"], {"all": 1, "studio": 1, "drama": 0})
+
+        # 搜索无结果时返回空列表而不是报错。
+        empty = self.manager.list_jobs_page(q="不存在的关键词")
+        self.assertEqual(empty["jobs"], [])
+        self.assertEqual(empty["total"], 0)
+
+        oldest = self.manager.list_jobs_page(sort="oldest")
+        self.assertEqual(
+            [job["id"] for job in oldest["jobs"]],
+            ["job-1", "job-2", "job-3", "job-4", "job-5"],
+        )
+        elapsed = self.manager.list_jobs_page(sort="elapsed")
+        self.assertEqual(
+            [job["id"] for job in elapsed["jobs"]],
+            ["job-2", "job-1", "job-3", "job-5", "job-4"],
+        )
+        # 未知排序回退到最新优先。
+        fallback = self.manager.list_jobs_page(sort="unknown")
+        self.assertEqual(
+            [job["id"] for job in fallback["jobs"]],
+            ["job-5", "job-4", "job-3", "job-2", "job-1"],
+        )
+
+    def test_drama_job_ids_ignore_library_source_references(self) -> None:
+        projects = [
+            {
+                "render_job_id": "render-1",
+                "characters": [{"generation_job_id": "gen-char", "source_job_id": "studio-pick"}],
+                "scenes": [{"generation_job_id": "", "source_job_id": "studio-pick"}],
+                "shots": [{"job_id": "shot-1", "keyframe_job_id": "key-1", "source_job_id": "studio-2"}],
+                "extensions": [{"job_id": "ext-1"}],
+            }
+        ]
+        series = [{"scenes": [{"generation_job_id": "gen-scene"}]}]
+        self.assertEqual(
+            collect_drama_job_ids(projects, series),
+            {"render-1", "gen-char", "shot-1", "key-1", "ext-1", "gen-scene"},
+        )
+
 
 class EngineUpgradeAssetTests(unittest.TestCase):
     ASSETS = {
@@ -2604,6 +2733,596 @@ class TelaPullTests(unittest.TestCase):
         info = tela_pull.list_recipes(str(self.root / "nope" / "bin" / "missing.exe"))
         self.assertFalse(info["ok"])
         self.assertTrue(info["error"])
+
+
+class TelaCapabilitiesTests(unittest.TestCase):
+    def test_parse_version_and_compare(self) -> None:
+        self.assertEqual(parse_version("sfumato tela v0.5.25"), (0, 5, 25))
+        self.assertEqual(parse_version("0.5.21-beta"), (0, 5, 21))
+        self.assertIsNone(parse_version("unknown"))
+        self.assertTrue(version_at_least("0.5.21", "0.5.21"))
+        self.assertFalse(version_at_least("0.5.20", "0.5.21"))
+        self.assertTrue(version_at_least(None, "0.5.21"))
+
+    def test_derive_capabilities_probed_uses_flags(self) -> None:
+        caps = derive_capabilities(
+            {"probed": True, "flags": ["--guidance", "--metadata"], "version": ""},
+            {"tela_version": "0.5.21"},
+        )
+        self.assertTrue(caps["semantic"]["guidance"])
+        self.assertTrue(caps["semantic"]["metadata"])
+        self.assertFalse(caps["semantic"]["slg"])
+        self.assertFalse(caps["semantic"]["video_codec_nvenc"])
+
+    def test_derive_capabilities_version_gate_on_old_engine(self) -> None:
+        caps = derive_capabilities(
+            {"probed": True, "flags": ["--guidance", "--video-codec"], "version": ""},
+            {"tela_version": "0.5.20"},
+        )
+        self.assertFalse(caps["semantic"]["guidance"])
+        self.assertFalse(caps["semantic"]["video_codec_nvenc"])
+
+    def test_derive_capabilities_probe_failed_falls_back_to_version(self) -> None:
+        old = derive_capabilities(
+            {"probed": False, "flags": [], "version": ""},
+            {"tela_version": "0.5.20"},
+        )
+        self.assertFalse(old["semantic"]["guidance"])
+        self.assertFalse(old["semantic"]["video_codec_nvenc"])
+        self.assertTrue(old["semantic"]["pins"])
+        new = derive_capabilities(
+            {"probed": False, "flags": []}, {"tela_version": "0.5.25"}
+        )
+        self.assertTrue(new["semantic"]["guidance"])
+        self.assertTrue(new["semantic"]["video_codec_nvenc"])
+        unknown = derive_capabilities({"probed": False, "flags": []}, {})
+        self.assertTrue(unknown["semantic"]["guidance"])
+
+    def test_supports_flag_respects_version_when_probe_failed(self) -> None:
+        self.assertFalse(
+            supports_flag({"probed": False, "flags": [], "version": "0.5.20"}, "--guidance")
+        )
+        self.assertTrue(
+            supports_flag({"probed": False, "flags": [], "version": "0.5.25"}, "--guidance")
+        )
+        self.assertFalse(supports_flag({"probed": True, "flags": ["--crf"]}, "--guidance"))
+        self.assertTrue(supports_capability({"semantic": {"guidance": False}}, "guidance") is False)
+        self.assertTrue(supports_capability({"semantic": {"guidance": True}}, "guidance"))
+
+
+class ExtraArgsTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        self.executable = self.root / "tela.exe"
+        self.executable.write_bytes(b"fake")
+        self.models_dir = self.root / "models"
+        self.models_dir.mkdir()
+        self.output_dir = self.root / "outputs"
+        self.output_dir.mkdir()
+        self.checkpoint = self.root / "checkpoint.safetensors"
+        self.checkpoint.write_bytes(b"checkpoint")
+        self.settings = {
+            "tela_path": str(self.executable),
+            "models_dir": str(self.models_dir),
+            "output_dir": str(self.output_dir),
+            "offline": True,
+        }
+
+    def tearDown(self) -> None:
+        self.temporary.cleanup()
+
+    def _payload(self, **overrides: object) -> dict[str, object]:
+        payload: dict[str, object] = {
+            "mode": "t2va",
+            "prompt": "A calm tracking shot.",
+            "checkpoint": str(self.checkpoint),
+            "width": 736,
+            "height": 1312,
+            "frames": 73,
+            "sampler": "euler",
+            "steps": 8,
+            "cfg": 1.0,
+            "seed": 42,
+            "spark": True,
+            "audio": "generate",
+        }
+        payload.update(overrides)
+        return payload
+
+    def test_extra_args_appended_before_output(self) -> None:
+        command, normalized = build_render_command(
+            self._payload(extra_args="--spark-tau 0.8 --video-preset p4"),
+            self.settings,
+            self.output_dir / "extra.mp4",
+        )
+        self.assertEqual(
+            normalized["extra_args"], ["--spark-tau", "0.8", "--video-preset", "p4"]
+        )
+        self.assertEqual(argument_after(command, "--spark-tau"), "0.8")
+        self.assertEqual(argument_after(command, "--video-preset"), "p4")
+        self.assertLess(command.index("--spark-tau"), command.index("-o"))
+
+    def test_extra_args_rejects_core_flags(self) -> None:
+        for bad in (
+            "--checkpoint other.safetensors",
+            "-o other.mp4",
+            "--models other",
+            "--device 1",
+            "--help",
+            "--prompt override",
+        ):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ApiError):
+                    build_render_command(
+                        self._payload(extra_args=bad),
+                        self.settings,
+                        self.output_dir / "bad.mp4",
+                    )
+
+    def test_extra_args_rejects_steps_knots_conflict(self) -> None:
+        with self.assertRaises(ApiError):
+            build_render_command(
+                self._payload(extra_args="--knots 0.3,0.6"),
+                self.settings,
+                self.output_dir / "conflict.mp4",
+            )
+
+    def test_extra_args_warns_on_duplicate_and_unknown(self) -> None:
+        caps = {"probed": True, "flags": ["--device", "--checkpoint", "--crf", "--spark-tau"]}
+        command, normalized = build_render_command(
+            self._payload(crf=18, extra_args="--crf 20 --mystery-flag 1"),
+            self.settings,
+            self.output_dir / "warn.mp4",
+            capabilities=caps,
+        )
+        self.assertEqual(arguments_after(command, "--crf"), ["18", "20"])
+        self.assertEqual(argument_after(command, "--mystery-flag"), "1")
+        joined = " ".join(normalized["warnings"])
+        self.assertIn("额外参数 --crf 与界面设置重复", joined)
+        self.assertIn("--mystery-flag 不在当前 Tela 参数表中", joined)
+
+    def test_extra_args_parses_quotes_and_rejects_unbalanced(self) -> None:
+        command, _ = build_render_command(
+            self._payload(extra_args='--name "my clip"'),
+            self.settings,
+            self.output_dir / "quoted.mp4",
+        )
+        self.assertEqual(argument_after(command, "--name"), "my clip")
+        with self.assertRaises(ApiError):
+            build_render_command(
+                self._payload(extra_args='--name "oops'),
+                self.settings,
+                self.output_dir / "broken.mp4",
+            )
+
+    def test_declarative_flags_render_in_order(self) -> None:
+        payload = self._payload(
+            pins="f0",
+            keyframe_until="0.5",
+            guidance="apg:0.5",
+            spectral="speed",
+            quant=["dit=int8", "text=int8"],
+            dials=["style:1.0"],
+            crf=18,
+            metadata="none",
+            video_codec="libx264",
+            cuda_graph="on",
+            gpu_limit="85",
+            refiner_residency="host",
+        )
+        command, _ = build_render_command(
+            payload, self.settings, self.output_dir / "flags.mp4"
+        )
+        self.assertEqual(argument_after(command, "--pins"), "f0")
+        self.assertEqual(argument_after(command, "--keyframe-until"), "0.5")
+        self.assertEqual(argument_after(command, "--guidance"), "apg:0.5")
+        self.assertEqual(argument_after(command, "--spectral"), "speed")
+        self.assertEqual(arguments_after(command, "--quant"), ["dit=int8", "text=int8"])
+        self.assertEqual(argument_after(command, "--crf"), "18")
+        self.assertEqual(argument_after(command, "--metadata"), "none")
+        self.assertEqual(argument_after(command, "--gpu-limit"), "85")
+        self.assertEqual(argument_after(command, "--refiner-residency"), "host")
+        self.assertLess(command.index("--quant"), command.index("--guidance"))
+        self.assertEqual(command[-2], "-o")
+
+
+class EngineParamsTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        self.executable = self.root / "tela.exe"
+        self.executable.write_bytes(b"fake")
+        self.models_dir = self.root / "models"
+        self.models_dir.mkdir()
+        self.output_dir = self.root / "outputs"
+        self.output_dir.mkdir()
+        self.checkpoint = self.root / "checkpoint.safetensors"
+        self.checkpoint.write_bytes(b"checkpoint")
+        self.reference = self.root / "reference.png"
+        self.reference.write_bytes(b"png")
+        self.settings = {
+            "tela_path": str(self.executable),
+            "models_dir": str(self.models_dir),
+            "output_dir": str(self.output_dir),
+            "offline": True,
+        }
+
+    def tearDown(self) -> None:
+        self.temporary.cleanup()
+
+    def _payload(self, **overrides: object) -> dict[str, object]:
+        payload: dict[str, object] = {
+            "mode": "t2va",
+            "workflow": "text",
+            "prompt": "A calm tracking shot.",
+            "negative_prompt": "",
+            "checkpoint": str(self.checkpoint),
+            "width": 736,
+            "height": 1312,
+            "frames": 73,
+            "sampler": "euler",
+            "steps": 8,
+            "cfg": 1.0,
+            "seed": 42,
+            "spark": True,
+            "audio": "generate",
+            "refs": [],
+            "refmods": [],
+        }
+        payload.update(overrides)
+        return payload
+
+    def test_video_preset_and_preview_modes(self) -> None:
+        payload = self._payload(
+            video_codec="h264_nvenc", video_preset="p4", preview="off"
+        )
+        command, normalized = build_render_command(
+            payload, self.settings, self.output_dir / "preset.mp4"
+        )
+        self.assertEqual(argument_after(command, "--video-preset"), "p4")
+        self.assertEqual(argument_after(command, "--preview"), "off")
+        self.assertEqual(normalized["video_preset"], "p4")
+        self.assertEqual(normalized["preview"], "off")
+        self.assertIn("已关闭采样预览", " ".join(normalized["warnings"]))
+
+        with self.assertRaises(ApiError):
+            build_render_command(
+                self._payload(video_preset="nope"),
+                self.settings,
+                self.output_dir / "bad-preset.mp4",
+            )
+        with self.assertRaises(ApiError):
+            build_render_command(
+                self._payload(preview="nope"),
+                self.settings,
+                self.output_dir / "bad-preview.mp4",
+            )
+
+    def test_preview_defaults_to_on(self) -> None:
+        command, normalized = build_render_command(
+            self._payload(), self.settings, self.output_dir / "default.mp4"
+        )
+        self.assertEqual(argument_after(command, "--preview"), "on")
+        self.assertEqual(normalized["preview"], "")
+
+    def test_remake_requires_character_workflow_and_emits_flag(self) -> None:
+        with self.assertRaises(ApiError):
+            build_render_command(
+                self._payload(remake="on"),
+                self.settings,
+                self.output_dir / "remake-bad.mp4",
+            )
+
+        swap_checkpoint = self.root / "singularity_ref2va_int8.safetensors"
+        swap_checkpoint.write_bytes(b"ckpt")
+        video_ref = self.root / "guide.mp4"
+        video_ref.write_bytes(b"mp4")
+        payload = self._payload(
+            mode="ref2va",
+            workflow="character",
+            checkpoint=str(swap_checkpoint),
+            remake="on",
+            pins="f0",
+            keyframe_until="0.5",
+            quant=["dit=int8"],
+            prompt="<Subject 1> swaps identity. <Picture 1> is the person.",
+            refs=[
+                {"path": str(video_ref), "kind": "video"},
+                {"path": str(self.reference), "kind": "image"},
+            ],
+        )
+        command, normalized = build_render_command(
+            payload, self.settings, self.output_dir / "remake.mp4"
+        )
+        self.assertEqual(argument_after(command, "--remake"), "on")
+        self.assertEqual(argument_after(command, "--pins"), "f0")
+        self.assertEqual(argument_after(command, "--keyframe-until"), "0.5")
+        self.assertEqual(normalized["remake"], "on")
+        self.assertLess(command.index("--remake"), command.index("--quant"))
+
+    def test_explicit_vae_paths_precede_quant(self) -> None:
+        vae = self.root / "video_vae.safetensors"
+        vae.write_bytes(b"vae")
+        audio_vae = self.root / "audio_vae.safetensors"
+        audio_vae.write_bytes(b"audio")
+        payload = self._payload(
+            video_vae=str(vae),
+            video_vae_decode=str(vae),
+            audio_vae=str(audio_vae),
+            quant=["vae-video-dec=fp16", "dit=int8"],
+        )
+        command, normalized = build_render_command(
+            payload, self.settings, self.output_dir / "vae.mp4"
+        )
+        self.assertEqual(argument_after(command, "--video-vae"), str(vae.resolve()))
+        self.assertEqual(argument_after(command, "--audio-vae"), str(audio_vae.resolve()))
+        self.assertEqual(
+            argument_after(command, "--video-vae-decode"), str(vae.resolve())
+        )
+        self.assertLess(command.index("--video-vae"), command.index("--quant"))
+        self.assertLess(command.index("--video-vae-decode"), command.index("--quant"))
+        self.assertLess(command.index("--audio-vae"), command.index("--quant"))
+        self.assertEqual(normalized["video_vae"], str(vae.resolve()))
+
+        with self.assertRaises(ApiError):
+            build_render_command(
+                self._payload(video_vae=str(self.root / "missing.safetensors")),
+                self.settings,
+                self.output_dir / "bad-vae.mp4",
+            )
+
+    def test_ref_tokens_codec_auto_mounts_codecopsd_lora(self) -> None:
+        loras_dir = self.models_dir / "loras"
+        loras_dir.mkdir()
+        codec = loras_dir / "codecopsd_minimax_h3_ref2va.safetensors"
+        codec.write_bytes(b"lora")
+        payload = self._payload(
+            mode="ref2va",
+            workflow="reference",
+            ref_tokens="codec",
+            refs=[{"path": str(self.reference), "kind": "image"}],
+        )
+        command, normalized = build_render_command(
+            payload, self.settings, self.output_dir / "codec.mp4"
+        )
+        self.assertEqual(argument_after(command, "--ref-tokens"), "codec")
+        self.assertEqual(
+            arguments_after(command, "--lora"), [f"{codec.resolve()}:1:ref"]
+        )
+        self.assertIn("已自动挂载", " ".join(normalized["warnings"]))
+
+    def test_ref_tokens_codec_without_lora_warns(self) -> None:
+        payload = self._payload(
+            mode="ref2va",
+            workflow="reference",
+            ref_tokens="codec",
+            refs=[{"path": str(self.reference), "kind": "image"}],
+        )
+        _, normalized = build_render_command(
+            payload, self.settings, self.output_dir / "codec-missing.mp4"
+        )
+        self.assertIn("未找到 CodecOPSD LoRA", " ".join(normalized["warnings"]))
+
+
+class PrecheckTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        self.executable = self.root / "tela.exe"
+        self.executable.write_bytes(b"fake")
+        self.models_dir = self.root / "models"
+        self.models_dir.mkdir()
+        self.output_dir = self.root / "outputs"
+        self.output_dir.mkdir()
+        self.checkpoint = self.root / "checkpoint.safetensors"
+        self.checkpoint.write_bytes(b"checkpoint")
+        self.settings = {
+            "tela_path": str(self.executable),
+            "models_dir": str(self.models_dir),
+            "output_dir": str(self.output_dir),
+            "offline": True,
+        }
+
+    def tearDown(self) -> None:
+        self.temporary.cleanup()
+
+    def _payload(self, **overrides: object) -> dict[str, object]:
+        payload: dict[str, object] = {
+            "mode": "t2va",
+            "workflow": "text",
+            "prompt": "A calm tracking shot.",
+            "negative_prompt": "",
+            "checkpoint": str(self.checkpoint),
+            "width": 736,
+            "height": 1312,
+            "frames": 73,
+            "sampler": "euler",
+            "steps": 8,
+            "cfg": 1.0,
+            "seed": 42,
+            "spark": True,
+            "audio": "generate",
+            "refs": [],
+            "refmods": [],
+        }
+        payload.update(overrides)
+        return payload
+
+    def _codes(self, result: dict, severity: str = "error") -> list[str]:
+        items = result["errors"] if severity == "error" else result["warnings"]
+        return [item["code"] for item in items]
+
+    def _find(self, result: dict, code: str) -> dict:
+        for item in result["conflicts"]:
+            if item["code"] == code:
+                return item
+        self.fail(f"conflict {code} not found in {result['conflicts']}")
+
+    def test_clean_payload_has_no_conflicts(self) -> None:
+        result = precheck_render_payload(self._payload(), self.settings, None)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["errors"], [])
+        self.assertEqual(result["warnings"], [])
+
+    def test_cfg_without_negative_fix_resolves(self) -> None:
+        payload = self._payload(cfg=2.0, guidance="apg:0.5")
+        result = precheck_render_payload(payload, self.settings, None)
+        self.assertFalse(result["ok"])
+        item = self._find(result, "cfg_requires_negative")
+        self.assertEqual(item["fix_patch"], {"cfg": 1.0, "guidance": "", "slg": ""})
+        fixed = {**payload, **item["fix_patch"]}
+        self.assertTrue(precheck_render_payload(fixed, self.settings, None)["ok"])
+
+    def test_facefix_and_denoise_fixes(self) -> None:
+        payload = self._payload(facefix=True, denoise="0.5")
+        result = precheck_render_payload(payload, self.settings, None)
+        facefix = self._find(result, "facefix_needs_canvas_mask")
+        denoise = self._find(result, "denoise_needs_canvas")
+        self.assertEqual(facefix["fix_patch"], {"facefix": False})
+        self.assertEqual(denoise["fix_patch"], {"denoise": ""})
+        fixed = {**payload, **facefix["fix_patch"], **denoise["fix_patch"]}
+        self.assertTrue(precheck_render_payload(fixed, self.settings, None)["ok"])
+
+    def test_extend_conflicts_and_fixes(self) -> None:
+        payload = self._payload(
+            extend_clip="D:/clips/prev.mp4",
+            canvas="D:/clips/canvas.png",
+        )
+        result = precheck_render_payload(payload, self.settings, None)
+        self.assertIn("extend_canvas_soft", self._codes(result))
+        soft = self._find(result, "extend_canvas_soft")
+        self.assertEqual(soft["fix_patch"], {"extend_soft": True})
+        fixed = {**payload, **soft["fix_patch"]}
+        self.assertTrue(precheck_render_payload(fixed, self.settings, None)["ok"])
+
+        orphan = self._payload(extend_soft=True)
+        orphan_result = precheck_render_payload(orphan, self.settings, None)
+        item = self._find(orphan_result, "extend_options_without_clip")
+        self.assertTrue(
+            precheck_render_payload({**orphan, **item["fix_patch"]}, self.settings, None)["ok"]
+        )
+
+    def test_storyboard_conflicts(self) -> None:
+        payload = self._payload(
+            storyboard=[{"prompt": "shot", "seconds": 5}],
+            extend_clip="D:/clips/prev.mp4",
+        )
+        result = precheck_render_payload(payload, self.settings, None)
+        self.assertIn("extend_storyboard", self._codes(result))
+        item = self._find(result, "extend_storyboard")
+        self.assertEqual(item["fix_patch"], {"extend_clip": ""})
+
+        image = self._payload(mode="image", storyboard=[{"prompt": "shot", "seconds": 5}])
+        image_result = precheck_render_payload(image, self.settings, None)
+        self.assertIn("storyboard_image", self._codes(image_result))
+
+    def test_long_video_conflicts(self) -> None:
+        payload = self._payload(frames=700, cfg=1.5, negative_prompt="blur")
+        result = precheck_render_payload(payload, self.settings, None)
+        self.assertIn("long_video_beats_missing", self._codes(result))
+        self.assertIn("long_video_cfg_gt1", self._codes(result))
+        cfg_fix = self._find(result, "long_video_cfg_gt1")
+        self.assertEqual(cfg_fix["fix_patch"], {"cfg": 1})
+
+        window = self._payload(frames=700, prompt="a || b", window_frames="90", window_overlap="")
+        window_result = precheck_render_payload(window, self.settings, None)
+        self.assertIn("window_half_filled", self._codes(window_result))
+        item = self._find(window_result, "window_half_filled")
+        fixed = {**window, **item["fix_patch"]}
+        self.assertNotIn(
+            "window_half_filled",
+            self._codes(precheck_render_payload(fixed, self.settings, None)),
+        )
+
+    def test_ref2va_missing_refs_fix_switches_to_t2va(self) -> None:
+        payload = self._payload(mode="ref2va", workflow="reference")
+        result = precheck_render_payload(payload, self.settings, None)
+        self.assertIn("ref2va_refs_missing", self._codes(result))
+        item = self._find(result, "ref2va_refs_missing")
+        self.assertEqual(item["fix_patch"], {"mode": "t2va", "workflow": "text"})
+        self.assertTrue(
+            precheck_render_payload({**payload, **item["fix_patch"]}, self.settings, None)["ok"]
+        )
+
+    def test_latent_upscaler_conflict_fix(self) -> None:
+        payload = self._payload(latent_upscaler="none:denoise=0.5", upscaler="relayvsr")
+        result = precheck_render_payload(payload, self.settings, None)
+        self.assertIn("latent_upscaler_conflict", self._codes(result))
+        item = self._find(result, "latent_upscaler_conflict")
+        self.assertEqual(item["fix_patch"], {"latent_upscaler": ""})
+        self.assertTrue(
+            precheck_render_payload({**payload, **item["fix_patch"]}, self.settings, None)["ok"]
+        )
+
+    def test_unsupported_critical_flag_fix(self) -> None:
+        caps = {"probed": True, "flags": ["--checkpoint", "--device", "--canvas", "--mask"]}
+        payload = self._payload(
+            facefix=True,
+            canvas="D:/clips/canvas.png",
+            mask="D:/clips/mask.png",
+        )
+        result = precheck_render_payload(payload, self.settings, caps)
+        self.assertIn("unsupported_facefix", self._codes(result))
+        item = self._find(result, "unsupported_facefix")
+        self.assertEqual(item["fix_patch"], {"facefix": False})
+        fixed = {**payload, **item["fix_patch"]}
+        self.assertTrue(precheck_render_payload(fixed, self.settings, caps)["ok"])
+
+    def test_ref_video_audio_generate_warning_fix(self) -> None:
+        payload = self._payload(
+            mode="ref2va",
+            workflow="reference",
+            refs=[{"path": "D:/refs/guide.mp4", "kind": "video"}],
+            audio="generate",
+        )
+        result = precheck_render_payload(payload, self.settings, None)
+        self.assertTrue(result["ok"])
+        self.assertIn("ref_video_audio_generate", self._codes(result, "warning"))
+        item = self._find(result, "ref_video_audio_generate")
+        self.assertEqual(item["fix_patch"], {"audio": "forced"})
+        fixed = {**payload, **item["fix_patch"]}
+        self.assertNotIn(
+            "ref_video_audio_generate",
+            self._codes(precheck_render_payload(fixed, self.settings, None), "warning"),
+        )
+
+    def test_prequant_preset_fold_fix(self) -> None:
+        presets_dir = self.root / "presets"
+        presets_dir.mkdir(exist_ok=True)
+        (presets_dir / "four-step.txt").write_text(
+            "lora=accel.safetensors:1.0:fold\nsampler=euler\nsteps=4\n",
+            encoding="utf-8",
+        )
+        int4_checkpoint = self.root / "model_int4.safetensors"
+        int4_checkpoint.write_bytes(b"int4")
+        payload = self._payload(checkpoint=str(int4_checkpoint), preset="four-step")
+        result = precheck_render_payload(payload, self.settings, None)
+        self.assertIn("prequant_preset_fold", self._codes(result))
+        item = self._find(result, "prequant_preset_fold")
+        self.assertEqual(item["fix_patch"], {"preset": ""})
+        self.assertTrue(
+            precheck_render_payload({**payload, **item["fix_patch"]}, self.settings, None)["ok"]
+        )
+
+    def test_remake_and_preset_preview_validation(self) -> None:
+        payload = self._payload(remake="on")
+        result = precheck_render_payload(payload, self.settings, None)
+        item = self._find(result, "remake_requires_swap")
+        self.assertEqual(item["fix_patch"], {"remake": ""})
+        self.assertTrue(
+            precheck_render_payload({**payload, **item["fix_patch"]}, self.settings, None)["ok"]
+        )
+
+        bad = self._payload(video_preset="nope", preview="nope")
+        bad_result = precheck_render_payload(bad, self.settings, None)
+        self.assertIn("video_preset_invalid", self._codes(bad_result))
+        self.assertIn("preview_invalid", self._codes(bad_result))
+        self.assertTrue(
+            precheck_render_payload(
+                {**bad, "video_preset": "", "preview": ""}, self.settings, None
+            )["ok"]
+        )
 
 
 if __name__ == "__main__":
