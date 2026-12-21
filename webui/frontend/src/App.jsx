@@ -20,7 +20,7 @@ import { EngineUpgradeModal } from "./EngineUpgradeModal.jsx";
 import { RefModManager } from "./RefModManager.jsx";
 import { readRecipes, writeRecipes } from "./RecipeManager.jsx";
 import {
-  resolveQuickPreset, QUICK_MODE_LABELS, loraVisibleFor,
+  resolveQuickPreset, resolveInt4BranchPreset, QUICK_MODE_LABELS, loraVisibleFor,
   loraModifierForPrecision, isCharacterSwapModel,
 } from "./ModelPanel.jsx";
 import { neutralizeTemplatePlaceholders, storyboardFrameCount } from "./storyboard.js";
@@ -36,7 +36,7 @@ const DEFAULTS = {
   sampler: "lcm",
   steps: 6,
   cfg: 1,
-  seed: -1,
+  seed: 42,
   audio: "generate",
   spark: true,
   precision: "int4",
@@ -403,7 +403,9 @@ export default function App() {
 
   const applyModeDefault = useCallback((mode, { notify = false, workflowId = "" } = {}) => {
     const flow = getWorkflow(workflowId || workflowForMode(mode));
-    const precision = creative.precision || "int4";
+    const isLowVramVideo = ["t2va", "fl2va", "ref2va"].includes(mode)
+      && flow.id !== "character";
+    const precision = isLowVramVideo ? "int4" : (creative.precision || "int4");
     if (flow.id === "character") {
       const patch = characterPipelinePatch(models, "auto", refs);
       setCreative((prev) => ({
@@ -425,7 +427,17 @@ export default function App() {
       }
       return Boolean(patch.checkpoint);
     }
-    const preset = resolveQuickPreset(mode, mode === "image" ? 6 : 4, models, precision);
+    // 低显存默认：优先 INT4 4 步（branch LoRA，不套预设）；缺少对应模型时
+    // 回退到 INT4 6 步 Pika，避免被官方 4 步配方强制切回 INT8。
+    let preset;
+    if (isLowVramVideo) {
+      const branch = resolveInt4BranchPreset(mode, models);
+      preset = branch.base && branch.lora
+        ? branch
+        : resolveQuickPreset(mode, 6, models, "int4");
+    } else {
+      preset = resolveQuickPreset(mode, mode === "image" ? 6 : 4, models, precision);
+    }
     if (!preset.base) {
       setCreative((prev) => ({
         ...prev,
@@ -777,7 +789,7 @@ export default function App() {
         creative.shift,
       ),
       cfg: Number(creative.cfg) || 1,
-      seed: Math.round(Number(creative.seed) || -1),
+      seed: creative.seed === "" || creative.seed == null ? -1 : Math.round(Number(creative.seed)),
       spark: creative.spark,
       audio: creative.audio,
       refs: [], first_frame: "", last_frame: "",

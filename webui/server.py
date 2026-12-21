@@ -365,6 +365,10 @@ class SettingsStore:
             for key in self.values:
                 if key in loaded and isinstance(loaded[key], type(self.values[key])):
                     self.values[key] = loaded[key]
+        # 旧配置里的空字符串代表 auto，会重新踩到解码阶段 headroom 归零的问题；
+        # 迁移到按物理内存计算出的默认档位。用户显式填 "auto" 时保持不动。
+        if not self.values.get("ram_budget"):
+            self.values["ram_budget"] = self._default_ram_budget()
 
     @staticmethod
     def _default_tela() -> str:
@@ -373,6 +377,47 @@ class SettingsStore:
             return str(bundled)
         found = shutil_which("tela")
         return found or str(bundled)
+
+    @staticmethod
+    def _default_ram_budget() -> str:
+        """按物理内存向上取整到内存预算档位。
+
+        Tela 的 auto 预算会预留约 12.5% 物理内存；在 16 GB 机器上只留 1.97 GiB，
+        解码阶段遇到其他程序占用时 headroom 会归零。默认给到与物理内存匹配的档位，
+        把预留量压到接近 0，避免长视频在最后一步白跑。
+        """
+        total_gb = 0.0
+        try:
+            if os.name == "nt":
+                import ctypes
+
+                class _MemoryStatus(ctypes.Structure):
+                    _fields_ = [
+                        ("dwLength", ctypes.c_ulong),
+                        ("dwMemoryLoad", ctypes.c_ulong),
+                        ("ullTotalPhys", ctypes.c_ulonglong),
+                        ("ullAvailPhys", ctypes.c_ulonglong),
+                        ("ullTotalPageFile", ctypes.c_ulonglong),
+                        ("ullAvailPageFile", ctypes.c_ulonglong),
+                        ("ullTotalVirtual", ctypes.c_ulonglong),
+                        ("ullAvailVirtual", ctypes.c_ulonglong),
+                        ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+                    ]
+
+                status = _MemoryStatus()
+                status.dwLength = ctypes.sizeof(_MemoryStatus)
+                ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status))
+                total_gb = status.ullTotalPhys / (1024 ** 3)
+            else:
+                pages = os.sysconf("SC_PHYS_PAGES")
+                page_size = os.sysconf("SC_PAGE_SIZE")
+                total_gb = float(pages * page_size) / (1024 ** 3)
+        except (AttributeError, OSError, TypeError, ValueError):
+            return ""
+        for option in (8, 16, 32, 64):
+            if total_gb <= option + 0.5:
+                return f"{option}gb"
+        return "64gb"
 
     def _defaults(self) -> dict[str, Any]:
         models_dir = os.environ.get("TELA_MODELS")
@@ -385,7 +430,7 @@ class SettingsStore:
             "offline": os.environ.get("TELA_OFFLINE", "") == "1",
             "device": os.environ.get("TELA_DEVICE", "0"),
             "vram_budget": os.environ.get("TELA_VRAM_BUDGET", ""),
-            "ram_budget": os.environ.get("TELA_RAM_BUDGET", ""),
+            "ram_budget": os.environ.get("TELA_RAM_BUDGET") or self._default_ram_budget(),
             "spill_dir": "",
             "ai_base_url": os.environ.get("TELA_AI_BASE_URL", DEFAULT_AI_BASE_URL),
             "ai_api_key": os.environ.get("TELA_AI_API_KEY", ""),
@@ -2274,6 +2319,14 @@ def diagnose_job_error(job: dict[str, Any]) -> dict[str, str]:
     text = f"{job.get('error') or ''}\n{job.get('error_detail') or ''}".lower()
     patterns = [
         (
+            "host_ram",
+            "主机内存不足",
+            "解码阶段系统内存余量不足（日志含 host RAM / headroom）。"
+            "点「一键重试」会自动缩小分辨率与帧数降载；也可关闭其他程序，"
+            "或在设置中把内存预算调到与物理内存匹配的档位后重试。",
+            ("host ram", "headroom", "decoded video frames", "ram-budget"),
+        ),
+        (
             "oom",
             "显存不足",
             "降低输出像素、缩短时长，或提高显存预算/开启换出后重试。",
@@ -4085,6 +4138,17 @@ def build_render_command(
         raise ApiError("CFG 应在 0 到 20 之间。")
     if seed < -1 or seed > 4294967295:
         raise ApiError("种子应为 -1 或 0 到 4294967295。")
+    # 故事板每镜自带 cfg / prompt_neg（写入 storyboard.json），不能用顶层负向提示词
+    # 去套每镜；这里按镜校验，顶层校验只覆盖单次渲染。
+    if storyboard:
+        for index, shot in enumerate(storyboard, 1):
+            shot_cfg = shot.get("cfg", cfg)
+            if shot_cfg > 1.0 and not shot.get("prompt_neg") and not negative_prompt:
+                raise ApiError(
+                    f"第 {index} 镜 CFG 大于 1.0 时必须填写该镜负向提示词（Tela 要求）。"
+                )
+    elif cfg > 1.0 and not negative_prompt:
+        raise ApiError("CFG 大于 1.0 时必须填写负向提示词（Tela 要求）。")
 
     auto_schedule_request = payload.get("auto_schedule")
     if auto_schedule_request is None:
@@ -4607,17 +4671,27 @@ def build_render_command(
         "render",
         "--models",
         settings["models_dir"],
-        "--prompt",
-        prompt,
-        "--size",
-        f"{width}x{height}",
-        "--frames",
-        str(frames),
-        "--cfg",
-        str(cfg),
-        "--seed",
-        str(seed),
     ]
+    # tela 按命令行顺序解析；preset 文件里的 sampler/steps/cfg/spark 会覆盖
+    # 出现在它之前的同名显式参数，所以 preset 必须先于这些参数发出。
+    if preset:
+        _append_supported_flag(
+            command, "--preset", (preset,), capabilities, warnings, critical=True
+        )
+    command.extend(
+        [
+            "--prompt",
+            prompt,
+            "--size",
+            f"{width}x{height}",
+            "--frames",
+            str(frames),
+            "--cfg",
+            str(cfg),
+            "--seed",
+            str(seed),
+        ]
+    )
     if not auto_schedule:
         command.extend(["--sampler", sampler])
         # tela 规定 --steps 与 --knots 互斥（后者覆盖前者）。显式 knots 时
@@ -4657,10 +4731,6 @@ def build_render_command(
             _append_supported_flag(
                 command, flag, (value,), capabilities, warnings
             )
-    if preset:
-        _append_supported_flag(
-            command, "--preset", (preset,), capabilities, warnings, critical=True
-        )
     if checkpoint:
         _append_supported_flag(
             command,
@@ -4851,6 +4921,10 @@ def build_render_command(
                 warnings,
                 critical=True,
             )
+    elif preset:
+        # --lora none 会清空 preset 已加载的 LoRA，但 preset 的 4 步调度仍生效，
+        # 结果是「无加速 LoRA 的 4 步渲染」。带 preset 时改为保留内置 LoRA。
+        warnings.append("已选择预设，保留预设内置的 LoRA（不传 --lora none）。")
     else:
         _append_supported_flag(
             command, "--lora", ("none",), capabilities, warnings
@@ -6170,8 +6244,23 @@ class JobManager:
             params = json.loads(
                 json.dumps(source.get("params") or {}, ensure_ascii=False)
             )
+            error_text = (
+                f"{source.get('error') or ''} {source.get('error_detail') or ''}"
+            ).lower()
         if not params:
             raise ApiError("该任务没有可复用的参数快照。", 409)
+        # 主机内存不足发生在解码/写文件阶段，前面几分钟的采样全部白跑。
+        # 复用参数时自动降载，让「一键重试」直接可用，不必手动改分辨率。
+        if any(
+            needle in error_text
+            for needle in ("host ram", "headroom", "decoded video frames")
+        ):
+            width = max(64, int(params.get("width") or 0) * 3 // 4)
+            height = max(64, int(params.get("height") or 0) * 3 // 4)
+            params["width"] = width - width % 32
+            params["height"] = height - height % 32
+            params["frames"] = max(1, int(params.get("frames") or 1) * 3 // 4)
+            # seed 保留原值，降载后的画面才可和原任务对照。
         return self.create_job(params, capabilities=capabilities)
 
     @staticmethod

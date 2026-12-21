@@ -51,7 +51,7 @@ export function EngineUpgradeModal({ open, info, onClose, onRefresh, onStart }) 
 
         {info?.ok && (
           <p className="upgrade-detail">
-            官方安装包 {formatSize(info.size)} · 已校验 SHA-256。升级会保留模型目录，并把旧版 tela.exe 备份为 .exe.bak。
+            官方安装包 {formatSize(info.size)} · 已校验 SHA-256。升级会保留模型目录，升级成功后自动删除旧版 tela.exe。
           </p>
         )}
         {!info?.ok && <p className="upgrade-detail error-text">{info?.error || "正在检查最新版本…"}</p>}

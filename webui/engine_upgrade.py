@@ -2,7 +2,9 @@
 
 The updater downloads the signed release archive, verifies its SHA-256 against
 the release's SHA256SUMS.txt, stages the extraction, and only then replaces the
-installed runtime files.  Models are never touched.
+installed runtime files.  Models are never touched.  The old executable is
+backed up during installation and that backup is removed once the new version
+has been verified.
 """
 
 from __future__ import annotations
@@ -19,6 +21,11 @@ import urllib.request
 import zipfile
 from pathlib import Path
 from typing import Any
+
+try:
+    from .tela_caps import probe_tela_capabilities
+except ImportError:
+    from tela_caps import probe_tela_capabilities
 
 RELEASE_API = "https://api.github.com/repos/sfumato-ai/tela/releases/latest"
 RELEASES_URL = "https://github.com/sfumato-ai/tela/releases"
@@ -283,6 +290,17 @@ def _install(archive: Path, install_dir: Path, tela_path: Path) -> str:
     return str(backup)
 
 
+def _remove_backup(backup: str) -> str:
+    """Delete the old executable after a verified upgrade; return a warning if blocked."""
+    path = Path(backup)
+    try:
+        if path.exists():
+            path.unlink()
+    except OSError as error:
+        return f"旧版备份删除失败：{error}"
+    return "旧版已清理"
+
+
 def start_upgrade(payload: dict[str, Any], tela_path: str) -> dict[str, Any]:
     """Start a background upgrade; refuses concurrent runs and unsafe URLs."""
     with _lock:
@@ -323,14 +341,13 @@ def _run(url: str, expected: str, size: int, install_dir: Path, executable: Path
             raise RuntimeError(f"SHA-256 校验失败：{actual[:16]}… 与官方值不一致。")
         _set(status="installing", percent=100, message="正在写入引擎文件…")
         backup = _install(archive, install_dir, executable)
-        from tela_caps import probe_tela_capabilities
-
         capabilities = probe_tela_capabilities(str(executable), timeout=15)
         version = str(capabilities.get("version") or "").lstrip("v")
+        cleanup_detail = _remove_backup(backup)
         _set(
             status="done",
             percent=100,
-            message=f"已升级到 v{version or '未知版本'}，旧版备份在 {Path(backup).name}。",
+            message=f"已升级到 v{version or '未知版本'}，{cleanup_detail}。",
             version=version,
             error="",
         )

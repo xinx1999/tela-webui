@@ -935,7 +935,7 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
   const resetAll = () => {
     set({
       mode: "t2va", workflow: "text", aspect: "16:9", megapixels: DEFAULT_VIDEO_MEGAPIXELS, frames: 124, sampler: "lcm",
-      steps: 6, cfg: 1, seed: -1, audio: "generate", spark: true,
+      steps: 6, cfg: 1, seed: 42, audio: "generate", spark: true,
       prompt: "", negativePrompt: "", checkpoint: creative.checkpoint, preset: "", textEncoder: "",
       imageVae: "", upscaler: "", customRes: false, customWidth: 1312, customHeight: 736,
       pins: "", keyframeUntil: "", knots: "", shift: "",

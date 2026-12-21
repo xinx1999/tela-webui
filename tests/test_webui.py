@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import subprocess
@@ -7,6 +8,7 @@ import tempfile
 import threading
 import time
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -39,6 +41,7 @@ from webui.server import (
     build_render_command,
     build_watermark_filter,
     clean_ai_prompt,
+    diagnose_job_error,
     estimate_render_metrics,
     extract_video_frame,
     has_bare_ai_prompt_separator,
@@ -52,7 +55,7 @@ from webui.server import (
 )
 from webui.model_files import compute_model_readiness
 from webui.engine_upgrade import check_latest, select_windows_asset
-from webui import tela_pull
+from webui import engine_upgrade, tela_pull
 
 
 FFMPEG = shutil.which("ffmpeg")
@@ -176,6 +179,79 @@ class RenderCommandTests(unittest.TestCase):
         self.assertEqual(argument_after(command, "--lora"), "none")
         self.assertNotIn("--audio", command)
         self.assertTrue(command[-1].endswith("job.png"))
+
+    def test_preset_precedes_schedule_flags_and_keeps_preset_lora(self) -> None:
+        presets_dir = self.root / "presets"
+        presets_dir.mkdir(exist_ok=True)
+        (presets_dir / "four-step.txt").write_text(
+            "lora=accel.safetensors:1.0:fold\n"
+            "sampler=euler\nsteps=4\ncfg=1.0\nspark=on\n",
+            encoding="utf-8",
+        )
+        payload = {
+            "mode": "t2va",
+            "prompt": "Preset ordering.",
+            "negative_prompt": "",
+            "checkpoint": str(self.checkpoint),
+            "width": 736,
+            "height": 1312,
+            "frames": 73,
+            "sampler": "lcm",
+            "steps": 25,
+            "cfg": 1.0,
+            "seed": 42,
+            "spark": True,
+            "preset": "four-step",
+        }
+        command, normalized = build_render_command(
+            payload, self.settings, self.output_dir / "preset.mp4"
+        )
+        self.assertEqual(command[command.index("--preset") + 1], "four-step")
+        for flag in ("--sampler", "--steps", "--cfg", "--spark"):
+            self.assertLess(command.index("--preset"), command.index(flag))
+        self.assertNotIn("--lora", command)
+        self.assertIn(
+            "已选择预设，保留预设内置的 LoRA（不传 --lora none）。",
+            normalized["warnings"],
+        )
+
+    def test_host_ram_error_is_diagnosed_and_ram_budget_default_is_set(self) -> None:
+        diagnosis = diagnose_job_error(
+            {
+                "status": "failed",
+                "error": "Tela 退出码：1",
+                "error_detail": "needs 0.52 GiB host RAM, but only 0.00 GiB headroom",
+            }
+        )
+        self.assertEqual(diagnosis["code"], "host_ram")
+        self.assertIn("一键重试", diagnosis["hint"])
+
+        self.assertIn(
+            SettingsStore._default_ram_budget(),
+            {"8gb", "16gb", "32gb", "64gb", ""},
+        )
+        with patch("webui.server.read_json", return_value={"ram_budget": ""}):
+            migrated = SettingsStore()
+        self.assertEqual(migrated.snapshot()["ram_budget"], SettingsStore._default_ram_budget())
+
+    def test_cfg_above_one_requires_negative_prompt(self) -> None:
+        base = {
+            "mode": "t2va",
+            "prompt": "CFG guard.",
+            "width": 736,
+            "height": 1312,
+            "frames": 73,
+            "cfg": 1.5,
+            "seed": 42,
+        }
+        with self.assertRaises(ApiError):
+            build_render_command(base, self.settings, self.output_dir / "x.mp4")
+        command, _ = build_render_command(
+            {**base, "negative_prompt": "blur"},
+            self.settings,
+            self.output_dir / "x.mp4",
+        )
+        self.assertEqual(argument_after(command, "--cfg"), "1.5")
 
     def test_rejects_missing_prompt_and_ref2va_without_reference(self) -> None:
         base = {
@@ -627,6 +703,42 @@ class RenderCommandTests(unittest.TestCase):
         self.assertEqual(normalized["storyboard"][1]["seed"], 42)
         storyboard = json.loads(output.with_name("drama.storyboard.json").read_text(encoding="utf-8"))
         self.assertEqual(storyboard["shots"][0]["ref"], [str(self.reference.resolve())])
+
+    def test_storyboard_cfg_guard_uses_per_shot_negative_prompt(self) -> None:
+        base = {
+            "mode": "t2va",
+            "prompt": "shot1 || shot2",
+            "checkpoint": str(self.checkpoint),
+            "width": 1280,
+            "height": 736,
+            "frames": 124,
+            "sampler": "euler",
+            "steps": 25,
+            "cfg": 4.5,
+        }
+        # 每镜自带负向提示词时，顶层 CFG > 1 不应被误杀。
+        with_neg = {
+            **base,
+            "storyboard": [
+                {"prompt": "shot1", "seconds": 5, "prompt_neg": "blurry"},
+                {"prompt": "shot2", "seconds": 5, "prompt_neg": "blurry"},
+            ],
+        }
+        build_render_command(
+            with_neg, self.settings, self.output_dir / "ok.mp4"
+        )
+        # 某镜缺负向提示词时应拦截。
+        missing_neg = {
+            **base,
+            "storyboard": [
+                {"prompt": "shot1", "seconds": 5, "prompt_neg": "blurry"},
+                {"prompt": "shot2", "seconds": 5},
+            ],
+        }
+        with self.assertRaises(ApiError):
+            build_render_command(
+                missing_neg, self.settings, self.output_dir / "bad.mp4"
+            )
 
     def test_extension_uses_source_clip_and_anchor_frames(self) -> None:
         source = self.root / "previous.mp4"
@@ -2173,6 +2285,42 @@ class JobPipelineTests(unittest.TestCase):
         self.assertIn("输出完成", logs["text"])
         self.assertTrue(self.jobs_file.is_file())
 
+    def test_retry_downscales_after_host_ram_failure(self) -> None:
+        job = self.manager.create_job(
+            {
+                "mode": "t2va",
+                "prompt": "Host RAM retry.",
+                "width": 736,
+                "height": 1312,
+                "frames": 73,
+                "sampler": "lcm",
+                "steps": 6,
+                "cfg": 1.0,
+                "seed": 42,
+                "spark": True,
+                "audio": "generate",
+            }
+        )
+        deadline = time.monotonic() + 12
+        current = job
+        while time.monotonic() < deadline:
+            current = self.manager.get_job(job["id"])
+            if current["status"] not in {"queued", "running"}:
+                break
+            time.sleep(0.05)
+        with self.manager.lock:
+            self.manager.jobs[job["id"]]["status"] = "failed"
+            self.manager.jobs[job["id"]]["error"] = "needs host RAM headroom"
+            self.manager.jobs[job["id"]]["error_detail"] = ""
+
+        retried = self.manager.retry_job(job["id"])
+        self.assertLess(retried["params"]["width"], 736)
+        self.assertLess(retried["params"]["height"], 1312)
+        self.assertLess(retried["params"]["frames"], 73)
+        self.assertEqual(retried["params"]["width"] % 32, 0)
+        self.assertEqual(retried["params"]["height"] % 32, 0)
+        self.assertEqual(retried["params"]["seed"], 42)
+
 
 class EngineUpgradeAssetTests(unittest.TestCase):
     ASSETS = {
@@ -2212,6 +2360,46 @@ class EngineUpgradeAssetTests(unittest.TestCase):
         self.assertEqual(cu128["asset"], "tela-windows-x86_64-cu128.zip")
         self.assertEqual(cu128["url"], "u128")
         self.assertEqual(cu128["sha256"], "b" * 64)
+
+
+class EngineUpgradeCleanupTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        (self.root / "bin").mkdir()
+        self.exe = self.root / "bin" / "tela.exe"
+        self.exe.write_bytes(b"old engine")
+        self.backup = self.root / "bin" / "tela.exe.bak"
+        self.archive = self.root / "release.zip"
+        with zipfile.ZipFile(self.archive, "w") as bundle:
+            bundle.writestr("bin/tela.exe", b"new engine")
+        self.sha256 = hashlib.sha256(self.archive.read_bytes()).hexdigest()
+        engine_upgrade._set(status="idle", error="")
+
+    def tearDown(self) -> None:
+        self.temporary.cleanup()
+
+    def _upgrade(self, **probe_kwargs: object) -> dict[str, object]:
+        def download(url: str, destination: Path, total: int) -> None:
+            shutil.copyfile(self.archive, destination)
+
+        with patch("webui.engine_upgrade._download", side_effect=download), patch(
+            "webui.engine_upgrade.probe_tela_capabilities", **probe_kwargs
+        ):
+            engine_upgrade._run("https://example/release.zip", self.sha256, 0, self.root, self.exe)
+        return engine_upgrade.status()
+
+    def test_success_removes_old_backup(self) -> None:
+        result = self._upgrade(return_value={"version": "0.5.27"})
+        self.assertEqual(result["status"], "done")
+        self.assertEqual(self.exe.read_bytes(), b"new engine")
+        self.assertFalse(self.backup.exists())
+        self.assertIn("旧版已清理", str(result["message"]))
+
+    def test_failure_keeps_old_backup(self) -> None:
+        result = self._upgrade(side_effect=RuntimeError("new engine failed to start"))
+        self.assertEqual(result["status"], "error")
+        self.assertEqual(self.backup.read_bytes(), b"old engine")
 
 
 class TelaPullTests(unittest.TestCase):

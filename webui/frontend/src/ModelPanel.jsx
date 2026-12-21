@@ -16,6 +16,7 @@ const FL2VA_8STEP_RECIPE = {
 };
 const IMAGE_RECIPE = { label: "PDD 默认", sampler: "euler", cfg: 1, shift: "", knots: "" };
 const ANYFLOW2_RECIPE = { label: "AnyFlow2 4步", sampler: "euler", cfg: 1, shift: "12/3", knots: "" };
+const INT4_BRANCH_4STEP_RECIPE = { label: "INT4 4步·branch", sampler: "euler", cfg: 1, shift: "12/3", knots: "" };
 const REF2VA_8STEP_RECIPE = { label: "实验性·无官方配方", sampler: "euler", cfg: 1, shift: "12/3", knots: "" };
 const ANYFLOW2_LORA_PATTERNS = {
   ref2va: /anyflow2_h3_ref2va.*4step/i,
@@ -246,6 +247,29 @@ export function resolveQuickPreset(mode, steps, models, precision = "int4", work
   };
 }
 
+// INT4 自量化主模型不能挂 :fold LoRA，因此 4 步 AnyFlow2 在 INT4 下改用
+// :branch 且不套 anyflow2 preset（preset 会把 fold 写回来）。属于非官方配对。
+export function resolveInt4BranchPreset(mode, models) {
+  const normalizedMode = BASE_PATTERNS.int8[mode] ? mode : "t2va";
+  const lora = firstMatch(models.loras || [], [
+    ANYFLOW2_LORA_PATTERNS[normalizedMode === "ref2va" ? "ref2va" : "t2va"],
+  ]);
+  const base = firstMatch(models.checkpoints || [], BASE_PATTERNS.int4[normalizedMode]);
+  const textEncoder = firstMatch(models.text_encoders || [], TEXT_ENCODER_PATTERNS.int4);
+  return {
+    steps: 4,
+    precision: "int4",
+    recipe: INT4_BRANCH_4STEP_RECIPE,
+    base,
+    lora,
+    textEncoder,
+    quant: quantForPrecision("int4"),
+    preset: "",
+    experimental: true,
+    int4Branch: true,
+  };
+}
+
 export function ModelStep({
   models, settings, creative, set, loras, setLoras,
   onOpenSettings,
@@ -255,6 +279,15 @@ export function ModelStep({
 
   const applyQuickPreset = (steps, precisionOverride) => {
     const precision = precisionOverride || creative.precision || "int4";
+    if (
+      steps === 4 &&
+      precision === "int4" &&
+      creative.mode !== "image" &&
+      creative.workflow !== "character"
+    ) {
+      applyInt4BranchPreset();
+      return;
+    }
     const preset = resolveQuickPreset(
       creative.mode,
       steps,
@@ -322,8 +355,51 @@ export function ModelStep({
     }
   };
 
+  const applyInt4BranchPreset = () => {
+    const preset = resolveInt4BranchPreset(creative.mode, models);
+    if (!preset.base || !preset.lora) {
+      toast("INT4 4 步需要 INT4 主模型和 anyflow2 4 步 LoRA。", "warning", 7000);
+      return;
+    }
+    const next = new Map();
+    for (const item of models.loras) {
+      next.set(item.path, { checked: false, strength: 1, modifier: "" });
+    }
+    next.set(preset.lora.path, { checked: true, strength: 1, modifier: "branch" });
+    setLoras(next);
+    set({
+      checkpoint: preset.base.path,
+      preset: "",
+      precision: "int4",
+      sampler: preset.recipe.sampler,
+      steps: "4",
+      cfg: String(preset.recipe.cfg),
+      spark: true,
+      knots: preset.recipe.knots,
+      shift: preset.recipe.shift,
+      textEncoder: preset.textEncoder?.path || "",
+      quant: preset.quant,
+      dwdAdapter: "",
+      audio: creative.audio || "generate",
+    });
+    toast(
+      `已应用实验性 INT4 4 步配方：${preset.base.name} + ${preset.lora.name}（:branch，不套预设）。请实测画质。`,
+      "warning",
+      7000
+    );
+  };
+
   const choosePrecision = (precision) => {
     const steps = Number(creative.steps) || 6;
+    if (
+      precision === "int4" &&
+      steps === 4 &&
+      creative.mode !== "image" &&
+      creative.workflow !== "character"
+    ) {
+      applyInt4BranchPreset();
+      return;
+    }
     const probe = resolveQuickPreset(
       creative.mode,
       steps,
@@ -346,6 +422,22 @@ export function ModelStep({
     ? [6]
     : QUICK_STEPS;
   const quickPresets = quickSteps.map((steps) => {
+    if (
+      steps === 4 &&
+      creative.precision === "int4" &&
+      creative.mode !== "image" &&
+      creative.workflow !== "character"
+    ) {
+      const preset = resolveInt4BranchPreset(creative.mode, models);
+      const active = Boolean(preset.base && preset.lora)
+        && creative.checkpoint === preset.base.path
+        && creative.precision === "int4"
+        && Number(creative.steps) === 4
+        && !creative.preset
+        && Boolean(loras.get(preset.lora.path)?.checked)
+        && loras.get(preset.lora.path)?.modifier === "branch";
+      return { ...preset, active };
+    }
     const preset = resolveQuickPreset(
       creative.mode,
       steps,
@@ -423,7 +515,7 @@ export function ModelStep({
             ? "图片创作固定使用 INT8 主模型，不支持 INT4；默认 6 步 PDD，可在采样参数里改步数。"
             : creative.workflow === "character"
               ? "视频换人固定使用 H3 Ref2VA + Pika 6 步（官方唯一换人配方，4/8 步无官方换人方案）；可切 INT4，LoRA 会自动用 branch。切换会重新匹配主模型、文本编码器与量化参数。"
-              : "切换精度会重新匹配主模型、文本编码器与量化参数。文生视频/首尾帧的 6 步 Pika 调度借用自官方 Ref2VA 配方，属实验性；官方推荐 4 步 AnyFlow2 或 8 步 Turbo。"}
+              : "切换精度会重新匹配主模型、文本编码器与量化参数。文生视频/首尾帧的 6 步 Pika 调度借用自官方 Ref2VA 配方，属实验性；官方推荐 4 步 AnyFlow2 或 8 步 Turbo。INT4 下的 4 步改用 :branch LoRA 且不套预设，属非官方配对，需实测画质。"}
           <span>当前 quant：{creative.quant || "自动"}</span>
         </div>
         <div className="quick-preset-grid">
@@ -432,9 +524,11 @@ export function ModelStep({
               key={preset.steps}
               type="button"
               className={`quick-preset-button${preset.active ? " active" : ""}`}
-              onClick={() => applyQuickPreset(preset.steps)}
-              disabled={!preset.base}
-              title={preset.base ? `使用 ${preset.base.name}${preset.lora ? ` + ${preset.lora.name}` : ""}` : "当前模式没有可用主模型"}
+              onClick={() => preset.int4Branch ? applyInt4BranchPreset() : applyQuickPreset(preset.steps)}
+              disabled={!preset.base || (preset.int4Branch && !preset.lora)}
+              title={preset.base
+                ? `使用 ${preset.base.name}${preset.lora ? ` + ${preset.lora.name}${preset.int4Branch ? "（:branch）" : ""}` : ""}`
+                : "当前模式没有可用主模型"}
             >
               <strong>{preset.steps}步</strong>
               <span>{preset.recipe.label}{preset.experimental ? " · 实验性" : ""}</span>
@@ -557,13 +651,18 @@ export function ModelStep({
                     onChange={(e) => updateLora(item.path, { modifier: e.target.value })}
                   >
                     <option value="">标准</option>
-                    <option value="fold">fold</option>
-                    <option value="branch">branch</option>
-                    <option value="ref">ref</option>
+                    <option value="fold">fold 折叠</option>
+                    <option value="branch">branch 旁路</option>
+                    <option value="ref">ref 参考</option>
                   </Select>
                 </label>
               );
             })}
+          </div>
+          <div className="lora-modifier-hint">
+            fold 折叠 = 加载时并入主模型，仅 INT8/BF16 可用，零额外开销；
+            branch 旁路 = 运行时挂载，INT4 可用，有少量额外开销；
+            ref 参考 = 仅作用于参考 token，需 CodecOPSD LoRA 并配合 --ref-tokens codec。
           </div>
         </div>
       </div>
