@@ -950,7 +950,7 @@ input, select, textarea { font-family: inherit; }
 .library-main-actions { display: flex; align-items: center; gap: 6px; flex: none; }
 .library-primary-action { padding: 6px 14px; }
 .library-upscale-action { padding: 6px 10px; }
-.library-secondary-actions { display: flex; align-items: center; gap: 4px; flex: none; margin-left: auto; opacity: 0; transform: translateX(4px); transition: opacity .15s ease, transform .15s ease; }
+.library-secondary-actions { display: flex; align-items: center; justify-content: flex-end; gap: 4px; flex: 1 0 100%; opacity: 0; transform: translateX(4px); transition: opacity .15s ease, transform .15s ease; }
 .library-card:hover .library-secondary-actions,
 .library-card:focus-within .library-secondary-actions { opacity: 1; transform: none; }
 @media (hover: none) {

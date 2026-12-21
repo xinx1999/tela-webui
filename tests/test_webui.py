@@ -3638,7 +3638,7 @@ class UpscalePipelineTests(unittest.TestCase):
         settings_store = MemorySettings(self.settings)
         manager = JobManager(settings_store, jobs_file=self.root / "jobs.json")
         try:
-            def fake_split(source, chunk_dir, seconds, settings):
+            def fake_split(source, chunk_dir, seconds, settings, **kwargs):
                 chunk_dir.mkdir(parents=True, exist_ok=True)
                 chunks = []
                 for index in range(2):
@@ -3682,6 +3682,63 @@ class UpscalePipelineTests(unittest.TestCase):
                 self.assertIn("长视频分块超分 2/2", logs["text"])
                 self.assertIn("无损拼接超分分段", logs["text"])
                 self.assertFalse((self.output_dir / f"{job['id']}_chunks").exists())
+        finally:
+            manager.shutdown()
+
+    def test_concat_stage_cancel_marks_job_canceled(self) -> None:
+        fake_tela = self.root / "fake-tela.cmd"
+        fake_tela.write_text(
+            "@echo off\r\n"
+            "setlocal\r\n"
+            "set \"out=\"\r\n"
+            ":parse\r\n"
+            "if \"%~1\"==\"\" goto parsed\r\n"
+            "if /I \"%~1\"==\"-o\" set \"out=%~2\"\r\n"
+            "shift\r\n"
+            "goto parse\r\n"
+            ":parsed\r\n"
+            "echo FAKE_CHUNK_OK>\"%out%\"\r\n"
+            "exit /b 0\r\n",
+            encoding="ascii",
+        )
+        self.settings["tela_path"] = str(fake_tela)
+        manager = JobManager(MemorySettings(self.settings), jobs_file=self.root / "jobs.json")
+        try:
+            def fake_split(source, chunk_dir, seconds, settings, **kwargs):
+                chunk_dir.mkdir(parents=True, exist_ok=True)
+                chunks = []
+                for index in range(2):
+                    chunk = chunk_dir / f"chunk_{index:04d}.mp4"
+                    chunk.write_bytes(b"chunk")
+                    chunks.append(chunk)
+                return chunks
+
+            def fake_concat(chunks, output_path, settings, *, original_audio=None, should_cancel=None, **kwargs):
+                for job in list(manager.jobs.values()):
+                    job["cancel_requested"] = True
+                raise ApiError("超分分段拼接已取消。", 409)
+
+            with patch("webui.server.probe_media_duration", return_value=75.0), \
+                    patch("webui.server.split_video_chunks", side_effect=fake_split), \
+                    patch("webui.server.concat_video_chunks", side_effect=fake_concat):
+                job = manager.create_job(
+                    {
+                        "kind": "upscale",
+                        "source": str(self.source_video),
+                        "upscaler": "relayvsr",
+                        "scale": "2",
+                        "watermark_enabled": False,
+                    }
+                )
+                deadline = time.monotonic() + 15
+                current = job
+                while time.monotonic() < deadline:
+                    current = manager.get_job(job["id"])
+                    if current["status"] not in {"queued", "running"}:
+                        break
+                    time.sleep(0.05)
+                self.assertEqual(current["status"], "canceled", current.get("error"))
+                self.assertFalse((self.output_dir / f"{job['id']}.mp4").exists())
         finally:
             manager.shutdown()
 

@@ -30,11 +30,11 @@
   position: relative; flex: 1; min-height: 0; overflow: hidden;
   display: grid; place-items: center; padding: 18px 18px 44px;
   background: radial-gradient(circle at 50% 40%, rgba(63, 224, 180, .05), transparent 60%), var(--bg);
-  touch-action: none; user-select: none; cursor: default;
+  touch-action: none; user-select: none; cursor: grab;
 }
-.compare-stage.is-zoomed { cursor: grab; }
+.compare-stage:active,
 .compare-stage.is-zoomed:active { cursor: grabbing; }
-.compare-stage.compare-mode-curtain { cursor: ew-resize; }
+.compare-stage.compare-mode-curtain { cursor: grab; }
 .compare-stage-inner {
   width: 100%; height: 100%; display: grid; place-items: center;
   transform-origin: center center; transition: transform .06s linear;
@@ -46,19 +46,19 @@
 .compare-pane { margin: 0; display: flex; flex-direction: column; gap: 8px; min-width: 0; min-height: 0; max-height: 100%; }
 .compare-pane figcaption { font-size: 12px; color: var(--text-soft); text-align: center; }
 .compare-media { flex: 1; min-height: 0; display: grid; place-items: center; overflow: hidden; border-radius: 10px; background: rgba(0, 0, 0, .28); border: 1px solid var(--border-soft); }
-.compare-media img, .compare-media video { max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; display: block; }
+.compare-media img, .compare-media video { width: 100%; height: 100%; object-fit: contain; display: block; }
 .compare-overlay { position: relative; width: 100%; height: 100%; display: grid; place-items: center; }
 .compare-layer {
   margin: 0; position: absolute; inset: 0; display: grid; place-items: center;
   overflow: hidden; pointer-events: none;
 }
 .compare-layer-base { pointer-events: auto; }
-.compare-layer-base video { max-width: 100%; max-height: 100%; width: auto; height: auto; display: block; object-fit: contain; }
+.compare-layer-base video { width: 100%; height: 100%; display: block; object-fit: contain; }
 .compare-layer-base img, .compare-layer-overlay img {
-  max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; display: block;
+  width: 100%; height: 100%; object-fit: contain; display: block;
 }
 .compare-layer-overlay { pointer-events: none; }
-.compare-layer-overlay video { max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; display: block; }
+.compare-layer-overlay video { width: 100%; height: 100%; object-fit: contain; display: block; }
 .compare-divider {
   position: absolute; top: 0; bottom: 0; width: 2px; transform: translateX(-1px);
   background: var(--accent); box-shadow: 0 0 0 1px rgba(0, 0, 0, .35); pointer-events: none;
@@ -67,19 +67,22 @@
   position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
   width: 30px; height: 30px; border-radius: 999px; display: grid; place-items: center;
   background: var(--accent); color: #04120e; font-size: 14px; font-weight: 700;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, .45);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, .45); cursor: grab;
 }
+.compare-divider-handle:active { cursor: grabbing; }
 .compare-range {
   position: absolute; left: 24px; right: 24px; bottom: 12px; width: calc(100% - 48px);
-  accent-color: var(--accent); cursor: ew-resize;
+  accent-color: var(--accent); cursor: grab;
 }
+.compare-range:active { cursor: grabbing; }
 .compare-opacity {
   position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%);
   display: inline-flex; align-items: center; gap: 10px; padding: 6px 12px;
   border-radius: 999px; border: 1px solid var(--border); background: rgba(7, 12, 16, .85);
   font-size: 12px; color: var(--text-soft);
 }
-.compare-opacity input { accent-color: var(--accent); width: 160px; }
+.compare-opacity input { accent-color: var(--accent); width: 160px; cursor: grab; }
+.compare-opacity input:active { cursor: grabbing; }
 .compare-foot {
   display: flex; align-items: center; gap: 18px; flex-wrap: wrap;
   padding: 10px 18px; border-top: 1px solid var(--border-soft); background: var(--panel-deep);

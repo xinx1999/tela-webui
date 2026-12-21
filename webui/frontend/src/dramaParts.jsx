@@ -288,10 +288,12 @@ export function IssueList({ title, items, tone, emptyText }) {
   );
 }
 
-export function PreflightPanel({ preflight, onRefresh }) {
+export function PreflightPanel({ preflight, renderCheck = null, onRefresh }) {
   if (!preflight) return null;
   const { status, errors = [], warnings = [], counts = {} } = preflight;
-  const issueCount = errors.length + warnings.length;
+  const renderIssues = Array.isArray(renderCheck?.issues) ? renderCheck.issues : [];
+  const renderErrors = renderIssues.filter((item) => item.severity === "error");
+  const issueCount = errors.length + warnings.length + renderIssues.length;
   return (
     <section className="drama-preflight">
       <details className="drama-preflight-fold">
@@ -314,7 +316,22 @@ export function PreflightPanel({ preflight, onRefresh }) {
           </div>
           <IssueList title="必须修复" items={errors} tone="error" />
           <IssueList title="建议确认" items={warnings} tone="warning" />
-          {!issueCount ? (
+          {renderIssues.length ? (
+            <div className={`drama-issue-panel ${renderErrors.length ? "error" : "warning"}`}>
+              <strong>
+                渲染参数检查 · {renderErrors.length ? `${renderErrors.length} 项阻塞` : `${renderIssues.length} 项提示`}
+              </strong>
+              <ul>
+                {renderIssues.map((item, index) => (
+                  <li key={`${item.label}-${index}`}>
+                    <em>{item.label}</em>：{item.message}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+          {renderCheck?.loading ? <p className="drama-preflight-ok">正在检查渲染参数…</p> : null}
+          {!issueCount && !renderCheck?.loading ? (
             <p className="drama-preflight-ok">项目已就绪，可以提交生成。</p>
           ) : null}
         </div>

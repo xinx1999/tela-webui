@@ -49,6 +49,10 @@ Tela WebUI 是围绕 [Tela](https://github.com/sfumato-ai/tela) CLI 构建的本
 | **创作台 + 短剧创作** | 创作台负责单次视频与图片任务；短剧页集中管理角色、场景、分镜和连续视频续写 |
 | **五步创作向导** | 从素材与模型，到提示词、输出参数和最终检查，减少命令行参数切换 |
 | **实时采样预览** | 显示 Tela 返回的采样画面、进度、耗时与完整日志，完成后自动切换到成片 |
+| **SSE 实时推送** | `/api/events` 以 Server-Sent Events 推送任务快照、阶段进度、HUD 与日志；断线自动回退 2 秒轮询 |
+| **两阶段超分** | 生成完成后自动用 RelayVSR / SeedVR2 对成片或图片做第二阶段 AI 超分；阶段 2 失败保留第一阶段成片 |
+| **长视频自动分块** | RelayVSR 处理超过阈值（默认 45 秒）的视频时按 30 秒无损拆分，逐段超分后无损拼接并保留原音轨 |
+| **原图 / 结果对比** | 超分与视频换人支持并排、幕帘、洋葱皮三种对比模式，带滚轮缩放、拖动平移与视频同步 |
 | **中英双语提示词模板** | 每个工作流提供对应模板，可切换中文或 English；占位符会自动转成中性描述 |
 | **AI 提示词助手** | 连接 OpenAI 兼容接口，读取 `/models` 列表，可优化当前提示词或从一句描述生成完整提示词 |
 | **成片水印** | 图片和视频独立开关，自定义文字，默认右下角灰色 `xin`，由 ffmpeg 后处理 |
@@ -412,6 +416,12 @@ python webui\server.py --port 8791 --open
 
 > 独立超分**不加载主模型、不传 `--checkpoint` / `--prompt`**，保留源文件 FPS 与音轨。
 
+长视频与两阶段超分补充：
+
+- RelayVSR 默认对超过 **45 秒** 的视频自动按 **30 秒** 无损分块（`ffmpeg -c copy`），逐段超分后用 concat demuxer 无损拼接，并沿用原视频音轨；可在超分面板调整或关闭。
+- 创作台「高级选项 → 两阶段超分」可让生成任务完成后自动执行第二阶段超分；阶段 1 先写入 `*_stage1`，成功后清理，阶段 2 失败则保留为 `*_stage1_saved`，可在输出面板直接查看。
+- 输出面板与作品库提供「对比视图」：并排 / 幕帘 / 洋葱皮三种模式，支持滚轮 1–8x 缩放、拖动平移、双击重置，视频在幕帘与洋葱皮模式下同步播放。
+
 ### 参数说明
 
 | 参数 | 含义 | 本项目的取值规则 |
@@ -537,11 +547,22 @@ tela-webui/
 ├─ 启动Tela-WebUI.bat
 ├─ docs/screenshots/
 └─ webui/
-   ├─ server.py                # HTTP 服务、任务队列与媒体后处理
-   ├─ model_files.py           # 模型扫描与完整性检查
-   ├─ model_downloads.py       # HTTPS 模型下载
-   ├─ engine_upgrade.py        # Tela 版本检查与升级（SHA-256 校验）
-   ├─ frontend/                # React + Vite 源码
+   ├─ server.py                # HTTP 服务、任务流水线（多阶段执行）与请求处理
+   ├─ commands.py              # 渲染 / 超分命令构建、预检规则
+   ├─ render_flags.py          # 声明式 CLI 参数表、超分/续写/步数等归一化
+   ├─ media.py                 # ffmpeg/ffprobe、抽帧、水印、长视频分块与拼接
+   ├─ core.py                  # 常量、错误类型、JSON/路径工具
+   ├─ settings.py              # 配置读写与校验
+   ├─ models.py                # 模型扫描、doctor 与环境探测
+   ├─ jobs_data.py             # 任务序列化、分类与进程查询
+   ├─ drama.py                 # 短剧项目 / 系列存储与校验
+   ├─ refmods.py               # RefMod 扫描、烘焙与元数据
+   ├─ ai_prompts.py            # AI 提示词生成、校验与重试
+   ├─ events.py                # SSE EventBus 与帧编码
+   ├─ tela_caps.py             # Tela 能力探测与版本门控
+   ├─ tela_hud.py              # 采样 HUD ANSI 解析
+   ├─ tela_runtime.py          # 非 ASCII 路径 / 提示词 staging
+   ├─ frontend/                # React + Vite 源码（主视图与对比视图按需加载）
    ├─ static/                  # 构建产物，由后端托管
    └─ data/                    # uploads / outputs / jobs / settings
 ```

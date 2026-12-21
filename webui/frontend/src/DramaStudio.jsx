@@ -84,6 +84,7 @@ export function DramaStudio({
   const [watchers, setWatchers] = useState([]);
   const [busy, setBusy] = useState({});
   const [preflight, setPreflight] = useState(null);
+  const [renderCheck, setRenderCheck] = useState({ loading: false, issues: [] });
   const [splitCount, setSplitCount] = useState(4);
   const [aiSplitting, setAiSplitting] = useState(false);
   const [keyframing, setKeyframing] = useState(false);
@@ -109,6 +110,8 @@ export function DramaStudio({
   const projectRef = useRef(null);
   const tabMemoryRef = useRef(readDramaTabMemory());
   const watchersRef = useRef([]);
+  const jobsSnapshotRef = useRef(jobs);
+  const libraryJobsRef = useRef(libraryJobs);
   const busyRef = useRef({});
   const revisionRef = useRef(0);
   const saveCountRef = useRef(0);
@@ -354,9 +357,74 @@ export function DramaStudio({
     try {
       const payload = await postJson(`/api/drama/projects/${encodeURIComponent(snapshot.id)}/preflight`, {});
       setPreflight(payload);
+      // 进一步用 /api/precheck 校验真正要提交的渲染 payload（整集 / 单镜 / 续写）。
+      const checks = [];
+      if (Array.isArray(snapshot.shots) && snapshot.shots.length) {
+        try {
+          checks.push({ label: "整集渲染", payload: buildStoryboardPayload(snapshot) });
+        } catch (error) {
+          checks.push({ label: "整集渲染", error: error.message });
+        }
+        if (snapshot.shots.length <= 12) {
+          for (const shot of snapshot.shots) {
+            const name = shot.title || shot.name || `分镜 ${shot.number || snapshot.shots.indexOf(shot) + 1}`;
+            try {
+              checks.push({ label: name, payload: buildSingleShotPayload(snapshot, shot) });
+            } catch (error) {
+              checks.push({ label: name, error: error.message });
+            }
+          }
+        }
+      }
+      for (const extension of snapshot.extensions || []) {
+        const name = extension.title || extension.name || "视频续写";
+        try {
+          checks.push({ label: name, payload: buildExtensionPayload(snapshot, extension) });
+        } catch (error) {
+          checks.push({ label: name, error: error.message });
+        }
+      }
+      if (!checks.length) {
+        setRenderCheck({ loading: false, issues: [] });
+        return payload;
+      }
+      setRenderCheck((previous) => ({ ...previous, loading: true }));
+      const results = await Promise.all(checks.slice(0, 16).map(async (item) => {
+        if (item.error) return item;
+        try {
+          const result = await postJson("/api/precheck", item.payload);
+          return { ...item, result };
+        } catch (error) {
+          return { ...item, error: error.message };
+        }
+      }));
+      const issues = [];
+      const seen = new Set();
+      for (const item of results) {
+        if (item.error) {
+          const key = `${item.label}:${item.error}`;
+          if (!seen.has(key)) {
+            seen.add(key);
+            issues.push({ label: item.label, severity: "warning", message: `提交前检查失败：${item.error}` });
+          }
+          continue;
+        }
+        for (const conflict of item.result?.conflicts || []) {
+          const key = `${item.label}:${conflict.code}:${conflict.message}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          issues.push({
+            label: item.label,
+            severity: conflict.severity === "error" ? "error" : "warning",
+            message: conflict.message,
+          });
+        }
+      }
+      setRenderCheck({ loading: false, issues: issues.slice(0, 24) });
       return payload;
     } catch {
       setPreflight(null);
+      setRenderCheck({ loading: false, issues: [] });
       return null;
     }
   }, []);
@@ -621,17 +689,38 @@ export function DramaStudio({
   }, []);
 
   useEffect(() => {
+    jobsSnapshotRef.current = jobs;
+  }, [jobs]);
+
+  useEffect(() => {
+    libraryJobsRef.current = libraryJobs;
+  }, [libraryJobs]);
+
+  useEffect(() => {
     if (!watchers.length) return undefined;
     let stopped = false;
     let ticking = false;
+    const watchJobs = () => {
+      const byId = new Map();
+      for (const job of [...(jobsSnapshotRef.current || []), ...(libraryJobsRef.current || [])]) {
+        if (job && job.id) byId.set(job.id, job);
+      }
+      return byId;
+    };
     const tick = async () => {
       if (ticking || stopped) return;
       ticking = true;
       try {
-        const payload = await api("/api/jobs");
-        const jobs = Array.isArray(payload.jobs) ? payload.jobs : [];
+        // 优先复用 App 通过 SSE 推送的任务快照，避免短剧工作区再单独轮询 /api/jobs。
+        let known = watchJobs();
+        if (!known.size || watchersRef.current.some((watch) => !known.has(watch.jobId))) {
+          const payload = await api("/api/jobs");
+          const fetched = Array.isArray(payload.jobs) ? payload.jobs : [];
+          setLibraryJobs(fetched);
+          known = watchJobs();
+        }
         for (const watch of watchersRef.current) {
-          let job = jobs.find((item) => item.id === watch.jobId);
+          let job = known.get(watch.jobId);
           if (!job) {
             try {
               job = await api(`/api/jobs/${encodeURIComponent(watch.jobId)}`);
@@ -674,7 +763,7 @@ export function DramaStudio({
       }
     };
     tick();
-    const timer = window.setInterval(tick, 1500);
+    const timer = window.setInterval(tick, 4000);
     return () => {
       stopped = true;
       window.clearInterval(timer);
@@ -1645,7 +1734,7 @@ export function DramaStudio({
         </div>
       </section>
 
-      <PreflightPanel preflight={preflight} onRefresh={() => runPreflight(projectRef.current)} />
+      <PreflightPanel preflight={preflight} renderCheck={renderCheck} onRefresh={() => runPreflight(projectRef.current)} />
 
       <section className="drama-overview">
         <details

@@ -443,6 +443,7 @@ def split_video_chunks(
     *,
     find_ffmpeg: Any = None,
     find_ffprobe: Any = None,
+    should_cancel: Any = None,
 ) -> list[Path]:
     """Losslessly split a video into fixed-length segments with ffmpeg."""
     ffmpeg = (find_ffmpeg or _find_ffmpeg)(settings)
@@ -480,22 +481,40 @@ def split_video_chunks(
         pattern,
     ]
     try:
-        completed = subprocess.run(
+        process = subprocess.Popen(
             command,
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=1800,
             creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
         )
     except (OSError, subprocess.SubprocessError) as error:
         raise ApiError(f"长视频分块失败：{error}", 500) from error
-    if completed.returncode != 0:
-        detail = (completed.stderr or completed.stdout or "").strip()
+    stdout = stderr = ""
+    try:
+        while True:
+            try:
+                stdout, stderr = process.communicate(timeout=0.5)
+                break
+            except subprocess.TimeoutExpired:
+                if callable(should_cancel) and should_cancel():
+                    process.terminate()
+                    try:
+                        process.wait(timeout=5)
+                    except subprocess.SubprocessError:
+                        process.kill()
+                    raise ApiError("长视频分块已取消。", 409)
+                continue
+    finally:
+        if process.poll() is None:
+            process.kill()
+    if process.returncode != 0:
+        detail = (stderr or stdout or "").strip()
         if len(detail) > 500:
             detail = detail[-500:]
-        raise ApiError(f"长视频分块失败：{detail or f'退出码 {completed.returncode}'}", 500)
+        raise ApiError(f"长视频分块失败：{detail or f'退出码 {process.returncode}'}", 500)
     chunks = sorted(chunk_dir.glob("chunk_*.mp4"), key=lambda item: item.name)
     if not chunks:
         raise ApiError("长视频分块未生成任何分段文件。", 500)
@@ -510,6 +529,7 @@ def concat_video_chunks(
     original_audio: Path | None = None,
     find_ffmpeg: Any = None,
     find_ffprobe: Any = None,
+    should_cancel: Any = None,
 ) -> None:
     """Losslessly concatenate upscaled chunks, keeping the original audio track."""
     if not chunks:
@@ -554,20 +574,37 @@ def concat_video_chunks(
         command.extend(["-movflags", "+faststart"])
     command.append(str(temporary))
     try:
-        completed = subprocess.run(
-            command,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=1800,
-            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
-        )
-        if completed.returncode != 0:
-            detail = (completed.stderr or completed.stdout or "").strip()
+        try:
+            process = subprocess.Popen(
+                command,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+            )
+        except (OSError, subprocess.SubprocessError) as error:
+            raise ApiError(f"超分分段拼接异常：{error}", 500) from error
+        stdout = stderr = ""
+        while True:
+            try:
+                stdout, stderr = process.communicate(timeout=0.5)
+                break
+            except subprocess.TimeoutExpired:
+                if callable(should_cancel) and should_cancel():
+                    process.terminate()
+                    try:
+                        process.wait(timeout=5)
+                    except subprocess.SubprocessError:
+                        process.kill()
+                    raise ApiError("超分分段拼接已取消。", 409)
+                continue
+        if process.returncode != 0:
+            detail = (stderr or stdout or "").strip()
             if len(detail) > 500:
                 detail = detail[-500:]
-            raise ApiError(f"超分分段拼接失败：{detail or f'退出码 {completed.returncode}'}", 500)
+            raise ApiError(f"超分分段拼接失败：{detail or f'退出码 {process.returncode}'}", 500)
         if not temporary.is_file() or temporary.stat().st_size <= 0:
             raise ApiError("超分分段拼接未生成输出文件。", 500)
         os.replace(temporary, output_path)

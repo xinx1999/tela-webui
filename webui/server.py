@@ -1295,11 +1295,26 @@ class JobManager:
                 chunking["applied"] = True
                 chunking["source_duration_s"] = round(duration, 2)
             self._emit_progress(job, force=True)
-        chunks = split_video_chunks(source, chunk_dir, seconds, settings)
+        chunks = split_video_chunks(
+            source,
+            chunk_dir,
+            seconds,
+            settings,
+            should_cancel=lambda: bool(job.get("cancel_requested")),
+        )
+        durations = [probe_media_duration(chunk, settings) for chunk in chunks]
         with self.lock:
             if chunking is not None:
                 chunking["segments"] = len(chunks)
-            self._append_log(job, f"[chunk] 已拆分为 {len(chunks)} 段，逐段超分后无损拼接")
+                chunking["segment_durations_s"] = [
+                    round(value, 2) if value is not None else None for value in durations
+                ]
+            self._append_log(
+                job,
+                f"[chunk] 已拆分为 {len(chunks)} 段"
+                f"（{', '.join(f'{value:.1f}s' if value is not None else '?' for value in durations)}），"
+                "逐段超分后无损拼接",
+            )
         return chunks, chunk_dir
 
     def _plan_upscale_stages(
@@ -1607,7 +1622,10 @@ class JobManager:
                     stages = self._plan_initial_stages(job, settings)
                     self._assign_stage_spans(stages, 0, 1.0)
                 except ApiError as error:
-                    stage_failure = error.message
+                    if job.get("cancel_requested"):
+                        canceled = True
+                    else:
+                        stage_failure = error.message
                 except Exception as error:
                     stage_failure = f"任务准备失败：{error}"
 
@@ -1683,8 +1701,11 @@ class JobManager:
                                     stages, index + 1, float(span[1])
                                 )
                             except Exception as error:
-                                stage_failure = f"第二阶段超分准备失败：{error}"
-                                stage_error_detail = self._recent_log_tail(job)
+                                if job.get("cancel_requested"):
+                                    canceled = True
+                                else:
+                                    stage_failure = f"第二阶段超分准备失败：{error}"
+                                    stage_error_detail = self._recent_log_tail(job)
                                 break
                     elif stage["kind"] == "concat":
                         try:
@@ -1699,10 +1720,39 @@ class JobManager:
                                 stage["output"],
                                 settings,
                                 original_audio=stage.get("original"),
+                                should_cancel=lambda: bool(job.get("cancel_requested")),
                             )
+                            source_duration = probe_media_duration(
+                                Path(stage["original"]), settings
+                            ) if stage.get("original") else None
+                            output_duration = probe_media_duration(
+                                Path(stage["output"]), settings
+                            )
+                            with self.lock:
+                                chunking = (job.get("params") or {}).get("chunking")
+                                if isinstance(chunking, dict):
+                                    chunking["output_duration_s"] = (
+                                        round(output_duration, 2)
+                                        if output_duration is not None
+                                        else None
+                                    )
+                                    if source_duration and output_duration:
+                                        delta = round(output_duration - source_duration, 2)
+                                        chunking["duration_delta_s"] = delta
+                                        tolerance = max(1.0, source_duration * 0.02)
+                                        if abs(delta) > tolerance:
+                                            self._append_log(
+                                                job,
+                                                f"[warning] 拼接输出时长与源视频相差 {delta:+.2f}s"
+                                                f"（源 {source_duration:.2f}s / 输出 {output_duration:.2f}s），"
+                                                "可能是关键帧切分导致，请检查成片。",
+                                            )
                         except ApiError as error:
-                            stage_failure = error.message
-                            stage_error_detail = self._recent_log_tail(job)
+                            if job.get("cancel_requested"):
+                                canceled = True
+                            else:
+                                stage_failure = error.message
+                                stage_error_detail = self._recent_log_tail(job)
                             break
                         except Exception as error:
                             stage_failure = f"拼接超分分段异常：{error}"
