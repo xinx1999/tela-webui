@@ -259,12 +259,24 @@ Get-ChildItem "$MODELS\dit\*.safetensors" | Move-Item -Destination "$MODELS\diff
 启动Tela-WebUI.bat 8791
 ```
 
-或手动启动：
+Windows 也可手动启动：
 
 ```powershell
 python webui\server.py --open
 python webui\server.py --port 8791 --open
 ```
+
+Linux / macOS 使用启动脚本（需要对应平台的 Tela 构建；ffmpeg/ffprobe 需在 PATH 或 Tela 同目录）：
+
+```bash
+./启动Tela-WebUI.sh
+./启动Tela-WebUI.sh --port 8791 --open
+# 或
+python3 webui/server.py --open
+```
+
+> 目前官方 Tela 安装包与升级逻辑以 Windows 为主；Linux 下可复用本 WebUI 与已有模型，
+> 但引擎下载/升级仍需手动准备对应平台的 `tela` 可执行文件。
 
 浏览器打开 `http://127.0.0.1:8790/`。首次进入后：
 

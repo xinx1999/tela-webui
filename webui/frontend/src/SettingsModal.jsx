@@ -267,6 +267,10 @@ export function SettingsModal({ settings, system, models, onClose, onSaved }) {
     vram_budget: settings?.vram_budget || "",
     ram_budget: settings?.ram_budget || "",
     spill_dir: settings?.spill_dir || "",
+    auto_shutdown: settings?.auto_shutdown || "",
+    shutdown_delay_s: String(settings?.shutdown_delay_s || "60"),
+    desktop_notify: settings?.desktop_notify !== false,
+    notify_sound: settings?.notify_sound !== false,
   });
   const [saving, setSaving] = useState(false);
   const [pickingSpill, setPickingSpill] = useState(false);
@@ -407,6 +411,41 @@ export function SettingsModal({ settings, system, models, onClose, onSaved }) {
               />
             ) : null}
             <small>显存不足时将中间张量换出到该目录。留空使用 Tela 默认缓存目录。</small>
+          </div>
+          <div className="settings-field split-field">
+            <div>
+              <label>任务完成后自动关机</label>
+              <Select value={draft.auto_shutdown} onChange={(e) => setDraft({ ...draft, auto_shutdown: e.target.value })}>
+                <option value="">关闭</option>
+                <option value="success">仅全部成功</option>
+                <option value="always">任意结果</option>
+              </Select>
+              <small>队列清空后执行，默认倒计时 60 秒，可在顶部横幅取消。</small>
+            </div>
+            <div>
+              <label>关机倒计时（秒）</label>
+              <input
+                type="number"
+                min="10"
+                max="3600"
+                value={draft.shutdown_delay_s}
+                disabled={!draft.auto_shutdown}
+                onChange={(e) => setDraft({ ...draft, shutdown_delay_s: e.target.value })}
+              />
+              <small>10–3600 秒；留出取消与保存时间。</small>
+            </div>
+          </div>
+          <div className="settings-field split-field">
+            <label className="switch-row modal-switch">
+              <span><strong>桌面通知</strong><small>任务完成/失败时发送浏览器通知（需授予通知权限）。</small></span>
+              <input type="checkbox" checked={draft.desktop_notify} onChange={(e) => setDraft({ ...draft, desktop_notify: e.target.checked })} />
+              <span className="switch-track" />
+            </label>
+            <label className="switch-row modal-switch">
+              <span><strong>提示音</strong><small>任务完成或失败时播放提示音。</small></span>
+              <input type="checkbox" checked={draft.notify_sound} onChange={(e) => setDraft({ ...draft, notify_sound: e.target.checked })} />
+              <span className="switch-track" />
+            </label>
           </div>
           <label className="switch-row modal-switch">
             <span><strong>离线模式</strong><small>禁止 Tela 从网络下载缺失权重。模型已齐全时建议开启。</small></span>

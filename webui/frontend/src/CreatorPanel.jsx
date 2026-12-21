@@ -53,7 +53,7 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
   onSubmit, submitting, jobs, onCancel,
   settings, system, models, onOpenSettings, onModeChange, onWorkflowChange,
   refmods = [], onOpenRefModManager, onUseRefmod, step = 1, setStep,
-  recipes = [], onSaveRecipe, onApplyRecipe, onDeleteRecipe, loading = false,
+  recipes = [], onSaveRecipe, onApplyRecipe, onDeleteRecipe, onImportRecipes, loading = false,
   promptLanguage = "zh", onPromptLanguageChange }) {
   const hasLive = jobs.some((j) => ["queued", "running"].includes(j.status));
   const selectedLoraList = [...loras.entries()]
@@ -517,6 +517,13 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
                       </div>
                       <button
                         type="button"
+                        className="frame-library-swap"
+                        onClick={() => setUpscaleLibraryOpen(true)}
+                      >
+                        从作品库选择
+                      </button>
+                      <button
+                        type="button"
                         className="mini-button danger-button"
                         onClick={() => set({
                           upscaleSource: "",
@@ -540,7 +547,7 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
                       onClick={() => upscaleInputRef.current?.click()}
                     >
                       <strong>添加要放大的图片或视频</strong>
-                      <span>支持 PNG / JPG / WEBP / BMP / MP4 / MOV / WEBM / MKV</span>
+                      <span>拖拽或点击上传；支持 PNG / JPG / WEBP / BMP / MP4 / MOV / WEBM / MKV</span>
                       <input
                         ref={upscaleInputRef}
                         type="file"
@@ -551,18 +558,15 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
                           event.target.value = "";
                         }}
                       />
+                      <button
+                        type="button"
+                        className="frame-library-link"
+                        onClick={(event) => { event.stopPropagation(); setUpscaleLibraryOpen(true); }}
+                      >
+                        从作品库选择
+                      </button>
                     </div>
                   )}
-                  <div className="asset-source-row compact">
-                    <span>也可以直接采用作品库中已生成的图片或视频</span>
-                    <button
-                      type="button"
-                      className="mini-button accent-outline"
-                      onClick={() => setUpscaleLibraryOpen(true)}
-                    >
-                      从作品库选择
-                    </button>
-                  </div>
                   <small className="workflow-help">
                     独立超分不需要提示词、checkpoint、步数或 CFG；视频会保留原 FPS 与音轨。
                   </small>
@@ -1220,6 +1224,7 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
               onSave={onSaveRecipe}
               onApply={onApplyRecipe}
               onDelete={onDeleteRecipe}
+              onImport={onImportRecipes}
             />
             <div className="summary-section-head">
               <div><span className="eyebrow">FINAL CHECK</span><h2>最终参数摘要</h2></div>

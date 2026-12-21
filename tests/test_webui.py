@@ -3916,3 +3916,150 @@ class UpscalePipelineTests(unittest.TestCase):
             self.assertEqual(current["stage1_output_url"], f"/api/jobs/{job['id']}/output?stage=1")
         finally:
             manager.shutdown()
+
+
+class ApiKeySecurityTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        self.settings_file = self.root / "settings.json"
+        self.patcher = patch("webui.settings.SETTINGS_FILE", self.settings_file)
+        self.patcher.start()
+        self.store = SettingsStore()
+
+    def tearDown(self) -> None:
+        self.patcher.stop()
+        self.temporary.cleanup()
+
+    def test_api_key_is_encrypted_or_keyring_and_round_trips(self) -> None:
+        self.store.update_ai({"ai_api_key": "sk-secret-test", "ai_model": "m"})
+        raw_text = self.settings_file.read_text(encoding="utf-8")
+        raw = json.loads(raw_text)
+        self.assertNotIn("sk-secret-test", raw_text)
+        self.assertIn(raw.get("ai_api_key_storage"), {"dpapi", "keyring"})
+        self.assertEqual(self.store.snapshot()["ai_api_key"], "sk-secret-test")
+        public = self.store.public_snapshot()
+        self.assertEqual(public["ai_api_key"], "")
+        self.assertTrue(public["ai_api_key_set"])
+
+        restarted = SettingsStore()
+        self.assertEqual(restarted.snapshot()["ai_api_key"], "sk-secret-test")
+
+    def test_empty_key_keeps_existing_and_clear_flag_removes_it(self) -> None:
+        self.store.update_ai({"ai_api_key": "sk-keep"})
+        self.store.update_ai({"ai_api_key": ""})
+        self.assertEqual(self.store.snapshot()["ai_api_key"], "sk-keep")
+        self.store.update_ai({"ai_api_key_clear": True})
+        self.assertEqual(self.store.snapshot()["ai_api_key"], "")
+        raw = json.loads(self.settings_file.read_text(encoding="utf-8"))
+        self.assertNotIn("ai_api_key_enc", raw)
+        self.assertNotIn("ai_api_key", raw)
+
+    def test_ai_payload_empty_key_falls_back_to_stored_secret(self) -> None:
+        self.store.update_ai({"ai_api_key": "sk-fallback"})
+        settings = _ai_settings_from_payload(
+            {"ai_base_url": "http://127.0.0.1:3425/v1", "ai_api_key": "", "ai_model": "m"},
+            self.store.snapshot(),
+        )
+        self.assertEqual(settings["ai_api_key"], "sk-fallback")
+
+
+class PowerAndNotifySettingsTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        self.settings = MemorySettings(
+            {
+                "tela_path": "",
+                "models_dir": str(self.root / "models"),
+                "output_dir": str(self.root / "outputs"),
+                "auto_shutdown": "",
+            }
+        )
+        self.manager = JobManager(self.settings, jobs_file=self.root / "jobs.json")
+
+    def tearDown(self) -> None:
+        self.manager.shutdown()
+        self.temporary.cleanup()
+
+    def _job(self, status: str = "completed") -> dict[str, Any]:
+        log_path = self.root / "job.log"
+        log_path.write_text("", encoding="utf-8")
+        return {
+            "id": "power-test",
+            "status": status,
+            "title": "power test",
+            "log_path": str(log_path),
+            "params": {},
+            "started_epoch": time.time(),
+        }
+
+    def test_disabled_by_default_does_not_call_shutdown(self) -> None:
+        job = self._job()
+        self.manager.jobs[job["id"]] = job
+        with patch("webui.server.subprocess.run") as run:
+            self.manager._maybe_schedule_shutdown(job)
+        run.assert_not_called()
+        self.assertIsNone(self.manager.shutdown_info)
+
+    def test_success_mode_schedules_only_when_queue_is_empty(self) -> None:
+        self.settings.values.update({"auto_shutdown": "success", "shutdown_delay_s": "30"})
+        job = self._job("completed")
+        blocking = self._job("queued")
+        blocking["id"] = "blocking"
+        self.manager.jobs[job["id"]] = job
+        self.manager.jobs[blocking["id"]] = blocking
+        with patch("webui.server.subprocess.run") as run:
+            self.manager._maybe_schedule_shutdown(job)
+            run.assert_not_called()
+            self.assertIsNone(self.manager.shutdown_info)
+
+            blocking["status"] = "canceled"
+            self.manager._maybe_schedule_shutdown(job)
+            run.assert_called_once()
+            self.assertIsNotNone(self.manager.shutdown_info)
+            self.assertEqual(self.manager.shutdown_info["delay_s"], 30)
+
+    def test_failure_does_not_schedule_in_success_mode_but_does_in_always_mode(self) -> None:
+        self.settings.values.update({"auto_shutdown": "success"})
+        failed = self._job("failed")
+        self.manager.jobs[failed["id"]] = failed
+        with patch("webui.server.subprocess.run") as run:
+            self.manager._maybe_schedule_shutdown(failed)
+            run.assert_not_called()
+        self.settings.values.update({"auto_shutdown": "always"})
+        with patch("webui.server.subprocess.run") as run:
+            self.manager._maybe_schedule_shutdown(failed)
+            run.assert_called_once()
+            self.assertIsNotNone(self.manager.shutdown_info)
+
+    def test_cancel_shutdown_clears_state_and_calls_os_cancel(self) -> None:
+        self.settings.values.update({"auto_shutdown": "always"})
+        job = self._job()
+        self.manager.jobs[job["id"]] = job
+        with patch("webui.server.subprocess.run"):
+            self.manager._maybe_schedule_shutdown(job)
+        self.assertIsNotNone(self.manager.shutdown_info)
+        with patch("webui.server.subprocess.run") as run:
+            result = self.manager.cancel_shutdown()
+        run.assert_called_once()
+        self.assertTrue(result["ok"])
+        self.assertIsNone(self.manager.shutdown_info)
+
+    def test_settings_validate_shutdown_options(self) -> None:
+        settings_file = self.root / "settings.json"
+        tela = self.root / "tela.exe"
+        tela.write_bytes(b"fake")
+        with patch("webui.settings.SETTINGS_FILE", settings_file):
+            store = SettingsStore()
+            store.update({"tela_path": str(tela), "models_dir": str(self.root / "models"),
+                          "output_dir": str(self.root / "outputs")})
+            with self.assertRaises(ApiError):
+                store.update({"auto_shutdown": "nope"})
+            with self.assertRaises(ApiError):
+                store.update({"shutdown_delay_s": "5"})
+            updated = store.update({"auto_shutdown": "always", "shutdown_delay_s": "120"})
+        self.assertEqual(updated["auto_shutdown"], "always")
+        self.assertEqual(updated["shutdown_delay_s"], "120")
+        self.assertTrue(updated["desktop_notify"])
+        self.assertTrue(updated["notify_sound"])

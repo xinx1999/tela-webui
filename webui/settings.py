@@ -1,6 +1,8 @@
 """Settings persistence and path browsing."""
 from __future__ import annotations
 
+import base64
+import ctypes
 import os
 import re
 import threading
@@ -106,6 +108,124 @@ def browse_paths(
         "kind": kind,
     }
 
+
+# --- API key at-rest protection -------------------------------------------------
+# Windows: DPAPI (per-user, transparent).  Other platforms: keyring when available,
+# otherwise fall back to plaintext with a restrictive file mode.
+_DPAPI_PREFIX = "dpapi:"
+_KEYRING_SERVICE = "tela-webui"
+_KEYRING_USER = "ai_api_key"
+
+
+class _DataBlob(ctypes.Structure):
+    _fields_ = [
+        ("cbData", ctypes.c_ulong),
+        ("pbData", ctypes.POINTER(ctypes.c_char)),
+    ]
+
+
+def _dpapi_available() -> bool:
+    return os.name == "nt"
+
+
+def _dpapi_protect(text: str) -> str:
+    import ctypes
+
+    raw = text.encode("utf-8")
+    buffer = ctypes.create_string_buffer(raw, len(raw))
+    blob_in = _DataBlob(len(raw), ctypes.cast(buffer, ctypes.POINTER(ctypes.c_char)))
+    blob_out = _DataBlob()
+    crypt32 = ctypes.windll.crypt32
+    if not crypt32.CryptProtectData(
+        ctypes.byref(blob_in), None, None, None, None, 0x1, ctypes.byref(blob_out)
+    ):
+        raise OSError("CryptProtectData 失败。")
+    try:
+        encrypted = ctypes.string_at(blob_out.pbData, blob_out.cbData)
+    finally:
+        ctypes.windll.kernel32.LocalFree(blob_out.pbData)
+    return _DPAPI_PREFIX + base64.b64encode(encrypted).decode("ascii")
+
+
+def _dpapi_unprotect(token: str) -> str:
+    import ctypes
+
+    if not token.startswith(_DPAPI_PREFIX):
+        raise ValueError("不是 DPAPI 密文。")
+    raw = base64.b64decode(token[len(_DPAPI_PREFIX):])
+    buffer = ctypes.create_string_buffer(raw, len(raw))
+    blob_in = _DataBlob(len(raw), ctypes.cast(buffer, ctypes.POINTER(ctypes.c_char)))
+    blob_out = _DataBlob()
+    crypt32 = ctypes.windll.crypt32
+    if not crypt32.CryptUnprotectData(
+        ctypes.byref(blob_in), None, None, None, None, 0x1, ctypes.byref(blob_out)
+    ):
+        raise OSError("CryptUnprotectData 失败。")
+    try:
+        decrypted = ctypes.string_at(blob_out.pbData, blob_out.cbData)
+    finally:
+        ctypes.windll.kernel32.LocalFree(blob_out.pbData)
+    return decrypted.decode("utf-8")
+
+
+def _keyring_available() -> bool:
+    try:
+        import keyring  # type: ignore  # noqa: F401
+    except Exception:
+        return False
+    return True
+
+
+def _keyring_get() -> str:
+    try:
+        import keyring
+
+        return str(keyring.get_password(_KEYRING_SERVICE, _KEYRING_USER) or "")
+    except Exception:
+        return ""
+
+
+def _keyring_set(value: str) -> bool:
+    try:
+        import keyring
+
+        if value:
+            keyring.set_password(_KEYRING_SERVICE, _KEYRING_USER, value)
+        else:
+            try:
+                keyring.delete_password(_KEYRING_SERVICE, _KEYRING_USER)
+            except Exception:
+                pass
+        return True
+    except Exception:
+        return False
+
+
+def _protect_secret(value: str) -> tuple[str, str]:
+    """Return (storage, token) where storage is dpapi/keyring/plaintext."""
+    if not value:
+        return "", ""
+    if _dpapi_available():
+        try:
+            return "dpapi", _dpapi_protect(value)
+        except Exception:
+            pass
+    if _keyring_available() and _keyring_set(value):
+        return "keyring", ""
+    return "plaintext", value
+
+
+def _unprotect_secret(storage: str, token: str) -> str:
+    if storage == "dpapi" and token:
+        try:
+            return _dpapi_unprotect(token)
+        except Exception:
+            return ""
+    if storage == "keyring":
+        return _keyring_get()
+    return token
+
+
 class SettingsStore:
     def __init__(self) -> None:
         self.lock = threading.RLock()
@@ -115,18 +235,50 @@ class SettingsStore:
             for key in self.values:
                 if key in loaded and isinstance(loaded[key], type(self.values[key])):
                     self.values[key] = loaded[key]
+            storage = str(loaded.get("ai_api_key_storage") or "").strip()
+            token = str(loaded.get("ai_api_key_enc") or "").strip()
+            if storage or token:
+                self.values["ai_api_key"] = _unprotect_secret(storage, token)
+            elif self.values.get("ai_api_key"):
+                # 旧版明文配置：首次启动时迁移为加密存储。
+                self._persist_locked()
         # 旧配置里的空字符串代表 auto，会重新踩到解码阶段 headroom 归零的问题；
         # 迁移到按物理内存计算出的默认档位。用户显式填 "auto" 时保持不动。
         if not self.values.get("ram_budget"):
             self.values["ram_budget"] = self._default_ram_budget()
 
+    def _persist_locked(self) -> None:
+        """Write settings, protecting the AI API key at rest when possible."""
+        payload = dict(self.values)
+        key = str(payload.pop("ai_api_key", "") or "")
+        storage, token = _protect_secret(key)
+        payload.pop("ai_api_key_enc", None)
+        payload.pop("ai_api_key_storage", None)
+        if storage == "dpapi":
+            payload["ai_api_key_enc"] = token
+            payload["ai_api_key_storage"] = "dpapi"
+        elif storage == "keyring":
+            payload["ai_api_key_storage"] = "keyring"
+        elif storage == "plaintext":
+            payload["ai_api_key"] = token
+        write_json_atomic(SETTINGS_FILE, payload)
+        if os.name != "nt" and storage == "plaintext":
+            try:
+                os.chmod(SETTINGS_FILE, 0o600)
+            except OSError:
+                pass
+
     @staticmethod
     def _default_tela() -> str:
-        bundled = APP_ROOT / "bin" / "tela.exe"
-        if bundled.is_file():
-            return str(bundled)
+        names = ("tela.exe", "tela") if os.name == "nt" else ("tela", "tela.exe")
+        for name in names:
+            bundled = APP_ROOT / "bin" / name
+            if bundled.is_file():
+                return str(bundled)
         found = shutil_which("tela")
-        return found or str(bundled)
+        if found:
+            return found
+        return str(APP_ROOT / "bin" / names[0])
 
     @staticmethod
     def _default_ram_budget() -> str:
@@ -195,6 +347,10 @@ class SettingsStore:
             "ai_base_url": os.environ.get("TELA_AI_BASE_URL", DEFAULT_AI_BASE_URL),
             "ai_api_key": os.environ.get("TELA_AI_API_KEY", ""),
             "ai_model": os.environ.get("TELA_AI_MODEL", DEFAULT_AI_MODEL),
+            "auto_shutdown": os.environ.get("TELA_AUTO_SHUTDOWN", ""),
+            "shutdown_delay_s": "60",
+            "desktop_notify": True,
+            "notify_sound": True,
         }
 
     def snapshot(self) -> dict[str, Any]:
@@ -206,6 +362,13 @@ class SettingsStore:
         value["tela_exists"] = tela.is_file()
         value["models_exists"] = models.is_dir()
         value["output_exists"] = output.is_dir()
+        return value
+
+    def public_snapshot(self) -> dict[str, Any]:
+        """Snapshot for /api/bootstrap: never expose the stored secret itself."""
+        value = self.snapshot()
+        value["ai_api_key_set"] = bool(str(value.get("ai_api_key") or "").strip())
+        value["ai_api_key"] = ""
         return value
 
     def update(self, incoming: dict[str, Any]) -> dict[str, Any]:
@@ -227,6 +390,23 @@ class SettingsStore:
                 candidate["ram_budget"] = str(incoming["ram_budget"]).strip()
             if "spill_dir" in incoming:
                 candidate["spill_dir"] = str(incoming["spill_dir"]).strip()
+            if "auto_shutdown" in incoming:
+                mode = str(incoming.get("auto_shutdown") or "").strip().lower()
+                if mode not in {"", "success", "always"}:
+                    raise ApiError("自动关机模式无效。")
+                candidate["auto_shutdown"] = mode
+            if "shutdown_delay_s" in incoming:
+                try:
+                    delay = int(incoming.get("shutdown_delay_s") or 60)
+                except (TypeError, ValueError) as error:
+                    raise ApiError("关机倒计时必须为整数秒。") from error
+                if delay < 10 or delay > 3600:
+                    raise ApiError("关机倒计时应在 10 到 3600 秒之间。")
+                candidate["shutdown_delay_s"] = str(delay)
+            if "desktop_notify" in incoming:
+                candidate["desktop_notify"] = bool(incoming["desktop_notify"])
+            if "notify_sound" in incoming:
+                candidate["notify_sound"] = bool(incoming["notify_sound"])
 
             if candidate["device"] not in ("", "auto"):
                 try:
@@ -281,8 +461,8 @@ class SettingsStore:
             candidate["output_dir"] = str(output)
 
             self.values = candidate
-            write_json_atomic(SETTINGS_FILE, self.values)
-            return self.snapshot()
+            self._persist_locked()
+            return self.public_snapshot()
 
     @staticmethod
     def _normalize_ai_base_url(value: Any) -> str:
@@ -310,18 +490,22 @@ class SettingsStore:
                 candidate["ai_base_url"] = self._normalize_ai_base_url(
                     incoming.get("ai_base_url")
                 )
-            if "ai_api_key" in incoming:
+            if incoming.get("ai_api_key_clear"):
+                candidate["ai_api_key"] = ""
+            elif "ai_api_key" in incoming:
                 api_key = str(incoming.get("ai_api_key") or "").strip()
                 if len(api_key) > 1000:
                     raise ApiError("AI API Key 过长。")
-                candidate["ai_api_key"] = api_key
+                # 空值表示"保持原密钥不变"，避免前端拿到掩码后误清空。
+                if api_key:
+                    candidate["ai_api_key"] = api_key
             if "ai_model" in incoming:
                 candidate["ai_model"] = self._normalize_ai_model(
                     incoming.get("ai_model")
                 )
             self.values = candidate
-            write_json_atomic(SETTINGS_FILE, self.values)
-            return self.snapshot()
+            self._persist_locked()
+            return self.public_snapshot()
 
     @staticmethod
     def _resolve(value: str) -> Path | None:
@@ -350,7 +534,10 @@ def _ai_settings_from_payload(
         "ai_base_url": SettingsStore._normalize_ai_base_url(
             pick("ai_base_url", "base_url")
         ),
-        "ai_api_key": str(pick("ai_api_key", "api_key") or "").strip(),
+        "ai_api_key": (
+            str(pick("ai_api_key", "api_key") or "").strip()
+            or str(fallback.get("ai_api_key") or "").strip()
+        ),
         "ai_model": SettingsStore._normalize_ai_model(
             pick("ai_model", "model")
         ),

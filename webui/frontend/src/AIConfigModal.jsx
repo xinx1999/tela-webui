@@ -30,6 +30,7 @@ export function AIConfigModal({ settings, onClose, onSaved }) {
   const [modelMessage, setModelMessage] = useState("");
   const [modelMessageError, setModelMessageError] = useState(false);
   const [showKey, setShowKey] = useState(false);
+  const [keyCleared, setKeyCleared] = useState(false);
   const [testing, setTesting] = useState(false);
   const [loadingModels, setLoadingModels] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -43,6 +44,7 @@ export function AIConfigModal({ settings, onClose, onSaved }) {
   const update = (key, value) => {
     setDraft((previous) => ({ ...previous, [key]: value }));
     setTestResult(null);
+    if (key === "ai_api_key") setKeyCleared(false);
     if (key === "ai_base_url" || key === "ai_api_key") {
       setRemoteModels([]);
       setModelMessage("");
@@ -107,7 +109,10 @@ export function AIConfigModal({ settings, onClose, onSaved }) {
     event.preventDefault();
     setSaving(true);
     try {
-      const payload = await postJson("/api/ai/config", draft);
+      const payload = await postJson("/api/ai/config", {
+        ...draft,
+        ...(keyCleared ? { ai_api_key_clear: true } : {}),
+      });
       onSaved?.(payload.settings || payload);
       toast("AI 模型配置已保存。", "success", 3600);
     } catch (error) {
@@ -210,7 +215,9 @@ export function AIConfigModal({ settings, onClose, onSaved }) {
                     type={showKey ? "text" : "password"}
                     value={draft.ai_api_key}
                     onChange={(event) => update("ai_api_key", event.target.value)}
-                    placeholder="sk-...（无需鉴权的接口可留空）"
+                    placeholder={settings?.ai_api_key_set && !keyCleared
+                      ? "已加密保存，留空保持不变"
+                      : "sk-...（无需鉴权的接口可留空）"}
                     spellCheck="false"
                     autoComplete="off"
                   />
@@ -221,10 +228,24 @@ export function AIConfigModal({ settings, onClose, onSaved }) {
                   >
                     {showKey ? "隐藏" : "显示"}
                   </button>
+                  {settings?.ai_api_key_set && !keyCleared ? (
+                    <button
+                      type="button"
+                      className="mini-button danger-button"
+                      onClick={() => {
+                        setDraft((previous) => ({ ...previous, ai_api_key: "" }));
+                        setKeyCleared(true);
+                        setTestResult(null);
+                        toast("保存后将清除已存密钥。", "warning", 3600);
+                      }}
+                    >
+                      清除
+                    </button>
+                  ) : null}
                 </div>
                 <small>
-                  仅保存在本机 <code>webui/data/settings.json</code>，
-                  不会写入提示词或交给渲染引擎。
+                  密钥仅保存在本机：Windows 使用 DPAPI 加密；其他平台优先系统 keyring，
+                  不可用时以 0600 权限写入 <code>webui/data/settings.json</code>，不会写入提示词或交给渲染引擎。
                 </small>
               </div>
 

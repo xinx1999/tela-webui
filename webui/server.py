@@ -416,6 +416,11 @@ class JobManager:
         self.stop_event = threading.Event()
         self.events = EventBus()
         self._last_progress_emit = 0.0
+        self.shutdown_file = self.jobs_file.with_name("shutdown.json")
+        self.shutdown_info: dict[str, Any] | None = None
+        pending = read_json(self.shutdown_file, None)
+        if isinstance(pending, dict) and float(pending.get("scheduled_at") or 0) > time.time():
+            self.shutdown_info = pending
         # 由 App 注入：返回所有被短剧项目/系列引用的生成任务 id，用于归类旧任务。
         self.drama_job_ids_provider: Any = None
         self._load()
@@ -1828,6 +1833,7 @@ class JobManager:
                     job.pop("_stage_range", None)
                     self._write_sidecar(job)
                     self._persist()
+                self._maybe_schedule_shutdown(job)
             except Exception as error:
                 with self.lock:
                     job["status"] = "failed"
@@ -1853,6 +1859,85 @@ class JobManager:
                     )
                 except (KeyError, OSError):
                     pass
+
+    def _maybe_schedule_shutdown(self, job: dict[str, Any]) -> None:
+        """Schedule an OS shutdown after the queue drains, when enabled in settings."""
+        settings = self.settings_store.snapshot()
+        mode = str(settings.get("auto_shutdown") or "").strip().lower()
+        if mode not in {"success", "always"}:
+            return
+        if mode == "success" and job.get("status") != "completed":
+            return
+        with self.lock:
+            if self.shutdown_info is not None:
+                return
+            if any(
+                item is not job and item.get("status") in {"queued", "running"}
+                for item in self.jobs.values()
+            ):
+                return
+            try:
+                delay = max(10, min(3600, int(settings.get("shutdown_delay_s") or 60)))
+            except (TypeError, ValueError):
+                delay = 60
+            info = {
+                "scheduled_at": time.time() + delay,
+                "delay_s": delay,
+                "job_id": job.get("id", ""),
+                "mode": mode,
+            }
+            self.shutdown_info = info
+            self._append_log(
+                job, f"[power] {delay} 秒后自动关机（可在界面取消）"
+            )
+            try:
+                write_json_atomic(self.shutdown_file, info)
+            except OSError:
+                pass
+        if os.name == "nt":
+            command = ["shutdown", "/s", "/t", str(delay)]
+        else:
+            command = ["shutdown", "-h", f"+{max(1, delay // 60)}"]
+        try:
+            subprocess.run(
+                command,
+                capture_output=True,
+                text=True,
+                timeout=15,
+                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+            )
+        except (OSError, subprocess.SubprocessError) as error:
+            with self.lock:
+                self.shutdown_info = None
+                self._append_log(job, f"[power] 自动关机命令执行失败：{error}")
+            return
+        with self.lock:
+            self._emit_progress(job, force=True)
+        self.events.publish("shutdown", info)
+
+    def cancel_shutdown(self) -> dict[str, Any]:
+        with self.lock:
+            info = self.shutdown_info
+            if not info:
+                raise ApiError("当前没有待执行的自动关机。", 409)
+            self.shutdown_info = None
+            try:
+                self.shutdown_file.unlink(missing_ok=True)
+            except OSError:
+                pass
+        command = ["shutdown", "/a"] if os.name == "nt" else ["shutdown", "-c"]
+        try:
+            subprocess.run(
+                command,
+                capture_output=True,
+                text=True,
+                timeout=15,
+                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+            )
+        except (OSError, subprocess.SubprocessError) as error:
+            raise ApiError(f"取消自动关机失败：{error}", 500) from error
+        self.events.publish("shutdown_canceled", {"job_id": info.get("job_id", "")})
+        return {"ok": True, "canceled": info}
 
     def shutdown(self) -> None:
         self.stop_event.set()
@@ -2513,11 +2598,19 @@ class App:
         updated = rewrite_refmod_metadata(target, updates)
         return {"ok": True, "refmod": updated}
 
+    def power_status(self) -> dict[str, Any]:
+        with self.jobs.lock:
+            info = dict(self.jobs.shutdown_info) if self.jobs.shutdown_info else None
+        return {"shutdown": info}
+
+    def cancel_shutdown(self) -> dict[str, Any]:
+        return self.jobs.cancel_shutdown()
+
     def bootstrap(self, force_scan: bool = False) -> dict[str, Any]:
         inspection = self.inspector.get(force=force_scan)
         return {
             "version": 1,
-            "settings": self.settings.snapshot(),
+            "settings": self.settings.public_snapshot(),
             "system": inspection["system"],
             "models": inspection["models"],
             "invalid_models": inspection.get("invalid_models", []),
@@ -2773,6 +2866,9 @@ class WebUIHandler(BaseHTTPRequestHandler):
         if path == "/api/tela-pull":
             self._send_json(200, self.app.tela_pull_info())
             return
+        if path == "/api/system/power":
+            self._send_json(200, self.app.power_status())
+            return
         if path == "/api/uploads/stats":
             self._send_json(200, self.app.uploads_stats())
             return
@@ -2989,6 +3085,9 @@ class WebUIHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/uploads/cleanup":
             self._send_json(200, self.app.cleanup_uploads(self._read_json()))
+            return
+        if path == "/api/system/shutdown/cancel":
+            self._send_json(200, self.app.cancel_shutdown())
             return
         if path == "/api/ai/config":
             self._send_json(200, self.app.update_ai_config(self._read_json()))

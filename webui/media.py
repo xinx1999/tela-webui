@@ -19,10 +19,11 @@ def _find_ffmpeg(settings: dict[str, Any]) -> str:
     if not tela_path:
         return ""
     tela = Path(tela_path)
-    candidates = (
-        tela.with_name("ffmpeg.exe"),
-        tela.parent / "ffmpeg.exe",
-        tela.parent.parent / "ffmpeg.exe",
+    names = ("ffmpeg.exe", "ffmpeg") if os.name == "nt" else ("ffmpeg", "ffmpeg.exe")
+    candidates = tuple(
+        folder / name
+        for folder in (tela.parent, tela.parent.parent, tela)
+        for name in names
     )
     for candidate in candidates:
         if candidate.is_file():
@@ -41,12 +42,11 @@ def _find_ffprobe(settings: dict[str, Any], ffmpeg: str = "") -> str:
     tela_path = str(settings.get("tela_path") or "").strip()
     if tela_path:
         tela = Path(tela_path)
+        names = ("ffprobe.exe", "ffprobe") if os.name == "nt" else ("ffprobe", "ffprobe.exe")
         candidates.extend(
-            (
-                tela.with_name("ffprobe.exe"),
-                tela.parent / "ffprobe.exe",
-                tela.parent.parent / "ffprobe.exe",
-            )
+            folder / name
+            for folder in (tela.parent, tela.parent.parent, tela)
+            for name in names
         )
     for candidate in candidates:
         if candidate.is_file():

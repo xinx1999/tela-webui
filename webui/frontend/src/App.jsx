@@ -378,6 +378,8 @@ export default function App() {
   const [selectedJobId, setSelectedJobId] = useState(null);
   const [logs, setLogs] = useState({ text: "", hudLines: [], hudStatus: "", jobId: "" });
   const [sseConnected, setSseConnected] = useState(false);
+  const [shutdownInfo, setShutdownInfo] = useState(null);
+  const [shutdownNow, setShutdownNow] = useState(() => Date.now() / 1000);
   const [submitting, setSubmitting] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [aiConfigOpen, setAiConfigOpen] = useState(false);
@@ -871,6 +873,31 @@ export default function App() {
     document.querySelector(".creator-panel")?.scrollTo({ top: 0, behavior: "smooth" });
   }, [models.loras]);
 
+  const importRecipes = useCallback((incoming) => {
+    const valid = (Array.isArray(incoming) ? incoming : []).filter(
+      (item) => item && typeof item === "object" && item.creative && typeof item.creative === "object"
+    );
+    if (!valid.length) return { imported: 0, replaced: 0 };
+    const byId = new Map(recipes.map((recipe) => [recipe.id, recipe]));
+    let imported = 0;
+    let replaced = 0;
+    for (const recipe of valid) {
+      const existingId = recipe.id && byId.has(recipe.id) ? recipe.id : "";
+      const nextId = existingId || `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const next = {
+        ...recipe,
+        id: nextId,
+        name: String(recipe.name || "").trim() || `导入配方 ${imported + replaced + 1}`,
+        created_at: recipe.created_at || new Date().toISOString(),
+      };
+      if (existingId) replaced += 1;
+      else imported += 1;
+      byId.set(nextId, next);
+    }
+    persistRecipes([...byId.values()].slice(0, 100));
+    return { imported, replaced };
+  }, [recipes, persistRecipes]);
+
   const deleteRecipe = useCallback((id) => {
     persistRecipes(recipes.filter((recipe) => recipe.id !== id));
     toast("配方已删除。", "success", 3200);
@@ -1246,6 +1273,29 @@ export default function App() {
 
   useEffect(() => { refreshJobs().catch(() => {}); }, [refreshJobs]);
 
+  useEffect(() => {
+    api("/api/system/power")
+      .then((payload) => setShutdownInfo(payload?.shutdown || null))
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (!shutdownInfo) return undefined;
+    setShutdownNow(Date.now() / 1000);
+    const timer = window.setInterval(() => setShutdownNow(Date.now() / 1000), 1000);
+    return () => window.clearInterval(timer);
+  }, [shutdownInfo]);
+
+  const cancelShutdown = useCallback(async () => {
+    try {
+      await postJson("/api/system/shutdown/cancel", {});
+      setShutdownInfo(null);
+      toast("已取消自动关机。", "success", 3600);
+    } catch (error) {
+      toast(error.message, "error", 6000);
+    }
+  }, []);
+
   const selectedJobRef = useRef(selectedJobId);
   useEffect(() => { selectedJobRef.current = selectedJobId; }, [selectedJobId]);
 
@@ -1287,6 +1337,10 @@ export default function App() {
         });
       } catch (_) { /* ignore malformed frame */ }
     });
+    source.addEventListener("shutdown", (event) => {
+      try { setShutdownInfo(JSON.parse(event.data)); } catch { /* ignore */ }
+    });
+    source.addEventListener("shutdown_canceled", () => setShutdownInfo(null));
     source.onopen = () => setSseConnected(true);
     source.onerror = () => setSseConnected(false);
     return () => {
@@ -1301,23 +1355,25 @@ export default function App() {
       const previous = previousStatuses.current.get(job.id);
       previousStatuses.current.set(job.id, job.status);
       if (!previous || previous === job.status) continue;
+      const notifyEnabled = settings?.desktop_notify !== false;
+      const soundEnabled = settings?.notify_sound !== false;
       if (job.status === "completed") {
         const message = `任务完成：${job.title || job.id}`;
         toast(message, "success", 6000);
-        playChime(false);
-        if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+        if (soundEnabled) playChime(false);
+        if (notifyEnabled && typeof Notification !== "undefined" && Notification.permission === "granted") {
           new Notification("Tela WebUI", { body: message });
         }
       } else if (job.status === "failed") {
         const message = `任务失败：${job.error || job.id}`;
         toast(message, "error", 7000);
-        playChime(true);
-        if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+        if (soundEnabled) playChime(true);
+        if (notifyEnabled && typeof Notification !== "undefined" && Notification.permission === "granted") {
           new Notification("Tela WebUI", { body: message });
         }
       }
     }
-  }, [jobs]);
+  }, [jobs, settings?.desktop_notify, settings?.notify_sound]);
 
   const loadUpgrade = useCallback(async (force = false) => {
     const payload = await api(`/api/engine/upgrade${force ? "?refresh=1" : ""}`);
@@ -1751,6 +1807,17 @@ export default function App() {
 
   return (
     <div className="app-shell">
+      {shutdownInfo ? (
+        <div className="shutdown-banner" role="status">
+          <span className="shutdown-banner-icon" aria-hidden="true">⏻</span>
+          <span>
+            任务队列已结束，将在
+            <strong>{Math.max(0, Math.round(Number(shutdownInfo.scheduled_at || 0) - shutdownNow))}</strong>
+            秒后自动关机
+          </span>
+          <button type="button" className="mini-button accent-outline" onClick={cancelShutdown}>取消关机</button>
+        </div>
+      ) : null}
       <Topbar system={system} models={models} settings={settings} view={view} onNavigate={setView} jobCount={jobTotal}
         onRefresh={() => refresh(true)} onOpenSettings={() => setSettingsOpen(true)}
         onOpenAIConfig={() => setAiConfigOpen(true)} onCleanupUploads={cleanupUploads}
@@ -1854,6 +1921,7 @@ export default function App() {
               onSaveRecipe={saveRecipe}
               onApplyRecipe={applyRecipe}
               onDeleteRecipe={deleteRecipe}
+              onImportRecipes={importRecipes}
               loading={loading}
               promptLanguage={promptLanguage}
               onPromptLanguageChange={changePromptLanguage}
