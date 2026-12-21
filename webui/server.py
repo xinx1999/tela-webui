@@ -31,6 +31,7 @@ try:
     )
     from .model_downloads import ModelDownloadManager
     from .engine_upgrade import check_latest, compare, start_upgrade, status as upgrade_status
+    from . import tela_pull
     from .tela_caps import probe_tela_capabilities, supports_flag
     from .tela_hud import TelaHudParser, is_placeholder_frame, split_hud_row
     from .tela_runtime import prepare_tela_command
@@ -42,6 +43,7 @@ except ImportError:
     )
     from model_downloads import ModelDownloadManager
     from engine_upgrade import check_latest, compare, start_upgrade, status as upgrade_status
+    import tela_pull
     from tela_caps import probe_tela_capabilities, supports_flag
     from tela_hud import TelaHudParser, is_placeholder_frame, split_hud_row
     from tela_runtime import prepare_tela_command
@@ -108,7 +110,8 @@ MODEL_DIRECTORIES = {
     "loras": ("loras",),
     "text_encoders": ("text_encoders", "text_encoder", "clip"),
     "vaes": ("vae",),
-    "upscalers": ("upscale_models", "latent_upscale_models", "video_upscale_models", "upscalers"),
+    "upscalers": ("upscale_models", "video_upscale_models", "upscalers"),
+    "latent_upscalers": ("latent_upscale_models",),
     "controlnet": ("model_patches",),
 }
 
@@ -116,12 +119,12 @@ MODEL_FILE_EXTENSIONS = {".safetensors", ".pth", ".pt", ".gguf"}
 
 UPSCALER_DIRECTORIES = (
     "upscale_models",
-    "latent_upscale_models",
     "video_upscale_models",
     "upscalers",
     # Tela also accepts standalone RelayVSR/SeedVR2 files from this folder.
     "diffusion_models",
 )
+LATENT_UPSCALER_DIRECTORIES = ("latent_upscale_models",)
 UPSCALER_ALIASES = {
     "relayvsr",
     "relayvsr-x2",
@@ -2777,6 +2780,105 @@ def _normalize_upscaler_spec(
     return base + (":" + ":".join(modifiers) if modifiers else "")
 
 
+def _normalize_latent_upscaler_spec(value: Any, models_dir: Path) -> str:
+    """Resolve the model part of --latent-upscaler, keeping its modifiers.
+
+    Accepts a bare model name from ``latent_upscale_models/``, a model path,
+    ``none:denoise=<d>`` (same-size refine), or an empty/off value.
+    """
+    raw = str(value or "").strip()
+    if not raw or raw.lower() in {"off", "none"}:
+        return ""
+    base, suffix = _split_model_spec(raw)
+    base = base.strip()
+    lowered = base.lower()
+    if lowered == "none":
+        # 同尺寸 refine：none:denoise=<d>
+        return raw
+    candidate = Path(base)
+    if candidate.is_file():
+        resolved = str(candidate.resolve())
+    else:
+        match = _find_in_models(candidate.name, models_dir, LATENT_UPSCALER_DIRECTORIES)
+        if match:
+            resolved = match
+        elif any(token in base for token in ("/", "\\")) or (
+            len(base) >= 2 and base[1] == ":"
+        ):
+            raise ApiError(f"找不到潜空间超分模型：{base}")
+        elif not lowered.endswith(".safetensors"):
+            raise ApiError(
+                "潜空间超分模型请填写 latent_upscale_models 目录中的 .safetensors 文件名。"
+            )
+        else:
+            resolved = base
+    return resolved + (":" + suffix if suffix else "")
+
+
+def _latent_upscaler_split(spec: str) -> tuple[int, int] | None:
+    """Return (S1, S2) for the ``:<S1>+<S2>`` split form, else None."""
+    match = re.search(r":(\d+)\+(\d+)(?=:|$)", str(spec or ""))
+    if not match:
+        return None
+    return int(match.group(1)), int(match.group(2))
+
+
+def _validate_latent_upscaler(
+    spec: str,
+    *,
+    mode: str,
+    upscaler: str,
+    facefix: bool,
+    spectral: str,
+    dub: str,
+    extend_clip: str,
+    extend_soft: bool,
+    window_frames: str,
+    controlnet: str,
+    denoise: float | None,
+    dwd_adapter: str,
+    steps: int,
+    knots: str,
+) -> None:
+    """Mirror tela's --latent-upscaler guards with clear messages."""
+    if not spec:
+        return
+    if mode == "image":
+        raise ApiError("潜空间超分只支持视频工作流。")
+    if upscaler:
+        raise ApiError("潜空间超分不能与像素超分（--upscaler）同时使用。")
+    if facefix:
+        raise ApiError("潜空间超分不能与人脸修复（facefix）同时使用。")
+    if spectral:
+        raise ApiError("潜空间超分不能与 Spectral 同时使用。")
+    if dub:
+        raise ApiError("潜空间超分不能与配音视频同时使用。")
+    if extend_clip and not extend_soft:
+        raise ApiError("潜空间超分与视频续写同时使用时，需要开启续写软引导（:soft）。")
+    split = _latent_upscaler_split(spec)
+    two_stage = bool(split) or "denoise=" in spec
+    if controlnet and two_stage:
+        raise ApiError("潜空间超分两阶段模式不能与 ControlNet 同时使用（仅 upscale-only :x2 可用）。")
+    if not two_stage and dwd_adapter:
+        raise ApiError("潜空间超分 upscale-only 模式不能与 DWD 适配器同时使用（请加 :<S1>+<S2> 或 :denoise=<d>）。")
+    if split:
+        total = split[0] + split[1]
+        try:
+            window = int(window_frames or 0)
+        except (TypeError, ValueError):
+            window = 0
+        if window > 0:
+            raise ApiError("潜空间超分 split 模式（:<S1>+<S2>）不能与分窗同时使用，请把窗口帧数设为 0，或改用 :denoise=<d>。")
+        if denoise is not None and denoise < 1:
+            raise ApiError("潜空间超分 split 模式（:<S1>+<S2>）不能与重绘强度 < 1 同时使用。")
+        if knots:
+            knot_steps = len([item for item in str(knots).split(",") if item.strip()]) - 1
+            if knot_steps != total:
+                raise ApiError(f"潜空间超分 split 需要 {total} 步（{split[0]}+{split[1]}），当前 knots 为 {knot_steps} 步。")
+        elif steps != total:
+            raise ApiError(f"潜空间超分 split 需要 {total} 步（{split[0]}+{split[1]}），请把步数设为 {total}。")
+
+
 def _find_in_models(name: str, models_dir: Path, directory_names: tuple[str, ...]) -> str | None:
     lowered = name.lower()
     for directory_name in directory_names:
@@ -4126,6 +4228,9 @@ def build_render_command(
             Path(settings["models_dir"]),
             allow_off=True,
         )
+    latent_upscaler = _normalize_latent_upscaler_spec(
+        payload.get("latent_upscaler"), Path(settings["models_dir"])
+    )
 
     canvas = _resolve_file_payload(payload.get("canvas"), "画布素材")
     mask = _parse_mask(payload.get("mask"))
@@ -4198,6 +4303,23 @@ def build_render_command(
         raise ApiError("已填写续写选项，但还没有选择前续视频。")
     plato_key = _parse_required_path(payload.get("plato_key"), "Plato 密钥")
     dwd_adapter = _parse_required_path(payload.get("dwd_adapter"), "DWD 适配器")
+    if latent_upscaler:
+        _validate_latent_upscaler(
+            latent_upscaler,
+            mode=mode,
+            upscaler=upscaler,
+            facefix=facefix,
+            spectral=spectral,
+            dub=dub,
+            extend_clip=extend_clip,
+            extend_soft=extend_soft,
+            window_frames=window_frames,
+            controlnet=controlnet,
+            denoise=denoise,
+            dwd_adapter=dwd_adapter,
+            steps=steps,
+            knots=knots,
+        )
 
     structural_warnings: list[str] = []
     if text_quant_aligned:
@@ -4340,6 +4462,7 @@ def build_render_command(
         "knots": knots,
         "shift": shift,
         "upscaler": upscaler,
+        "latent_upscaler": latent_upscaler,
         "canvas": canvas,
         "mask": mask,
         "denoise": denoise,
@@ -4596,6 +4719,15 @@ def build_render_command(
             command,
             "--upscaler",
             (upscaler,),
+            capabilities,
+            warnings,
+            critical=True,
+        )
+    if latent_upscaler:
+        _append_supported_flag(
+            command,
+            "--latent-upscaler",
+            (latent_upscaler,),
             capabilities,
             warnings,
             critical=True,
@@ -6793,6 +6925,47 @@ class App:
         except RuntimeError as error:
             raise ApiError(str(error), 409) from error
 
+    def tela_pull_info(self) -> dict[str, Any]:
+        settings = self.settings.snapshot()
+        info = tela_pull.list_recipes(str(settings["tela_path"]))
+        system = self.inspector.get().get("system", {})
+        gpu = system.get("gpu") if isinstance(system.get("gpu"), dict) else {}
+        try:
+            cc = int(gpu.get("cc") or 0)
+        except (TypeError, ValueError):
+            cc = 0
+        info["arch"] = tela_pull.arch_class(cc)
+        info["status"] = tela_pull.status()
+        return info
+
+    def start_tela_pull(self, payload: dict[str, Any]) -> dict[str, Any]:
+        settings = self.settings.snapshot()
+        system = self.inspector.get().get("system", {})
+        gpu = system.get("gpu") if isinstance(system.get("gpu"), dict) else {}
+        try:
+            cc = int(gpu.get("cc") or 0)
+        except (TypeError, ValueError):
+            cc = 0
+        try:
+            environment = tela_environment(settings)
+            # 配方下载本身就是显式联网操作，不受离线模式限制。
+            environment.pop("TELA_OFFLINE", None)
+            return tela_pull.start_pull(
+                payload,
+                str(settings["tela_path"]),
+                str(settings["models_dir"]),
+                env=environment,
+                cc=cc,
+            )
+        except RuntimeError as error:
+            raise ApiError(str(error), 409) from error
+
+    def cancel_tela_pull(self) -> dict[str, Any]:
+        try:
+            return tela_pull.cancel()
+        except RuntimeError as error:
+            raise ApiError(str(error), 409) from error
+
     def preview_command(self, payload: dict[str, Any]) -> dict[str, Any]:
         result = preview_render_command(
             payload,
@@ -7452,6 +7625,9 @@ class WebUIHandler(BaseHTTPRequestHandler):
         if path == "/api/engine/upgrade":
             self._send_json(200, self.app.engine_upgrade_info(bool(query.get("refresh"))))
             return
+        if path == "/api/tela-pull":
+            self._send_json(200, self.app.tela_pull_info())
+            return
         if path == "/api/uploads/stats":
             self._send_json(200, self.app.uploads_stats())
             return
@@ -7647,6 +7823,13 @@ class WebUIHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/engine/upgrade":
             self._send_json(202, self.app.start_engine_upgrade(self._read_json()))
+            return
+        if path == "/api/tela-pull/cancel":
+            self._drain_body()
+            self._send_json(200, self.app.cancel_tela_pull())
+            return
+        if path == "/api/tela-pull":
+            self._send_json(202, self.app.start_tela_pull(self._read_json()))
             return
         if path == "/api/uploads/cleanup":
             self._send_json(200, self.app.cleanup_uploads(self._read_json()))

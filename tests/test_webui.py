@@ -52,6 +52,7 @@ from webui.server import (
 )
 from webui.model_files import compute_model_readiness
 from webui.engine_upgrade import check_latest, select_windows_asset
+from webui import tela_pull
 
 
 FFMPEG = shutil.which("ffmpeg")
@@ -519,6 +520,73 @@ class RenderCommandTests(unittest.TestCase):
             self.output_dir / "x.mp4",
         )
         self.assertIn("--preset", cmd)
+
+    def test_latent_upscaler_command_and_guards(self) -> None:
+        latent_dir = self.models_dir / "latent_upscale_models"
+        latent_dir.mkdir()
+        latent = latent_dir / "upsampler.safetensors"
+        latent.write_bytes(b"latent-upscaler")
+        base = {
+            "mode": "t2va",
+            "prompt": "A shot.",
+            "checkpoint": str(self.checkpoint),
+            "width": 736,
+            "height": 1312,
+            "frames": 73,
+            "sampler": "euler",
+            "steps": 8,
+        }
+        # 6+2=8 步与 steps 匹配；裸文件名解析到 latent_upscale_models/
+        command, normalized = build_render_command(
+            {**base, "latent_upscaler": "upsampler.safetensors:6+2:size=1472x2624"},
+            self.settings,
+            self.output_dir / "x.mp4",
+        )
+        expected = f"{latent.resolve()}:6+2:size=1472x2624"
+        self.assertEqual(argument_after(command, "--latent-upscaler"), expected)
+        self.assertEqual(normalized["latent_upscaler"], expected)
+
+        # 与像素超分互斥
+        with self.assertRaises(ApiError):
+            build_render_command(
+                {**base, "latent_upscaler": "upsampler.safetensors:6+2", "upscaler": "relayvsr"},
+                self.settings,
+                self.output_dir / "x.mp4",
+            )
+        # split 步数必须等于 S1+S2
+        with self.assertRaises(ApiError):
+            build_render_command(
+                {**base, "steps": 4, "latent_upscaler": "upsampler.safetensors:6+2"},
+                self.settings,
+                self.output_dir / "x.mp4",
+            )
+        # 与 Spectral 互斥
+        with self.assertRaises(ApiError):
+            build_render_command(
+                {**base, "latent_upscaler": "upsampler.safetensors:6+2", "spectral": "on"},
+                self.settings,
+                self.output_dir / "x.mp4",
+            )
+        # 续写必须开启 :soft
+        clip = self.root / "prev.mp4"
+        clip.write_bytes(b"mp4")
+        with self.assertRaises(ApiError):
+            build_render_command(
+                {**base, "latent_upscaler": "upsampler.safetensors:6+2", "extend_clip": str(clip)},
+                self.settings,
+                self.output_dir / "x.mp4",
+            )
+        cmd_soft, _ = build_render_command(
+            {
+                **base,
+                "latent_upscaler": "upsampler.safetensors:6+2",
+                "extend_clip": str(clip),
+                "extend_soft": True,
+            },
+            self.settings,
+            self.output_dir / "x.mp4",
+        )
+        self.assertIn("--latent-upscaler", cmd_soft)
 
     def test_storyboard_persists_per_shot_refs_and_chain(self) -> None:
         payload = {
@@ -2144,6 +2212,84 @@ class EngineUpgradeAssetTests(unittest.TestCase):
         self.assertEqual(cu128["asset"], "tela-windows-x86_64-cu128.zip")
         self.assertEqual(cu128["url"], "u128")
         self.assertEqual(cu128["sha256"], "b" * 64)
+
+
+class TelaPullTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        (self.root / "bin").mkdir()
+        self.exe = self.root / "bin" / "tela.exe"
+        self.exe.write_bytes(b"fake")
+        presets = self.root / "presets"
+        presets.mkdir()
+        (presets / "recipes.json").write_text(
+            json.dumps(
+                {
+                    "recipes": {
+                        "demo": {
+                            "description": "demo recipe",
+                            "license": {"name": "Demo License", "url": "https://example/license"},
+                            "components": [
+                                {
+                                    "name": "dit",
+                                    "default": "int8",
+                                    "auto": {"ada": "w4a8"},
+                                    "variants": [
+                                        {
+                                            "format": "int8",
+                                            "repo": "o/r",
+                                            "path": "a.safetensors",
+                                            "dest": "diffusion_models/a.safetensors",
+                                            "bytes": 100,
+                                            "sha256": "a" * 64,
+                                        },
+                                        {
+                                            "format": "w4a8",
+                                            "repo": "o/r",
+                                            "path": "b.safetensors",
+                                            "dest": "diffusion_models/b.safetensors",
+                                            "bytes": 50,
+                                            "sha256": "b" * 64,
+                                        },
+                                    ],
+                                }
+                            ],
+                        }
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    def tearDown(self) -> None:
+        self.temporary.cleanup()
+
+    def test_list_recipes_reads_presets(self) -> None:
+        info = tela_pull.list_recipes(str(self.exe))
+        self.assertTrue(info["ok"])
+        self.assertEqual([item["name"] for item in info["recipes"]], ["demo"])
+        recipe = info["recipes"][0]
+        self.assertEqual(recipe["license"]["name"], "Demo License")
+        self.assertEqual(recipe["components"][0]["variants"][1]["format"], "w4a8")
+
+    def test_plan_pull_uses_arch_pack_when_auto(self) -> None:
+        recipe = tela_pull.list_recipes(str(self.exe))["recipes"][0]
+        auto = tela_pull.plan_pull(recipe, "auto", cc=89)
+        self.assertEqual(auto[0]["format"], "w4a8")
+        self.assertEqual(auto[0]["bytes"], 50)
+        default = tela_pull.plan_pull(recipe, "off", cc=89)
+        self.assertEqual(default[0]["format"], "int8")
+        self.assertEqual(tela_pull.arch_class(120), "blackwell")
+        self.assertEqual(tela_pull.arch_class(121), "blackwell")
+        self.assertEqual(tela_pull.arch_class(86), "ampere")
+        self.assertEqual(tela_pull.arch_class(75), "turing")
+        self.assertEqual(tela_pull.arch_class(0), "")
+
+    def test_list_recipes_reports_missing_presets(self) -> None:
+        info = tela_pull.list_recipes(str(self.root / "nope" / "bin" / "missing.exe"))
+        self.assertFalse(info["ok"])
+        self.assertTrue(info["error"])
 
 
 if __name__ == "__main__":

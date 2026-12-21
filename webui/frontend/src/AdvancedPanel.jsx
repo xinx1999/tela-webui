@@ -122,6 +122,24 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
           </Group>
         )}
 
+        {isVideo && (
+          <Group title="潜空间超分">
+            <ComboField
+              label="latent-upscaler"
+              value={creative.latentUpscaler || ""}
+              onChange={(v) => set({ latentUpscaler: v })}
+              placeholder="模型名:6+2:size=1920x1088"
+              options={(models?.latent_upscalers || []).map((item) => ({
+                value: item.name,
+                label: item.name,
+                title: item.path,
+              }))}
+              hint="渲染内两阶段潜空间超分（:6+2 / :denoise= / :x2）。与像素超分、换人、Spectral、配音互斥；续写需开启 :soft；split 模式不能分窗。"
+              disabled={!supports("--latent-upscaler")}
+            />
+          </Group>
+        )}
+
         {isLocalEdit && (
           <Group title={isCharacter ? "替换范围（可选，局部换人/换装）" : "局部编辑"}>
             <Field label="画布素材" value={creative.canvas} onChange={(v) => set({ canvas: v })} hint="重绘/修复源画布。" disabled={!supports("--canvas")} />

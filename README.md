@@ -155,6 +155,12 @@ bin\tela.exe doctor
 >
 > 模型权重遵循各自的许可，**多数 MiniMax-H3 相关仓库是 `other` 许可（MiniMax-H3 社区许可协议）**，使用前请自行阅读并接受。`AnyFlow2` LoRA 为 Apache-2.0。
 
+**方式 A：WebUI 内的官方配方下载（`tela pull`，推荐，需 Tela v0.5.26+）**
+
+打开「设置 → 官方配方下载（tela pull）」，选择配方（如 `ref2va`）和 GPU 模式（`auto` 按显卡架构自动选量化包，如 ampere/ada 选 w4a8），点「按配方下载」。`tela pull` 会读取 Tela 自带的 `presets/recipes.json`、逐文件校验 SHA-256 并放到正确目录，比手动 `hf download` 更省事。
+
+**方式 B：手动 `hf download`**
+
 **模型目录**：WebUI 默认使用 `~/.tela/models`，或由环境变量 `TELA_MODELS` 指定（也可在页面「模型路径」里改）。下面命令里的 `$MODELS` 指向这个目录：
 
 ```powershell
@@ -460,6 +466,7 @@ python webui\server.py --port 8791 --open
 | **facefix** | 人脸精修 | 需同时提供画布与遮罩，针对面部区域二次优化 |
 | **ControlNet + control** | 结构条件控制 | 用深度图 / 姿势 / canny 约束构图与运动；格式 `文件:强度:起始:结束` |
 | **音频模式 audio** | 声音来源 | `forced` 沿用参考视频原声（换人默认）、`generate` 生成、`none` 静音 |
+| **潜空间超分 latent-upscaler** | 渲染内两阶段潜空间超分 | 格式 `模型名[:<S1>+<S2>|:denoise=<d>][:size=WxH|:x<scale>]`，模型放在 `latent_upscale_models/`；与像素超分、换人、Spectral、配音、ControlNet 两阶段互斥；续写需开启 `:soft`；split 模式不能分窗且步数需等于 S1+S2 |
 
 ### 引导与高级扩散（进阶）
 

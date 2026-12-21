@@ -201,6 +201,7 @@ const EXAMPLE_MEDIA_RESET = {
   upscaleSourceKind: "",
   upscaleSourceUrl: "",
   upscaleSourceSize: 0,
+  latentUpscaler: "",
   storyboardEnabled: false,
   storyboard: [],
   name: "",
@@ -255,7 +256,7 @@ export default function App() {
   const { data, loading, refresh, setData } = useBootstrap();
   const settings = data?.settings || null;
   const system = data?.system || {};
-  const models = useMemo(() => data?.models || { checkpoints: [], loras: [], text_encoders: [], vaes: [], upscalers: [], controlnet: [] }, [data]);
+  const models = useMemo(() => data?.models || { checkpoints: [], loras: [], text_encoders: [], vaes: [], upscalers: [], latent_upscalers: [], controlnet: [] }, [data]);
   const invalidModels = data?.invalid_models || [];
   const modelReadiness = data?.model_readiness || {};
   const refmods = data?.refmods || [];
@@ -271,7 +272,7 @@ export default function App() {
     watermarkText: DEFAULTS.watermarkText,
     watermarkImage: DEFAULTS.watermarkImage,
     watermarkVideo: DEFAULTS.watermarkVideo,
-    checkpoint: "", preset: "", textEncoder: "", imageVae: "", upscaler: "",
+    checkpoint: "", preset: "", textEncoder: "", imageVae: "", upscaler: "", latentUpscaler: "",
     customRes: false, customWidth: 1312, customHeight: 736,
     pins: "", keyframeUntil: "", knots: "", shift: "",
     canvas: "", mask: "", denoise: "", diffDiffusion: "", controlnet: "", control: "", facefix: false,
@@ -786,6 +787,7 @@ export default function App() {
       knots: creative.knots.trim(),
       shift: creative.shift,
       upscaler: creative.upscaler,
+      latent_upscaler: creative.latentUpscaler.trim(),
       canvas: creative.canvas.trim(),
       mask: creative.mask.trim(),
       denoise: creative.denoise.trim(),

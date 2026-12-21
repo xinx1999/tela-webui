@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { postJson, toast } from "./api.js";
+import { api, formatBytes, postJson, toast } from "./api.js";
 import { Select } from "./Select.jsx";
 
 const BUDGET_STEPS = [6, 8, 12, 16, 24, 32];
@@ -125,6 +125,134 @@ function PathRow({ label, value, onChange, kind, extensions, hint, emphasized })
           onPick={(path) => { onChange(path); setPicking(false); }}
         />
       ) : null}
+    </div>
+  );
+}
+
+function TelaPullSection() {
+  const [info, setInfo] = useState(null);
+  const [recipe, setRecipe] = useState("");
+  const [gpu, setGpu] = useState("auto");
+  const [starting, setStarting] = useState(false);
+
+  const load = async () => {
+    try {
+      const data = await api("/api/tela-pull");
+      setInfo(data);
+      setRecipe((current) => current || (data.recipes?.[0]?.name || ""));
+    } catch (error) {
+      setInfo({ ok: false, error: error.message, recipes: [], status: {} });
+    }
+  };
+
+  useEffect(() => { load(); }, []);
+
+  const status = info?.status || {};
+  const running = status.status === "running";
+
+  useEffect(() => {
+    if (!running) return undefined;
+    const timer = setInterval(async () => {
+      try {
+        const data = await api("/api/tela-pull");
+        setInfo(data);
+      } catch {
+        // 轮询失败时保留上一次状态
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [running]);
+
+  const start = async () => {
+    if (!recipe || running) return;
+    setStarting(true);
+    try {
+      const data = await postJson("/api/tela-pull", { recipe, gpu });
+      setInfo((prev) => (prev ? { ...prev, status: data } : prev));
+    } catch (error) {
+      toast(error.message, "error", 5000);
+    } finally {
+      setStarting(false);
+    }
+  };
+
+  const cancel = async () => {
+    try {
+      const data = await postJson("/api/tela-pull/cancel", {});
+      setInfo((prev) => (prev ? { ...prev, status: data } : prev));
+    } catch (error) {
+      toast(error.message, "error", 4000);
+    }
+  };
+
+  const recipes = info?.recipes || [];
+  const selected = recipes.find((item) => item.name === recipe);
+  const arch = info?.arch || "";
+  const chosenFormats = (selected?.components || []).map((comp) => {
+    const fmt = (gpu === "auto" && arch && comp.auto?.[arch]) || comp.default;
+    return `${comp.name}:${fmt}`;
+  });
+  const percent = Math.max(0, Math.min(100, Number(status.percent) || 0));
+  const totalBytes = Number(status.total) || 0;
+  const downloadedBytes = Number(status.downloaded) || 0;
+
+  return (
+    <div className="settings-field">
+      <label>官方配方下载（tela pull）</label>
+      {!info ? (
+        <small>正在读取配方…</small>
+      ) : !info.ok ? (
+        <small className="budget-warning">{info.error || "无法读取 recipes.json。"}</small>
+      ) : (
+        <>
+          <div className="input-with-button">
+            <Select value={recipe} onChange={(e) => setRecipe(e.target.value)} disabled={running}>
+              {recipes.map((item) => (
+                <option key={item.name} value={item.name}>
+                  {item.name}{item.description ? ` · ${item.description}` : ""}
+                </option>
+              ))}
+            </Select>
+            <Select value={gpu} onChange={(e) => setGpu(e.target.value)} disabled={running}>
+              <option value="auto">GPU 自动</option>
+              <option value="off">配方默认</option>
+              <option value="sm_120">sm_120</option>
+              <option value="sm_89">sm_89</option>
+              <option value="sm_86">sm_86</option>
+              <option value="sm_75">sm_75</option>
+            </Select>
+            <button type="button" className="button" disabled={running || starting || !recipe} onClick={start}>
+              {running ? "下载中…" : "按配方下载"}
+            </button>
+            {running ? <button type="button" className="mini-button" onClick={cancel}>取消</button> : null}
+          </div>
+          {selected ? (
+            <small>
+              将下载：{chosenFormats.join(" · ")}
+              {arch ? `（本机架构：${arch}）` : ""}
+              {selected.license?.name ? ` · 许可：${selected.license.name}` : ""}
+            </small>
+          ) : null}
+          {status.status && status.status !== "idle" ? (
+            <div
+              className="download-row"
+              data-status={status.status === "done" ? "completed" : status.status === "error" ? "failed" : ""}
+            >
+              <div className="download-row-head">
+                <div>
+                  <strong>{running ? "正在下载…" : status.status === "done" ? "下载完成" : "下载失败"}</strong>
+                  <span>{status.error || status.message || ""}</span>
+                </div>
+                <span className="download-status">{percent}%</span>
+              </div>
+              <div className="download-progress"><span style={{ width: `${percent}%` }} /></div>
+              <div className="download-row-foot">
+                <span>{formatBytes(downloadedBytes)} / {formatBytes(totalBytes)}</span>
+              </div>
+            </div>
+          ) : null}
+        </>
+      )}
     </div>
   );
 }
@@ -277,6 +405,7 @@ export function SettingsModal({ settings, system, models, onClose, onSaved }) {
             <span className="switch-track" />
           </label>
           <div className="scan-summary">{summary}</div>
+          <TelaPullSection />
           <div className="modal-actions">
             <button type="button" className="button secondary-button" onClick={onClose}>取消</button>
             <button type="submit" className="button model-path-button" disabled={saving}>{saving ? "正在扫描…" : "保存并重新扫描"}</button>

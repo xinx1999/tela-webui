@@ -19,6 +19,7 @@ ROLE_LABELS = {
     "vae_video": "视频 VAE",
     "vae_audio": "音频 VAE",
     "upscaler": "超分模型",
+    "latent_upscaler": "潜空间超分",
     "controlnet": "ControlNet",
     "lora": "LoRA",
     "unknown": "未识别",
@@ -206,6 +207,8 @@ def _compatible_modes(category: str, role: str, kind: str) -> list[str]:
         return ["t2va", "fl2va", "ref2va", "image"]
     if category == "upscalers":
         return ["upscale"]
+    if category == "latent_upscalers":
+        return ["t2va", "fl2va", "ref2va"]
     return ["t2va", "fl2va", "ref2va", "image"]
 
 
@@ -274,6 +277,9 @@ def inspect_model_entry(
         if category == "upscalers":
             role = "upscaler"
             compatible_modes = ["upscale"]
+        elif category == "latent_upscalers":
+            role = "latent_upscaler"
+            compatible_modes = ["t2va", "fl2va", "ref2va"]
         elif category == "controlnet":
             role = "controlnet"
             compatible_modes = ["t2va", "fl2va", "ref2va"]
@@ -355,6 +361,14 @@ def inspect_model_entry(
                 "role": "upscaler",
                 "role_label": ROLE_LABELS["upscaler"],
                 "compatible_modes": ["upscale"],
+            }
+        )
+    elif category == "latent_upscalers":
+        item.update(
+            {
+                "role": "latent_upscaler",
+                "role_label": ROLE_LABELS["latent_upscaler"],
+                "compatible_modes": ["t2va", "fl2va", "ref2va"],
             }
         )
     elif category == "controlnet":
