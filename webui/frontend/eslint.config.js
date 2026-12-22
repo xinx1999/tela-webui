@@ -29,13 +29,23 @@ export default [
     },
   },
   {
-    files: ["tests/**/*.{js,mjs}"],
+    files: ["tests/**/*.{js,mjs,jsx}"],
     languageOptions: {
       ecmaVersion: "latest",
       sourceType: "module",
+      parserOptions: {
+        ecmaFeatures: { jsx: true },
+      },
       globals: {
         ...globals.node,
+        ...globals.browser,
       },
+    },
+    rules: {
+      "no-unused-vars": [
+        "warn",
+        { args: "none", varsIgnorePattern: "^(React|_)", caughtErrors: "none" },
+      ],
     },
   },
 ];

@@ -55,8 +55,8 @@ import {
 
 export function DramaStudio({
   models = { checkpoints: [], loras: [], text_encoders: [] },
-  refmods = [],
-  jobs = [],
+  refmods = EMPTY_LIST,
+  jobs = EMPTY_LIST,
   settings = {},
   initialImport = null,
   onImportHandled,
@@ -1487,6 +1487,7 @@ export function DramaStudio({
       cancelLabel: "取消",
       tone: "danger",
       onConfirm: async () => {
+        let seriesCleanupFailed = false;
         try {
           const ids = [];
           for (const episode of episodes) {
@@ -1500,8 +1501,10 @@ export function DramaStudio({
               const nextLibrary = seriesLibraryRef.current.filter((item) => item.id !== seriesId);
               seriesLibraryRef.current = nextLibrary;
               setSeriesLibrary(nextLibrary);
-            } catch {
-              // Orphan series cleanup is best-effort.
+            } catch (error) {
+              // 分集已删掉；系列清理失败只影响分组记录，提示用户刷新重试而不是静默吞掉。
+              seriesCleanupFailed = true;
+              console.warn("短剧分组清理失败：", error);
             }
           }
           const idSet = new Set(ids);
@@ -1515,7 +1518,15 @@ export function DramaStudio({
             projectRef.current = null;
             setProject(null);
           }
-          toast(`短剧「${series.name}」已删除。`, "success", 3600);
+          if (seriesCleanupFailed) {
+            toast(
+              `短剧「${series.name}」的分集已删除，但短剧分组清理失败，请刷新后重试。`,
+              "warning",
+              6500
+            );
+          } else {
+            toast(`短剧「${series.name}」已删除。`, "success", 3600);
+          }
         } catch (error) {
           toast(error.message, "error", 6500);
         } finally {

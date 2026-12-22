@@ -8,6 +8,11 @@ const dirname = fileURLToPath(new URL(".", import.meta.url));
 export default defineConfig({
   plugins: [react()],
   base: "/static/",
+  test: {
+    environment: "jsdom",
+    include: ["tests/**/*.test.{js,jsx}"],
+    restoreMocks: true,
+  },
   build: {
     outDir: resolve(dirname, "../static"),
     emptyOutDir: true,
