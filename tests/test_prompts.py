@@ -674,12 +674,13 @@ class PromptTemplateTests(unittest.TestCase):
         cls.root = Path(__file__).resolve().parents[1]
         cls.script = r"""
 import fs from "node:fs";
-import { WORKFLOW_PROMPT_TEMPLATES, promptFromTemplate } from "./webui/frontend/src/storyboard.js";
+import { promptFromTemplate } from "./webui/frontend/src/storyboard.js";
+import { WORKFLOW_PROMPT_TEMPLATES } from "./webui/frontend/src/storyboardData.js";
 
 const errors = [];
-const source = fs.readFileSync("./webui/frontend/src/storyboard.js", "utf8");
+const source = fs.readFileSync("./webui/frontend/src/storyboardData.js", "utf8");
 const start = source.indexOf("const PROMPT_PLACEHOLDER_DEFAULTS = {");
-const end = source.indexOf("export function neutralizeTemplatePlaceholders");
+const end = source.indexOf("const TEXT_BEATS = [");
 const chunk = source.slice(start, end);
 const zhStart = chunk.indexOf("const PROMPT_PLACEHOLDER_DEFAULTS_ZH");
 const enBlock = chunk.slice(0, zhStart);

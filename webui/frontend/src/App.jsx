@@ -1,7 +1,7 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  api, postJson, alignedResolution, align32, ASPECTS,
-  alignFramesUp, nearestAlignedFrames, basename, toast, uploadPreviewUrl,
+  api, postJson, alignedResolution, align32,
+  alignFramesUp, basename, toast, uploadPreviewUrl,
   H3_MAX_SINGLE_PASS_FRAMES, countPromptBeats, recommendedLongVideoBeats,
   DEFAULT_VIDEO_MEGAPIXELS, defaultMegapixelsForMode, normalizeMegapixels,
   usesImageBuiltinSchedule,
@@ -51,6 +51,16 @@ import { neutralizeTemplatePlaceholders, storyboardFrameCount } from "./storyboa
 import { DEFAULT_WORKFLOW, getWorkflow, workflowForMode, workflowForParams } from "./workflows.js";
 import { isDramaJobParams } from "./dramaHelpers.js";
 import { DEFAULT_CHAINED_UPSCALE } from "./UpscalePanel.jsx";
+import {
+  workflowPatch,
+  characterPipelinePatch,
+  pipelineLoraMap,
+  formatCacheBytes,
+  EXAMPLE_MEDIA_RESET,
+  useBootstrap,
+  playChime,
+  payloadFixToCreative,
+} from "./appHelpers.js";
 
 const DEFAULTS = {
   mode: "t2va",
@@ -71,270 +81,6 @@ const DEFAULTS = {
   watermarkVideo: true,
 };
 
-function workflowPatch(workflowId) {
-  const flow = getWorkflow(workflowId);
-  return {
-    workflow: flow.id,
-    mode: flow.mode,
-    storyboardEnabled: Boolean(flow.storyboard),
-    ...(flow.extend ? {} : {
-      extendClip: "",
-      extendClipName: "",
-      extendClipUrl: "",
-      extendFrames: "",
-      extendAt: "",
-      extendNoAudio: false,
-      extendSoft: false,
-    }),
-    ...(flow.edit ? {} : {
-      canvas: "",
-      mask: "",
-      denoise: "",
-      diffDiffusion: "",
-      controlnet: "",
-      control: "",
-      facefix: false,
-    }),
-    ...(flow.id === "character" ? {} : { refmods: "" }),
-    ...(flow.dub ? {} : { dub: "", dubName: "", dubUrl: "" }),
-    ...(flow.dub ? { audio: "generate" } : {}),
-    ...(flow.mode !== "image" ? { imageVae: "", snapback: "" } : {}),
-    ...(flow.upscale ? {} : { upscaler: "" }),
-    ...(flow.id === "text" || flow.id === "frames" ? {} : { dwdAdapter: "" }),
-    ...(flow.upscale ? {
-      prompt: "",
-      negativePrompt: "",
-      checkpoint: "",
-      preset: "",
-      textEncoder: "",
-      imageVae: "",
-      storyboardEnabled: false,
-      storyboard: [],
-    } : {}),
-  };
-}
-
-function closestAspect(width, height) {
-  const ratio = Number(width) > 0 && Number(height) > 0
-    ? Number(width) / Number(height)
-    : 9 / 16;
-  let best = ASPECTS[0][0];
-  let bestError = Infinity;
-  for (const [value] of ASPECTS) {
-    const [left, right] = value.split(":").map(Number);
-    const candidate = left / right;
-    const error = Math.abs(Math.log(candidate / ratio));
-    if (error < bestError) {
-      best = value;
-      bestError = error;
-    }
-  }
-  return best;
-}
-
-function characterResolution(refs = []) {
-  const video = refs.find((item) => item.kind === "video" && item.width && item.height);
-  const aspect = video ? closestAspect(video.width, video.height) : "9:16";
-  return { aspect, ...alignedResolution(aspect, "0.57") };
-}
-
-function characterPipelinePatch(models, precision = "auto", refs = []) {
-  const preset = resolveQuickPreset("ref2va", 6, models, precision, "character");
-  const size = characterResolution(refs);
-  const video = refs.find((item) => item.kind === "video" && item.duration);
-  const patch = {
-    mode: "ref2va",
-    workflow: "character",
-    customRes: true,
-    customWidth: size.width,
-    customHeight: size.height,
-    aspect: size.aspect,
-    preset: "",
-    pins: "",
-    keyframeUntil: "",
-    sampler: "lcm",
-    steps: "6",
-    cfg: "1",
-    spark: true,
-    audio: "forced",
-    quant: "",
-    checkpoint: "",
-    ...(video ? { frames: Math.min(5000, nearestAlignedFrames(video.duration * 24)) } : {}),
-  };
-  if (!preset.base) return patch;
-  const swapLora = preset.lora;
-  return {
-    ...patch,
-    swapLoraPath: swapLora?.path || "",
-    swapLoraModifier: swapLora
-      ? loraModifierForPrecision(preset.precision)
-      : "",
-    checkpoint: preset.base.path,
-    preset: preset.preset,
-    precision: preset.precision,
-    sampler: preset.recipe.sampler,
-    steps: String(preset.steps),
-    cfg: String(preset.recipe.cfg),
-    knots: preset.recipe.knots,
-    shift: preset.recipe.shift,
-    textEncoder: preset.textEncoder?.path || "",
-    quant: preset.quant,
-  };
-}
-
-function pipelineLoraMap(models, patch) {
-  const next = new Map();
-  for (const item of models.loras) {
-    next.set(item.path, {
-      checked: patch.swapLoraPath === item.path,
-      strength: 1,
-      modifier: patch.swapLoraPath === item.path ? patch.swapLoraModifier : "",
-    });
-  }
-  return next;
-}
-
-function formatCacheBytes(value) {
-  const bytes = Number(value) || 0;
-  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`;
-  if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-  if (bytes >= 1024) return `${(bytes / 1024).toFixed(0)} KB`;
-  return `${bytes} B`;
-}
-
-const EXAMPLE_MEDIA_RESET = {
-  canvas: "",
-  mask: "",
-  denoise: "",
-  diffDiffusion: "",
-  controlnet: "",
-  control: "",
-  facefix: false,
-  refmods: "",
-  dub: "",
-  dubName: "",
-  dubUrl: "",
-  extendClip: "",
-  extendClipName: "",
-  extendClipUrl: "",
-  extendFrames: "",
-  extendAt: "",
-  extendNoAudio: false,
-  extendSoft: false,
-  upscaleSource: "",
-  upscaleSourceName: "",
-  upscaleSourceKind: "",
-  upscaleSourceUrl: "",
-  upscaleSourceSize: 0,
-  latentUpscaler: "",
-  storyboardEnabled: false,
-  storyboard: [],
-  name: "",
-};
-
-function useBootstrap() {
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const refresh = useCallback(async (force = false) => {
-    setLoading(true);
-    try {
-      const payload = await api(`/api/bootstrap${force ? "?refresh=1" : ""}`);
-      setData(payload);
-    } catch (error) {
-      toast(error.message, "error", 6000);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-  useEffect(() => { refresh(false); }, [refresh]);
-  return { data, loading, refresh, setData };
-}
-
-function playChime(failed = false) {
-  try {
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    if (!AudioCtx) return;
-    const context = new AudioCtx();
-    const now = context.currentTime;
-    const notes = failed ? [330, 247] : [660, 880];
-    notes.forEach((frequency, index) => {
-      const oscillator = context.createOscillator();
-      const gain = context.createGain();
-      const start = now + index * 0.16;
-      oscillator.type = "sine";
-      oscillator.frequency.value = frequency;
-      gain.gain.setValueAtTime(0.0001, start);
-      gain.gain.exponentialRampToValueAtTime(0.07, start + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.3);
-      oscillator.connect(gain);
-      gain.connect(context.destination);
-      oscillator.start(start);
-      oscillator.stop(start + 0.32);
-    });
-    window.setTimeout(() => context.close().catch(() => {}), 1200);
-  } catch {
-    // 浏览器限制音频自动播放时忽略提示音
-  }
-}
-
-// Map precheck `fix_patch` keys (payload/snake_case) back to creative state fields.
-const FIX_PATCH_FIELD_MAP = {
-  mode: "mode", workflow: "workflow", prompt: "prompt", negative_prompt: "negativePrompt",
-  checkpoint: "checkpoint", preset: "preset", steps: "steps", cfg: "cfg", seed: "seed",
-  sampler: "sampler", audio: "audio", spark: "spark", frames: "frames",
-  guidance: "guidance", slg: "slg", spectral: "spectral",
-  latent_upscaler: "latentUpscaler", upscaler: "upscaler",
-  canvas: "canvas", mask: "mask", denoise: "denoise",
-  facefix: "facefix", controlnet: "controlnet", control: "control",
-  pins: "pins", keyframe_until: "keyframeUntil", knots: "knots", shift: "shift",
-  window_frames: "windowFrames", window_overlap: "windowOverlap",
-  window_rope: "windowRope", window_blend: "windowBlend",
-  video_codec: "videoCodec", metadata: "metadata", refiner_residency: "refinerResidency",
-  extend_frames: "extendFrames", extend_at: "extendAt",
-  extend_no_audio: "extendNoAudio", extend_soft: "extendSoft",
-  crf: "crf", pix_fmt: "pixFmt", ref_tokens: "refTokens", name: "name",
-  video_vae: "videoVae", video_vae_decode: "videoVaeDecode", audio_vae: "audioVae",
-  video_preset: "videoPreset", preview: "previewMode", remake: "remake",
-  image_vae: "imageVae", snapback: "snapback",
-  from_path: "fromPath", request_path: "requestPath", save_request: "saveRequest",
-  decode: "decode", stop_after_step: "stopAfterStep", stop_preview: "stopPreview",
-  resume_step: "resumeStep", save_dtype: "saveDtype",
-  step_cache_thresh: "stepCacheThresh", step_cache_alpha: "stepCacheAlpha",
-  reuse: "reuse", reuse_blocks: "reuseBlocks", reuse_anchor: "reuseAnchor",
-  reuse_schedule: "reuseSchedule", prefix_noise_aug: "prefixNoiseAug",
-  strict_fastpath: "strictFastpath", guides: "guides",
-  chained_upscale: "chainedUpscale",
-  chunk_enabled: "upscaleChunkEnabled", chunk_seconds: "upscaleChunkSeconds",
-  chunk_threshold: "upscaleChunkThreshold",
-};
-
-function payloadFixToCreative(patch) {
-  const next = {};
-  for (const [key, value] of Object.entries(patch || {})) {
-    if (key === "storyboard") {
-      next.storyboard = Array.isArray(value) ? value : [];
-      next.storyboardEnabled = Array.isArray(value) && value.length > 0;
-      continue;
-    }
-    if (key === "extend_clip") {
-      next.extendClip = value || "";
-      next.extendClipName = "";
-      next.extendClipUrl = "";
-      continue;
-    }
-    if (key === "extend_at") {
-      next.extendAt = value === null || value === undefined ? "" : value;
-      continue;
-    }
-    if (["dials", "refmods", "quant"].includes(key) && Array.isArray(value)) {
-      next[FIX_PATCH_FIELD_MAP[key] || key] = value.join(" ");
-      continue;
-    }
-    const mapped = FIX_PATCH_FIELD_MAP[key];
-    if (mapped) next[mapped] = value;
-  }
-  return next;
-}
 
 export default function App() {
   const { data, loading, refresh, setData } = useBootstrap();

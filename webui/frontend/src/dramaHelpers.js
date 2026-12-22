@@ -18,6 +18,38 @@ export function dramaId(prefix) {
   return `${prefix}-${suffix}`;
 }
 
+export function dramaTotalFrames(shots = []) {
+  return (shots || []).reduce(
+    (sum, shot) => sum + alignFramesUp(Math.round((Number(shot.seconds) || 5) * 24)),
+    0
+  );
+}
+
+export function dramaModelLabel(project) {
+  const modelName = project?.model?.checkpoint
+    ? basename(project.model.checkpoint).replace(/\.[^.]+$/, "")
+    : "";
+  return [
+    modelName,
+    project?.precision?.toUpperCase(),
+    `${project?.model?.steps || 6} 步`,
+    String(project?.model?.sampler || "lcm").toUpperCase(),
+    (project?.model?.loras || []).length ? `${project.model.loras.length} LoRA` : "",
+  ].filter(Boolean).join(" · ");
+}
+
+export function batchSetShotSeconds(shots = [], selectedIds = [], seconds = 5) {
+  const selectedSet = new Set(selectedIds);
+  return (shots || []).map((shot) => (
+    selectedSet.has(shot.id) ? { ...shot, seconds, status: "draft" } : shot
+  ));
+}
+
+export function removeShotsById(shots = [], selectedIds = []) {
+  const selectedSet = new Set(selectedIds);
+  return recomputeShotChain((shots || []).filter((shot) => !selectedSet.has(shot.id)));
+}
+
 function text(value, limit = 6000) {
   return String(value || "").trim().slice(0, limit);
 }

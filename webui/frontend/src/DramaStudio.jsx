@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  api, postJson, toast, basename, alignFramesUp,
+  api, postJson, toast, basename,
   ASPECTS, VIDEO_MEGAPIXELS, SAMPLERS,
 } from "./api.js";
 import { ConfirmDialog } from "./ConfirmDialog.jsx";
@@ -10,6 +10,10 @@ import { LibraryAssetPicker } from "./LibraryAssetPicker.jsx";
 import {
   DRAMA_TABS,
   alignDramaModelForCheckpoint,
+  batchSetShotSeconds,
+  dramaModelLabel,
+  dramaTotalFrames,
+  removeShotsById,
   buildAssetImagePayload,
   buildExtensionPayload,
   buildKeyframePayload,
@@ -1636,21 +1640,9 @@ export function DramaStudio({
     );
   }
 
-  const totalFrames = (project.shots || []).reduce(
-    (sum, shot) => sum + alignFramesUp(Math.round((Number(shot.seconds) || 5) * 24)),
-    0
-  );
+  const totalFrames = dramaTotalFrames(project.shots);
   const readiness = dramaAssetReadiness(project);
-  const modelName = project.model?.checkpoint
-    ? basename(project.model.checkpoint).replace(/\.[^.]+$/, "")
-    : "";
-  const modelLabel = [
-    modelName,
-    project.precision?.toUpperCase(),
-    `${project.model?.steps || 6} 步`,
-    String(project.model?.sampler || "lcm").toUpperCase(),
-    (project.model?.loras || []).length ? `${project.model.loras.length} LoRA` : "",
-  ].filter(Boolean).join(" · ");
+  const modelLabel = dramaModelLabel(project);
   const shotStats = (project.shots || []).reduce((acc, shot) => {
     acc.total += 1;
     acc[shotStage(shot)] += 1;
@@ -1713,9 +1705,7 @@ export function DramaStudio({
     const selectedSet = new Set(selectedShotIds);
     setCurrentProject({
       ...current,
-      shots: current.shots.map((shot) => (
-        selectedSet.has(shot.id) ? { ...shot, seconds, status: "draft" } : shot
-      )),
+      shots: batchSetShotSeconds(current.shots, selectedShotIds, seconds),
     });
     toast(`已把选中的 ${selectedSet.size} 个镜头时长设为 ${seconds} 秒。`, "success", 3600);
   };
@@ -1735,7 +1725,7 @@ export function DramaStudio({
         if (current) {
           setCurrentProject({
             ...current,
-            shots: recomputeShotChain(current.shots.filter((shot) => !selectedSet.has(shot.id))),
+            shots: removeShotsById(current.shots, selectedShotIds),
           });
         }
         setSelectedShotIds([]);

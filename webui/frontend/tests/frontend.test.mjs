@@ -14,6 +14,12 @@ import {
 } from "../src/api.js";
 import { comparePairForJob } from "../src/comparePair.js";
 import {
+  promptFromTemplate,
+  storyboardFrameCount,
+  templatesForWorkflow,
+} from "../src/storyboard.js";
+import { WORKFLOW_PROMPT_TEMPLATES } from "../src/storyboardData.js";
+import {
   getWorkflow,
   workflowForMode,
   workflowForParams,
@@ -93,6 +99,26 @@ test("resolution and frame alignment helpers keep engine constraints", () => {
   assert.equal(countPromptBeats("a || b || "), 2);
   assert.equal(recommendedLongVideoBeats(209), 1);
   assert.ok(recommendedLongVideoBeats(532) >= 2);
+});
+
+test("storyboard templates survive the data/prompt split", () => {
+  assert.ok(WORKFLOW_PROMPT_TEMPLATES.length > 10);
+  const templates = templatesForWorkflow("text");
+  assert.ok(templates.length > 0);
+  const templateId = templates[0].id;
+  const english = promptFromTemplate(templateId, "", {
+    language: "en",
+    frames: 120,
+    seconds: 5,
+  });
+  const chinese = promptFromTemplate(templateId, "", {
+    language: "zh",
+    frames: 120,
+    seconds: 5,
+  });
+  assert.ok(english.length > 20);
+  assert.ok(chinese.length > 10);
+  assert.ok(storyboardFrameCount([{ seconds: 5 }]) >= 120);
 });
 
 test("megapixel, shortName and upload url helpers", () => {
