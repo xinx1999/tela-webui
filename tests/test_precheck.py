@@ -452,3 +452,59 @@ class IdeogramSupportTests(unittest.TestCase):
         self.assertNotIn("--snapback", command)
         self.assertNotIn("--vae", command)
         self.assertEqual(argument_after(command, "--image-vae"), str(self.flux_vae.resolve()))
+
+
+class PrecheckDecodeOffTests(unittest.TestCase):
+    """decode=off outputs raw latents, so watermark / chained upscale must be flagged."""
+
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        self.settings = {
+            "tela_path": "",
+            "models_dir": str(self.root / "models"),
+            "output_dir": str(self.root / "outputs"),
+            "offline": True,
+        }
+        Path(self.settings["models_dir"]).mkdir()
+
+    def tearDown(self) -> None:
+        self.temporary.cleanup()
+
+    def _codes(self, payload: dict) -> list[str]:
+        result = precheck_render_payload(payload, self.settings)
+        return [item["code"] for item in result["conflicts"]]
+
+    def test_decode_off_without_postprocess_is_allowed(self) -> None:
+        codes = self._codes(
+            {"mode": "t2va", "prompt": "hi", "decode": "off", "watermark_enabled": False}
+        )
+        self.assertNotIn("decode_off_postprocess", codes)
+
+    def test_decode_off_with_watermark_is_flagged(self) -> None:
+        result = precheck_render_payload(
+            {
+                "mode": "t2va",
+                "prompt": "hi",
+                "decode": "off",
+                "watermark_enabled": True,
+                "watermark_text": "x",
+            },
+            self.settings,
+        )
+        conflict = next(
+            item for item in result["conflicts"] if item["code"] == "decode_off_postprocess"
+        )
+        self.assertFalse(conflict["fix_patch"]["chained_upscale"]["enabled"])
+        self.assertFalse(conflict["fix_patch"]["watermark"]["enabled"])
+
+    def test_decode_off_with_chained_upscale_is_flagged(self) -> None:
+        codes = self._codes(
+            {
+                "mode": "t2va",
+                "prompt": "hi",
+                "decode": "off",
+                "chained_upscale": {"enabled": True, "upscaler": "relayvsr"},
+            }
+        )
+        self.assertIn("decode_off_postprocess", codes)
