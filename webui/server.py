@@ -9,6 +9,7 @@ if __package__ in (None, ""):
     __package__ = "webui"
 
 import argparse
+import ipaddress
 import json
 import math
 import mimetypes
@@ -431,6 +432,7 @@ class JobManager:
         # 由 App 注入：返回所有被短剧项目/系列引用的生成任务 id，用于归类旧任务。
         self.drama_job_ids_provider: Any = None
         self._load()
+        self._cleanup_orphan_chunks()
         self.worker = threading.Thread(target=self._worker_loop, name="tela-worker", daemon=True)
         self.worker.start()
 
@@ -466,6 +468,43 @@ class JobManager:
             self.jobs[str(job["id"])] = job
         if changed:
             self._persist()
+
+    @staticmethod
+    def _cleanup_chunk_dir(job_id: str, job: dict[str, Any]) -> None:
+        """Remove the temporary RelayVSR chunk folder once a job is finished."""
+        try:
+            shutil.rmtree(
+                Path(job["output_path"]).with_name(f"{job_id}_chunks"),
+                ignore_errors=True,
+            )
+        except (KeyError, OSError):
+            pass
+
+    def _cleanup_orphan_chunks(self) -> None:
+        """Drop leftover ``*_chunks`` folders from previous runs.
+
+        A job that is still running after a WebUI restart may need its chunks
+        for the concat stage, so its folder is kept.
+        """
+        try:
+            output_dir = Path(self.settings_store.snapshot()["output_dir"])
+        except (KeyError, TypeError, ValueError):
+            return
+        if not output_dir.is_dir():
+            return
+        with self.lock:
+            active = {
+                str(job.get("id"))
+                for job in self.jobs.values()
+                if job.get("status") == "running" and _pid_alive(job.get("pid"))
+            }
+        for path in output_dir.glob("*_chunks"):
+            if not path.is_dir():
+                continue
+            job_id = path.name[: -len("_chunks")]
+            if job_id in active:
+                continue
+            shutil.rmtree(path, ignore_errors=True)
 
     def _reconcile_orphans(self) -> None:
         """收尾服务重启后遗留的任务：进程已退出或输出文件已生成时更新状态。"""
@@ -1798,6 +1837,8 @@ class JobManager:
                             watermark,
                             settings,
                         )
+                # 先清理分块目录再落最终状态，避免外部看到 completed 时临时目录还在。
+                self._cleanup_chunk_dir(job_id, job)
                 with self.lock:
                     output_exists = Path(job["output_path"]).is_file()
                     job["watermark_applied"] = watermark_applied
@@ -1846,6 +1887,7 @@ class JobManager:
                     self._persist()
                 self._maybe_schedule_shutdown(job)
             except Exception as error:
+                self._cleanup_chunk_dir(job_id, job)
                 with self.lock:
                     job["status"] = "failed"
                     job["error"] = f"渲染任务异常：{error}"
@@ -1863,13 +1905,7 @@ class JobManager:
                         self.current_process = None
                         self.current_id = None
                     self.queue.task_done()
-                try:
-                    shutil.rmtree(
-                        Path(job["output_path"]).with_name(f"{job_id}_chunks"),
-                        ignore_errors=True,
-                    )
-                except (KeyError, OSError):
-                    pass
+                self._cleanup_chunk_dir(job_id, job)
 
     def _maybe_schedule_shutdown(self, job: dict[str, Any]) -> None:
         """Schedule an OS shutdown after the queue drains, when enabled in settings."""
@@ -2734,6 +2770,52 @@ class App:
         }
 
 
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+_WILDCARD_BIND_HOSTS = frozenset({"", "0.0.0.0", "::"})
+
+
+def _split_host_header(value: str) -> tuple[str, int | None]:
+    """Parse an HTTP Host header into (hostname, port); port defaults to 80."""
+    text = str(value or "").strip()
+    if not text:
+        return "", None
+    if text.startswith("["):
+        end = text.find("]")
+        if end < 0:
+            return "", None
+        host = text[1:end].strip().lower()
+        rest = text[end + 1 :]
+        if not rest:
+            return host, 80
+        if not rest.startswith(":"):
+            return "", None
+        port_text = rest[1:]
+    elif text.count(":") == 1:
+        host, port_text = text.rsplit(":", 1)
+        host = host.strip().lower()
+    else:
+        host = text.lower()
+        port_text = ""
+    if not host:
+        return "", None
+    if not port_text:
+        return host, 80
+    if not port_text.isdigit():
+        return "", None
+    port = int(port_text)
+    if port < 1 or port > 65535:
+        return "", None
+    return host, port
+
+
+def _is_ip_literal(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return True
+
+
 class WebUIHandler(BaseHTTPRequestHandler):
     server_version = "TelaWebUI/1.0"
     protocol_version = "HTTP/1.1"
@@ -2744,6 +2826,50 @@ class WebUIHandler(BaseHTTPRequestHandler):
 
     def log_message(self, format: str, *args: Any) -> None:
         return
+
+    def _request_port(self) -> int:
+        try:
+            return int(self.server.server_address[1])
+        except (AttributeError, IndexError, TypeError, ValueError):
+            return 0
+
+    def _host_header_allowed(self) -> bool:
+        """Reject DNS-rebinding style Host headers while keeping LAN IP access."""
+        raw = str(self.headers.get("Host") or "").strip()
+        host, port = _split_host_header(raw)
+        if not host or port != self._request_port():
+            return False
+        if host in _LOOPBACK_HOSTS:
+            return True
+        try:
+            bind_host = str(self.server.server_address[0]).strip("[]").lower()
+        except (AttributeError, IndexError, TypeError):
+            bind_host = ""
+        if bind_host in _WILDCARD_BIND_HOSTS:
+            return _is_ip_literal(host)
+        return host == bind_host
+
+    def _origin_allowed(self) -> bool:
+        """Block cross-site browser writes; non-browser clients send no Origin."""
+        origin = str(self.headers.get("Origin") or "").strip()
+        host_header = str(self.headers.get("Host") or "").strip().lower()
+        if origin:
+            if origin.lower() == "null":
+                return False
+            parsed = urllib.parse.urlsplit(origin)
+            if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+                return False
+            return parsed.netloc.lower() == host_header
+        site = str(self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+        if site and site not in {"same-origin", "none"}:
+            return False
+        return True
+
+    def _guard_request(self, unsafe: bool) -> None:
+        if not self._host_header_allowed():
+            raise ApiError("拒绝访问：Host 不受信任。", 403)
+        if unsafe and not self._origin_allowed():
+            raise ApiError("拒绝访问：请求来源不受信任。", 403)
 
     def _send_bytes(
         self,
@@ -2773,6 +2899,12 @@ class WebUIHandler(BaseHTTPRequestHandler):
         )
 
     def _read_json(self) -> dict[str, Any]:
+        media_type = (
+            str(self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+        )
+        if media_type != "application/json":
+            # 跨站页面无法在不触发 CORS 预检的情况下发送 application/json。
+            raise ApiError("请求体必须使用 application/json。", 415)
         length = self._content_length()
         if length > MAX_JSON_BYTES:
             raise ApiError("请求体过大。", 413)
@@ -3043,6 +3175,7 @@ class WebUIHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         try:
+            self._guard_request(unsafe=False)
             self._handle_get(False)
         except ApiError as error:
             if urllib.parse.urlsplit(self.path).path.startswith("/api/"):
@@ -3056,6 +3189,7 @@ class WebUIHandler(BaseHTTPRequestHandler):
 
     def do_HEAD(self) -> None:
         try:
+            self._guard_request(unsafe=False)
             self._handle_get(True)
         except ApiError as error:
             self._send_bytes(error.status, b"", "text/plain; charset=utf-8", head_only=True)
@@ -3350,6 +3484,7 @@ class WebUIHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         try:
+            self._guard_request(unsafe=True)
             self._handle_post()
         except ApiError as error:
             self.close_connection = True
@@ -3362,6 +3497,7 @@ class WebUIHandler(BaseHTTPRequestHandler):
 
     def do_DELETE(self) -> None:
         try:
+            self._guard_request(unsafe=True)
             path = urllib.parse.urlsplit(self.path).path
             drama_match = re.fullmatch(r"/api/drama/projects/([^/]+)", path)
             if drama_match:

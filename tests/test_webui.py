@@ -3788,6 +3788,14 @@ class UpscalePipelineTests(unittest.TestCase):
         self.settings["tela_path"] = str(fake_tela)
         settings_store = MemorySettings(self.settings)
         manager = JobManager(settings_store, jobs_file=self.root / "jobs.json")
+        cleanup_statuses: list[str] = []
+        original_cleanup = JobManager._cleanup_chunk_dir
+
+        def record_cleanup(job_id: str, job: dict) -> None:
+            cleanup_statuses.append(str(job.get("status") or ""))
+            original_cleanup(job_id, job)
+
+        manager._cleanup_chunk_dir = record_cleanup
         try:
             def fake_split(source, chunk_dir, seconds, settings, **kwargs):
                 chunk_dir.mkdir(parents=True, exist_ok=True)
@@ -3833,6 +3841,9 @@ class UpscalePipelineTests(unittest.TestCase):
                 self.assertIn("长视频分块超分 2/2", logs["text"])
                 self.assertIn("无损拼接超分分段", logs["text"])
                 self.assertFalse((self.output_dir / f"{job['id']}_chunks").exists())
+                # 分块目录必须在状态落为 completed 之前清理，否则外部看到完成时目录还在。
+                self.assertTrue(cleanup_statuses)
+                self.assertNotEqual(cleanup_statuses[0], "completed")
         finally:
             manager.shutdown()
 
@@ -3890,6 +3901,40 @@ class UpscalePipelineTests(unittest.TestCase):
                     time.sleep(0.05)
                 self.assertEqual(current["status"], "canceled", current.get("error"))
                 self.assertFalse((self.output_dir / f"{job['id']}.mp4").exists())
+                self.assertFalse((self.output_dir / f"{job['id']}_chunks").exists())
+        finally:
+            manager.shutdown()
+
+    def test_startup_cleans_orphan_chunk_dirs_but_keeps_running_job_chunks(self) -> None:
+        import os
+
+        orphan = self.output_dir / "old-job_chunks"
+        orphan.mkdir()
+        (orphan / "chunk_0000.mp4").write_bytes(b"stale")
+        active_id = "active-job"
+        active = self.output_dir / f"{active_id}_chunks"
+        active.mkdir()
+        (active / "chunk_0000.mp4").write_bytes(b"needed")
+        jobs_file = self.root / "jobs.json"
+        jobs_file.write_text(
+            json.dumps(
+                [
+                    {
+                        "id": active_id,
+                        "kind": "render",
+                        "status": "running",
+                        "pid": os.getpid(),
+                        "output_path": str(self.output_dir / f"{active_id}.mp4"),
+                        "created_at": "2026-01-01T00:00:00Z",
+                    }
+                ]
+            ),
+            encoding="utf-8",
+        )
+        manager = JobManager(MemorySettings(self.settings), jobs_file=jobs_file)
+        try:
+            self.assertFalse(orphan.exists())
+            self.assertTrue((active / "chunk_0000.mp4").is_file())
         finally:
             manager.shutdown()
 
@@ -4595,3 +4640,167 @@ class IdeogramSupportTests(unittest.TestCase):
         self.assertNotIn("--snapback", command)
         self.assertNotIn("--vae", command)
         self.assertEqual(argument_after(command, "--image-vae"), str(self.flux_vae.resolve()))
+
+
+class RequestGuardTests(unittest.TestCase):
+    """Localhost WebUI must reject DNS-rebinding Host headers and cross-site writes."""
+
+    def setUp(self) -> None:
+        import http.client  # noqa: F401
+        from types import SimpleNamespace
+
+        from webui.server import TelaHTTPServer
+
+        self.calls: list[str] = []
+
+        def serve_start() -> dict:
+            self.calls.append("serve_start")
+            return {"running": True}
+
+        def precheck(payload: dict) -> dict:
+            self.calls.append("precheck")
+            return {"ok": True, "received": payload}
+
+        def drama_delete(project_id: str) -> dict:
+            self.calls.append("drama_delete")
+            return {"ok": True, "id": project_id}
+
+        app = SimpleNamespace(
+            serve_start=serve_start,
+            serve_status=lambda: {"running": False},
+            precheck_command=precheck,
+            drama=SimpleNamespace(delete=drama_delete),
+        )
+        self.server = TelaHTTPServer(("127.0.0.1", 0), app)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.port = self.server.server_port
+
+    def tearDown(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=5)
+
+    def _request(
+        self,
+        method: str,
+        path: str,
+        body: bytes | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> tuple[int, dict]:
+        import http.client
+
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        try:
+            connection.request(method, path, body=body, headers=headers or {})
+            response = connection.getresponse()
+            raw = response.read()
+            try:
+                payload = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError):
+                payload = {"raw": raw.decode("utf-8", "replace")}
+            return response.status, payload
+        finally:
+            connection.close()
+
+    def test_foreign_or_mismatched_host_header_is_rejected(self) -> None:
+        status, payload = self._request(
+            "GET", "/api/serve/status", headers={"Host": f"evil.example:{self.port}"}
+        )
+        self.assertEqual(status, 403)
+        self.assertIn("Host", payload["error"])
+        status, payload = self._request(
+            "GET", "/api/serve/status", headers={"Host": "127.0.0.1:1"}
+        )
+        self.assertEqual(status, 403)
+        status, payload = self._request(
+            "GET", "/api/serve/status", headers={"Host": f"localhost:{self.port}"}
+        )
+        self.assertEqual(status, 200)
+        self.assertFalse(payload["running"])
+
+    def test_cross_origin_post_is_rejected_before_dispatch(self) -> None:
+        status, payload = self._request(
+            "POST",
+            "/api/serve/start",
+            body=b"{}",
+            headers={"Origin": "http://evil.example"},
+        )
+        self.assertEqual(status, 403)
+        self.assertIn("来源", payload["error"])
+        status, _ = self._request(
+            "POST", "/api/serve/start", body=b"{}", headers={"Origin": "null"}
+        )
+        self.assertEqual(status, 403)
+        self.assertEqual(self.calls, [])
+
+        status, payload = self._request(
+            "POST",
+            "/api/serve/start",
+            body=b"{}",
+            headers={"Origin": f"http://127.0.0.1:{self.port}"},
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(payload["running"])
+        self.assertEqual(self.calls, ["serve_start"])
+
+        # Non-browser clients (curl / urllib) do not send Origin and stay usable.
+        status, _ = self._request("POST", "/api/serve/start", body=b"{}")
+        self.assertEqual(status, 200)
+        self.assertEqual(self.calls, ["serve_start", "serve_start"])
+
+    def test_cross_site_fetch_metadata_without_origin_is_rejected(self) -> None:
+        for site in ("cross-site", "same-site"):
+            status, payload = self._request(
+                "POST",
+                "/api/serve/start",
+                body=b"{}",
+                headers={"Sec-Fetch-Site": site},
+            )
+            self.assertEqual(status, 403, site)
+            self.assertIn("来源", payload["error"])
+        self.assertEqual(self.calls, [])
+        status, _ = self._request(
+            "POST",
+            "/api/serve/start",
+            body=b"{}",
+            headers={"Sec-Fetch-Site": "same-origin"},
+        )
+        self.assertEqual(status, 200)
+
+    def test_json_endpoints_require_application_json(self) -> None:
+        status, payload = self._request(
+            "POST",
+            "/api/precheck",
+            body=b'{"mode":"t2va"}',
+            headers={"Content-Type": "text/plain"},
+        )
+        self.assertEqual(status, 415)
+        self.assertIn("application/json", payload["error"])
+        self.assertEqual(self.calls, [])
+        status, payload = self._request(
+            "POST",
+            "/api/precheck",
+            body=b'{"mode":"t2va"}',
+            headers={"Content-Type": "application/json; charset=utf-8"},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["received"], {"mode": "t2va"})
+        self.assertEqual(self.calls, ["precheck"])
+
+    def test_cross_origin_delete_is_rejected(self) -> None:
+        status, _ = self._request(
+            "DELETE",
+            "/api/drama/projects/demo",
+            headers={"Origin": "http://evil.example"},
+        )
+        self.assertEqual(status, 403)
+        self.assertEqual(self.calls, [])
+        status, payload = self._request(
+            "DELETE",
+            "/api/drama/projects/demo",
+            headers={"Origin": f"http://127.0.0.1:{self.port}"},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["id"], "demo")
+        self.assertEqual(self.calls, ["drama_delete"])
