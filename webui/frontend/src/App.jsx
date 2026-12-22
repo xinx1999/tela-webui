@@ -820,9 +820,15 @@ export default function App() {
       try {
         const patch = JSON.parse(event.data);
         setJobs((prev) => prev.map((job) => (job.id === patch.id ? { ...job, ...patch } : job)));
+        const nextHud = Array.isArray(patch.hud_lines) ? patch.hud_lines : [];
+        const hasHudPicture = nextHud.some((line) => typeof line === "string" && line.trim());
         setLogs((prev) => (
           prev.jobId === patch.id
-            ? { ...prev, hudLines: patch.hud_lines || [], hudStatus: patch.hud_status || "" }
+            ? {
+                ...prev,
+                hudLines: hasHudPicture ? nextHud : prev.hudLines,
+                hudStatus: patch.hud_status || "",
+              }
             : prev
         ));
       } catch (_) { /* ignore malformed frame */ }

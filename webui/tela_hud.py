@@ -56,6 +56,16 @@ def is_placeholder_frame(pictures: list[str]) -> bool:
     return bool(colors) and all(color in PLACEHOLDER_COLORS for color in colors)
 
 
+def is_usable_frame(pictures: list[str]) -> bool:
+    """True only when the frame carries real preview pixels.
+
+    Mid-redraw frames can contain just an empty row (or a status-only row)
+    and the startup frame is a flat checkerboard; neither may replace the
+    last good preview.
+    """
+    return any(picture.strip() for picture in pictures) and not is_placeholder_frame(pictures)
+
+
 def split_hud_row(row: str) -> tuple[str, str]:
     """Split one HUD row into its half-block picture and right-side status text.
 
@@ -93,6 +103,9 @@ class TelaHudParser:
         self.last_emit = 0.0
         self._dirty = False
         self._cr_wrote_row = False
+        # True while a full redraw is being written row by row; intermediate
+        # partial row sets must not be emitted as preview frames.
+        self._building = False
 
     def _notify_status(self, text: str) -> None:
         if self.on_status is not None:
@@ -109,9 +122,11 @@ class TelaHudParser:
         self.buf = ""
         self._dirty = False
         self._cr_wrote_row = False
+        self._building = True
         self._notify_status("")
 
     def _leave(self) -> None:
+        self._building = False
         self._emit(force=True)
         self.in_hud = False
         self._cr_wrote_row = False
@@ -127,6 +142,7 @@ class TelaHudParser:
             self.rows = []
             self.cursor = 0
             self._dirty = False
+            self._building = True
         else:
             self.cursor = max(0, self.cursor - count)
 
@@ -148,6 +164,10 @@ class TelaHudParser:
 
     def _emit(self, *, force: bool = False) -> None:
         if not self._dirty or not self.rows:
+            return
+        if self._building and not force:
+            # Row-by-row redraw in progress: wait until the frame is complete
+            # so partial/empty row sets never overwrite the last good preview.
             return
         now = time.monotonic()
         if (
@@ -234,7 +254,7 @@ class TelaHudParser:
             if rest:
                 self._write_row(rest, advance=False)
                 self._cr_wrote_row = True
-                self._emit(force=True)
+                self._emit(force=not self._building)
         elif down and self.in_hud:
             if up:
                 self._move_up(int(up.group(1)))
@@ -246,7 +266,7 @@ class TelaHudParser:
                 self._write_row(row, advance=False)
             if down:
                 self.cursor = min(len(self.rows), self.cursor + int(down.group(1)))
-            self._emit(force=True)
+            self._emit(force=not self._building)
         elif self.in_hud:
             row = clean_hud_row(segment)
             if row or ERASE_LINE in segment:
