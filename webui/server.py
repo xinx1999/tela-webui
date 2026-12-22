@@ -2048,7 +2048,10 @@ class App:
         return self.serve.stop()
 
     def serve_free(self) -> dict[str, Any]:
-        return self.serve.free()
+        result = self.serve.free()
+        status = self.serve.status()
+        status["free"] = result
+        return status
 
     def create_job(self, payload: dict[str, Any]) -> dict[str, Any]:
         return self.jobs.create_job(payload, capabilities=self.capabilities())

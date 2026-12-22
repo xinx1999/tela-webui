@@ -16,8 +16,13 @@ function ServeSection({ settings, draft, setDraft }) {
     setBusy(true);
     try {
       const result = await postJson(`/api/serve/${path}`, {});
-      setStatus(result);
-      toast(path === "start" ? "Tela Serve 已启动。" : path === "stop" ? "Tela Serve 已停止。" : "已释放 Tela Serve 显存。", "success", 4000);
+      if (path === "free") {
+        // /free 只卸载显存、进程保持存活；重新拉真实 status，别用 /free 的原始响应覆盖界面状态
+        await refresh();
+      } else {
+        setStatus(result);
+      }
+      toast(path === "start" ? "Tela Serve 已启动。" : path === "stop" ? "Tela Serve 已停止。" : "已释放 Tela Serve 显存（服务仍在运行）。", "success", 4000);
     } catch (error) {
       toast(error.message, "error", 6000);
     } finally {

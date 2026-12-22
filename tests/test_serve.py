@@ -193,5 +193,31 @@ class ServeHttpRouteTests(unittest.TestCase):
         self.assertEqual(payload["method"], "POST")
 
 
+class ServeFreeStatusContractTests(unittest.TestCase):
+    """POST /api/serve/free must keep the serve status shape so the UI does not show 'not running'."""
+
+    def test_free_returns_running_status_with_engine_payload(self) -> None:
+        from webui.server import App
+
+        class FakeServe:
+            def free(self) -> dict:
+                return {"ok": True, "vram_free_mb": 7000, "vram_total_mb": 8192}
+
+            def status(self) -> dict:
+                return {
+                    "running": True,
+                    "pid": 4242,
+                    "listen": "127.0.0.1:8765",
+                    "health": None,
+                }
+
+        result = App.serve_free(SimpleNamespace(serve=FakeServe()))
+        self.assertTrue(result["running"])
+        self.assertEqual(result["pid"], 4242)
+        self.assertEqual(result["listen"], "127.0.0.1:8765")
+        self.assertTrue(result["free"]["ok"])
+        self.assertEqual(result["free"]["vram_free_mb"], 7000)
+
+
 if __name__ == "__main__":
     unittest.main()
