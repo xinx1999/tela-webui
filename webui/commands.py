@@ -67,10 +67,16 @@ from .render_flags import (
     _parse_ref_tokens,
     _parse_repeatable,
     _parse_required_path,
+    engine_preset_family,
     _parse_shift,
     _parse_slg,
     _parse_spectral,
     _parse_step_cache,
+    _parse_step_number,
+    _parse_float_in_range,
+    _parse_decode,
+    _parse_save_dtype,
+    _parse_reuse_schedule,
     _parse_vae_path,
     _parse_video_codec,
     _parse_video_preset,
@@ -611,8 +617,11 @@ def build_render_command(
             raise ApiError("Ideogram 4.6 是 CFG-free 模型，请将 CFG 设为 1.0。")
         if negative_prompt:
             raise ApiError("Ideogram 4.6 是 CFG-free 模型，不支持负向提示词，请清空。")
-        if preset:
-            raise ApiError("Ideogram 4.6 不使用 H3 预设，请清空预设。")
+        if preset and engine_preset_family(preset) != "ideogram4":
+            raise ApiError(
+                "Ideogram 4.6 只支持引擎自带的 ideogram4.6 预设，"
+                "H3 预设（default / anyflow2-* / viggle-remake）不适用，请清空或改用 ideogram4.6。"
+            )
     spark = bool(payload.get("spark", True))
     audio = str(payload.get("audio") or "generate")
     if audio not in {"generate", "forced", "none"}:
@@ -854,6 +863,60 @@ def build_render_command(
         raise ApiError("已填写续写选项，但还没有选择前续视频。")
     plato_key = _parse_required_path(payload.get("plato_key"), "Plato 密钥")
     dwd_adapter = _parse_required_path(payload.get("dwd_adapter"), "DWD 适配器")
+
+    # --- Reproducibility / latent handoff / fine sampling chain ---
+    from_path = _parse_required_path(payload.get("from_path"), "复现源文件")
+    request_path = _parse_required_path(payload.get("request_path"), "编码请求文件")
+    save_request = _parse_required_path(payload.get("save_request"), "保存请求路径")
+    decode = _parse_decode(payload.get("decode"))
+    stop_after_step = _parse_step_number(payload.get("stop_after_step"), "早停步数")
+    stop_preview = _parse_required_path(payload.get("stop_preview"), "早停预览路径")
+    resume_step = _parse_step_number(payload.get("resume_step"), "续跑步数")
+    save_dtype = _parse_save_dtype(payload.get("save_dtype"))
+    step_cache_thresh = _parse_float_in_range(
+        payload.get("step_cache_thresh"), "Step Cache 阈值", 0.0001, 100.0
+    )
+    step_cache_alpha = _parse_float_in_range(
+        payload.get("step_cache_alpha"), "Step Cache 外推系数", -1.0, 2.0
+    )
+    reuse = _parse_onoff(payload.get("reuse"))
+    reuse_blocks = _parse_step_number(payload.get("reuse_blocks"), "KV 复用块数", 0, 200)
+    reuse_anchor = _parse_step_number(payload.get("reuse_anchor"), "KV 复用起始步", 0, 200)
+    reuse_schedule = _parse_reuse_schedule(payload.get("reuse_schedule"))
+    prefix_noise_aug = _parse_float_in_range(
+        payload.get("prefix_noise_aug"), "前缀噪声增强", 0.0, 0.5
+    )
+    strict_fastpath = _parse_onoff(payload.get("strict_fastpath"))
+    guides = _parse_required_path(payload.get("guides"), "提示词列表文件")
+
+    # cli.md Incompatible Flags Matrix — upfront fail-fast guards.
+    if from_path and request_path:
+        raise ApiError("--from 与 --request 不能同时使用，请二选一。")
+    if request_path and save_request:
+        raise ApiError("--request 与 --save-request 互斥，请二选一。")
+    if (request_path or save_request) and (storyboard or guides):
+        raise ApiError("编码请求重放/保存不支持分镜或批量提示词列表。")
+    if (request_path or save_request) and window_frames:
+        raise ApiError("编码请求重放/保存不支持分窗渲染，请关闭窗口帧数。")
+    if stop_preview and not stop_after_step:
+        raise ApiError("--stop-preview 需要同时指定 --stop-after-step。")
+    if stop_after_step and int(stop_after_step) >= steps:
+        raise ApiError("早停步数必须小于总步数。")
+    if resume_step and not canvas:
+        raise ApiError("--resume-step 需要潜变量 .safetensors 画布（--stop-after-step 产物）。")
+    if resume_step and denoise is not None and denoise < 1.0:
+        raise ApiError("--resume-step 不支持 --denoise < 1.0。")
+    if resume_step and (latent_upscaler or spectral):
+        raise ApiError("--resume-step 不支持潜空间超分或 Spectral。")
+    if prefix_noise_aug and (dub or canvas or mask or facefix):
+        raise ApiError("--prefix-noise-aug 不支持配音、画布、遮罩或人脸修复。")
+    if (reuse == "on" or reuse_blocks or reuse_schedule) and controlnet:
+        raise ApiError("KV 块复用（--reuse）与 ControlNet 冲突，请关闭其一。")
+    if guides and (storyboard or stop_preview):
+        raise ApiError("批量提示词列表（--guides）不支持分镜或早停预览。")
+    if guides and any(item.get("kind") == "video" for item in references):
+        raise ApiError("批量提示词列表（--guides）不支持参考视频。")
+
     if latent_upscaler:
         _validate_latent_upscaler(
             latent_upscaler,
@@ -1109,6 +1172,23 @@ def build_render_command(
         "extend_soft": extend_soft,
         "plato_key": plato_key,
         "dwd_adapter": dwd_adapter,
+        "from_path": from_path,
+        "request_path": request_path,
+        "save_request": save_request,
+        "decode": decode,
+        "stop_after_step": stop_after_step,
+        "stop_preview": stop_preview,
+        "resume_step": resume_step,
+        "save_dtype": save_dtype,
+        "step_cache_thresh": step_cache_thresh,
+        "step_cache_alpha": step_cache_alpha,
+        "reuse": reuse,
+        "reuse_blocks": reuse_blocks,
+        "reuse_anchor": reuse_anchor,
+        "reuse_schedule": reuse_schedule,
+        "prefix_noise_aug": prefix_noise_aug,
+        "strict_fastpath": strict_fastpath,
+        "guides": guides,
         "storyboard": storyboard,
         "storyboard_path": "",
         "auto_schedule": auto_schedule,
@@ -1577,9 +1657,9 @@ def precheck_render_payload(
             "Ideogram 4.6 仅支持「图片创作」模式。",
             "切换为图片创作", {"mode": "image", "workflow": "image"})
     if is_ideogram:
-        if preset:
+        if preset and engine_preset_family(preset) != "ideogram4":
             add("error", "ideogram_preset_unsupported",
-                "Ideogram 4.6 不使用 H3 预设，请清空预设。",
+                "Ideogram 4.6 只支持引擎自带的 ideogram4.6 预设，H3 预设不适用。",
                 "清除预设", {"preset": ""})
         if negative_prompt:
             add("error", "ideogram_negative_prompt",
@@ -1708,6 +1788,85 @@ def precheck_render_payload(
         ("shift", _parse_shift, "偏移校正"),
         ("video_preset", _parse_video_preset, "视频编码预设"),
         ("preview", _parse_preview_mode, "采样预览"),
+    ):
+        raw = payload.get(field)
+        if raw in (None, ""):
+            continue
+        try:
+            parser(raw)
+        except ApiError as error:
+            add("error", f"{field}_invalid", error.message, f"清除{label}", {field: ""})
+
+    # --- Reproducibility / latent handoff / fine sampling guards ---
+    from_pre = _precheck_clean(payload.get("from_path"))
+    request_pre = _precheck_clean(payload.get("request_path"))
+    save_request_pre = _precheck_clean(payload.get("save_request"))
+    decode_pre = _precheck_clean(payload.get("decode"))
+    stop_after_pre = _precheck_clean(payload.get("stop_after_step"))
+    stop_preview_pre = _precheck_clean(payload.get("stop_preview"))
+    resume_pre = _precheck_clean(payload.get("resume_step"))
+    reuse_pre = _precheck_clean(payload.get("reuse"))
+    reuse_blocks_pre = _precheck_clean(payload.get("reuse_blocks"))
+    reuse_schedule_pre = _precheck_clean(payload.get("reuse_schedule"))
+    prefix_aug_pre = _precheck_clean(payload.get("prefix_noise_aug"))
+    guides_pre = _precheck_clean(payload.get("guides"))
+    if from_pre and request_pre:
+        add("error", "replay_mutex", "--from 与 --request 不能同时使用，请二选一。",
+            "清除编码请求", {"request_path": ""})
+    if request_pre and save_request_pre:
+        add("error", "request_save_mutex", "--request 与 --save-request 互斥，请二选一。",
+            "清除保存请求", {"save_request": ""})
+    if (request_pre or save_request_pre) and (
+        storyboard_active or str(payload.get("window_frames") or "").strip() not in {"", "0"}
+    ):
+        add("error", "request_window_or_shots",
+            "编码请求重放/保存不支持分镜或分窗渲染，请关闭相关选项。")
+    if stop_preview_pre and not stop_after_pre:
+        add("error", "stop_preview_needs_step",
+            "--stop-preview 需要同时指定 --stop-after-step。",
+            "清除预览路径", {"stop_preview": ""})
+    try:
+        stop_after_num = int(stop_after_pre) if stop_after_pre else 0
+    except ValueError:
+        stop_after_num = 0
+    if stop_after_num and stop_after_num >= steps_value:
+        add("error", "stop_after_step_range", "早停步数必须小于总步数。",
+            "清除早停步数", {"stop_after_step": "", "stop_preview": ""})
+    if resume_pre and not canvas:
+        add("error", "resume_step_needs_canvas",
+            "--resume-step 需要潜变量 .safetensors 画布（--stop-after-step 产物）。",
+            "清除续跑步数", {"resume_step": ""})
+    if resume_pre and latent_upscaler_raw.lower() not in {"", "off", "none"}:
+        add("error", "resume_step_latent_upscaler",
+            "--resume-step 不支持潜空间超分。",
+            "清除续跑步数", {"resume_step": ""})
+    if decode_pre == "off" and (watermark["applies"] or bool(chained_upscale)):
+        add("error", "decode_off_postprocess",
+            "--decode off 输出原始潜变量 .safetensors，无法叠加水印或执行第二阶段超分。",
+            "关闭水印与两阶段超分",
+            {"chained_upscale": {"enabled": False}, "watermark": {"enabled": False}})
+    if prefix_aug_pre and (dub or canvas or mask or facefix):
+        add("error", "prefix_aug_conflict",
+            "--prefix-noise-aug 不支持配音、画布、遮罩或人脸修复。",
+            "清除前缀噪声增强", {"prefix_noise_aug": ""})
+    if (reuse_pre == "on" or reuse_blocks_pre or reuse_schedule_pre) and controlnet:
+        add("error", "reuse_controlnet_conflict",
+            "KV 块复用与 ControlNet 冲突，请关闭其一。",
+            "清除 KV 复用",
+            {"reuse": "", "reuse_blocks": "", "reuse_anchor": "", "reuse_schedule": ""})
+    if guides_pre and (storyboard_active or stop_preview_pre):
+        add("error", "guides_conflict",
+            "批量提示词列表（--guides）不支持分镜或早停预览。",
+            "清除提示词列表", {"guides": ""})
+    for field, parser, label in (
+        ("decode", _parse_decode, "潜变量解码开关"),
+        ("save_dtype", _parse_save_dtype, "潜变量保存精度"),
+        ("stop_after_step", lambda v: _parse_step_number(v, "早停步数"), "早停步数"),
+        ("resume_step", lambda v: _parse_step_number(v, "续跑步数"), "续跑步数"),
+        ("step_cache_thresh", lambda v: _parse_float_in_range(v, "Step Cache 阈值", 0.0001, 100.0), "Step Cache 阈值"),
+        ("step_cache_alpha", lambda v: _parse_float_in_range(v, "Step Cache 外推系数", -1.0, 2.0), "Step Cache 外推系数"),
+        ("prefix_noise_aug", lambda v: _parse_float_in_range(v, "前缀噪声增强", 0.0, 0.5), "前缀噪声增强"),
+        ("reuse_schedule", _parse_reuse_schedule, "KV 复用调度"),
     ):
         raw = payload.get(field)
         if raw in (None, ""):

@@ -312,6 +312,29 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
           </Group>
         )}
 
+        <Group title="可复现与潜变量交接">
+            <Field label="从输出复现 --from" value={creative.fromPath || ""} onChange={(v) => set({ fromPath: v })} placeholder="hero.png 或 hero.json" hint="从嵌入的 tela 元数据 1:1 复现；显式参数会覆盖保存的字段。" disabled={!supports("--from")} />
+            <Field label="编码请求 --request" value={creative.requestPath || ""} onChange={(v) => set({ requestPath: v })} placeholder="request.safetensors" hint="重放已保存的文本编码请求，跳过 Qwen3-VL；与 --from 互斥。" disabled={!supports("--request")} />
+            <Field label="保存请求 --save-request" value={creative.saveRequest || ""} onChange={(v) => set({ saveRequest: v })} placeholder="request.safetensors" hint="把 prompt/参考编码保存为可复用的请求文件。" disabled={!supports("--save-request")} />
+            <Choice label="潜变量解码 --decode" value={creative.decode || ""} onChange={(v) => set({ decode: v })} options={[["on", "on（解码为媒体）"], ["off", "off（输出原始潜变量）"]]} disabled={!supports("--decode")} />
+            <Choice label="潜变量精度 --save-dtype" value={creative.saveDtype || ""} onChange={(v) => set({ saveDtype: v })} options={[["f32", "f32"], ["f16", "f16"], ["bf16", "bf16"]]} disabled={!supports("--save-dtype")} />
+            <Field label="早停步数 --stop-after-step" value={creative.stopAfterStep || ""} onChange={(v) => set({ stopAfterStep: v })} type="number" hint="在指定步早停并转储潜变量（须小于总步数）。" disabled={!supports("--stop-after-step")} />
+            <Field label="早停预览 --stop-preview" value={creative.stopPreview || ""} onChange={(v) => set({ stopPreview: v })} placeholder="preview.mp4" hint="早停同时解码一份确认预览；需配合早停步数。" disabled={!supports("--stop-preview")} />
+            <Field label="续跑步数 --resume-step" value={creative.resumeStep || ""} onChange={(v) => set({ resumeStep: v })} type="number" hint="从早停潜变量继续；需要潜变量画布，且步数一致。" disabled={!supports("--resume-step")} />
+        </Group>
+
+        <Group title="精细采样与缓存">
+            <Field label="Step Cache 阈值" value={creative.stepCacheThresh || ""} onChange={(v) => set({ stepCacheThresh: v })} placeholder="0.30" hint="TEA/taylor 相邻步相对 L1 复用阈值。" disabled={!supports("--step-cache-thresh")} />
+            <Field label="Step Cache 外推系数" value={creative.stepCacheAlpha || ""} onChange={(v) => set({ stepCacheAlpha: v })} placeholder="-0.15" hint="taylor 外推系数，范围 -1 到 2。" disabled={!supports("--step-cache-alpha")} />
+            <Choice label="块级 KV 复用 --reuse" value={creative.reuse || ""} onChange={(v) => set({ reuse: v })} options={[["on", "on"], ["off", "off"]]} disabled={!supports("--reuse")} />
+            <Field label="复用块数 --reuse-blocks" value={creative.reuseBlocks || ""} onChange={(v) => set({ reuseBlocks: v })} placeholder="0" hint="0 关闭；与 ControlNet 冲突。" disabled={!supports("--reuse-blocks")} />
+            <Field label="复用起始步 --reuse-anchor" value={creative.reuseAnchor || ""} onChange={(v) => set({ reuseAnchor: v })} placeholder="0" hint="此步之前不做块级复用。" disabled={!supports("--reuse-anchor")} />
+            <Choice label="复用调度 --reuse-schedule" value={creative.reuseSchedule || ""} onChange={(v) => set({ reuseSchedule: v })} options={[["adaptive", "adaptive"], ["flat", "flat"]]} disabled={!supports("--reuse-schedule")} />
+            <Field label="前缀噪声增强" value={creative.prefixNoiseAug || ""} onChange={(v) => set({ prefixNoiseAug: v })} placeholder="0.05" hint="固定视频前缀的噪声增强，范围 0 到 0.5；与画布/遮罩冲突。" disabled={!supports("--prefix-noise-aug")} />
+            <Choice label="严格快速路径" value={creative.strictFastpath || ""} onChange={(v) => set({ strictFastpath: v })} options={[["on", "on（无法激活则报错）"], ["off", "off"]]} disabled={!supports("--strict-fastpath")} />
+            <Field label="批量提示词 --guides" value={creative.guides || ""} onChange={(v) => set({ guides: v })} placeholder="guides.txt" hint="每行一条提示词，逐条渲染；不支持参考视频与分镜。" disabled={!supports("--guides")} />
+        </Group>
+
         <Group title="额外参数（高级）">
             <Field label="extra_args" value={creative.extraArgs || ""} onChange={(v) => set({ extraArgs: v })} placeholder="--video-preset p4" hint="原样追加到 tela render 末尾；--models/--checkpoint/-o/--device/--prompt 等核心参数不可覆盖，--steps 与 --knots 互斥。" />
         </Group>

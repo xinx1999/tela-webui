@@ -36,7 +36,11 @@ def _empty_header_result(path: Path, size: int = 0) -> dict[str, Any]:
         "header_bytes": 0,
         "tensor_count": 0,
         "dtypes": [],
+        "tensor_names": [],
+        "tensor_shapes": {},
         "metadata": {},
+        "family": "",
+        "has_audio": False,
         "header": None,
     }
 
@@ -91,30 +95,71 @@ def read_safetensors_header(path: Path) -> dict[str, Any]:
 
     max_data_end = 0
     dtypes: set[str] = set()
-    for value in tensors.values():
+    spans: list[tuple[int, int]] = []
+    shapes: dict[str, list[int]] = {}
+    offsets_valid = True
+    for name, value in tensors.items():
         offsets = value.get("data_offsets")
         if isinstance(offsets, list) and len(offsets) == 2:
-            end = offsets[1]
-            if isinstance(end, int) and end > max_data_end:
-                max_data_end = end
+            start, end = offsets
+            if (
+                isinstance(start, int)
+                and isinstance(end, int)
+                and start >= 0
+                and end >= start
+            ):
+                spans.append((start, end))
+                if end > max_data_end:
+                    max_data_end = end
+            else:
+                offsets_valid = False
+        else:
+            offsets_valid = False
         dtype = str(value.get("dtype") or "").upper()
         if dtype:
             dtypes.add(dtype)
+        shape = value.get("shape")
+        if isinstance(shape, list) and all(isinstance(item, int) for item in shape):
+            shapes[name] = list(shape)
 
-    complete = bool(
-        max_data_end <= 0 or 8 + header_length + max_data_end <= size
+    # Overlapping spans indicate a corrupted/malformed header rather than a
+    # merely truncated download; reject them so readiness never reports ready.
+    ordered = sorted(spans)
+    overlapping = any(
+        ordered[index][1] > ordered[index + 1][0]
+        for index in range(len(ordered) - 1)
     )
+    complete = bool(
+        offsets_valid
+        and not overlapping
+        and (max_data_end <= 0 or 8 + header_length + max_data_end <= size)
+    )
+    if not offsets_valid:
+        reason = "safetensors 权重偏移无效。"
+    elif overlapping:
+        reason = "safetensors 权重区间重叠，文件头损坏。"
+    elif max_data_end > 0 and 8 + header_length + max_data_end > size:
+        reason = "权重数据被截断，文件未下载完整。"
+    else:
+        reason = ""
+    tensor_names = list(tensors)
     result.update(
         {
             "valid": complete,
             "complete": complete,
-            "reason": "" if complete else "权重数据被截断，文件未下载完整。",
+            "reason": reason,
             "header_bytes": header_length,
             "tensor_count": len(tensors),
             "dtypes": sorted(dtypes),
+            "tensor_names": tensor_names,
+            "tensor_shapes": shapes,
             "metadata": header.get("__metadata__")
             if isinstance(header.get("__metadata__"), dict)
             else {},
+            "family": probe_tensor_family(tensor_names),
+            "has_audio": any(
+                signature in tensors for signature in _H3_AUDIO_SIGNATURES
+            ),
             "header": header,
         }
     )
@@ -141,8 +186,56 @@ def _precision_from(name: str, dtypes: set[str], metadata: dict[str, Any]) -> st
     return "unknown"
 
 
-def _checkpoint_role(name: str) -> str:
+# Tensor signatures from the engine's `probe_all_families` (native/src/engine/
+# engine.cpp + models/*/options.cpp).  A model's family is decided by its
+# tensor layout, not by its filename — renamed weights must still be recognised.
+_IDEOGRAM_SIGNATURES = (
+    ("", "embed_image_indicator.weight", "input_proj.weight"),
+    ("model.diffusion_model.", "embed_image_indicator.weight", "input_proj.weight"),
+    ("diffusion_model.", "embed_image_indicator.weight", "input_proj.weight"),
+)
+_H3_BLOCK_SIGNATURES = (
+    "model.diffusion_model.blocks.0.attn.qkv_proj.weight",
+    "model.diffusion_model.blocks.0.attn.qkv_proj.q_weight",
+    "diffusion_model.blocks.0.attn.qkv_proj.weight",
+    "diffusion_model.blocks.0.attn.qkv_proj.q_weight",
+    "blocks.0.attn.qkv_proj.weight",
+    "blocks.0.attn.qkv_proj.q_weight",
+    "transformer_blocks.0.attn.to_qkv.weight",
+    "transformer.transformer_blocks.0.attn.to_qkv.weight",
+)
+_H3_AUDIO_SIGNATURES = (
+    "model.diffusion_model.audio_patch_proj.weight",
+    "diffusion_model.audio_patch_proj.weight",
+    "audio_patch_proj.weight",
+    "transformer.audio_proj_in.weight",
+    "audio_proj_in.weight",
+    "model.diffusion_model.audio_proj_in.weight",
+)
+
+
+def probe_tensor_family(tensor_names: list[str]) -> str:
+    """Return the engine family ('ideogram4'/'h3'/'h3-image'/'') from tensors."""
+    names = set(tensor_names)
+    if any(
+        prefix + first in names and prefix + second in names
+        for prefix, first, second in _IDEOGRAM_SIGNATURES
+    ):
+        return "ideogram4"
+    if any(signature in names for signature in _H3_BLOCK_SIGNATURES):
+        return "h3-image" if not any(
+            signature in names for signature in _H3_AUDIO_SIGNATURES
+        ) else "h3"
+    return ""
+
+
+def _checkpoint_role(name: str, tensor_names: list[str] | None = None) -> str:
     low = name.lower()
+    family = probe_tensor_family(tensor_names or [])
+    if family == "ideogram4":
+        return "ideogram"
+    if family == "h3-image":
+        return "image"
     if "hybrid" in low:
         return "hybrid"
     if "ideogram" in low:
@@ -241,6 +334,9 @@ def inspect_model_entry(
         "valid": False,
         "verified": True,
         "reason": "",
+        "family": "",
+        "has_audio": False,
+        "tensor_shapes": {},
         "role": "unknown",
         "role_label": ROLE_LABELS["unknown"],
         "precision": "unknown",
@@ -320,13 +416,19 @@ def inspect_model_entry(
         return item
 
     header = inspected.get("header") or {}
-    tensor_names = [key for key in header if key != "__metadata__"]
+    tensor_names = inspected["tensor_names"] or [
+        key for key in header if key != "__metadata__"
+    ]
+    family = str(inspected.get("family") or "")
     item["valid"] = True
     item["tensor_count"] = inspected["tensor_count"]
     item["dtypes"] = inspected["dtypes"]
+    item["family"] = family
+    item["has_audio"] = bool(inspected.get("has_audio"))
+    item["tensor_shapes"] = inspected.get("tensor_shapes") or {}
 
     if category == "checkpoints":
-        role = _checkpoint_role(path.name)
+        role = _checkpoint_role(path.name, tensor_names)
         item.update(
             {
                 "role": role,
@@ -336,7 +438,7 @@ def inspect_model_entry(
             }
         )
     elif category == "loras":
-        role = _checkpoint_role(path.name)
+        role = _checkpoint_role(path.name, tensor_names)
         item.update(
             {
                 "role": "lora",

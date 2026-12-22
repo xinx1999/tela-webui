@@ -341,6 +341,16 @@ RENDER_FLAG_SPECS: tuple[RenderFlagSpec, ...] = (
     RenderFlagSpec("--facefix", "facefix", critical=True, emit_when_true=True),
     RenderFlagSpec("--controlnet", "controlnet", critical=True),
     RenderFlagSpec("--control", "control", critical=True),
+    # Reproducibility / latent handoff flags (declared early so they precede
+    # --quant and VAE flags that tela parses order-dependently).
+    RenderFlagSpec("--from", "from_path", critical=True),
+    RenderFlagSpec("--request", "request_path", critical=True),
+    RenderFlagSpec("--save-request", "save_request", critical=True),
+    RenderFlagSpec("--decode", "decode"),
+    RenderFlagSpec("--stop-after-step", "stop_after_step", critical=True),
+    RenderFlagSpec("--stop-preview", "stop_preview", critical=True),
+    RenderFlagSpec("--resume-step", "resume_step", critical=True),
+    RenderFlagSpec("--save-dtype", "save_dtype"),
 )
 
 RENDER_REPEATED_FLAG_SPECS: tuple[RenderFlagSpec, ...] = (
@@ -378,6 +388,16 @@ RENDER_TAIL_FLAG_SPECS: tuple[RenderFlagSpec, ...] = (
     RenderFlagSpec("--dub", "dub"),
     RenderFlagSpec("--plato-key", "plato_key"),
     RenderFlagSpec("--dwd-adapter", "dwd_adapter"),
+    # Fine-grained sampling / cache flags.
+    RenderFlagSpec("--step-cache-thresh", "step_cache_thresh"),
+    RenderFlagSpec("--step-cache-alpha", "step_cache_alpha"),
+    RenderFlagSpec("--reuse", "reuse"),
+    RenderFlagSpec("--reuse-blocks", "reuse_blocks"),
+    RenderFlagSpec("--reuse-anchor", "reuse_anchor"),
+    RenderFlagSpec("--reuse-schedule", "reuse_schedule"),
+    RenderFlagSpec("--prefix-noise-aug", "prefix_noise_aug"),
+    RenderFlagSpec("--strict-fastpath", "strict_fastpath", emit_when_true=True),
+    RenderFlagSpec("--guides", "guides", critical=True),
 )
 
 EXTRA_ARGS_FORBIDDEN_FLAGS: frozenset[str] = frozenset(

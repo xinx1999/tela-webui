@@ -1126,6 +1126,53 @@ def _parse_metadata(value: Any) -> str:
         raise ApiError("元数据写入仅支持 embed、sidecar 或 none。")
     return text
 
+def _parse_decode(value: Any) -> str:
+    return _parse_onoff(value)
+
+def _parse_save_dtype(value: Any) -> str:
+    if value is None:
+        return ""
+    text = str(value).strip().lower()
+    if not text or text == "auto":
+        return ""
+    if text not in {"f32", "f16", "bf16"}:
+        raise ApiError("潜变量保存精度仅支持 f32、f16 或 bf16。")
+    return text
+
+def _parse_step_number(value: Any, label: str, minimum: int = 1, maximum: int = 200) -> str:
+    """Parse an integer step index (used by --stop-after-step / --resume-step)."""
+    if value is None:
+        return ""
+    text = str(value).strip()
+    if not text:
+        return ""
+    try:
+        number = int(text)
+    except ValueError as error:
+        raise ApiError(f"{label}必须是整数。") from error
+    if number < minimum or number > maximum:
+        raise ApiError(f"{label}应在 {minimum} 到 {maximum} 之间。")
+    return str(number)
+
+def _parse_float_in_range(
+    value: Any, label: str, minimum: float, maximum: float
+) -> str:
+    if value is None:
+        return ""
+    text = str(value).strip()
+    if not text or text.lower() == "auto":
+        return ""
+    try:
+        number = float(text)
+    except ValueError as error:
+        raise ApiError(f"{label}必须是数字。") from error
+    if not math.isfinite(number) or number < minimum or number > maximum:
+        raise ApiError(f"{label}应在 {minimum:g} 到 {maximum:g} 之间。")
+    return f"{number:g}"
+
+def _parse_reuse_schedule(value: Any) -> str:
+    return _normalize_choice(value, {"adaptive", "flat"})
+
 def _parse_pix_fmt(value: Any) -> str:
     if value is None:
         return ""
@@ -1778,6 +1825,44 @@ def preset_directories(settings: dict[str, Any] | None = None) -> list[Path]:
     return unique
 
 
+# Engine-native presets shipped in `native/presets/` (sfumato-ai/tela v0.5.26).
+# Keys match the preset file stem exactly; the WebUI uses this to align its
+# quick recipes with the engine's canonical names and to reject H3 presets on
+# Ideogram 4.6 while still allowing the engine's own `ideogram4.6` preset.
+ENGINE_PRESETS: dict[str, dict[str, Any]] = {
+    "default": {
+        "label": "default（Singularity 6 步）",
+        "family": "h3",
+        "description": "Tela 缺省配方：Singularity + Pika 6 步 LoRA + Pika knots + spark。",
+    },
+    "anyflow2-ref2va": {
+        "label": "anyflow2-ref2va（4 步）",
+        "family": "h3",
+        "description": "AnyFlow 2.0 Ref2VA 4 步 euler 配方（cfg=1.0，shift 12/3）。",
+    },
+    "anyflow2-t2va": {
+        "label": "anyflow2-t2va（4 步）",
+        "family": "h3",
+        "description": "AnyFlow 2.0 T2VA 4 步 euler 配方（cfg=1.0，shift 12/3）。",
+    },
+    "viggle-remake": {
+        "label": "viggle-remake（换人）",
+        "family": "h3",
+        "description": "Viggle Remake 6 步换人/编辑配方（remake=on，关键帧延续 0.9）。",
+    },
+    "ideogram4.6": {
+        "label": "ideogram4.6（12 步）",
+        "family": "ideogram4",
+        "description": "Ideogram 4.6 官方 12 步 CFG-free Euler 配方（euler，dit/text=int8）。",
+    },
+}
+
+
+def engine_preset_family(name: str) -> str:
+    """Return the model family a named engine preset targets ('' if unknown)."""
+    return str(ENGINE_PRESETS.get(str(name or "").strip(), {}).get("family") or "")
+
+
 def parse_presets(settings: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     presets: list[dict[str, Any]] = []
     seen_names: set[str] = set()
@@ -1805,10 +1890,14 @@ def parse_presets(settings: dict[str, Any] | None = None) -> list[dict[str, Any]
                     key, value = line.split("=", 1)
                     values[key.strip()] = value.strip()
             seen_names.add(path.stem)
+            meta = ENGINE_PRESETS.get(path.stem, {})
             presets.append(
                 {
                     "name": path.stem,
-                    "label": path.name,
+                    "label": str(meta.get("label") or path.name),
+                    "family": str(meta.get("family") or ""),
+                    "description": str(meta.get("description") or ""),
+                    "native": bool(meta),
                     "values": values,
                 }
             )

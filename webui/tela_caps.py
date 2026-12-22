@@ -61,7 +61,103 @@ SEMANTIC_CAPABILITY_RULES: dict[str, tuple[str | None, tuple[str, ...]]] = {
     "quant": (None, ("--quant",)),
     "lora": (None, ("--lora",)),
     "offline": (None, ("--offline",)),
+    # Reproducibility / latent handoff / fine sampling.  None = flag-probe only;
+    # no release-note version is recorded for these, so we never invent a gate.
+    "from": (None, ("--from",)),
+    "request": (None, ("--request",)),
+    "save_request": (None, ("--save-request",)),
+    "decode": (None, ("--decode",)),
+    "stop_after_step": (None, ("--stop-after-step",)),
+    "stop_preview": (None, ("--stop-preview",)),
+    "resume_step": (None, ("--resume-step",)),
+    "save_dtype": (None, ("--save-dtype",)),
+    "step_cache_thresh": (None, ("--step-cache-thresh",)),
+    "step_cache_alpha": (None, ("--step-cache-alpha",)),
+    "reuse": (None, ("--reuse",)),
+    "reuse_blocks": (None, ("--reuse-blocks",)),
+    "reuse_anchor": (None, ("--reuse-anchor",)),
+    "reuse_schedule": (None, ("--reuse-schedule",)),
+    "prefix_noise_aug": (None, ("--prefix-noise-aug",)),
+    "strict_fastpath": (None, ("--strict-fastpath",)),
+    "guides": (None, ("--guides",)),
+    # Optional capabilities previously omitted from the matrix (probe-only).
+    "canvas": (None, ("--canvas",)),
+    "mask": (None, ("--mask",)),
+    "denoise": (None, ("--denoise",)),
+    "first_frame": (None, ("--first-frame",)),
+    "last_frame": (None, ("--last-frame",)),
+    "dwd_adapter": (None, ("--dwd-adapter",)),
+    "plato_key": (None, ("--plato-key",)),
+    "ref_mask": (None, ("--ref-mask",)),
+    "window_blend": (None, ("--window-blend",)),
+    "window_overlap": (None, ("--window-overlap",)),
+    "window_rope": (None, ("--window-rope",)),
+    "image_vae": (None, ("--image-vae",)),
+    "video_vae_decode": (None, ("--video-vae-decode",)),
+    "upscaler": (None, ("--upscaler",)),
+    "control": (None, ("--control",)),
+    "audio_mode": (None, ("--audio",)),
 }
+
+# Baseline flags that every Tela release supports; they are never gated by a
+# semantic rule (and probing a --help that omits one is not proof of absence).
+BASELINE_RENDER_FLAGS: frozenset[str] = frozenset(
+    {
+        "--models",
+        "--checkpoint",
+        "--prompt",
+        "--prompt-neg",
+        "--text-encoder",
+        "--size",
+        "--width",
+        "--height",
+        "--frames",
+        "--seconds",
+        "--steps",
+        "--knots",
+        "--shift",
+        "--sampler",
+        "--cfg",
+        "--seed",
+        "--preset",
+        "--ref",
+        "--name",
+        "--crf",
+        "--pix-fmt",
+        "--device",
+        "-o",
+    }
+)
+
+# Flags that map directly to a semantic rule without a version gate; used by
+# the matrix self-check to guarantee every declarative render flag is covered.
+def matrix_flags() -> set[str]:
+    """Return every CLI flag referenced by SEMANTIC_CAPABILITY_RULES."""
+    return {
+        flag.lower()
+        for _, required_flags in SEMANTIC_CAPABILITY_RULES.values()
+        for flag in required_flags
+    }
+
+
+def audit_render_flag_coverage(render_flags: Any) -> dict[str, Any]:
+    """Check that every declarative render flag is gated or explicitly baseline."""
+    covered = matrix_flags()
+    baseline = {str(item).lower() for item in BASELINE_RENDER_FLAGS}
+    missing = sorted(
+        {str(flag).lower() for flag in render_flags} - covered - baseline
+    )
+    # Only "dedicated" rules (one required flag) claim ownership of a flag.
+    # Shared probe flags such as `--quant` in `vae_video_dec_fp16` are value-
+    # based rules and are not duplicate owners.
+    owners: dict[str, int] = {}
+    for _, required_flags in SEMANTIC_CAPABILITY_RULES.items():
+        lowered = tuple(str(item).lower() for item in required_flags)
+        if len(lowered) == 1:
+            owners[lowered[0]] = owners.get(lowered[0], 0) + 1
+    duplicates = sorted(flag for flag, count in owners.items() if count > 1)
+    return {"missing": missing, "duplicates": duplicates, "ok": not missing and not duplicates}
+
 
 
 def parse_version(text: Any) -> tuple[int, int, int] | None:
@@ -176,17 +272,26 @@ def derive_capabilities(
     version_tuple = parse_version(version_text)
 
     semantic: dict[str, bool] = {}
+    evidence: dict[str, str] = {}
     for name, (min_version, required_flags) in SEMANTIC_CAPABILITY_RULES.items():
         version_ok = version_at_least(version_tuple, min_version)
-        if probed:
+        if probed and min_version:
             flag_ok = all(flag in flags for flag in required_flags)
             semantic[name] = bool(version_ok and flag_ok)
+            evidence[name] = "version+cli"
+        elif probed:
+            flag_ok = all(flag in flags for flag in required_flags)
+            semantic[name] = bool(flag_ok)
+            evidence[name] = "cli"
         elif version_tuple is not None and min_version:
             semantic[name] = bool(version_ok)
+            evidence[name] = "version"
         else:
             semantic[name] = True
+            evidence[name] = "none"
 
     result["semantic"] = semantic
+    result["evidence"] = evidence
     if version_text:
         result["version"] = version_text
     result["version_tuple"] = list(version_tuple) if version_tuple else []
