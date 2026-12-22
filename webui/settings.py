@@ -24,6 +24,7 @@ from .core import (
     shutil_which,
     write_json_atomic,
 )
+from .serve_manager import parse_listen
 
 def _validate_budget(value: str) -> bool:
     if value == "auto":
@@ -115,6 +116,7 @@ def browse_paths(
 _DPAPI_PREFIX = "dpapi:"
 _KEYRING_SERVICE = "tela-webui"
 _KEYRING_USER = "ai_api_key"
+_SERVE_KEYRING_USER = "serve_api_key"
 
 
 class _DataBlob(ctypes.Structure):
@@ -176,24 +178,24 @@ def _keyring_available() -> bool:
     return True
 
 
-def _keyring_get() -> str:
+def _keyring_get(user: str = _KEYRING_USER) -> str:
     try:
         import keyring
 
-        return str(keyring.get_password(_KEYRING_SERVICE, _KEYRING_USER) or "")
+        return str(keyring.get_password(_KEYRING_SERVICE, user) or "")
     except Exception:
         return ""
 
 
-def _keyring_set(value: str) -> bool:
+def _keyring_set(value: str, user: str = _KEYRING_USER) -> bool:
     try:
         import keyring
 
         if value:
-            keyring.set_password(_KEYRING_SERVICE, _KEYRING_USER, value)
+            keyring.set_password(_KEYRING_SERVICE, user, value)
         else:
             try:
-                keyring.delete_password(_KEYRING_SERVICE, _KEYRING_USER)
+                keyring.delete_password(_KEYRING_SERVICE, user)
             except Exception:
                 pass
         return True
@@ -201,7 +203,7 @@ def _keyring_set(value: str) -> bool:
         return False
 
 
-def _protect_secret(value: str) -> tuple[str, str]:
+def _protect_secret(value: str, user: str = _KEYRING_USER) -> tuple[str, str]:
     """Return (storage, token) where storage is dpapi/keyring/plaintext."""
     if not value:
         return "", ""
@@ -210,19 +212,19 @@ def _protect_secret(value: str) -> tuple[str, str]:
             return "dpapi", _dpapi_protect(value)
         except Exception:
             pass
-    if _keyring_available() and _keyring_set(value):
+    if _keyring_available() and _keyring_set(value, user):
         return "keyring", ""
     return "plaintext", value
 
 
-def _unprotect_secret(storage: str, token: str) -> str:
+def _unprotect_secret(storage: str, token: str, user: str = _KEYRING_USER) -> str:
     if storage == "dpapi" and token:
         try:
             return _dpapi_unprotect(token)
         except Exception:
             return ""
     if storage == "keyring":
-        return _keyring_get()
+        return _keyring_get(user)
     return token
 
 
@@ -247,26 +249,40 @@ class SettingsStore:
             elif self.values.get("ai_api_key"):
                 # 旧版明文配置：首次启动时迁移为加密存储。
                 self._persist_locked()
+            serve_storage = str(loaded.get("serve_api_key_storage") or "").strip()
+            serve_token = str(loaded.get("serve_api_key_enc") or "").strip()
+            if serve_storage or serve_token:
+                self.values["serve_api_key"] = _unprotect_secret(
+                    serve_storage, serve_token, _SERVE_KEYRING_USER
+                )
+            elif self.values.get("serve_api_key"):
+                self._persist_locked()
         # 内存预算默认交给 Tela 自动决定（不传 --ram-budget）。
         if not self.values.get("ram_budget"):
             self.values["ram_budget"] = ""
 
     def _persist_locked(self) -> None:
-        """Write settings, protecting the AI API key at rest when possible."""
+        """Write settings, protecting stored API keys at rest when possible."""
         payload = dict(self.values)
-        key = str(payload.pop("ai_api_key", "") or "")
-        storage, token = _protect_secret(key)
-        payload.pop("ai_api_key_enc", None)
-        payload.pop("ai_api_key_storage", None)
-        if storage == "dpapi":
-            payload["ai_api_key_enc"] = token
-            payload["ai_api_key_storage"] = "dpapi"
-        elif storage == "keyring":
-            payload["ai_api_key_storage"] = "keyring"
-        elif storage == "plaintext":
-            payload["ai_api_key"] = token
+        plaintext = False
+        for field, user in (
+            ("ai_api_key", _KEYRING_USER),
+            ("serve_api_key", _SERVE_KEYRING_USER),
+        ):
+            key = str(payload.pop(field, "") or "")
+            storage, token = _protect_secret(key, user)
+            payload.pop(field + "_enc", None)
+            payload.pop(field + "_storage", None)
+            if storage == "dpapi":
+                payload[field + "_enc"] = token
+                payload[field + "_storage"] = "dpapi"
+            elif storage == "keyring":
+                payload[field + "_storage"] = "keyring"
+            elif storage == "plaintext":
+                payload[field] = token
+                plaintext = True
         write_json_atomic(SETTINGS_FILE, payload)
-        if os.name != "nt" and storage == "plaintext":
+        if os.name != "nt" and plaintext:
             try:
                 os.chmod(SETTINGS_FILE, 0o600)
             except OSError:
@@ -305,6 +321,12 @@ class SettingsStore:
             "shutdown_delay_s": "60",
             "desktop_notify": True,
             "notify_sound": True,
+            "serve_listen": os.environ.get("TELA_SERVE_LISTEN", "127.0.0.1:8765"),
+            "serve_start_free": os.environ.get("TELA_SERVE_START_FREE", "1") == "1",
+            "serve_idle_unload_seconds": os.environ.get("TELA_SERVE_IDLE_UNLOAD", "300"),
+            "serve_allow_local_paths": False,
+            "serve_api_key": os.environ.get("TELA_API_KEY", ""),
+            "serve_cors_origin": os.environ.get("TELA_CORS_ORIGIN", ""),
         }
 
     def snapshot(self) -> dict[str, Any]:
@@ -323,6 +345,8 @@ class SettingsStore:
         value = self.snapshot()
         value["ai_api_key_set"] = bool(str(value.get("ai_api_key") or "").strip())
         value["ai_api_key"] = ""
+        value["serve_api_key_set"] = bool(str(value.get("serve_api_key") or "").strip())
+        value["serve_api_key"] = ""
         if self.key_warning and not value["ai_api_key_set"]:
             value["ai_api_key_error"] = self.key_warning
         else:
@@ -365,6 +389,36 @@ class SettingsStore:
                 candidate["desktop_notify"] = bool(incoming["desktop_notify"])
             if "notify_sound" in incoming:
                 candidate["notify_sound"] = bool(incoming["notify_sound"])
+            if "serve_listen" in incoming:
+                listen = str(incoming["serve_listen"] or "").strip() or "127.0.0.1:8765"
+                parse_listen(listen)
+                candidate["serve_listen"] = listen
+            if "serve_start_free" in incoming:
+                candidate["serve_start_free"] = bool(incoming["serve_start_free"])
+            if "serve_idle_unload_seconds" in incoming:
+                try:
+                    idle = int(incoming.get("serve_idle_unload_seconds") or 0)
+                except (TypeError, ValueError) as error:
+                    raise ApiError("空闲卸载秒数必须是整数。") from error
+                if idle < 0 or idle > 31536000:
+                    raise ApiError("空闲卸载秒数应在 0 到 31536000 之间。")
+                candidate["serve_idle_unload_seconds"] = str(idle)
+            if "serve_allow_local_paths" in incoming:
+                candidate["serve_allow_local_paths"] = bool(incoming["serve_allow_local_paths"])
+            if "serve_cors_origin" in incoming:
+                candidate["serve_cors_origin"] = str(incoming["serve_cors_origin"] or "").strip()[:500]
+            if incoming.get("serve_api_key_clear"):
+                candidate["serve_api_key"] = ""
+            elif "serve_api_key" in incoming:
+                key = str(incoming["serve_api_key"] or "").strip()
+                if len(key) > 1000:
+                    raise ApiError("Tela Serve API Key 过长。")
+                # 空值表示沿用已存密钥，避免前端掩码把密钥清掉。
+                if key:
+                    candidate["serve_api_key"] = key
+            host, _ = parse_listen(candidate["serve_listen"])
+            if host not in {"127.0.0.1", "localhost", "::1", "[::1]"} and not str(candidate.get("serve_api_key") or "").strip():
+                raise ApiError("监听非本机地址时必须先设置 Tela Serve API Key。")
 
             if candidate["device"] not in ("", "auto"):
                 try:

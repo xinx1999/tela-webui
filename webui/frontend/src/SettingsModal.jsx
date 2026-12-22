@@ -4,6 +4,75 @@ import { Select } from "./Select.jsx";
 
 const BUDGET_STEPS = [6, 8, 12, 16, 24, 32];
 
+function ServeSection({ settings, draft, setDraft }) {
+  const [status, setStatus] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const running = Boolean(status?.running);
+
+  const refresh = () => api("/api/serve/status").then(setStatus).catch(() => {});
+  useEffect(() => { refresh(); }, []);
+
+  const act = async (path) => {
+    setBusy(true);
+    try {
+      const result = await postJson(`/api/serve/${path}`, {});
+      setStatus(result);
+      toast(path === "start" ? "Tela Serve 已启动。" : path === "stop" ? "Tela Serve 已停止。" : "已释放 Tela Serve 显存。", "success", 4000);
+    } catch (error) {
+      toast(error.message, "error", 6000);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="settings-section serve-section">
+      <h3>常驻引擎（tela serve）</h3>
+      <p className="serve-intro">可选：启动一个常驻 Tela HTTP 服务，供 ComfyUI 等 OpenAI 兼容客户端复用热权重。WebUI 自身的创作向导仍走 <code>tela render</code>，功能不受影响。</p>
+      <div className="settings-field split-field">
+        <div>
+          <label>监听地址</label>
+          <input value={draft.serve_listen} placeholder="127.0.0.1:8765" onChange={(e) => setDraft({ ...draft, serve_listen: e.target.value })} />
+          <small>非本机地址必须设置 API Key。</small>
+        </div>
+        <div>
+          <label>空闲卸载（秒）</label>
+          <input type="number" min="0" max="31536000" value={draft.serve_idle_unload_seconds} onChange={(e) => setDraft({ ...draft, serve_idle_unload_seconds: e.target.value })} />
+          <small>0 表示常驻不卸载；空闲后自动释放显存，下次请求透明重载。</small>
+        </div>
+      </div>
+      <label className="switch-row modal-switch">
+        <span><strong>零权重启动（--start-free）</strong><small>服务先启动，首次请求再加载权重。</small></span>
+        <input type="checkbox" checked={draft.serve_start_free} onChange={(e) => setDraft({ ...draft, serve_start_free: e.target.checked })} />
+        <span className="switch-track" />
+      </label>
+      <label className="switch-row modal-switch">
+        <span><strong>允许本地路径（--allow-local-paths）</strong><small>允许客户端传本机文件路径；仅建议可信本地客户端开启。</small></span>
+        <input type="checkbox" checked={draft.serve_allow_local_paths} onChange={(e) => setDraft({ ...draft, serve_allow_local_paths: e.target.checked })} />
+        <span className="switch-track" />
+      </label>
+      <div className="settings-field">
+        <label>API Key（可选）</label>
+        <input type="password" placeholder={settings?.serve_api_key_set ? "已设置，留空保持不变" : "留空则不校验"} value={draft.serve_api_key} onChange={(e) => setDraft({ ...draft, serve_api_key: e.target.value })} />
+        <small>加密保存；用于 /v1/* 等接口的 Bearer 鉴权。</small>
+      </div>
+      <div className="serve-status-row">
+        <span className={`serve-dot${running ? " on" : ""}`} />
+        <span>{running ? `运行中 · ${status?.listen || ""} · PID ${status?.pid || "-"}` : "未运行"}</span>
+        <button type="button" className="mini-button" disabled={busy || running} onClick={() => act("start")}>启动</button>
+        <button type="button" className="mini-button" disabled={busy || !running} onClick={() => act("stop")}>停止</button>
+        <button type="button" className="mini-button" disabled={busy || !running} onClick={() => act("free")}>释放显存</button>
+      </div>
+      {running && status?.health && (
+        <div className="serve-metrics-hint">
+          <code>/health</code>: {String(status.health.status || "unknown")} · <code>/metrics</code>: {(status.metrics || "").split("\n").length} 行
+        </div>
+      )}
+      {status?.error && <div className="serve-error">{status.error}</div>}
+    </div>
+  );
+}
+
 function recommendedBudget(gpu) {
   if (!gpu?.vram_total_mb) return "";
   const totalGb = gpu.vram_total_mb / 1024;
@@ -271,6 +340,11 @@ export function SettingsModal({ settings, system, models, onClose, onSaved }) {
     shutdown_delay_s: String(settings?.shutdown_delay_s || "60"),
     desktop_notify: settings?.desktop_notify !== false,
     notify_sound: settings?.notify_sound !== false,
+    serve_listen: settings?.serve_listen || "127.0.0.1:8765",
+    serve_start_free: settings?.serve_start_free !== false,
+    serve_idle_unload_seconds: String(settings?.serve_idle_unload_seconds ?? "300"),
+    serve_allow_local_paths: Boolean(settings?.serve_allow_local_paths),
+    serve_api_key: "",
   });
   const [saving, setSaving] = useState(false);
   const [pickingSpill, setPickingSpill] = useState(false);
@@ -454,6 +528,7 @@ export function SettingsModal({ settings, system, models, onClose, onSaved }) {
             </label>
           </div>
           <div className="scan-summary">{summary}</div>
+          <ServeSection settings={settings} draft={draft} setDraft={setDraft} />
           <TelaPullSection />
           <div className="modal-actions">
             <button type="button" className="button secondary-button" onClick={onClose}>取消</button>

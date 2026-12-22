@@ -71,6 +71,7 @@ except ImportError:
 
 # Split into focused modules; re-exported here for compatibility.
 from . import media as _media_module
+from .serve_manager import ServeManager
 from .settings import (
     _validate_budget,
     browse_paths,
@@ -2030,11 +2031,24 @@ class App:
             DATA_DIR / "model_downloads.json",
         )
         self.presets = parse_presets(self.settings.snapshot())
+        self.serve = ServeManager(self.settings)
 
     def capabilities(self) -> dict[str, Any]:
         inspection = self.inspector.get()
         capabilities = inspection.get("system", {}).get("capabilities")
         return capabilities if isinstance(capabilities, dict) else {}
+
+    def serve_status(self) -> dict[str, Any]:
+        return self.serve.status()
+
+    def serve_start(self) -> dict[str, Any]:
+        return self.serve.start()
+
+    def serve_stop(self) -> dict[str, Any]:
+        return self.serve.stop()
+
+    def serve_free(self) -> dict[str, Any]:
+        return self.serve.free()
 
     def create_job(self, payload: dict[str, Any]) -> dict[str, Any]:
         return self.jobs.create_job(payload, capabilities=self.capabilities())
@@ -2681,6 +2695,7 @@ class App:
             "presets": self.presets,
             "jobs": self.jobs.list_jobs(),
             "model_downloads": self.downloads.list(),
+            "serve": self.serve.status(),
             "upload_url": "/api/upload",
             **self.refmods_info(),
         }
@@ -2871,6 +2886,18 @@ class WebUIHandler(BaseHTTPRequestHandler):
         if path == "/api/doctor":
             self._send_json(200, self.app.bootstrap(True))
             return
+        if path == "/api/serve/status":
+            self._send_json(200, self.app.serve_status())
+            return
+        if path == "/api/serve/proxy":
+            target = str((query.get("path") or [""])[0] or "").strip()
+            if not target.startswith("/"):
+                raise ApiError("缺少要转发的路径。")
+            status, payload, served_type = self.app.serve.proxy(
+                target, "GET", None, ""
+            )
+            self._send_bytes(status, payload, served_type or "application/json", head_only)
+            return
         if path == "/api/jobs":
             self._send_json(
                 200,
@@ -3051,6 +3078,37 @@ class WebUIHandler(BaseHTTPRequestHandler):
         path = urllib.parse.urlsplit(self.path).path
         if path == "/api/upload":
             self._send_json(201, self._upload())
+            return
+        if path == "/api/serve/start":
+            self._drain_body()
+            self._send_json(200, self.app.serve_start())
+            return
+        if path == "/api/serve/stop":
+            self._drain_body()
+            self._send_json(200, self.app.serve_stop())
+            return
+        if path == "/api/serve/free":
+            self._drain_body()
+            self._send_json(200, self.app.serve_free())
+            return
+        if path == "/api/serve/proxy":
+            query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            target = str((query.get("path") or [""])[0] or "").strip()
+            if not target.startswith("/"):
+                raise ApiError("缺少要转发的路径。")
+            body = None
+            content_type = ""
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = 0
+            if length > 0:
+                body = self.rfile.read(length)
+                content_type = str(self.headers.get("Content-Type") or "")
+            status, payload, served_type = self.app.serve.proxy(
+                target, "POST", body, content_type
+            )
+            self._send_bytes(status, payload, served_type or "application/json")
             return
         if path == "/api/precheck":
             self._send_json(200, self.app.precheck_command(self._read_json()))
@@ -3341,6 +3399,10 @@ def main() -> int:
         server.server_close()
         app.jobs.shutdown()
         app.downloads.shutdown()
+        try:
+            app.serve.stop()
+        except Exception:
+            pass
     return 0
 
 

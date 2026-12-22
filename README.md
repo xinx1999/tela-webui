@@ -622,7 +622,18 @@ tela-webui/
 
 后端只使用 Python 标准库，不需要数据库。任务记录写入 `webui/data/jobs.json`，输出位于 `webui/data/outputs/`，每个任务还会保存 `.meta.json` 参数快照。
 
-WebUI 直接调用 `tela render`，不依赖 `tela serve`，因此失败时可以看到完整 CLI 输出；代价是每个任务由 Tela 重新加载模型，不会长期保留热权重。
+WebUI 的创作向导直接调用 `tela render`，不依赖 `tela serve`，因此失败时可以看到完整 CLI 输出；代价是每个任务由 Tela 重新加载模型，不会长期保留热权重。
+
+### 可选：常驻引擎（tela serve）
+
+「设置 → 常驻引擎」可单独启动一个 `tela serve` 进程（默认 `127.0.0.1:8765`、`--start-free`、空闲 300 秒自动卸载显存），供 ComfyUI 等 OpenAI 兼容客户端复用热权重。WebUI 自身仍走 `tela render`，功能不受影响。API Key 用 DPAPI / keyring 加密保存，不会明文写入设置文件；监听非本机地址时强制要求 API Key。
+
+WebUI 暴露以下管理接口（均带 `/api/` 前缀）：
+- `GET /api/serve/status`：进程、health 与 `/metrics` 摘要。
+- `POST /api/serve/start` / `stop` / `free`：启动、停止、按需释放显存。
+- `GET|POST /api/serve/proxy?path=/v1/models`：白名单转发到 serve 的 `/v1/*`、`/health`、`/livez`、`/readyz`、`/metrics`、`/free`；客户端只需访问 WebUI 同源地址。
+
+> 注意：`/v1/*` 是 tela 的能力子集，不支持 `--knots`、`--shots`、`--remake`、`--snapback`、preset、两阶段超分等 CLI 专属参数。需要这些功能时请用 WebUI 创作向导（`tela render`）。
 
 ## 开发
 

@@ -216,6 +216,19 @@ input, select, textarea { font-family: inherit; }
 .quick-preset-button:disabled { opacity: .4; cursor: default; }
 .quick-preset-hint { margin-top: 8px; color: var(--faint); font-size: 11px; line-height: 1.5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+.serve-section { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); }
+.serve-section h3 { margin: 0 0 6px; font-size: 13px; color: var(--text); }
+.serve-intro { margin: 0 0 10px; font-size: 11px; line-height: 1.6; color: var(--faint); }
+.serve-intro code { font-family: var(--mono); color: var(--accent); }
+.serve-status-row { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 11px; color: var(--text-soft); }
+.serve-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
+.serve-dot.on { background: #2ecc71; }
+.serve-status-row .mini-button { margin-left: auto; }
+.serve-status-row .mini-button + .mini-button { margin-left: 0; }
+.serve-metrics-hint { margin-top: 8px; font-size: 10.5px; color: var(--faint); }
+.serve-metrics-hint code { font-family: var(--mono); color: var(--accent); }
+.serve-error { margin-top: 8px; font-size: 11px; color: #e74c3c; }
+
 .creator-panel { padding: 16px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .wizard-panel { display: flex; flex-direction: column; overflow: clip; }
 .creator-submit-overlay {
