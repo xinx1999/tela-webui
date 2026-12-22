@@ -219,5 +219,110 @@ class ServeFreeStatusContractTests(unittest.TestCase):
         self.assertEqual(result["free"]["vram_free_mb"], 7000)
 
 
+class FreeAllVramTests(unittest.TestCase):
+    """POST /api/free-vram clears both serve weights and local LLM VRAM, serve on or off."""
+
+    def fake_app(self, running: bool, llm_result: dict, orphan_free: dict | None = None):
+        calls = {"serve_free": 0, "orphan_free": 0, "llm": 0}
+
+        class FakeServe:
+            def status(self) -> dict:
+                return {"running": running, "pid": 4242 if running else 0, "listen": "127.0.0.1:8765" if running else ""}
+
+            def free(self) -> dict:
+                calls["serve_free"] += 1
+                return {"ok": True, "vram_free_mb": 7000}
+
+            def free_if_listening(self) -> dict | None:
+                calls["orphan_free"] += 1
+                return orphan_free
+
+        def unload_llm() -> dict:
+            calls["llm"] += 1
+            return llm_result
+
+        app = SimpleNamespace(serve=FakeServe(), unload_llm_vram=unload_llm)
+        return app, calls
+
+    def test_serve_running_frees_both_and_keeps_status(self) -> None:
+        from webui.server import App
+
+        app, calls = self.fake_app(True, {"ok": True, "unloaded_count": 2})
+        result = App.free_all_vram(app)
+        self.assertEqual(calls, {"serve_free": 1, "orphan_free": 0, "llm": 1})
+        self.assertTrue(result["running"])
+        self.assertEqual(result["pid"], 4242)
+        self.assertTrue(result["serve_free"]["ok"])
+        self.assertEqual(result["llm_free"]["unloaded_count"], 2)
+
+    def test_serve_stopped_still_unloads_llm(self) -> None:
+        from webui.server import App
+
+        app, calls = self.fake_app(False, {"ok": True, "unloaded_count": 0})
+        result = App.free_all_vram(app)
+        self.assertEqual(calls, {"serve_free": 0, "orphan_free": 1, "llm": 1})
+        self.assertFalse(result["running"])
+        self.assertIsNone(result["serve_free"])
+        self.assertEqual(result["llm_free"]["unloaded_count"], 0)
+
+    def test_orphan_serve_on_port_is_freed(self) -> None:
+        from webui.server import App
+
+        orphan = {"ok": True, "vram_free_mb": 7100}
+        app, calls = self.fake_app(False, {"ok": True, "unloaded_count": 0}, orphan_free=orphan)
+        result = App.free_all_vram(app)
+        self.assertEqual(calls["orphan_free"], 1)
+        self.assertEqual(result["serve_free"], orphan)
+
+    def test_free_if_listening_checks_health_before_free(self) -> None:
+        import io
+
+        manager = ServeManager({
+            "serve_listen": "127.0.0.1:8765",
+            "serve_api_key": "",
+        })
+        calls = []
+
+        def fake_urlopen(request, timeout=None):
+            calls.append(request.full_url)
+            body = (b'{"ok":true,"abi_version":5}' if request.full_url.endswith("/health")
+                    else b'{"ok":true,"vram_free_mb":7100}')
+            return io.BytesIO(body)
+
+        with patch("webui.serve_manager.urllib.request.urlopen", side_effect=fake_urlopen):
+            result = manager.free_if_listening()
+        self.assertEqual(calls, ["http://127.0.0.1:8765/health", "http://127.0.0.1:8765/free"])
+        self.assertEqual(result["vram_free_mb"], 7100)
+
+    def test_free_if_listening_skips_non_tela_service(self) -> None:
+        import io
+
+        manager = ServeManager({"serve_listen": "127.0.0.1:8765", "serve_api_key": ""})
+
+        def fake_urlopen(request, timeout=None):
+            return io.BytesIO(b'{"ok":true}')  # no abi_version -> not tela serve
+
+        with patch("webui.serve_manager.urllib.request.urlopen", side_effect=fake_urlopen):
+            result = manager.free_if_listening()
+        self.assertIsNone(result)
+
+    def test_http_route_free_vram(self) -> None:
+        from webui.server import TelaHTTPServer
+
+        fake = SimpleNamespace(free_all_vram=lambda: {"running": False, "serve_free": None})
+        server = TelaHTTPServer(("127.0.0.1", 0), SimpleNamespace(free_all_vram=fake.free_all_vram))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            base = f"http://127.0.0.1:{server.server_port}"
+            request = urllib.request.Request(base + "/api/free-vram", data=b"{}", method="POST")
+            with urllib.request.urlopen(request, timeout=5) as response:
+                payload = json.loads(response.read())
+            self.assertFalse(payload["running"])
+        finally:
+            server.shutdown()
+            server.server_close()
+
+
 if __name__ == "__main__":
     unittest.main()

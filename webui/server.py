@@ -2053,6 +2053,27 @@ class App:
         status["free"] = result
         return status
 
+    def free_all_vram(self) -> dict[str, Any]:
+        """Release all reclaimable VRAM: warm serve weights + local LLM runtimes.
+
+        Works whether or not `tela serve` is running.  Always returns the serve
+        status shape so any UI consuming it cannot misread a stopped engine.
+        """
+        serve_result: dict[str, Any] | None = None
+        if self.serve.status().get("running"):
+            try:
+                serve_result = self.serve.free()
+            except ApiError as error:
+                serve_result = {"ok": False, "error": error.message}
+        else:
+            # WebUI 重启后可能丢失子进程句柄，但端口上仍有活着的 tela serve
+            serve_result = self.serve.free_if_listening()
+        llm_result = self.unload_llm_vram()
+        status = self.serve.status()
+        status["serve_free"] = serve_result
+        status["llm_free"] = llm_result
+        return status
+
     def create_job(self, payload: dict[str, Any]) -> dict[str, Any]:
         return self.jobs.create_job(payload, capabilities=self.capabilities())
 
@@ -3093,6 +3114,10 @@ class WebUIHandler(BaseHTTPRequestHandler):
         if path == "/api/serve/free":
             self._drain_body()
             self._send_json(200, self.app.serve_free())
+            return
+        if path == "/api/free-vram":
+            self._drain_body()
+            self._send_json(200, self.app.free_all_vram())
             return
         if path == "/api/serve/proxy":
             query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)

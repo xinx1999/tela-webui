@@ -516,6 +516,26 @@ export default function App() {
     }
   }, []);
 
+  const freeVram = async () => {
+    try {
+      const result = await postJson("/api/free-vram", {});
+      const parts = [];
+      if (result?.serve_free) {
+        parts.push(result.serve_free.ok === false
+          ? `常驻引擎释放失败：${result.serve_free.error || "未知错误"}`
+          : "常驻引擎显存已释放（服务仍在运行）");
+      }
+      const llm = result?.llm_free;
+      if (llm) {
+        if (llm.unloaded_count) parts.push(`已卸载 ${llm.unloaded_count} 个本地 LLM 模型`);
+        else if (llm.ok === false) parts.push(llm.message || "本地 LLM 卸载失败");
+      }
+      toast(parts.length ? parts.join("；") : "当前没有可释放的常驻显存。", "success", 4500);
+    } catch (error) {
+      toast(error.message, "error", 6000);
+    }
+  };
+
   const cleanupUploads = async () => {
     try {
       const stats = await api("/api/uploads/stats");
@@ -1869,6 +1889,7 @@ export default function App() {
       <Topbar system={system} models={models} settings={settings} view={view} onNavigate={setView} jobCount={jobTotal}
         onRefresh={() => refresh(true)} onOpenSettings={() => setSettingsOpen(true)}
         onOpenAIConfig={() => setAiConfigOpen(true)} onCleanupUploads={cleanupUploads}
+        onFreeVram={freeVram}
         onUpgrade={() => { setUpgradeInfo(null); setUpgradeOpen(true); }}
         updateAvailable={Boolean(upgradeInfo?.update_available)} loading={loading} />
       {/* 主视图首次访问才挂载，之后常驻：切回页面时保留筛选、页码与滚动位置。 */}

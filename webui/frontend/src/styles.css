@@ -86,6 +86,15 @@ input, select, textarea { font-family: inherit; }
 .status-pill[data-state="checking"] .chip-dot { animation: chip-pulse 1.1s ease-in-out infinite; }
 .status-pill:hover, .status-pill.open { border-color: var(--accent-border); color: var(--text); }
 .status-pill[data-state="ok"]:hover, .status-pill[data-state="ok"].open { color: var(--accent); }
+.topbar-free {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 6px 12px; border-radius: 8px;
+  border: 1px solid var(--border); background: var(--bg-soft);
+  color: var(--text-soft); font-size: 12px; white-space: nowrap;
+  transition: border-color .15s ease, color .15s ease, background .15s ease;
+}
+.topbar-free:hover:not(:disabled) { color: var(--accent); border-color: var(--accent-border); }
+.topbar-free:disabled { opacity: .6; cursor: default; }
 .topbar-menu-wrap { position: relative; }
 .topbar-gear {
   display: inline-flex; align-items: center; gap: 6px;

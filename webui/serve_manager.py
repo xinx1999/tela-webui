@@ -218,6 +218,33 @@ class ServeManager:
             raise ApiError(f"释放显存失败（HTTP {status}）：{payload}")
         return payload
 
+    def free_if_listening(self) -> dict[str, Any] | None:
+        """Free VRAM from a live tela serve on the configured listen address.
+
+        After a WebUI restart the child handle is lost while the previous serve
+        process may still own the port.  Probe /health first so we never POST
+        /free to an unrelated service.  Returns None when no tela serve answers.
+        """
+        snapshot = self._snapshot()
+        listen = str(snapshot.get("serve_listen") or "127.0.0.1:8765").strip()
+        host, port = parse_listen(listen)
+        if host not in _LOOPBACK_HOSTS:
+            return None
+        api_key = str(snapshot.get("serve_api_key") or "").strip()
+        headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+        base = f"http://{host}:{port}"
+        try:
+            req = urllib.request.Request(base + "/health", headers=headers, method="GET")
+            with urllib.request.urlopen(req, timeout=2.0) as response:
+                health = json.loads(response.read().decode("utf-8", "replace"))
+            if not isinstance(health, dict) or health.get("ok") is not True or "abi_version" not in health:
+                return None
+            req = urllib.request.Request(base + "/free", data=b"{}", headers=headers, method="POST")
+            with urllib.request.urlopen(req, timeout=15.0) as response:
+                return json.loads(response.read().decode("utf-8", "replace"))
+        except (urllib.error.HTTPError, urllib.error.URLError, OSError, TimeoutError, ValueError, UnicodeDecodeError):
+            return None
+
     def proxy(
         self,
         path: str,

@@ -16,13 +16,8 @@ function ServeSection({ settings, draft, setDraft }) {
     setBusy(true);
     try {
       const result = await postJson(`/api/serve/${path}`, {});
-      if (path === "free") {
-        // /free 只卸载显存、进程保持存活；重新拉真实 status，别用 /free 的原始响应覆盖界面状态
-        await refresh();
-      } else {
-        setStatus(result);
-      }
-      toast(path === "start" ? "Tela Serve 已启动。" : path === "stop" ? "Tela Serve 已停止。" : "已释放 Tela Serve 显存（服务仍在运行）。", "success", 4000);
+      setStatus(result);
+      toast(path === "start" ? "Tela Serve 已启动。" : "Tela Serve 已停止。", "success", 4000);
     } catch (error) {
       toast(error.message, "error", 6000);
     } finally {
@@ -66,7 +61,6 @@ function ServeSection({ settings, draft, setDraft }) {
         <span>{running ? `运行中 · ${status?.listen || ""} · PID ${status?.pid || "-"}` : "未运行"}</span>
         <button type="button" className="mini-button" disabled={busy || running} onClick={() => act("start")}>启动</button>
         <button type="button" className="mini-button" disabled={busy || !running} onClick={() => act("stop")}>停止</button>
-        <button type="button" className="mini-button" disabled={busy || !running} onClick={() => act("free")}>释放显存</button>
       </div>
       {running && status?.health && (
         <div className="serve-metrics-hint">

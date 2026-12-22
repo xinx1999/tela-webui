@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 
 export function Topbar({
   system, models, view = "create", onNavigate, jobCount = 0,
-  onRefresh, onOpenSettings, onUpgrade, onOpenAIConfig, onCleanupUploads, settings,
+  onRefresh, onOpenSettings, onUpgrade, onOpenAIConfig, onCleanupUploads, onFreeVram, settings,
   updateAvailable = false, loading = false,
 }) {
   const gpu = system.gpu || {};
@@ -33,7 +33,18 @@ export function Topbar({
   const modelsOk = models.checkpoints.length > 0;
   const aiReady = Boolean(settings?.ai_base_url && settings?.ai_model);
   const [openMenu, setOpenMenu] = useState(null);
+  const [freeBusy, setFreeBusy] = useState(false);
   const wrapRef = useRef(null);
+
+  const handleFreeVram = async () => {
+    if (freeBusy) return;
+    setFreeBusy(true);
+    try {
+      await onFreeVram?.();
+    } finally {
+      setFreeBusy(false);
+    }
+  };
 
   const gpuLabel = gpus.length > 1
     ? `${gpus.length} 张显卡 · ${gpu.name || ""}`.trim()
@@ -178,6 +189,17 @@ export function Topbar({
           </div>
         ) : null}
         </div>
+
+        <button
+          type="button"
+          className="topbar-free"
+          disabled={freeBusy}
+          title="释放常驻引擎权重与本地 LLM 占用的显存（服务保持运行）"
+          onClick={handleFreeVram}
+        >
+          <span aria-hidden="true">◈</span>
+          <span>{freeBusy ? "释放中…" : "释放显存"}</span>
+        </button>
 
         <div className="topbar-menu-wrap">
           <button
