@@ -294,7 +294,9 @@ def _compatible_modes(category: str, role: str, kind: str) -> list[str]:
         if role == "ideogram":
             return ["image"]
         if role == "ref2va":
-            return ["ref2va"]
+            # Ref2VA checkpoints (e.g. Singularity) also serve text-to-video and
+            # first/last-frame keyframe runs in tela; ref2va itself requires refs.
+            return ["t2va", "fl2va", "ref2va"]
         if role in {"fl2va", "t2va"}:
             return ["t2va", "fl2va"]
         if role == "hybrid":

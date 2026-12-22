@@ -311,6 +311,10 @@ class IdeogramSupportTests(unittest.TestCase):
         self.assertEqual(
             self._compatible_modes("checkpoints", "ideogram", ""), ["image"]
         )
+        self.assertEqual(
+            self._compatible_modes("checkpoints", "ref2va", ""),
+            ["t2va", "fl2va", "ref2va"],
+        )
         self.assertEqual(self._vae_kind("flux2-vae.safetensors", []), "image")
         self.assertEqual(
             self._checkpoint_role("minimax-h3-image-int8.safetensors"), "image"
