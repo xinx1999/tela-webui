@@ -789,6 +789,349 @@ def _render_prompt_warnings(
     return warnings
 
 
+def _build_structural_warnings(
+    *,
+    checkpoint: str,
+    dit_quant_aligned: str,
+    text_quant_aligned: str,
+    ideogram_sampler_forced: str,
+    ideogram_encoder_ignored: str,
+    ideogram_quant_removed: list[str],
+    is_ideogram: bool,
+    references: list[dict[str, Any]],
+    snapback: str,
+    auto_codec_lora: str,
+    ref_tokens: str,
+    preset: str,
+    loras: list[dict[str, Any]],
+    preview_mode: str,
+    video_swap: bool,
+    h3_ref2va_swap: bool,
+    auto_swap_lora: str,
+    width: int,
+    height: int,
+    storyboard: list[dict[str, Any]],
+    window_frames: str,
+    window_overlap: str,
+    window_rope: str,
+    window_blend: str,
+) -> tuple[list[str], str, str, str, str]:
+    """Warnings about automatic corrections; storyboard clears manual window fields."""
+    structural_warnings: list[str] = []
+    if dit_quant_aligned:
+        structural_warnings.append(
+            f"主模型是预量化 {Path(checkpoint).name}，已将不匹配的 dit 量化自动纠正为 "
+            f"dit={dit_quant_aligned}。"
+        )
+    if text_quant_aligned:
+        structural_warnings.append(
+            "H3 主模型使用 INT8 文本编码器，已将 text=w4a8/int4/w4a4/nvfp4 "
+            "自动纠正为 text=int8。"
+        )
+    if ideogram_sampler_forced:
+        structural_warnings.append(
+            f"Ideogram 4.6 仅支持 euler 采样器，已将 {ideogram_sampler_forced} 自动改为 euler。"
+        )
+    if ideogram_encoder_ignored:
+        structural_warnings.append(
+            f"Ideogram 4.6 使用 Qwen3-VL-8B 文本编码器，已忽略 {ideogram_encoder_ignored}，"
+            "由引擎自动匹配 8B 编码器。"
+        )
+    if ideogram_quant_removed:
+        structural_warnings.append(
+            "Ideogram 4.6 的 dit 量化仅支持 int8 或 bf16，已移除不兼容参数："
+            + "、".join(ideogram_quant_removed)
+            + "。"
+        )
+    if is_ideogram and len(references) > 1:
+        structural_warnings.append(
+            "多参考 Ideogram 编辑已自动关闭 Snapback（--snapback off），"
+            "避免把首图背景贴回融合画面。"
+        )
+    elif is_ideogram and snapback == "on" and references:
+        structural_warnings.append(
+            "单图局部编辑已省略 --size，自动匹配参考图尺寸以启用像素级背景保持（--snapback on）。"
+        )
+    if auto_codec_lora:
+        structural_warnings.append(
+            f"参考编码为 codec，已自动挂载 {auto_codec_lora}（强度 1.0，修饰符 ref）。"
+        )
+    elif ref_tokens.startswith("codec") and not preset and not any(
+        "codecopsd" in Path(item["path"]).name.lower() for item in loras
+    ):
+        structural_warnings.append(
+            "参考编码为 codec，但未找到 CodecOPSD LoRA；请安装 codecopsd_*.safetensors 到 loras 目录。"
+        )
+    if preview_mode == "off":
+        structural_warnings.append(
+            "已关闭采样预览（--preview off）：实时画面与 HUD 进度将不可用。"
+        )
+    if video_swap:
+        if h3_ref2va_swap:
+            if auto_swap_lora:
+                structural_warnings.append(
+                    f"H3 Ref2VA 换人已自动挂载 {auto_swap_lora}（6 步加速）。"
+                )
+            elif not loras and preset != "anyflow2-ref2va":
+                structural_warnings.append(
+                    "H3 Ref2VA 换人没有 Pika 6 步 LoRA；建议安装 "
+                    f"{H3_REF2VA_SWAP_LORA} 并使用 6 步 Pika 参数。"
+                )
+        megapixels = width * height / 1_000_000
+        if megapixels > CHARACTER_SWAP_RECOMMENDED_MEGAPIXELS * 1.3:
+            structural_warnings.append(
+                f"当前换人输出约 {megapixels:.2f} MP，高于推荐的 "
+                f"{CHARACTER_SWAP_RECOMMENDED_MEGAPIXELS:.2f} MP；"
+                "首测建议降低到 0.57 MP 附近。"
+            )
+    if storyboard:
+        if window_frames not in {"", "0"} or window_overlap not in {"", "0"}:
+            structural_warnings.append(
+                "故事板由 Tela 按分镜逐段渲染，已忽略手动窗口帧数/重叠设置。"
+            )
+        window_frames = ""
+        window_overlap = ""
+        window_rope = ""
+        window_blend = ""
+    return structural_warnings, window_frames, window_overlap, window_rope, window_blend
+
+
+def _assemble_render_command(
+    tela: Path,
+    normalized: dict[str, Any],
+    capabilities: dict[str, Any] | None,
+    warnings: list[str],
+    settings: dict[str, Any],
+    h3_ref2va_swap: bool,
+) -> list[str]:
+    """Append every render flag to the base tela command in CLI order."""
+    prompt = normalized["prompt"]
+    preset = normalized["preset"]
+    mode = normalized["mode"]
+    width = normalized["width"]
+    height = normalized["height"]
+    frames = normalized["frames"]
+    cfg = normalized["cfg"]
+    seed = normalized["seed"]
+    is_ideogram = normalized["ideogram"]
+    snapback = normalized["snapback"]
+    auto_schedule = normalized["auto_schedule"]
+    sampler = normalized["sampler"]
+    steps = normalized["steps"]
+    knots = normalized["knots"]
+    spark = normalized["spark"]
+    preview_mode = normalized["preview"]
+    references = normalized["refs"]
+    first_frame = normalized["first_frame"]
+    last_frame = normalized["last_frame"]
+    extend_clip = normalized["extend_clip"]
+    extend_frames = normalized["extend_frames"]
+    extend_at = normalized["extend_at"]
+    extend_no_audio = normalized["extend_no_audio"]
+    extend_soft = normalized["extend_soft"]
+    audio = normalized["audio"]
+    loras = normalized["loras"]
+    extra_args = normalized["extra_args"]
+    command = [
+        str(tela),
+        "render",
+        "--models",
+        settings["models_dir"],
+    ]
+    # tela 按命令行顺序解析；preset 文件里的 sampler/steps/cfg/spark 会覆盖
+    # 出现在它之前的同名显式参数，所以 preset 必须先于这些参数发出。
+    if preset:
+        _append_supported_flag(
+            command, "--preset", (preset,), capabilities, warnings, critical=True
+        )
+    if normalized["storyboard_path"]:
+        # 分镜提示词写在 storyboard.json 的每镜 prompt 里；Tela 明确禁止
+        # --shots 与 --prompt 同时出现（"--shots cannot be combined with --prompt"）。
+        command.extend(
+            [
+                "--size",
+                f"{width}x{height}",
+                "--frames",
+                str(frames),
+                "--cfg",
+                str(cfg),
+                "--seed",
+                str(seed),
+            ]
+        )
+    else:
+        command.extend(["--prompt", prompt])
+        if not (is_ideogram and snapback == "on" and references):
+            command.extend(["--size", f"{width}x{height}"])
+        command.extend(
+            [
+                "--frames",
+                str(frames),
+                "--cfg",
+                str(cfg),
+                "--seed",
+                str(seed),
+            ]
+        )
+    if not auto_schedule:
+        command.extend(["--sampler", sampler])
+        # tela 规定 --steps 与 --knots 互斥（后者覆盖前者）。显式 knots 时
+        # 不再传 --steps，避免用户填的步数被引擎静默忽略。
+        if knots:
+            warnings.append(
+                "已提供关键帧间隔 knots，按 tela 规则不再传 --steps；"
+                "实际步数由 knots 的长度决定。"
+            )
+        else:
+            command.extend(["--steps", str(steps)])
+    # Ideogram 4.6 rejects --spark (Spark-H3 block-sparse attention is H3-only;
+    # allowed family options: vae, snapback, canvas, mask, denoise,
+    # diff-diffusion, facefix). Real tela 0.5.26 fails with
+    # "spark=on: unsupported Ideogram 4.6 option" if it is passed.
+    if not is_ideogram:
+        _append_supported_flag(
+            command, "--spark", ("on" if spark else "off",), capabilities, warnings
+        )
+    # Tela 的采样预览是 ANSI 虚拟屏幕；默认 on 才会往管道输出 HUD 帧。
+    _append_supported_flag(
+        command, "--preview", (preview_mode or "on",), capabilities, warnings
+    )
+
+    device = str(settings.get("device", "0"))
+    if device and device != "auto":
+        _append_supported_flag(
+            command,
+            "--device",
+            (device,),
+            capabilities,
+            warnings,
+            critical=True,
+        )
+    for flag, setting_key in (
+        ("--vram-budget", "vram_budget"),
+        ("--ram-budget", "ram_budget"),
+        ("--spill-dir", "spill_dir"),
+    ):
+        value = str(settings.get(setting_key) or "").strip()
+        if flag == "--ram-budget":
+            value = _effective_ram_budget(value)
+        if value:
+            _append_supported_flag(
+                command, flag, (value,), capabilities, warnings
+            )
+    _apply_flag_specs(
+        command, RENDER_FLAG_SPECS, normalized, capabilities, warnings
+    )
+    for reference in references:
+        reference_spec = reference["path"]
+        if h3_ref2va_swap and reference.get("kind") == "video":
+            reference_spec = f"{reference_spec}:{H3_REF2VA_SWAP_GUIDE_SIZE}"
+        elif h3_ref2va_swap and reference.get("kind") == "image":
+            reference_spec = f"{reference_spec}:{H3_REF2VA_SWAP_IMAGE_SIZE}"
+        _append_supported_flag(
+            command,
+            "--ref",
+            (reference_spec,),
+            capabilities,
+            warnings,
+            critical=True,
+        )
+    if is_ideogram:
+        _append_supported_flag(
+            command, "--snapback", (snapback,), capabilities, warnings
+        )
+    if first_frame:
+        _append_supported_flag(
+            command,
+            "--first-frame",
+            (first_frame,),
+            capabilities,
+            warnings,
+            critical=True,
+        )
+    if last_frame:
+        _append_supported_flag(
+            command,
+            "--last-frame",
+            (last_frame,),
+            capabilities,
+            warnings,
+            critical=True,
+        )
+    if normalized["storyboard_path"]:
+        _append_supported_flag(
+            command,
+            "--shots",
+            (f"@{normalized['storyboard_path']}",),
+            capabilities,
+            warnings,
+            critical=True,
+        )
+    if extend_clip:
+        extend_spec = build_extend_spec(
+            extend_clip,
+            frames=extend_frames,
+            at=extend_at,
+            no_audio=extend_no_audio,
+            soft=extend_soft,
+        )
+        _append_supported_flag(
+            command,
+            "--extend",
+            (extend_spec,),
+            capabilities,
+            warnings,
+            critical=True,
+        )
+    if mode != "image":
+        _append_supported_flag(
+            command,
+            "--audio",
+            (audio,),
+            capabilities,
+            warnings,
+        )
+    if loras:
+        for lora in loras:
+            strength = format(lora["strength"], ".6g")
+            suffix = f"{strength}:{lora['modifier']}" if lora["modifier"] else strength
+            _append_supported_flag(
+                command,
+                "--lora",
+                (f"{lora['path']}:{suffix}",),
+                capabilities,
+                warnings,
+                critical=True,
+            )
+    elif preset:
+        # --lora none 会清空 preset 已加载的 LoRA，但 preset 的 4 步调度仍生效，
+        # 结果是「无加速 LoRA 的 4 步渲染」。带 preset 时改为保留内置 LoRA。
+        warnings.append("已选择预设，保留预设内置的 LoRA（不传 --lora none）。")
+    else:
+        _append_supported_flag(
+            command, "--lora", ("none",), capabilities, warnings
+        )
+    _apply_flag_specs(
+        command, RENDER_REPEATED_FLAG_SPECS, normalized, capabilities, warnings
+    )
+    _apply_flag_specs(
+        command, RENDER_TAIL_FLAG_SPECS, normalized, capabilities, warnings
+    )
+    if settings.get("offline"):
+        _append_supported_flag(
+            command, "--offline", (), capabilities, warnings
+        )
+    if extra_args:
+        audited, extra_warnings = _audit_extra_args(
+            extra_args,
+            [item for item in command if item.startswith("-")],
+            capabilities,
+        )
+        command.extend(audited)
+        warnings.extend(extra_warnings)
+    return command
+
+
 def build_render_command(
     payload: dict[str, Any],
     settings: dict[str, Any],
@@ -1169,82 +1512,38 @@ def build_render_command(
             knots=knots,
         )
 
-    structural_warnings: list[str] = []
-    if dit_quant_aligned:
-        structural_warnings.append(
-            f"主模型是预量化 {Path(checkpoint).name}，已将不匹配的 dit 量化自动纠正为 "
-            f"dit={dit_quant_aligned}。"
-        )
-    if text_quant_aligned:
-        structural_warnings.append(
-            "H3 主模型使用 INT8 文本编码器，已将 text=w4a8/int4/w4a4/nvfp4 "
-            "自动纠正为 text=int8。"
-        )
-    if ideogram_sampler_forced:
-        structural_warnings.append(
-            f"Ideogram 4.6 仅支持 euler 采样器，已将 {ideogram_sampler_forced} 自动改为 euler。"
-        )
-    if ideogram_encoder_ignored:
-        structural_warnings.append(
-            f"Ideogram 4.6 使用 Qwen3-VL-8B 文本编码器，已忽略 {ideogram_encoder_ignored}，"
-            "由引擎自动匹配 8B 编码器。"
-        )
-    if ideogram_quant_removed:
-        structural_warnings.append(
-            "Ideogram 4.6 的 dit 量化仅支持 int8 或 bf16，已移除不兼容参数："
-            + "、".join(ideogram_quant_removed)
-            + "。"
-        )
-    if is_ideogram and len(references) > 1:
-        structural_warnings.append(
-            "多参考 Ideogram 编辑已自动关闭 Snapback（--snapback off），"
-            "避免把首图背景贴回融合画面。"
-        )
-    elif is_ideogram and snapback == "on" and references:
-        structural_warnings.append(
-            "单图局部编辑已省略 --size，自动匹配参考图尺寸以启用像素级背景保持（--snapback on）。"
-        )
-    if auto_codec_lora:
-        structural_warnings.append(
-            f"参考编码为 codec，已自动挂载 {auto_codec_lora}（强度 1.0，修饰符 ref）。"
-        )
-    elif ref_tokens.startswith("codec") and not preset and not any(
-        "codecopsd" in Path(item["path"]).name.lower() for item in loras
-    ):
-        structural_warnings.append(
-            "参考编码为 codec，但未找到 CodecOPSD LoRA；请安装 codecopsd_*.safetensors 到 loras 目录。"
-        )
-    if preview_mode == "off":
-        structural_warnings.append(
-            "已关闭采样预览（--preview off）：实时画面与 HUD 进度将不可用。"
-        )
-    if video_swap:
-        if h3_ref2va_swap:
-            if auto_swap_lora:
-                structural_warnings.append(
-                    f"H3 Ref2VA 换人已自动挂载 {auto_swap_lora}（6 步加速）。"
-                )
-            elif not loras and preset != "anyflow2-ref2va":
-                structural_warnings.append(
-                    "H3 Ref2VA 换人没有 Pika 6 步 LoRA；建议安装 "
-                    f"{H3_REF2VA_SWAP_LORA} 并使用 6 步 Pika 参数。"
-                )
-        megapixels = width * height / 1_000_000
-        if megapixels > CHARACTER_SWAP_RECOMMENDED_MEGAPIXELS * 1.3:
-            structural_warnings.append(
-                f"当前换人输出约 {megapixels:.2f} MP，高于推荐的 "
-                f"{CHARACTER_SWAP_RECOMMENDED_MEGAPIXELS:.2f} MP；"
-                "首测建议降低到 0.57 MP 附近。"
-            )
-    if storyboard:
-        if window_frames not in {"", "0"} or window_overlap not in {"", "0"}:
-            structural_warnings.append(
-                "故事板由 Tela 按分镜逐段渲染，已忽略手动窗口帧数/重叠设置。"
-            )
-        window_frames = ""
-        window_overlap = ""
-        window_rope = ""
-        window_blend = ""
+    (
+        structural_warnings,
+        window_frames,
+        window_overlap,
+        window_rope,
+        window_blend,
+    ) = _build_structural_warnings(
+        checkpoint=checkpoint,
+        dit_quant_aligned=dit_quant_aligned,
+        text_quant_aligned=text_quant_aligned,
+        ideogram_sampler_forced=ideogram_sampler_forced,
+        ideogram_encoder_ignored=ideogram_encoder_ignored,
+        ideogram_quant_removed=ideogram_quant_removed,
+        is_ideogram=is_ideogram,
+        references=references,
+        snapback=snapback,
+        auto_codec_lora=auto_codec_lora,
+        ref_tokens=ref_tokens,
+        preset=preset,
+        loras=loras,
+        preview_mode=preview_mode,
+        video_swap=video_swap,
+        h3_ref2va_swap=h3_ref2va_swap,
+        auto_swap_lora=auto_swap_lora,
+        width=width,
+        height=height,
+        storyboard=storyboard,
+        window_frames=window_frames,
+        window_overlap=window_overlap,
+        window_rope=window_rope,
+        window_blend=window_blend,
+    )
 
     (
         window_frames,
@@ -1410,203 +1709,9 @@ def build_render_command(
         warnings.append(
             f"水印将在 Tela 完成后由 ffmpeg 叠加到右下角：{watermark['text']}"
         )
-    command = [
-        str(tela),
-        "render",
-        "--models",
-        settings["models_dir"],
-    ]
-    # tela 按命令行顺序解析；preset 文件里的 sampler/steps/cfg/spark 会覆盖
-    # 出现在它之前的同名显式参数，所以 preset 必须先于这些参数发出。
-    if preset:
-        _append_supported_flag(
-            command, "--preset", (preset,), capabilities, warnings, critical=True
-        )
-    if normalized["storyboard_path"]:
-        # 分镜提示词写在 storyboard.json 的每镜 prompt 里；Tela 明确禁止
-        # --shots 与 --prompt 同时出现（"--shots cannot be combined with --prompt"）。
-        command.extend(
-            [
-                "--size",
-                f"{width}x{height}",
-                "--frames",
-                str(frames),
-                "--cfg",
-                str(cfg),
-                "--seed",
-                str(seed),
-            ]
-        )
-    else:
-        command.extend(["--prompt", prompt])
-        if not (is_ideogram and snapback == "on" and references):
-            command.extend(["--size", f"{width}x{height}"])
-        command.extend(
-            [
-                "--frames",
-                str(frames),
-                "--cfg",
-                str(cfg),
-                "--seed",
-                str(seed),
-            ]
-        )
-    if not auto_schedule:
-        command.extend(["--sampler", sampler])
-        # tela 规定 --steps 与 --knots 互斥（后者覆盖前者）。显式 knots 时
-        # 不再传 --steps，避免用户填的步数被引擎静默忽略。
-        if knots:
-            warnings.append(
-                "已提供关键帧间隔 knots，按 tela 规则不再传 --steps；"
-                "实际步数由 knots 的长度决定。"
-            )
-        else:
-            command.extend(["--steps", str(steps)])
-    # Ideogram 4.6 rejects --spark (Spark-H3 block-sparse attention is H3-only;
-    # allowed family options: vae, snapback, canvas, mask, denoise,
-    # diff-diffusion, facefix). Real tela 0.5.26 fails with
-    # "spark=on: unsupported Ideogram 4.6 option" if it is passed.
-    if not is_ideogram:
-        _append_supported_flag(
-            command, "--spark", ("on" if spark else "off",), capabilities, warnings
-        )
-    # Tela 的采样预览是 ANSI 虚拟屏幕；默认 on 才会往管道输出 HUD 帧。
-    _append_supported_flag(
-        command, "--preview", (preview_mode or "on",), capabilities, warnings
+    command = _assemble_render_command(
+        tela, normalized, capabilities, warnings, settings, h3_ref2va_swap
     )
-
-    device = str(settings.get("device", "0"))
-    if device and device != "auto":
-        _append_supported_flag(
-            command,
-            "--device",
-            (device,),
-            capabilities,
-            warnings,
-            critical=True,
-        )
-    for flag, setting_key in (
-        ("--vram-budget", "vram_budget"),
-        ("--ram-budget", "ram_budget"),
-        ("--spill-dir", "spill_dir"),
-    ):
-        value = str(settings.get(setting_key) or "").strip()
-        if flag == "--ram-budget":
-            value = _effective_ram_budget(value)
-        if value:
-            _append_supported_flag(
-                command, flag, (value,), capabilities, warnings
-            )
-    _apply_flag_specs(
-        command, RENDER_FLAG_SPECS, normalized, capabilities, warnings
-    )
-    for reference in references:
-        reference_spec = reference["path"]
-        if h3_ref2va_swap and reference.get("kind") == "video":
-            reference_spec = f"{reference_spec}:{H3_REF2VA_SWAP_GUIDE_SIZE}"
-        elif h3_ref2va_swap and reference.get("kind") == "image":
-            reference_spec = f"{reference_spec}:{H3_REF2VA_SWAP_IMAGE_SIZE}"
-        _append_supported_flag(
-            command,
-            "--ref",
-            (reference_spec,),
-            capabilities,
-            warnings,
-            critical=True,
-        )
-    if is_ideogram:
-        _append_supported_flag(
-            command, "--snapback", (snapback,), capabilities, warnings
-        )
-    if first_frame:
-        _append_supported_flag(
-            command,
-            "--first-frame",
-            (first_frame,),
-            capabilities,
-            warnings,
-            critical=True,
-        )
-    if last_frame:
-        _append_supported_flag(
-            command,
-            "--last-frame",
-            (last_frame,),
-            capabilities,
-            warnings,
-            critical=True,
-        )
-    if normalized["storyboard_path"]:
-        _append_supported_flag(
-            command,
-            "--shots",
-            (f"@{normalized['storyboard_path']}",),
-            capabilities,
-            warnings,
-            critical=True,
-        )
-    if extend_clip:
-        extend_spec = build_extend_spec(
-            extend_clip,
-            frames=extend_frames,
-            at=extend_at,
-            no_audio=extend_no_audio,
-            soft=extend_soft,
-        )
-        _append_supported_flag(
-            command,
-            "--extend",
-            (extend_spec,),
-            capabilities,
-            warnings,
-            critical=True,
-        )
-    if mode != "image":
-        _append_supported_flag(
-            command,
-            "--audio",
-            (audio,),
-            capabilities,
-            warnings,
-        )
-    if loras:
-        for lora in loras:
-            strength = format(lora["strength"], ".6g")
-            suffix = f"{strength}:{lora['modifier']}" if lora["modifier"] else strength
-            _append_supported_flag(
-                command,
-                "--lora",
-                (f"{lora['path']}:{suffix}",),
-                capabilities,
-                warnings,
-                critical=True,
-            )
-    elif preset:
-        # --lora none 会清空 preset 已加载的 LoRA，但 preset 的 4 步调度仍生效，
-        # 结果是「无加速 LoRA 的 4 步渲染」。带 preset 时改为保留内置 LoRA。
-        warnings.append("已选择预设，保留预设内置的 LoRA（不传 --lora none）。")
-    else:
-        _append_supported_flag(
-            command, "--lora", ("none",), capabilities, warnings
-        )
-    _apply_flag_specs(
-        command, RENDER_REPEATED_FLAG_SPECS, normalized, capabilities, warnings
-    )
-    _apply_flag_specs(
-        command, RENDER_TAIL_FLAG_SPECS, normalized, capabilities, warnings
-    )
-    if settings.get("offline"):
-        _append_supported_flag(
-            command, "--offline", (), capabilities, warnings
-        )
-    if extra_args:
-        audited, extra_warnings = _audit_extra_args(
-            extra_args,
-            [item for item in command if item.startswith("-")],
-            capabilities,
-        )
-        command.extend(audited)
-        warnings.extend(extra_warnings)
     command.extend(["-o", str(output_path)])
     normalized["warnings"] = list(dict.fromkeys(warnings))
     metrics = estimate_render_metrics(normalized)
