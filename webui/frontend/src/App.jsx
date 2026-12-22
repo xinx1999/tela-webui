@@ -865,7 +865,6 @@ export default function App() {
     if (!recipe?.creative) return;
     const savedLoras = Array.isArray(recipe.loras) ? recipe.loras : [];
     const nextLoras = new Map();
-    let missing = 0;
     for (const item of models.loras) {
       const entry = savedLoras.find((candidate) => candidate.path === item.path);
       nextLoras.set(item.path, {
@@ -874,7 +873,7 @@ export default function App() {
         modifier: entry?.modifier || "",
       });
     }
-    missing = savedLoras.filter((entry) => !models.loras.some((item) => item.path === entry.path)).length;
+    const missing = savedLoras.filter((entry) => !models.loras.some((item) => item.path === entry.path)).length;
     const recipeMode = recipe.creative.mode || DEFAULTS.mode;
     setCreative({
       ...DEFAULTS,

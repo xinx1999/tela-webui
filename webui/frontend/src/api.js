@@ -1,6 +1,6 @@
 export async function api(path, options = {}) {
   const response = await fetch(path, { cache: "no-store", ...options });
-  let payload = null;
+  let payload;
   try {
     payload = await response.json();
   } catch {

@@ -31,10 +31,6 @@ export function RefModPicker({ value, onChange, refmods = [], onManage }) {
   const rows = parseRows(value);
   const available = refmods.filter((item) => item.valid);
   const names = available.map((item) => item.name);
-  const labelOf = (name) => {
-    const found = available.find((item) => item.name === name);
-    return found ? (found.label || found.name) : name;
-  };
 
   const patchRow = (index, patch) => {
     const next = rows.map((row, current) => current === index ? { ...row, ...patch } : row);

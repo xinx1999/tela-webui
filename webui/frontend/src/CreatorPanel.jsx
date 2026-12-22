@@ -2,7 +2,7 @@ import React, { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   SAMPLERS, ASPECTS, basename, shortName, toast, formatBytes,
-  alignedResolution, nearestAlignedFrames,
+  nearestAlignedFrames,
   H3_MAX_SINGLE_PASS_FRAMES, countPromptBeats, recommendedLongVideoBeats,
   DEFAULT_VIDEO_MEGAPIXELS, megapixelOptionsForMode, normalizeMegapixels,
 } from "./api.js";
@@ -22,11 +22,9 @@ const LibraryAssetPicker = lazy(() => import("./LibraryAssetPicker.jsx").then((m
 import { moveItem, useDragSort } from "./useDragSort.js";
 import {
   promptFromTemplate,
-  storyboardMaxShotFrames,
   storyboardSeconds,
   templatesForWorkflow,
 } from "./storyboard.js";
-import { WORKFLOW_GUIDES } from "./workflowGuides.js";
 import { WORKFLOWS, getWorkflow } from "./workflows.js";
 
 import {

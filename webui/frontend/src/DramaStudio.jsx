@@ -1,12 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   api, postJson, toast, basename, alignFramesUp,
-  ASPECTS, VIDEO_MEGAPIXELS, SAMPLERS, normalizeMegapixels,
+  ASPECTS, VIDEO_MEGAPIXELS, SAMPLERS,
 } from "./api.js";
 import { ConfirmDialog } from "./ConfirmDialog.jsx";
 import { Select } from "./Select.jsx";
 import { Pagination, usePagination } from "./Pagination.jsx";
-import { useFocusTrap } from "./useFocusTrap.js";
 import { LibraryAssetPicker } from "./LibraryAssetPicker.jsx";
 import {
   DRAMA_TABS,
@@ -16,8 +15,6 @@ import {
   buildKeyframePayload,
   buildSingleShotPayload,
   buildStoryboardPayload,
-  composeExtensionPrompt,
-  composeShotPrompt,
   createCharacter,
   createDramaProject,
   createEpisodeFromProject,
@@ -76,7 +73,7 @@ export function DramaStudio({
   onOpenJob,
 }) {
   const [projects, setProjects] = useState([]);
-  const [seriesLibrary, setSeriesLibrary] = useState([]);
+  const [, setSeriesLibrary] = useState([]);
   const seriesLibraryRef = useRef([]);
   const [project, setProject] = useState(null);
   const [activeTab, setActiveTab] = useState("characters");

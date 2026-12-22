@@ -1,5 +1,4 @@
-import React, { useEffect, useState } from "react";
-import { createPortal } from "react-dom";
+import React from "react";
 import {
   ASPECTS, alignedResolution, H3_MAX_SINGLE_PASS_FRAMES,
   countPromptBeats, recommendedLongVideoBeats,
@@ -7,7 +6,6 @@ import {
 import { isCharacterSwapModel } from "./ModelPanel.jsx";
 import { storyboardMaxShotFrames } from "./storyboard.js";
 import { WORKFLOW_GUIDES } from "./workflowGuides.js";
-import { getWorkflow } from "./workflows.js";
 
 export const WIZARD_STEPS = [
   { id: 1, title: "选择工作流", hint: "选择创作页面" },

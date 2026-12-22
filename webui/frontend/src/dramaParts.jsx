@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { api, alignFramesUp, normalizeMegapixels } from "./api.js";
+import { alignFramesUp, normalizeMegapixels } from "./api.js";
 import { Select } from "./Select.jsx";
 import { Pagination, usePagination } from "./Pagination.jsx";
 import { useFocusTrap } from "./useFocusTrap.js";
