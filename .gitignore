@@ -22,3 +22,7 @@ __pycache__/
 .workbuddy-ai/
 .workbuddy/
 .pytest_cache/
+
+# 本地参考仓库与浏览器测试产物
+_repos/
+.playwright-cli/

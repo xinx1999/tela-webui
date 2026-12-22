@@ -1,0 +1,18 @@
+# Normalize line endings across platforms; avoid LF/CRLF churn on Windows.
+* text=auto
+
+# Binary assets must never be line-ending normalized.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.svg binary
+*.ico binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.safetensors binary
+*.exe binary
+*.dll binary
+*.bat text eol=crlf
+*.sh text eol=lf
