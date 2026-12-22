@@ -13,28 +13,35 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
+from webui.ai_prompts import (
+    _ai_models_endpoint,
+    _extract_ai_models,
+    ai_output_language_ok,
+    ai_prompt_invalid_retention_words,
+    ai_prompt_schema,
+    ai_prompt_segment_count,
+    has_bare_ai_prompt_separator,
+    parse_ai_prompt_sections,
+    split_ai_prompt_beats,
+)
+from webui.core import H3_BASIC_SECTIONS, H3_PROMPT_MAX_CHARS, H3_REFERENCE_SECTIONS
+from webui.media import _find_watermark_font, build_watermark_filter
+from webui.models import scan_model_directory
+from webui.render_flags import (
+    _parse_controlnet,
+    _parse_watermark_options,
+    estimate_render_metrics,
+    strip_prompt_placeholder_labels,
+)
 from webui.server import (
     App,
     ApiError,
     DramaProjectStore,
     DramaSeriesStore,
-    H3_BASIC_SECTIONS,
-    H3_PROMPT_MAX_CHARS,
-    H3_REFERENCE_SECTIONS,
     JobManager,
     SettingsStore,
-    _ai_models_endpoint,
     _ai_settings_from_payload,
-    _extract_ai_models,
-    _find_watermark_font,
-    _parse_controlnet,
-    _parse_watermark_options,
-    _validate_budget,
     ai_generate_allows_segments,
-    ai_output_language_ok,
-    ai_prompt_invalid_retention_words,
-    ai_prompt_schema,
-    ai_prompt_segment_count,
     ai_prompt_section_names,
     ai_prompt_validation_issues,
     apply_watermark_to_file,
@@ -43,22 +50,16 @@ from webui.server import (
     build_upscale_command,
     precheck_upscale_payload,
     preview_render_command,
-    build_watermark_filter,
     collect_drama_job_ids,
     clean_ai_prompt,
     diagnose_job_error,
-    estimate_render_metrics,
     extract_video_frame,
-    has_bare_ai_prompt_separator,
     normalize_explicit_ai_segments,
-    parse_ai_prompt_sections,
     parse_presets,
     precheck_render_payload,
     requested_ai_segment_count,
-    scan_model_directory,
-    split_ai_prompt_beats,
-    strip_prompt_placeholder_labels,
 )
+from webui.settings import _validate_budget
 from webui.model_files import compute_model_readiness
 from webui.engine_upgrade import check_latest, select_windows_asset
 from webui import engine_upgrade, tela_pull
@@ -992,7 +993,7 @@ class DramaSeriesTests(unittest.TestCase):
             self.assertTrue(store.delete(created["id"])["ok"])
 
     def test_project_normalize_accepts_series_id_and_legacy_without_it(self) -> None:
-        from webui.server import _normalize_drama_project, _normalize_drama_series
+        from webui.drama import _normalize_drama_project, _normalize_drama_series
 
         series = _normalize_drama_series({"title": "剧名"})
         linked = _normalize_drama_project({"title": "剧名·第一集", "series_id": series["id"]})
@@ -1010,7 +1011,7 @@ class DramaSeriesTests(unittest.TestCase):
 
 class PreflightAggregationTests(unittest.TestCase):
     def test_missing_refs_are_aggregated_not_repeated_per_shot(self) -> None:
-        from webui.server import validate_drama_project
+        from webui.drama import validate_drama_project
 
         project = {
             "model": {"checkpoint": "m.safetensors"},
@@ -1056,7 +1057,7 @@ class PreflightAggregationTests(unittest.TestCase):
 
 class KeyframeFieldTests(unittest.TestCase):
     def test_project_store_keeps_keyframe_fields(self) -> None:
-        from webui.server import _drama_shot
+        from webui.drama import _drama_shot
 
         shot = _drama_shot({
             "prompt": "特写",
