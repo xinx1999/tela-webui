@@ -84,6 +84,9 @@ export function DramaStudio({
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [saveError, setSaveError] = useState("");
+  const [seriesSyncError, setSeriesSyncError] = useState("");
+  const seriesSyncErrorRef = useRef("");
+  const lastSeriesSyncAlertRef = useRef("");
   const lastAutosaveAlertRef = useRef("");
   const [watchers, setWatchers] = useState([]);
   const [busy, setBusy] = useState({});
@@ -273,6 +276,7 @@ export function DramaStudio({
 
   const persistNow = useCallback(async (snapshot = projectRef.current, { quiet = true } = {}) => {
     if (!snapshot?.id) return null;
+    seriesSyncErrorRef.current = "";
     const revision = revisionRef.current;
     saveCountRef.current += 1;
     setSaving(true);
@@ -302,9 +306,25 @@ export function DramaStudio({
           ));
           seriesLibraryRef.current = nextLibrary;
           setSeriesLibrary(nextLibrary);
-        } catch {
-          // Series sync is best-effort; the episode itself is already saved.
+          setSeriesSyncError("");
+          lastSeriesSyncAlertRef.current = "";
+        } catch (error) {
+          // 本集已落盘，但系列级资产没更新；必须告诉用户，否则其他分集看起来“改了没生效”。
+          const message = error?.message || "未知错误";
+          seriesSyncErrorRef.current = message;
+          setSeriesSyncError(message);
+          if (!quiet || lastSeriesSyncAlertRef.current !== message) {
+            lastSeriesSyncAlertRef.current = message;
+            toast(
+              `本集已保存，但系列资产同步失败：${message}。其他分集暂时看不到本次修改，请再次保存重试。`,
+              "error",
+              8000
+            );
+          }
         }
+      } else {
+        setSeriesSyncError("");
+        lastSeriesSyncAlertRef.current = "";
       }
       setProjects((previous) => previous.map((item) => (
         item.id === saved.id ? saved : item
@@ -593,7 +613,9 @@ export function DramaStudio({
 
   const saveProjectNow = useCallback(() => runBusy("save-project", async () => {
     await persistNow(projectRef.current, { quiet: false });
-    toast("短剧项目已保存。", "success", 3200);
+    if (!seriesSyncErrorRef.current) {
+      toast("短剧项目已保存。", "success", 3200);
+    }
   }), [persistNow, runBusy]);
 
   // Ctrl/Cmd+S 保存当前短剧项目（由 App 统一派发事件）。
@@ -1745,19 +1767,29 @@ export function DramaStudio({
             />
             <button
               type="button"
-              className={`drama-save-chip${dirty ? " dirty" : ""}${saveError ? " error" : ""}`}
+              className={`drama-save-chip${dirty ? " dirty" : ""}${saveError || seriesSyncError ? " error" : ""}`}
               onClick={saveProjectNow}
               disabled={saving}
-              title={saveError ? `自动保存失败：${saveError}\n点击手动保存重试` : dirty ? "点击保存项目" : "所有修改已保存"}
+              title={
+                saveError
+                  ? `自动保存失败：${saveError}\n点击手动保存重试`
+                  : seriesSyncError
+                    ? `本集已保存，但系列资产同步失败：${seriesSyncError}\n点击重试同步`
+                    : dirty
+                      ? "点击保存项目"
+                      : "所有修改已保存"
+              }
             >
               <span className="dot" aria-hidden="true" />
               {saving
                 ? "保存中…"
                 : saveError
                   ? "自动保存失败 · 点击重试"
-                  : dirty
-                    ? "未保存 · 点击保存"
-                    : "已保存"}
+                  : seriesSyncError
+                    ? "已保存 · 系列未同步 · 点击重试"
+                    : dirty
+                      ? "未保存 · 点击保存"
+                      : "已保存"}
             </button>
           </div>
           <div className="drama-head-meta">
