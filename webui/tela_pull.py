@@ -19,6 +19,88 @@ from typing import Any
 
 MAX_LOG_LINES = 200
 
+# 老板要求：模型只要 INT8 / INT4 / 约 20g 的档位，不要 40g 的 BF16 大模型。
+# 40g 档对应 dit 的 bf16（约 40 GB）；INT8 的 text 编码器约 27 GB 属于保留档位。
+# 这里按「格式 + 字节数」双条件识别，任何一边命中都视为超大档过滤掉。
+HEAVY_FORMAT = "bf16"
+HEAVY_BYTES_THRESHOLD = 32 * 1024**3  # 32 GiB 以上视为 40g 档
+
+# 每个配方组件的用途说明，供「要下哪些模型」弹框展示。
+COMPONENT_PURPOSE = {
+    "dit": "主模型（DiT）：真正生成画面/视频的扩散主干，决定画质与运动。INT8 约 20 GB，INT4 约 11 GB，BF16 约 40 GB（已隐藏）。",
+    "text": "文本编码器（Qwen3-VL 32B）：把提示词转成模型能理解的条件；视频配方必需的组件。",
+    "vae-video": "视频 VAE：把潜空间结果解码成视频帧；画面色彩与细节由它决定。",
+    "vae-audio": "音频 VAE（BigVGAN）：把潜空间结果解码成同步音频；视频配方必需。",
+}
+
+# WebUI 创作向导实际用到、但不在官方配方里的模型（用途 + 识别关键词 + 获取提示）。
+# 用于在弹框中展示「项目要用哪些」，而不是凭空罗列。
+PROJECT_MODELS = [
+    {
+        "key": "h3-image-int8",
+        "name": "H3-Image 主模型（INT8）",
+        "purpose": "图片创作主模型，固定 INT8；内置 6 步 PDD Euler 调度，不挂 LoRA、不切 INT4。",
+        "match": ["h3_image", "h3-image"],
+        "source": "Comfy-Org/MiniMax-H3-Image",
+    },
+    {
+        "key": "h3-fl2va-int8",
+        "name": "H3-FL2VA 主模型（INT8）",
+        "purpose": "文生视频 / 首尾帧的 INT8 主模型；4 步 AnyFlow2 与 8 步 Turbo 配方都用。",
+        "match": ["fl2va", "fl2v"],
+        "source": "Comfy-Org/MiniMax-H3",
+    },
+    {
+        "key": "h3-fl2va-int4",
+        "name": "H3-FL2VA 主模型（INT4）",
+        "purpose": "低显存档主模型；用 :branch 修饰 LoRA，不能挂 :fold。",
+        "match": ["fl2va-int4", "fl2va_int4"],
+        "source": "sfumato-ai/MiniMax-H3-INT4",
+    },
+    {
+        "key": "h3-ref2va",
+        "name": "H3-Ref2VA 主模型（INT8）",
+        "purpose": "参考视频 / 视频换人主模型；配合 Pika Ref2VA 6 步 LoRA 使用。",
+        "match": ["ref2va", "singularity"],
+        "source": "Comfy-Org/MiniMax-H3",
+    },
+    {
+        "key": "ideogram-int8",
+        "name": "Ideogram 4.6 主模型（INT8）",
+        "purpose": "CFG-free 12 步 Euler 生图 / 零掩码编辑；需 Flux.2 VAE 与 Qwen3-VL-8B。",
+        "match": ["ideogram"],
+        "source": "ideogram-ai/Ideogram-4.6-dev-Comfy",
+    },
+    {
+        "key": "anyflow2-lora",
+        "name": "AnyFlow2 4 步 LoRA",
+        "purpose": "官方 4 步视频加速 LoRA；INT8 配 :fold，画质优先。",
+        "match": ["anyflow2"],
+        "source": "sfumato-ai / HuggingFace",
+    },
+    {
+        "key": "pika-lora",
+        "name": "Pika 6 步 LoRA",
+        "purpose": "官方 Ref2VA 换人配方；视频换人锁定 6 步。",
+        "match": ["pika"],
+        "source": "Comfy-Org/MiniMax-H3",
+    },
+    {
+        "key": "turbo-lora",
+        "name": "Turbo 8 步 LoRA",
+        "purpose": "8 步视频加速 LoRA；文生视频 / 首尾帧通用。",
+        "match": ["turbo", "lightx2v"],
+        "source": "Comfy-Org/MiniMax-H3",
+    },
+    {
+        "key": "upscaler",
+        "name": "超分模型（RelayVSR / SeedVR2）",
+        "purpose": "独立超分工作台使用，不加载主模型；放大已有图片或视频。",
+        "match": ["relayvsr", "seedvr2"],
+        "source": "HuggingFace / ModelScope",
+    },
+]
+
 _lock = threading.RLock()
 _state: dict[str, Any] = {
     "status": "idle",
@@ -60,7 +142,31 @@ def recipes_path(tela_path: str) -> Path | None:
     return None
 
 
-def list_recipes(tela_path: str) -> dict[str, Any]:
+def is_heavy_variant(variant: dict[str, Any]) -> bool:
+    """40g 档判定：BF16 格式或体积超过阈值，按老板要求不展示、不下载。"""
+    if str(variant.get("format") or "").strip().lower() == HEAVY_FORMAT:
+        return True
+    try:
+        return int(variant.get("bytes") or 0) > HEAVY_BYTES_THRESHOLD
+    except (TypeError, ValueError):
+        return False
+
+
+def _variant_installed(models_dir: str, variant: dict[str, Any]) -> bool:
+    dest = str(variant.get("dest") or "").strip()
+    if not models_dir or not dest:
+        return False
+    try:
+        target = (Path(models_dir) / dest).resolve()
+        root = Path(models_dir).resolve()
+    except OSError:
+        return False
+    if root != target and root not in target.parents:
+        return False  # 配方 dest 越界时不认作已安装
+    return target.is_file()
+
+
+def list_recipes(tela_path: str, models_dir: str = "") -> dict[str, Any]:
     path = recipes_path(tela_path)
     if not path:
         return {
@@ -84,8 +190,12 @@ def list_recipes(tela_path: str) -> dict[str, Any]:
             if not isinstance(comp, dict):
                 continue
             variants: list[dict[str, Any]] = []
+            hidden_formats: list[str] = []
             for variant in comp.get("variants") or []:
                 if not isinstance(variant, dict):
+                    continue
+                if is_heavy_variant(variant):
+                    hidden_formats.append(str(variant.get("format") or ""))
                     continue
                 variants.append(
                     {
@@ -95,6 +205,7 @@ def list_recipes(tela_path: str) -> dict[str, Any]:
                         "dest": str(variant.get("dest") or ""),
                         "bytes": int(variant.get("bytes") or 0),
                         "sha256": str(variant.get("sha256") or ""),
+                        "installed": _variant_installed(models_dir, variant),
                     }
                 )
             auto = comp.get("auto") if isinstance(comp.get("auto"), dict) else {}
@@ -103,6 +214,8 @@ def list_recipes(tela_path: str) -> dict[str, Any]:
                     "name": str(comp.get("name") or ""),
                     "default": str(comp.get("default") or ""),
                     "auto": {str(k): str(v) for k, v in auto.items()},
+                    "purpose": COMPONENT_PURPOSE.get(str(comp.get("name") or ""), ""),
+                    "hidden_formats": hidden_formats,
                     "variants": variants,
                 }
             )
@@ -118,7 +231,87 @@ def list_recipes(tela_path: str) -> dict[str, Any]:
                 "components": components,
             }
         )
-    return {"ok": True, "path": str(path), "recipes": recipes, "status": status()}
+    return {
+        "ok": True,
+        "path": str(path),
+        "recipes": recipes,
+        "models_dir": models_dir,
+        "status": status(),
+    }
+
+
+def scan_local_models(models_dir: str) -> list[dict[str, Any]]:
+    """列出模型根目录里已下载的文件，供弹框展示「本地有哪些」。"""
+    if not models_dir:
+        return []
+    root: Path
+    try:
+        root = Path(models_dir).resolve()
+    except OSError:
+        return []
+    if not root.is_dir():
+        return []
+    local: list[dict[str, Any]] = []
+    try:
+        candidates = sorted(root.rglob("*"), key=lambda item: str(item).lower())
+    except OSError:
+        return []
+    for candidate in candidates:
+        try:
+            if not candidate.is_file() or candidate.suffix.lower() != ".safetensors":
+                continue
+            relative = candidate.relative_to(root).as_posix()
+            size = candidate.stat().st_size
+        except (OSError, ValueError):
+            continue
+        if ".part" in candidate.name:
+            continue
+        local.append(
+            {
+                "name": candidate.name,
+                "relative": relative,
+                "size": size,
+                "role": _local_role(relative),
+            }
+        )
+    return local
+
+
+def _local_role(relative: str) -> str:
+    lowered = relative.lower()
+    if "text_encoders" in lowered or "qwen" in lowered:
+        return "文本编码器"
+    if "vae" in lowered and "audio" in lowered:
+        return "音频 VAE"
+    if "vae" in lowered:
+        return "视频 VAE"
+    if "loras" in lowered:
+        return "LoRA"
+    if "diffusion_models" in lowered or lowered.startswith("dit/"):
+        return "主模型"
+    return "其他"
+
+
+def project_model_status(local: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """标注项目用到的模型在本地是否已出现（按文件名关键词判断）。"""
+    names = [str(item.get("name") or "").lower() for item in local]
+    result: list[dict[str, Any]] = []
+    for entry in PROJECT_MODELS:
+        matched = [
+            name for name in names
+            if any(str(keyword).lower() in name for keyword in entry["match"])
+        ]
+        result.append(
+            {
+                "key": entry["key"],
+                "name": entry["name"],
+                "purpose": entry["purpose"],
+                "source": entry["source"],
+                "installed": bool(matched),
+                "local_names": matched[:3],
+            }
+        )
+    return result
 
 
 def arch_class(cc: int) -> str:
@@ -146,9 +339,12 @@ def plan_pull(
     arch = arch_class(cc) if gpu_mode == "auto" else ""
     plan: list[dict[str, Any]] = []
     for comp in recipe.get("components") or []:
-        variants = comp.get("variants") or []
+        # 40g 档不参与下载计划；即使配方 auto/default 指向它也要回落到最小可用档。
+        variants = [item for item in (comp.get("variants") or []) if not is_heavy_variant(item)]
         by_format = {item["format"]: item for item in variants}
         fmt = quant.get(comp["name"]) or (comp.get("auto") or {}).get(arch) or comp.get("default")
+        if is_heavy_variant({"format": fmt}):
+            fmt = ""
         variant = by_format.get(fmt) or (variants[0] if variants else None)
         if not variant:
             continue
@@ -209,6 +405,10 @@ def start_pull(
         raise RuntimeError(f"未知配方：{recipe_name}")
     raw_quant = payload.get("quant") if isinstance(payload.get("quant"), dict) else {}
     quant = {str(k): str(v) for k, v in raw_quant.items() if str(v).strip()}
+    # 拒绝通过 quant 参数指定 40g 档，保持与弹框过滤一致。
+    for component, fmt in quant.items():
+        if str(fmt).strip().lower() == HEAVY_FORMAT:
+            raise RuntimeError(f"组件 {component} 的 {HEAVY_FORMAT} 属于 40g 档，按配置不允许下载。")
     plan = plan_pull(recipe, gpu, cc, quant)
     total = sum(item["bytes"] for item in plan)
     if not tela_path or not Path(tela_path).is_file():

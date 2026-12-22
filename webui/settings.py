@@ -325,6 +325,8 @@ class SettingsStore:
             "serve_start_free": os.environ.get("TELA_SERVE_START_FREE", "1") == "1",
             "serve_idle_unload_seconds": os.environ.get("TELA_SERVE_IDLE_UNLOAD", "300"),
             "serve_allow_local_paths": False,
+            # 开启后 tela serve 显式使用本地模型目录（配方下载也落地于此）。
+            "serve_use_local_models": os.environ.get("TELA_SERVE_USE_LOCAL_MODELS", "1") == "1",
             "serve_api_key": os.environ.get("TELA_API_KEY", ""),
             "serve_cors_origin": os.environ.get("TELA_CORS_ORIGIN", ""),
         }
@@ -405,6 +407,8 @@ class SettingsStore:
                 candidate["serve_idle_unload_seconds"] = str(idle)
             if "serve_allow_local_paths" in incoming:
                 candidate["serve_allow_local_paths"] = bool(incoming["serve_allow_local_paths"])
+            if "serve_use_local_models" in incoming:
+                candidate["serve_use_local_models"] = bool(incoming["serve_use_local_models"])
             if "serve_cors_origin" in incoming:
                 candidate["serve_cors_origin"] = str(incoming["serve_cors_origin"] or "").strip()[:500]
             if incoming.get("serve_api_key_clear"):

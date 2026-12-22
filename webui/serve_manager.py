@@ -51,7 +51,12 @@ def build_serve_command(settings: dict[str, Any], listen: str) -> list[str]:
     tela = str(settings.get("tela_path") or "")
     if not tela or not Path(tela).is_file():
         raise ApiError("找不到 Tela 可执行文件，请先在“模型路径”中配置。", 409)
-    command = [tela, "serve", "--models", str(settings.get("models_dir") or ""), "--listen", listen]
+    command = [tela, "serve"]
+    # 「本地模型用于常驻」开关：开启时显式把本地模型目录交给 serve；
+    # 关闭时不传 --models，让引擎使用自己的默认位置。
+    if settings.get("serve_use_local_models", True):
+        command.extend(["--models", str(settings.get("models_dir") or "")])
+    command.extend(["--listen", listen])
     if settings.get("serve_start_free"):
         command.append("--start-free")
     try:

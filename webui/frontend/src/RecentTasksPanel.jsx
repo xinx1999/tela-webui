@@ -81,15 +81,21 @@ function RecentTaskRow({ job, selected, onSelect }) {
   );
 }
 
-export function RecentTasksPanel({ jobs = [], selectedJobId, onSelect, onNavigate }) {
+export function RecentTasksPanel({ jobs = [], selectedJobId, onSelect, onNavigate, collapsed = false, onToggleCollapsed }) {
   const recentJobs = jobs.slice(0, 10);
 
   return (
-    <aside className="right-column recent-tasks-column">
+    <aside className={`right-column recent-tasks-column${collapsed ? " is-collapsed" : ""}`}>
+      <button type="button" className="recent-collapse-toggle" onClick={onToggleCollapsed} title="展开最近任务">
+        <span>最近任务</span><span aria-hidden="true">‹</span>
+      </button>
       <section className="panel recent-tasks-panel">
         <div className="panel-heading">
           <div><span className="eyebrow">RECENT</span><h2>最近任务</h2></div>
-          <button type="button" className="mini-button" onClick={() => onNavigate?.("library")}>全部</button>
+          <div className="recent-heading-actions">
+            <button type="button" className="mini-button" onClick={() => onNavigate?.("library")}>全部</button>
+            <button type="button" className="mini-button" onClick={onToggleCollapsed} title="收起最近任务" aria-label="收起最近任务">›</button>
+          </div>
         </div>
         <div className="recent-tasks-list">
           {recentJobs.length ? recentJobs.map((job) => (

@@ -458,8 +458,17 @@ class DramaProjectStore:
             path.unlink()
         return {"ok": True, "id": project_id}
 
-    def preflight(self, project_id: str) -> dict[str, Any]:
-        project = self.get(project_id)
+    def preflight(
+        self,
+        project_id: str,
+        payload: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        # 传入 payload 时校验调用方当前的版本，避免刚改完就检查却读到旧的已保存版本。
+        project = (
+            _normalize_drama_project(payload, project_id)
+            if isinstance(payload, dict) and payload
+            else self.get(project_id)
+        )
         validation = validate_drama_project(project)
         validation["project"] = project
         return validation

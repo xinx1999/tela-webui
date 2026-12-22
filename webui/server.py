@@ -2188,7 +2188,8 @@ class App:
 
     def tela_pull_info(self) -> dict[str, Any]:
         settings = self.settings.snapshot()
-        info = tela_pull.list_recipes(str(settings["tela_path"]))
+        models_dir = str(settings.get("models_dir") or "")
+        info = tela_pull.list_recipes(str(settings["tela_path"]), models_dir=models_dir)
         system = self.inspector.get().get("system", {})
         gpu = system.get("gpu") if isinstance(system.get("gpu"), dict) else {}
         try:
@@ -2197,6 +2198,10 @@ class App:
             cc = 0
         info["arch"] = tela_pull.arch_class(cc)
         info["status"] = tela_pull.status()
+        local = tela_pull.scan_local_models(models_dir)
+        info["local_models"] = local
+        info["project_models"] = tela_pull.project_model_status(local)
+        info["serve_use_local_models"] = bool(settings.get("serve_use_local_models", True))
         return info
 
     def start_tela_pull(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -2263,8 +2268,12 @@ class App:
                 estimate["estimate_source"] = "theoretical"
         return result
 
-    def drama_preflight(self, project_id: str) -> dict[str, Any]:
-        return self.drama.preflight(project_id)
+    def drama_preflight(
+        self,
+        project_id: str,
+        payload: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        return self.drama.preflight(project_id, payload)
 
     def update_ai_config(self, payload: dict[str, Any]) -> dict[str, Any]:
         return {"settings": self.settings.update_ai(payload)}
@@ -3289,9 +3298,10 @@ class WebUIHandler(BaseHTTPRequestHandler):
             return
         preflight_match = re.fullmatch(r"/api/drama/projects/([^/]+)/preflight", path)
         if preflight_match:
-            self._drain_body()
+            incoming = self._read_json() if self._content_length() > 0 else {}
             project_id = urllib.parse.unquote(preflight_match.group(1))
-            self._send_json(200, self.app.drama_preflight(project_id))
+            payload = incoming.get("project") if isinstance(incoming.get("project"), dict) else None
+            self._send_json(200, self.app.drama_preflight(project_id, payload))
             return
         if path == "/api/browse-paths":
             incoming = self._read_json()

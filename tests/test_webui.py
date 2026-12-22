@@ -998,6 +998,26 @@ class PreflightAggregationTests(unittest.TestCase):
         self.assertIn("苏屿", result["errors"][0])
         self.assertIn("办公室", result["errors"][1])
 
+    def test_preflight_uses_submitted_snapshot_over_stale_disk_copy(self) -> None:
+        # 磁盘上留着未补齐提示词的旧版本；刚改完还没落盘时，预检必须用传入的当前版本。
+        with tempfile.TemporaryDirectory() as temporary:
+            store = DramaProjectStore(Path(temporary))
+            saved = store.create({
+                "title": "旧版本",
+                "model": {"checkpoint": "m.safetensors"},
+                "shots": [{"prompt": ""}],
+            })
+            stale = store.preflight(saved["id"])
+            self.assertFalse(stale["ok"])
+
+            current = dict(saved)
+            current["shots"] = [{"prompt": "刚补好的提示词"}]
+            fresh = store.preflight(saved["id"], current)
+            self.assertTrue(fresh["ok"], fresh["errors"])
+            self.assertEqual(fresh["project"]["shots"][0]["prompt"], "刚补好的提示词")
+            # 磁盘本身没被这次预检改动。
+            self.assertEqual(store.get(saved["id"])["shots"][0]["prompt"], "")
+
 
 class KeyframeFieldTests(unittest.TestCase):
     def test_project_store_keeps_keyframe_fields(self) -> None:
@@ -2808,6 +2828,66 @@ class TelaPullTests(unittest.TestCase):
         info = tela_pull.list_recipes(str(self.root / "nope" / "bin" / "missing.exe"))
         self.assertFalse(info["ok"])
         self.assertTrue(info["error"])
+
+    def test_heavy_bf16_variant_is_hidden_and_never_planned(self) -> None:
+        """40g 档（BF16 / >32GB）必须在配方展示与下载计划中都被排除。"""
+        presets = self.root / "presets" / "recipes.json"
+        doc = json.loads(presets.read_text(encoding="utf-8"))
+        doc["recipes"]["demo"]["components"][0]["variants"].extend([
+            {
+                "format": "bf16", "repo": "o/r", "path": "heavy.safetensors",
+                "dest": "diffusion_models/heavy.safetensors", "bytes": 40 * 1024**3,
+                "sha256": "c" * 64,
+            },
+            {
+                "format": "huge", "repo": "o/r", "path": "huge.safetensors",
+                "dest": "diffusion_models/huge.safetensors", "bytes": 36 * 1024**3,
+                "sha256": "d" * 64,
+            },
+        ])
+        presets.write_text(json.dumps(doc), encoding="utf-8")
+        info = tela_pull.list_recipes(str(self.exe))
+        recipe = info["recipes"][0]
+        formats = [item["format"] for item in recipe["components"][0]["variants"]]
+        self.assertEqual(formats, ["int8", "w4a8"])  # 未变异：仍拒绝 bf16 与 >32GB
+        self.assertEqual(set(recipe["components"][0]["hidden_formats"]), {"bf16", "huge"})
+        plan = tela_pull.plan_pull(recipe, "off", cc=89, quant={"dit": "bf16"})
+        self.assertEqual(plan[0]["format"], "int8")  # 即便 quant 指定 bf16 也回落
+
+    def test_recipe_component_purpose_and_local_status(self) -> None:
+        """每个组件带用途说明，本地已有文件被标记 installed。"""
+        models = self.root / "models"
+        (models / "diffusion_models").mkdir(parents=True)
+        (models / "diffusion_models" / "a.safetensors").write_bytes(b"weights")
+        info = tela_pull.list_recipes(str(self.exe), models_dir=str(models))
+        comp = info["recipes"][0]["components"][0]
+        self.assertIn("主模型", comp["purpose"])
+        self.assertTrue(comp["variants"][0]["installed"])
+        self.assertFalse(comp["variants"][1]["installed"])
+
+    def test_scan_local_and_project_status(self) -> None:
+        """本地文件按角色归类，项目模型按文件名匹配安装状态。"""
+        models = self.root / "models"
+        (models / "text_encoders").mkdir(parents=True)
+        (models / "text_encoders" / "qwen3vl_32b_minimax_h3_int8.safetensors").write_bytes(b"x")
+        local = tela_pull.scan_local_models(str(models))
+        self.assertEqual(len(local), 1)
+        self.assertEqual(local[0]["role"], "文本编码器")
+        project = tela_pull.project_model_status(local)
+        self.assertTrue(any(item["key"] == "h3-fl2va-int8" and not item["installed"] for item in project))
+        self.assertTrue(all(item["purpose"] and item["source"] for item in project))
+
+    def test_quant_bf16_is_rejected_by_start_pull(self) -> None:
+        """即使绕过前端，命令行指定的 bf16 也必须被拒绝。"""
+        with patch.object(tela_pull, "list_recipes", return_value={
+            "ok": True,
+            "recipes": [{"name": "demo", "components": [{"name": "dit", "default": "int8", "auto": {}, "variants": [
+                {"format": "int8", "dest": "diffusion_models/a.safetensors", "bytes": 100},
+            ]}]}],
+        }):
+            with self.assertRaises(RuntimeError) as ctx:
+                tela_pull.start_pull({"recipe": "demo", "quant": {"dit": "bf16"}}, str(self.exe), str(self.root))
+        self.assertIn("40g", str(ctx.exception))
 
 
 class TelaCapabilitiesTests(unittest.TestCase):

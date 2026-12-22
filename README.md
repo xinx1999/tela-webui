@@ -162,7 +162,11 @@ bin\tela.exe doctor
 
 **方式 A：WebUI 内的官方配方下载（`tela pull`，推荐，需 Tela v0.5.26+）**
 
-打开「设置 → 官方配方下载（tela pull）」，选择配方（如 `ref2va`）和 GPU 模式（`auto` 按显卡架构自动选量化包，如 ampere/ada 选 w4a8），点「按配方下载」。`tela pull` 会读取 Tela 自带的 `presets/recipes.json`、逐文件校验 SHA-256 并放到正确目录，比手动 `hf download` 更省事。
+打开「设置 → 模型下载与管理 → 打开模型弹窗」，在独立弹窗里选配方（如 `ref2va`）和 GPU 档位（`auto` 按显卡架构自动选量化包，如 ampere/ada 选 w4a8），点「按配方下载」。`tela pull` 会读取 Tela 自带的 `presets/recipes.json`、逐文件校验 SHA-256 并放到正确目录，比手动 `hf download` 更省事。
+
+弹窗分三个标签页：**要下哪些**（配方的每个组件、用途、可选档位与大小，标注本地是否已有）、**本地已有**（模型根目录里扫描到的文件及角色）、**项目要用**（创作向导实际依赖的模型及安装状态）。档位只展示 INT8 / INT4(w4a8) / NVFP4 等约 20 GB 及以下的版本，**40 GB 的 BF16 档已隐藏且在下载计划与命令行参数中都会拒绝**。
+
+下载目录就是设置里的「模型根目录」（本机为项目内的 `TELA/models`）。设置中的「本地模型用于常驻（--models）」开关默认开启，会把这个目录显式交给常驻引擎复用；关闭则让 `tela serve` 使用引擎自己的默认位置。
 
 **方式 B：手动 `hf download`**
 

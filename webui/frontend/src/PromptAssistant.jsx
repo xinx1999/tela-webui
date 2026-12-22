@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "./api.js";
 
 const WORKFLOW_LABELS = {
@@ -42,6 +42,16 @@ export function PromptAssistant({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const requestRef = useRef(0);
+  const abortRef = useRef(null);
+
+  // 关闭时中止在途请求并让晚到的结果失效；请求最长可能等 180 秒，不该把人锁在弹窗里。
+  const close = useCallback(() => {
+    requestRef.current += 1;
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setLoading(false);
+    onClose?.();
+  }, [onClose]);
 
   useEffect(() => {
     if (!open) return;
@@ -52,16 +62,20 @@ export function PromptAssistant({
     setError("");
     setLoading(false);
     requestRef.current += 1;
+    abortRef.current?.abort();
+    abortRef.current = null;
   }, [open]);
+
+  useEffect(() => () => abortRef.current?.abort(), []);
 
   useEffect(() => {
     if (!open) return undefined;
     const onKeyDown = (event) => {
-      if (event.key === "Escape" && !loading) onClose?.();
+      if (event.key === "Escape") close();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, loading, onClose]);
+  }, [open, close]);
 
   if (!open) return null;
 
@@ -73,6 +87,9 @@ export function PromptAssistant({
     }
     const requestId = requestRef.current + 1;
     requestRef.current = requestId;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
     setLoading(true);
     setError("");
     setResult("");
@@ -80,6 +97,7 @@ export function PromptAssistant({
       const response = await fetch("/api/prompt/assistant", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
         body: JSON.stringify({
           mode,
           prompt: mode === "optimize" ? source : "",
@@ -133,7 +151,7 @@ export function PromptAssistant({
       className="modal-backdrop prompt-ai-backdrop"
       role="presentation"
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget && !loading) onClose?.();
+        if (event.target === event.currentTarget) close();
       }}
     >
       <section className="prompt-ai-card" role="dialog" aria-modal="true" aria-label="AI 提示词助手">
@@ -143,7 +161,7 @@ export function PromptAssistant({
             <h2>AI 提示词助手</h2>
             <p>{WORKFLOW_LABELS[workflow] || workflow} · 使用顶栏「AI 模型」中配置的接口</p>
           </div>
-          <button type="button" className="icon-button" onClick={onClose} disabled={loading} aria-label="关闭">×</button>
+          <button type="button" className="icon-button" onClick={close} aria-label="关闭">×</button>
         </header>
 
         <div className="prompt-ai-controls">

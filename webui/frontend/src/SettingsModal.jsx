@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { api, formatBytes, postJson, toast } from "./api.js";
+import { api, postJson, toast } from "./api.js";
 import { Select } from "./Select.jsx";
 
 const BUDGET_STEPS = [6, 8, 12, 16, 24, 32];
@@ -44,6 +44,11 @@ function ServeSection({ settings, draft, setDraft }) {
       <label className="switch-row modal-switch">
         <span><strong>零权重启动（--start-free）</strong><small>服务先启动，首次请求再加载权重。</small></span>
         <input type="checkbox" checked={draft.serve_start_free} onChange={(e) => setDraft({ ...draft, serve_start_free: e.target.checked })} />
+        <span className="switch-track" />
+      </label>
+      <label className="switch-row modal-switch">
+        <span><strong>本地模型用于常驻（--models）</strong><small>把上方「模型根目录」显式交给常驻服务，配方下载的模型可直接复用；关闭则用引擎默认位置。</small></span>
+        <input type="checkbox" checked={draft.serve_use_local_models} onChange={(e) => setDraft({ ...draft, serve_use_local_models: e.target.checked })} />
         <span className="switch-track" />
       </label>
       <label className="switch-row modal-switch">
@@ -197,135 +202,34 @@ function PathRow({ label, value, onChange, kind, extensions, hint, emphasized })
   );
 }
 
-function TelaPullSection() {
-  const [info, setInfo] = useState(null);
-  const [recipe, setRecipe] = useState("");
-  const [gpu, setGpu] = useState("auto");
-  const [starting, setStarting] = useState(false);
-
-  const load = async () => {
-    try {
-      const data = await api("/api/tela-pull");
-      setInfo(data);
-      setRecipe((current) => current || (data.recipes?.[0]?.name || ""));
-    } catch (error) {
-      setInfo({ ok: false, error: error.message, recipes: [], status: {} });
-    }
-  };
-
-  useEffect(() => { load(); }, []);
-
-  const status = info?.status || {};
-  const running = status.status === "running";
-
+function TelaPullEntry({ settings, onOpen }) {
+  const [summary, setSummary] = useState(null);
   useEffect(() => {
-    if (!running) return undefined;
-    const timer = setInterval(async () => {
-      try {
-        const data = await api("/api/tela-pull");
-        setInfo(data);
-      } catch {
-        // 轮询失败时保留上一次状态
-      }
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [running]);
-
-  const start = async () => {
-    if (!recipe || running) return;
-    setStarting(true);
-    try {
-      const data = await postJson("/api/tela-pull", { recipe, gpu });
-      setInfo((prev) => (prev ? { ...prev, status: data } : prev));
-    } catch (error) {
-      toast(error.message, "error", 5000);
-    } finally {
-      setStarting(false);
-    }
-  };
-
-  const cancel = async () => {
-    try {
-      const data = await postJson("/api/tela-pull/cancel", {});
-      setInfo((prev) => (prev ? { ...prev, status: data } : prev));
-    } catch (error) {
-      toast(error.message, "error", 4000);
-    }
-  };
-
-  const recipes = info?.recipes || [];
-  const selected = recipes.find((item) => item.name === recipe);
-  const arch = info?.arch || "";
-  const chosenFormats = (selected?.components || []).map((comp) => {
-    const fmt = (gpu === "auto" && arch && comp.auto?.[arch]) || comp.default;
-    return `${comp.name}:${fmt}`;
-  });
-  const percent = Math.max(0, Math.min(100, Number(status.percent) || 0));
-  const totalBytes = Number(status.total) || 0;
-  const downloadedBytes = Number(status.downloaded) || 0;
-
+    let alive = true;
+    api("/api/tela-pull")
+      .then((data) => {
+        if (!alive) return;
+        const running = data.status?.status === "running";
+        setSummary(running ? "下载进行中…" : `${data.recipes?.length || 0} 个官方配方可用`);
+      })
+      .catch(() => { if (alive) setSummary("点击打开模型下载"); });
+    return () => { alive = false; };
+  }, []);
   return (
     <div className="settings-field">
-      <label>官方配方下载（tela pull）</label>
-      {!info ? (
-        <small>正在读取配方…</small>
-      ) : !info.ok ? (
-        <small className="budget-warning">{info.error || "无法读取 recipes.json。"}</small>
-      ) : (
-        <>
-          <div className="input-with-button">
-            <Select value={recipe} onChange={(e) => setRecipe(e.target.value)} disabled={running}>
-              {recipes.map((item) => (
-                <option key={item.name} value={item.name}>
-                  {item.name}{item.description ? ` · ${item.description}` : ""}
-                </option>
-              ))}
-            </Select>
-            <Select value={gpu} onChange={(e) => setGpu(e.target.value)} disabled={running}>
-              <option value="auto">GPU 自动</option>
-              <option value="off">配方默认</option>
-              <option value="sm_120">sm_120</option>
-              <option value="sm_89">sm_89</option>
-              <option value="sm_86">sm_86</option>
-              <option value="sm_75">sm_75</option>
-            </Select>
-            <button type="button" className="button" disabled={running || starting || !recipe} onClick={start}>
-              {running ? "下载中…" : "按配方下载"}
-            </button>
-            {running ? <button type="button" className="mini-button" onClick={cancel}>取消</button> : null}
-          </div>
-          {selected ? (
-            <small>
-              将下载：{chosenFormats.join(" · ")}
-              {arch ? `（本机架构：${arch}）` : ""}
-              {selected.license?.name ? ` · 许可：${selected.license.name}` : ""}
-            </small>
-          ) : null}
-          {status.status && status.status !== "idle" ? (
-            <div
-              className="download-row"
-              data-status={status.status === "done" ? "completed" : status.status === "error" ? "failed" : ""}
-            >
-              <div className="download-row-head">
-                <div>
-                  <strong>{running ? "正在下载…" : status.status === "done" ? "下载完成" : "下载失败"}</strong>
-                  <span>{status.error || status.message || ""}</span>
-                </div>
-                <span className="download-status">{percent}%</span>
-              </div>
-              <div className="download-progress"><span style={{ width: `${percent}%` }} /></div>
-              <div className="download-row-foot">
-                <span>{formatBytes(downloadedBytes)} / {formatBytes(totalBytes)}</span>
-              </div>
-            </div>
-          ) : null}
-        </>
-      )}
+      <label>模型下载与管理</label>
+      <button type="button" className="button model-download-open" onClick={onOpen}>
+        打开模型弹窗 · 要下哪些 / 本地有哪些 / 项目要用哪些
+      </button>
+      <small>
+        从官方配方下载模型、核对本地已有文件与项目依赖；仅提供 INT8 / INT4 / 20g 档位，已隐藏 40g 大模型。
+        {summary ? ` ${summary}` : ""}
+      </small>
     </div>
   );
 }
 
-export function SettingsModal({ settings, system, models, onClose, onSaved }) {
+export function SettingsModal({ settings, system, models, onClose, onSaved, onOpenModels }) {
   const [draft, setDraft] = useState({
     models_dir: settings?.models_dir || "",
     tela_path: settings?.tela_path || "",
@@ -343,6 +247,7 @@ export function SettingsModal({ settings, system, models, onClose, onSaved }) {
     serve_start_free: settings?.serve_start_free !== false,
     serve_idle_unload_seconds: String(settings?.serve_idle_unload_seconds ?? "300"),
     serve_allow_local_paths: Boolean(settings?.serve_allow_local_paths),
+    serve_use_local_models: settings?.serve_use_local_models !== false,
     serve_api_key: "",
   });
   const [saving, setSaving] = useState(false);
@@ -528,7 +433,7 @@ export function SettingsModal({ settings, system, models, onClose, onSaved }) {
           </div>
           <div className="scan-summary">{summary}</div>
           <ServeSection settings={settings} draft={draft} setDraft={setDraft} />
-          <TelaPullSection />
+          <TelaPullEntry settings={settings} onOpen={onOpenModels} />
           <div className="modal-actions">
             <button type="button" className="button secondary-button" onClick={onClose}>取消</button>
             <button type="submit" className="button model-path-button" disabled={saving}>{saving ? "正在扫描…" : "保存并重新扫描"}</button>

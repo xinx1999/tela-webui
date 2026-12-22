@@ -10,14 +10,14 @@ import { WORKFLOW_GUIDES } from "./workflowGuides.js";
 import { getWorkflow } from "./workflows.js";
 
 export const WIZARD_STEPS = [
-  { id: 1, title: "工作流与素材", hint: "选择创作页面" },
+  { id: 1, title: "选择工作流", hint: "选择创作页面" },
   { id: 2, title: "模型与步数", hint: "主模型、加速 LoRA 与步数预设" },
   { id: 3, title: "提示词与素材", hint: "上传素材并填写提示词" },
   { id: 4, title: "输出与参数", hint: "输出规格与采样参数" },
   { id: 5, title: "检查与生成", hint: "运行前检查并提交任务" },
 ];
 export const UPSCALE_WIZARD_STEPS = [
-  { id: 1, title: "工作流与素材", hint: "选择独立超分工作流" },
+  { id: 1, title: "选择工作流", hint: "选择独立超分工作流" },
   { id: 2, title: "超分模型", hint: "上传源文件并选择 RelayVSR 或 SeedVR2 模型族" },
   { id: 3, title: "超分参数", hint: "缩放、量化与模型专属参数" },
   { id: 4, title: "检查与超分", hint: "检查源文件与命令并提交任务" },
@@ -77,7 +77,7 @@ export function missingTemplateRequirements(template, { firstFrame, lastFrame, r
     .map((requirement) => TEMPLATE_REQUIREMENT_LABELS[requirement] || requirement);
 }
 
-export function WorkflowGuide({ workflow, onNext }) {
+export function WorkflowGuide({ workflow }) {
   const guide = WORKFLOW_GUIDES[workflow.id];
   if (!guide) return null;
   return (
@@ -122,9 +122,6 @@ export function WorkflowGuide({ workflow, onNext }) {
           <strong>推荐做法</strong>
           {guide.tips.map((tip) => <span key={tip}>{tip}</span>)}
         </div>
-        <button type="button" className="button model-path-button workflow-guide-next" onClick={onNext}>
-          下一步：{workflow.upscale ? "超分模型" : "模型与步数"}
-        </button>
       </aside>
     </div>
   );

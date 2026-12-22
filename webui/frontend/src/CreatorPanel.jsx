@@ -1,7 +1,7 @@
 import React, { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
-  SAMPLERS, ASPECTS, basename, shortName, toast,
+  SAMPLERS, ASPECTS, basename, shortName, toast, formatBytes,
   alignedResolution, nearestAlignedFrames,
   H3_MAX_SINGLE_PASS_FRAMES, countPromptBeats, recommendedLongVideoBeats,
   DEFAULT_VIDEO_MEGAPIXELS, megapixelOptionsForMode, normalizeMegapixels,
@@ -74,6 +74,9 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
   const appliedPromptTemplateRef = useRef(null);
   const creatorPanelRef = useRef(null);
   const [submitRect, setSubmitRect] = useState(null);
+  const [uploadState, setUploadState] = useState(null);
+  const uploadAbortRef = useRef(null);
+  const uploadActiveRef = useRef(false);
   const activeWorkflow = getWorkflow(creative.workflow || "text");
   const megapixelOptions = megapixelOptionsForMode(creative.mode);
   const effectiveStepCount = Math.max(1, Math.round(Number(creative.steps) || 6));
@@ -181,104 +184,150 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
     return true;
   };
 
-  const uploadOne = async (file) => {
-    const response = await fetch(`/api/upload?filename=${encodeURIComponent(file.name)}`, { method: "POST", body: file });
-    const payload = await response.json();
-    if (!response.ok) throw new Error(payload?.error || "上传失败");
-    return payload;
+  const cancelUpload = () => {
+    uploadAbortRef.current?.abort();
+    uploadAbortRef.current = null;
   };
 
-  const onExtendFile = async (file) => {
-    if (!file) return;
-    try {
-      const payload = await uploadOne(file);
-      set({
-        extendClip: payload.path,
-        extendClipName: file.name,
-        extendClipUrl: payload.url || "",
+  // 用 XHR 才能拿到上传进度；fetch 无法感知 2GB 大文件传到哪里。
+  const uploadOne = (file, { index = 0, count = 1 } = {}) => new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    uploadAbortRef.current = xhr;
+    xhr.open("POST", `/api/upload?filename=${encodeURIComponent(file.name)}`);
+    xhr.upload.onprogress = (event) => {
+      if (!event.lengthComputable) return;
+      setUploadState({
+        name: file.name, size: file.size, loaded: event.loaded, total: event.total,
+        index, count,
       });
+    };
+    xhr.onload = () => {
+      uploadAbortRef.current = null;
+      let payload = null;
+      try { payload = JSON.parse(xhr.responseText); } catch { /* handled below */ }
+      if (xhr.status < 200 || xhr.status >= 300) {
+        reject(new Error(payload?.error || `上传失败（HTTP ${xhr.status}）`));
+        return;
+      }
+      if (!payload || typeof payload.path !== "string") {
+        reject(new Error("上传失败：服务端返回的格式不对，请检查地址是否正确。"));
+        return;
+      }
+      resolve(payload);
+    };
+    xhr.onerror = () => {
+      uploadAbortRef.current = null;
+      reject(new Error("上传失败：网络连接中断。"));
+    };
+    xhr.onabort = () => {
+      uploadAbortRef.current = null;
+      reject(new Error("上传已取消。"));
+    };
+    xhr.send(file);
+  });
+
+  // 所有上传入口共用：互斥、显示文件大小/进度/当前文件、允许取消。
+  const runUpload = async (files, handler) => {
+    if (uploadActiveRef.current) {
+      toast("正在上传素材，请等待完成或取消后再试。", "warning", 3200);
+      return;
+    }
+    if (submitting) {
+      toast("任务提交中，请稍后再上传素材。", "warning", 3200);
+      return;
+    }
+    uploadActiveRef.current = true;
+    const list = Array.isArray(files) ? files : [files];
+    try {
+      for (let i = 0; i < list.length; i += 1) {
+        const file = list[i];
+        if (!file) continue;
+        setUploadState({ name: file.name, size: file.size, loaded: 0, total: file.size, index: i + 1, count: list.length });
+        try {
+          const payload = await uploadOne(file, { index: i + 1, count: list.length });
+          await handler(file, payload);
+        } catch (error) {
+          if (error.message === "上传已取消。") {
+            toast("上传已取消。", "warning", 2800);
+            break;
+          }
+          toast(error.message, "error");
+        }
+      }
+    } finally {
+      uploadActiveRef.current = false;
+      uploadAbortRef.current = null;
+      setUploadState(null);
+    }
+  };
+
+  const onExtendFile = (file) => {
+    if (!file) return;
+    runUpload(file, async (item, payload) => {
+      set({ extendClip: payload.path, extendClipName: item.name, extendClipUrl: payload.url || "" });
       toast("已添加续写前续视频。", "success", 3600);
-    } catch (error) {
-      toast(error.message, "error");
-    }
+    });
   };
 
-  const onDubFile = async (file) => {
+  const onDubFile = (file) => {
     if (!file) return;
-    try {
-      const payload = await uploadOne(file);
-      set({
-        dub: payload.path,
-        dubName: file.name,
-        dubUrl: payload.url || "",
-      });
+    runUpload(file, async (item, payload) => {
+      set({ dub: payload.path, dubName: item.name, dubUrl: payload.url || "" });
       toast("已添加配音源视频。", "success", 3600);
-    } catch (error) {
-      toast(error.message, "error");
-    }
+    });
   };
 
-  const onUpscaleFile = async (file) => {
+  const onUpscaleFile = (file) => {
     if (!file) return;
-    try {
-      const payload = await uploadOne(file);
+    runUpload(file, async (item, payload) => {
       set({
         upscaleSource: payload.path,
-        upscaleSourceName: file.name,
+        upscaleSourceName: item.name,
         upscaleSourceKind: payload.kind === "video" ? "video" : "image",
         upscaleSourceUrl: payload.url || "",
         upscaleSourceSize: payload.size || 0,
       });
       toast("已添加超分源文件。", "success", 3200);
-    } catch (error) {
-      toast(error.message, "error");
-    }
+    });
   };
 
-  const onLocalAsset = async (file, field) => {
+  const onLocalAsset = (file, field) => {
     if (!file) return;
-    try {
-      const payload = await uploadOne(file);
+    runUpload(file, async (item, payload) => {
       set({ [field]: payload.path });
       toast(field === "canvas" ? "已添加画布素材。" : "已添加遮罩素材。", "success", 3200);
-    } catch (error) {
-      toast(error.message, "error");
-    }
+    });
   };
 
-  const onFiles = async (fileList, frameSetter = null) => {
-    const files = [...fileList];
-    for (const file of files) {
-      try {
-        const payload = await uploadOne(file);
-        const ext = file.name.split(".").pop().toLowerCase();
-        const kind = /^(mp4|mov|webm|mkv)$/.test(ext) ? "video"
-          : /^(wav|mp3|flac|ogg|m4a)$/.test(ext) ? "audio" : "image";
-        if (creative.mode === "fl2va" && kind === "image") {
-          const target = frameSetter || frameTargetRef.current;
-          frameTargetRef.current = null;
-          const item = { path: payload.path, url: payload.url, name: file.name };
-          if (target) target(item);
-          else if (!firstFrame) setFirstFrame(item);
-          else if (!lastFrame) setLastFrame(item);
-        } else {
-          let metadata = null;
-          if (kind === "video" && showCharacter) {
-            metadata = await probeVideoFile(file);
-            applyCharacterVideoMetadata(metadata);
-          }
-          setRefs((prev) => [...prev, {
-            path: payload.path,
-            url: payload.url,
-            name: file.name,
-            kind,
-            ...(metadata?.width && metadata?.height
-              ? { width: metadata.width, height: metadata.height, duration: metadata.duration }
-              : {}),
-          }]);
+  const onFiles = (fileList, frameSetter = null) => {
+    runUpload([...fileList], async (file, payload) => {
+      const ext = file.name.split(".").pop().toLowerCase();
+      const kind = /^(mp4|mov|webm|mkv)$/.test(ext) ? "video"
+        : /^(wav|mp3|flac|ogg|m4a)$/.test(ext) ? "audio" : "image";
+      if (creative.mode === "fl2va" && kind === "image") {
+        const target = frameSetter || frameTargetRef.current;
+        frameTargetRef.current = null;
+        const item = { path: payload.path, url: payload.url, name: file.name };
+        if (target) target(item);
+        else if (!firstFrame) setFirstFrame(item);
+        else if (!lastFrame) setLastFrame(item);
+      } else {
+        let metadata = null;
+        if (kind === "video" && showCharacter) {
+          metadata = await probeVideoFile(file);
+          applyCharacterVideoMetadata(metadata);
         }
-      } catch (error) { toast(error.message, "error"); }
-    }
+        setRefs((prev) => [...prev, {
+          path: payload.path,
+          url: payload.url,
+          name: file.name,
+          kind,
+          ...(metadata?.width && metadata?.height
+            ? { width: metadata.width, height: metadata.height, duration: metadata.duration }
+            : {}),
+        }]);
+      }
+    });
   };
 
   const activeRefmodNames = String(creative.refmods || "")
@@ -399,6 +448,8 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
       watermarkEnabled: true, watermarkText: "xin", watermarkImage: true, watermarkVideo: true,
       chainedUpscale: { ...DEFAULT_CHAINED_UPSCALE },
       upscaleChunkEnabled: true, upscaleChunkSeconds: "30", upscaleChunkThreshold: "45",
+      upscaleSource: "", upscaleSourceName: "", upscaleSourceKind: "", upscaleSourceUrl: "",
+      upscaleSourceSize: 0,
     });
     setRefs([]);
     setFirstFrame(null);
@@ -443,6 +494,28 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
         ))}
       </div>
 
+      {uploadState && (
+        <div className="upload-progress" role="status" aria-live="polite">
+          <div className="upload-progress-head">
+            <strong>
+              {uploadState.count > 1 ? `上传中 ${uploadState.index}/${uploadState.count}：` : "上传中："}
+              <span title={uploadState.name}>{uploadState.name}</span>
+            </strong>
+            <button type="button" className="mini-button" onClick={cancelUpload}>取消上传</button>
+          </div>
+          <div className="upload-progress-track">
+            <div
+              className="upload-progress-fill"
+              style={{ width: `${uploadState.total ? Math.min(100, (uploadState.loaded / uploadState.total) * 100) : 0}%` }}
+            />
+          </div>
+          <div className="upload-progress-meta">
+            <span>{formatBytes(uploadState.loaded)} / {formatBytes(uploadState.size)}</span>
+            <span>{uploadState.total ? Math.min(100, Math.round((uploadState.loaded / uploadState.total) * 100)) : 0}%</span>
+          </div>
+        </div>
+      )}
+
       <div className="wizard-step-body" key={step}>
         {step === 1 && (
           <div className="wizard-pane">
@@ -478,7 +551,7 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
               <span>{activeWorkflow.description}</span>
             </div>
 
-            <WorkflowGuide workflow={activeWorkflow} onNext={() => goToStep(2)} />
+            <WorkflowGuide workflow={activeWorkflow} />
 
             {showStoryboard && (
               <div className="wizard-info-card workflow-info">
@@ -1396,7 +1469,7 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
           {step < finalStep ? (
             <button type="button" className="button model-path-button" onClick={() => goToStep(step + 1)}>下一步 →</button>
           ) : (
-            <button type="button" className="generate-button" onClick={onSubmit} disabled={submitting}>
+            <button type="button" className="generate-button" onClick={onSubmit} disabled={submitting || Boolean(uploadState)} title={uploadState ? "素材上传中，请等待完成" : undefined}>
               {submitting
                 ? "正在提交…"
                 : hasLive

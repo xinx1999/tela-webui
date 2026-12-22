@@ -24,6 +24,7 @@ const SettingsModal = lazy(() => import("./SettingsModal.jsx").then((module) => 
 const AIConfigModal = lazy(() => import("./AIConfigModal.jsx").then((module) => ({ default: module.AIConfigModal })));
 const EngineUpgradeModal = lazy(() => import("./EngineUpgradeModal.jsx").then((module) => ({ default: module.EngineUpgradeModal })));
 const RefModManager = lazy(() => import("./RefModManager.jsx").then((module) => ({ default: module.RefModManager })));
+const ModelDownloadModal = lazy(() => import("./ModelDownloadModal.jsx").then((module) => ({ default: module.ModelDownloadModal })));
 
 function ViewLoading({ label = "正在加载工作区…" }) {
   return (
@@ -389,11 +390,13 @@ export default function App() {
   const [jobTotal, setJobTotal] = useState(0);
   const [selectedJobId, setSelectedJobId] = useState(null);
   const [logs, setLogs] = useState({ text: "", hudLines: [], hudStatus: "", jobId: "" });
+  const [recentCollapsed, setRecentCollapsed] = useState(false);
   const [sseConnected, setSseConnected] = useState(false);
   const [shutdownInfo, setShutdownInfo] = useState(null);
   const [shutdownNow, setShutdownNow] = useState(() => Date.now() / 1000);
   const [submitting, setSubmitting] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [modelsModalOpen, setModelsModalOpen] = useState(false);
   const [aiConfigOpen, setAiConfigOpen] = useState(false);
   const [refModManagerOpen, setRefModManagerOpen] = useState(false);
   const [upgradeOpen, setUpgradeOpen] = useState(false);
@@ -1453,8 +1456,12 @@ export default function App() {
     }
   };
 
+  const logsSeqRef = useRef(0);
   const loadLogs = useCallback(async (jobId) => {
+    const seq = ++logsSeqRef.current;
     const payload = await api(`/api/jobs/${encodeURIComponent(jobId)}/logs?tail=360`);
+    // 旧请求可能晚于新请求返回；只接受最新一次、且仍是当前选中任务的响应。
+    if (seq !== logsSeqRef.current || selectedJobRef.current !== jobId) return;
     setLogs({
       text: payload.text || "",
       hudLines: Array.isArray(payload.hud_lines) ? payload.hud_lines : [],
@@ -1464,6 +1471,7 @@ export default function App() {
   }, []);
 
   const selectJob = useCallback((id) => {
+    logsSeqRef.current += 1;
     setSelectedJobId(id);
     if (id) loadLogs(id).catch(() => {});
   }, [loadLogs]);
@@ -1473,6 +1481,7 @@ export default function App() {
     try {
       const retried = await postJson(`/api/jobs/${encodeURIComponent(job.id)}/retry`, {});
       setSelectedJobId(retried.id);
+      selectedJobRef.current = retried.id;
       await refreshJobs();
       await loadLogs(retried.id);
       toast(`已创建重试任务 ${retried.id}。`, "success", 5000);
@@ -1541,6 +1550,7 @@ export default function App() {
       try { validate(); } catch (error) { toast(error.message, "warning"); return; }
       const job = await postJson("/api/jobs", payload);
       setSelectedJobId(job.id);
+      selectedJobRef.current = job.id;
       toast(`任务 ${job.id} 已加入队列。`, "success");
       // 提交成功后立即释放页面；刷新列表与日志放到后台，避免阻塞按钮和遮罩。
       refreshJobs().catch(() => {});
@@ -1575,6 +1585,7 @@ export default function App() {
         try {
           await postJson(`/api/jobs/${encodeURIComponent(job.id)}/delete`, {});
           if (selectedJobId === job.id) {
+            logsSeqRef.current += 1;
             setSelectedJobId(null);
             setLogs({ text: "", jobId: "" });
           }
@@ -1916,6 +1927,7 @@ export default function App() {
                 return;
               }
               setSelectedJobId(job.id);
+              selectedJobRef.current = job.id;
               // 作品库分页后可能打开不在最近任务列表里的旧作品，先并入当前列表以便预览与操作。
               setJobs((previous) => (
                 previous.some((item) => item.id === job.id) ? previous : [job, ...previous]
@@ -1959,6 +1971,7 @@ export default function App() {
             onImportHandled={() => setDramaImport(null)}
             onOpenJob={(jobId) => {
               setSelectedJobId(jobId);
+              selectedJobRef.current = jobId;
               loadLogs(jobId).catch(() => {});
               setView("library");
             }}
@@ -1972,7 +1985,7 @@ export default function App() {
           aria-hidden={!createViewActive}
           inert={!createViewActive}
         >
-          <div className="main-grid wizard-grid">
+          <div className={`main-grid wizard-grid${recentCollapsed ? " recent-collapsed" : ""}${selectedJob ? "" : " preview-compact"}`}>
             <CreatorPanel creative={creative} set={set} resolution={resolution} alignedFrames={effectiveFrames}
               models={models} loras={loras} setLoras={setLoras} refs={refs} setRefs={setRefs}
               firstFrame={firstFrame} setFirstFrame={setFirstFrame} lastFrame={lastFrame} setLastFrame={setLastFrame}
@@ -1998,7 +2011,8 @@ export default function App() {
             <OutputPanel selectedJobId={selectedJobId} setSelectedJobId={selectJob}
               logs={logs} logRef={logRef} selectedJob={selectedJob}
               onCancel={onCancel} onReuse={reuseJob} onDelete={onDeleteJob} onRetry={onRetry} />
-            <RecentTasksPanel jobs={jobs} selectedJobId={selectedJobId} onSelect={selectJob} onNavigate={setView} />
+            <RecentTasksPanel jobs={jobs} selectedJobId={selectedJobId} onSelect={selectJob} onNavigate={setView}
+              collapsed={recentCollapsed} onToggleCollapsed={() => setRecentCollapsed((value) => !value)} />
           </div>
         </div>
         ) : null}
@@ -2007,7 +2021,15 @@ export default function App() {
         <Suspense fallback={<ModalLoading label="正在加载设置…" />}>
         <SettingsModal settings={settings} system={system} models={models}
           onClose={() => setSettingsOpen(false)}
+          onOpenModels={() => setModelsModalOpen(true)}
           onSaved={(payload) => { refresh(true); setSettingsOpen(false); toast("配置已保存，模型扫描完成。"); }} />
+        </Suspense>
+      )}
+      {modelsModalOpen && (
+        <Suspense fallback={<ModalLoading label="正在加载模型下载…" />}>
+        <ModelDownloadModal open modelsDir={settings?.models_dir || ""}
+          onClose={() => setModelsModalOpen(false)}
+          onRefresh={() => refresh(true)} />
         </Suspense>
       )}
       {aiConfigOpen && (

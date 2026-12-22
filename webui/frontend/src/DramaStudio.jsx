@@ -117,6 +117,7 @@ export function DramaStudio({
   const busyRef = useRef({});
   const revisionRef = useRef(0);
   const saveCountRef = useRef(0);
+  const checkProjectRef = useRef(null);
   const handlingRef = useRef(new Set());
   const processedImportRef = useRef("");
   const dirtyRef = useRef(false);
@@ -312,6 +313,8 @@ export function DramaStudio({
         setProject(merged);
         setDirty(false);
       }
+      // 保存成功后用刚落盘的版本重检，避免预检面板停留在旧状态。
+      checkProjectRef.current?.(saved);
       return saved;
     } catch (error) {
       if (!quiet) toast(error.message, "error", 6500);
@@ -354,11 +357,16 @@ export function DramaStudio({
     loadProjects();
   }, [loadProjects]);
 
-  const runPreflight = useCallback(async (snapshot = projectRef.current) => {
+  const checkProject = useCallback(async (snapshot = projectRef.current, { full = false } = {}) => {
     if (!snapshot?.id) return null;
     try {
-      const payload = await postJson(`/api/drama/projects/${encodeURIComponent(snapshot.id)}/preflight`, {});
+      // 把当前版本一起提交：刚改完还没落盘时，服务端校验的也是这一份，而不是磁盘里的旧版本。
+      const payload = await postJson(
+        `/api/drama/projects/${encodeURIComponent(snapshot.id)}/preflight`,
+        { project: snapshot }
+      );
       setPreflight(payload);
+      if (!full) return payload;
       // 进一步用 /api/precheck 校验真正要提交的渲染 payload（整集 / 单镜 / 续写）。
       const checks = [];
       if (Array.isArray(snapshot.shots) && snapshot.shots.length) {
@@ -430,6 +438,14 @@ export function DramaStudio({
       return null;
     }
   }, []);
+
+  // 完整检查（含渲染 payload 预检）：手动"重新检查"和切换项目时用。
+  const runPreflight = useCallback(
+    (snapshot = projectRef.current) => checkProject(snapshot, { full: true }),
+    [checkProject]
+  );
+  // 保存后的轻量重检：只查项目本身，避免每次自动保存都跑一遍渲染预检。
+  checkProjectRef.current = (snapshot) => checkProject(snapshot);
 
   useEffect(() => {
     if (project?.id) runPreflight(projectRef.current);
@@ -1214,6 +1230,10 @@ export function DramaStudio({
     runBusy("storyboard-render", async () => {
       const current = projectRef.current;
       if (!settings?.tela_exists) throw new Error("找不到 Tela 可执行文件，请先检查模型路径设置。");
+      const finalCheck = await checkProject(current);
+      if (finalCheck && !finalCheck.ok) {
+        throw new Error(`提交前检查未通过：${(finalCheck.errors || []).slice(0, 3).join(" ")}`);
+      }
       const payload = buildStoryboardPayload(current);
       const job = await postJson("/api/jobs", payload);
       const latest = projectRef.current;
@@ -1235,7 +1255,7 @@ export function DramaStudio({
       await persistNow(next, { quiet: true });
       toast(`短剧成片任务 ${job.id} 已加入队列。`, "success", 5200);
     });
-  }, [addWatchers, persistNow, runBusy, settings?.tela_exists, setCurrentProject]);
+  }, [addWatchers, checkProject, persistNow, runBusy, settings?.tela_exists, setCurrentProject]);
 
   const renderShot = useCallback((shotId) => {
     runBusy(`shot-render-${shotId}`, async () => {
@@ -1243,6 +1263,10 @@ export function DramaStudio({
       if (!settings?.tela_exists) throw new Error("找不到 Tela 可执行文件，请先检查模型路径设置。");
       const shot = current.shots.find((item) => item.id === shotId);
       if (!shot) throw new Error("没有找到要试拍的镜头。");
+      const finalCheck = await checkProject(current);
+      if (finalCheck && !finalCheck.ok) {
+        throw new Error(`提交前检查未通过：${(finalCheck.errors || []).slice(0, 3).join(" ")}`);
+      }
       const payload = buildSingleShotPayload(current, shot);
       const job = await postJson("/api/jobs", payload);
       const latest = projectRef.current;
@@ -1263,7 +1287,7 @@ export function DramaStudio({
       await persistNow(next, { quiet: true });
       toast(`镜头 ${latest.shots.findIndex((item) => item.id === shotId) + 1} 试拍任务 ${job.id} 已加入队列。`, "success", 5200);
     });
-  }, [addWatchers, persistNow, runBusy, settings?.tela_exists, setCurrentProject]);
+  }, [addWatchers, checkProject, persistNow, runBusy, settings?.tela_exists, setCurrentProject]);
 
   const updateExtension = useCallback((id, patch) => {
     const current = projectRef.current;
@@ -1300,6 +1324,10 @@ export function DramaStudio({
       if (!settings?.tela_exists) throw new Error("找不到 Tela 可执行文件，请先检查模型路径设置。");
       const extension = current.extensions.find((item) => item.id === id);
       if (!extension) throw new Error("没有找到续写片段。");
+      const finalCheck = await checkProject(current);
+      if (finalCheck && !finalCheck.ok) {
+        throw new Error(`提交前检查未通过：${(finalCheck.errors || []).slice(0, 3).join(" ")}`);
+      }
       const payload = buildExtensionPayload(current, extension);
       const job = await postJson("/api/jobs", payload);
       const latest = projectRef.current;
@@ -1322,7 +1350,7 @@ export function DramaStudio({
       await persistNow(next, { quiet: true });
       toast(`续写任务 ${job.id} 已加入队列。`, "success", 5200);
     });
-  }, [addWatchers, persistNow, runBusy, settings?.tela_exists, setCurrentProject]);
+  }, [addWatchers, checkProject, persistNow, runBusy, settings?.tela_exists, setCurrentProject]);
 
   const continueExtension = useCallback((extension) => {
     const current = projectRef.current;

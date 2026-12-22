@@ -84,6 +84,17 @@ class ServeCommandTests(unittest.TestCase):
         with self.assertRaises(ApiError):
             build_serve_command(self.settings, "127.0.0.1:8765")
 
+    def test_local_models_switch_controls_models_flag(self) -> None:
+        """开关默认开启：serve 用本地模型目录；关闭则不传 --models。"""
+        self.settings["serve_use_local_models"] = True
+        command = build_serve_command(self.settings, "127.0.0.1:8765")
+        self.assertEqual(command[:4], [str(self.executable), "serve", "--models", str(self.root / "models")])
+
+        self.settings["serve_use_local_models"] = False
+        command = build_serve_command(self.settings, "127.0.0.1:8765")
+        self.assertEqual(command[:3], [str(self.executable), "serve", "--listen"])
+        self.assertNotIn("--models", command)
+
     def test_manager_rejects_non_loopback_without_key(self) -> None:
         manager = ServeManager(self.settings)
         with patch.object(manager, "_snapshot", return_value={
