@@ -13,6 +13,7 @@ from webui.server import (
     DramaProjectStore,
     DramaSeriesStore,
     JobManager,
+    cleanup_orphan_spill_dirs,
     collect_drama_job_ids,
     extract_video_frame,
 )
@@ -732,3 +733,126 @@ class DramaJobIdCacheTests(unittest.TestCase):
                 ids = App._drama_job_ids(fake)
                 ids.add("mutated")
                 self.assertNotIn("mutated", App._drama_job_ids(fake))
+
+
+class StartupOrphanRenderTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        self.jobs_file = self.root / "jobs.json"
+        self.settings = MemorySettings(
+            {
+                "tela_path": str(self.root / "tela.exe"),
+                "models_dir": str(self.root / "models"),
+                "offline": True,
+            }
+        )
+
+    def tearDown(self) -> None:
+        self.temporary.cleanup()
+
+    def _write_jobs(self, *jobs: dict) -> None:
+        import json
+
+        self.jobs_file.write_text(json.dumps(list(jobs)), encoding="utf-8")
+
+    def test_startup_interrupts_orphan_render_and_terminates_tela_pid(self) -> None:
+        output = self.root / "out.mp4"
+        self._write_jobs(
+            {
+                "id": "orphan-1",
+                "status": "running",
+                "pid": 6488,
+                "output_path": str(output),
+            }
+        )
+        with patch("webui.server._pid_alive", return_value=True), patch(
+            "webui.server.terminate_tela_pid", return_value=True
+        ) as terminate:
+            manager = JobManager(self.settings, jobs_file=self.jobs_file)
+            try:
+                terminate.assert_called_once_with(6488)
+                job = manager.get_job("orphan-1")
+                self.assertEqual(job["status"], "interrupted")
+                self.assertIn("尚未完成", job["error"])
+                self.assertTrue(job["finished_at"])
+            finally:
+                manager.shutdown()
+
+    def test_startup_keeps_completed_output_without_terminating(self) -> None:
+        output = self.root / "out.mp4"
+        output.write_bytes(b"done")
+        self._write_jobs(
+            {
+                "id": "finished-1",
+                "status": "running",
+                "pid": 6488,
+                "output_path": str(output),
+            }
+        )
+        with patch("webui.server._pid_alive", return_value=True), patch(
+            "webui.server.terminate_tela_pid"
+        ) as terminate:
+            manager = JobManager(self.settings, jobs_file=self.jobs_file)
+            try:
+                terminate.assert_not_called()
+                self.assertEqual(manager.get_job("finished-1")["status"], "completed")
+            finally:
+                manager.shutdown()
+
+    def test_orphan_queued_job_is_interrupted(self) -> None:
+        self._write_jobs(
+            {
+                "id": "queued-1",
+                "status": "queued",
+                "pid": 0,
+                "output_path": str(self.root / "missing.mp4"),
+            }
+        )
+        with patch("webui.server.terminate_tela_pid") as terminate:
+            manager = JobManager(self.settings, jobs_file=self.jobs_file)
+            try:
+                terminate.assert_not_called()
+                self.assertEqual(manager.get_job("queued-1")["status"], "interrupted")
+            finally:
+                manager.shutdown()
+
+
+class SpillCleanupTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.spill = Path(self.temporary.name) / "spill"
+        self.spill.mkdir()
+
+    def tearDown(self) -> None:
+        self.temporary.cleanup()
+
+    def test_removes_dead_pid_spill_and_keeps_live_pid(self) -> None:
+        dead = self.spill / "run_1111_0_1"
+        live = self.spill / "run_2222_0_2"
+        dead.mkdir()
+        live.mkdir()
+        (dead / "shard_0.spill").write_bytes(b"stale")
+        (live / "shard_0.spill").write_bytes(b"active")
+        with patch("webui.server._pid_alive", side_effect=lambda pid: pid == 2222):
+            removed = cleanup_orphan_spill_dirs({"spill_dir": str(self.spill)})
+        self.assertEqual(removed, ["run_1111_0_1"])
+        self.assertFalse(dead.exists())
+        self.assertTrue((live / "shard_0.spill").is_file())
+
+    def test_ignores_unrelated_entries(self) -> None:
+        other = self.spill / "other_dir"
+        invalid = self.spill / "run_unknown"
+        dead = self.spill / "run_3333_0_3"
+        for path in (other, invalid, dead):
+            path.mkdir()
+        with patch("webui.server._pid_alive", return_value=False):
+            removed = cleanup_orphan_spill_dirs({"spill_dir": str(self.spill)})
+        self.assertEqual(removed, ["run_3333_0_3"])
+        self.assertTrue(other.exists())
+        self.assertTrue(invalid.exists())
+        self.assertFalse(dead.exists())
+
+    def test_no_spill_dir_returns_empty(self) -> None:
+        with patch.dict("os.environ", {"TELA_CACHE": str(Path(self.temporary.name) / "missing")}):
+            self.assertEqual(cleanup_orphan_spill_dirs({"spill_dir": ""}), [])

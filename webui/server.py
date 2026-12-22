@@ -71,7 +71,7 @@ except ImportError:
 
 # Core modules used by the server; tests import shared helpers from their own modules.
 from . import media as _media_module
-from .serve_manager import ServeManager
+from .serve_manager import ServeManager, terminate_tela_pid
 from .settings import (
     browse_paths,
     SettingsStore,
@@ -259,10 +259,14 @@ class JobManager:
             if job.get("status") in {"queued", "running"}:
                 output_path = Path(job.get("output_path") or "")
                 output_ready = output_path.is_file() and output_path.stat().st_size > 0
-                if job.get("status") == "running" and _pid_alive(job.get("pid")) and not output_ready:
-                    # 渲染进程在服务重启后仍在运行，保留 running 状态由 _reconcile_orphans 追踪
-                    pass
-                elif output_ready:
+                if (
+                    job.get("status") == "running"
+                    and _pid_alive(job.get("pid"))
+                    and not output_ready
+                ):
+                    # WebUI 重启时直接中断上次残留的渲染进程，避免孤儿进程继续占显存。
+                    terminate_tela_pid(job.get("pid"))
+                if output_ready:
                     job["status"] = "completed"
                     job["progress"] = 100.0
                     job["error"] = ""
@@ -295,8 +299,8 @@ class JobManager:
     def _cleanup_orphan_chunks(self) -> None:
         """Drop leftover ``*_chunks`` folders from previous runs.
 
-        A job that is still running after a WebUI restart may need its chunks
-        for the concat stage, so its folder is kept.
+        Startup interrupts leftover jobs, so their temp chunks are no longer
+        needed; only chunks of a currently live running job are preserved.
         """
         try:
             output_dir = Path(self.settings_store.snapshot()["output_dir"])
@@ -3356,6 +3360,40 @@ class TelaHTTPServer(ThreadingHTTPServer):
         super().handle_error(request, client_address)
 
 
+_SPILL_RUN_RE = re.compile(r"^run_(\d+)_")
+
+
+def cleanup_orphan_spill_dirs(settings: dict[str, Any]) -> list[str]:
+    """Delete ``run_<pid>_*`` spill folders whose owning process is gone.
+
+    Tela writes shard spill files under ``~/.cache/tela/spill/run_<pid>_...``
+    during render.  A killed or interrupted render can leave those folders
+    behind (many GB).  Only folders whose PID is no longer alive are removed;
+    a live PID is always kept so running renders are never disturbed.
+    """
+    spill_value = str(settings.get("spill_dir") or "").strip()
+    if spill_value:
+        spill = Path(spill_value)
+    else:
+        cache = os.environ.get("TELA_CACHE")
+        spill = Path(cache if cache else Path.home() / ".cache" / "tela") / "spill"
+    if not spill.is_dir():
+        return []
+    removed: list[str] = []
+    for path in spill.glob("run_*"):
+        if not path.is_dir() or path.is_symlink():
+            continue
+        match = _SPILL_RUN_RE.match(path.name)
+        if not match:
+            continue
+        if _pid_alive(int(match.group(1))):
+            continue
+        shutil.rmtree(path, ignore_errors=True)
+        if not path.exists():
+            removed.append(path.name)
+    return removed
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Tela 本地 WebUI")
     parser.add_argument("--host", default=DEFAULT_HOST)
@@ -3366,6 +3404,18 @@ def main() -> int:
         parser.error("端口必须在 1 到 65535 之间")
 
     app = App()
+    try:
+        cleanup = app.serve.cleanup_orphan()
+        if cleanup.get("stopped"):
+            print(f"已结束上次会话残留的 tela serve（PID {cleanup['pid']}）。")
+    except Exception as error:
+        print(f"清理残留 tela serve 失败（不影响 WebUI 启动）：{error}")
+    try:
+        removed_spill = cleanup_orphan_spill_dirs(app.settings.snapshot())
+        for name in removed_spill:
+            print(f"已清理残留溢出目录：{name}")
+    except Exception as error:
+        print(f"清理残留溢出目录失败（不影响 WebUI 启动）：{error}")
     server = TelaHTTPServer((args.host, args.port), app)
     shown_host = "127.0.0.1" if args.host in {"0.0.0.0", "::"} else args.host
     url = f"http://{shown_host}:{args.port}/"

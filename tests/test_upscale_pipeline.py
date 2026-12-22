@@ -316,7 +316,7 @@ class UpscalePipelineTests(unittest.TestCase):
         finally:
             manager.shutdown()
 
-    def test_startup_cleans_orphan_chunk_dirs_but_keeps_running_job_chunks(self) -> None:
+    def test_startup_cleans_all_orphan_chunk_dirs_after_restart(self) -> None:
         import os
 
         orphan = self.output_dir / "old-job_chunks"
@@ -345,7 +345,8 @@ class UpscalePipelineTests(unittest.TestCase):
         manager = JobManager(MemorySettings(self.settings), jobs_file=jobs_file)
         try:
             self.assertFalse(orphan.exists())
-            self.assertTrue((active / "chunk_0000.mp4").is_file())
+            self.assertFalse(active.exists())
+            self.assertEqual(manager.get_job(active_id)["status"], "interrupted")
         finally:
             manager.shutdown()
 

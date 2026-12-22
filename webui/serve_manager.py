@@ -43,13 +43,13 @@ def _listening_pid(port: int) -> int | None:
             completed = subprocess.run(
                 ["netstat", "-ano", "-p", "tcp"],
                 capture_output=True,
-                text=True,
                 timeout=5,
                 creationflags=subprocess.CREATE_NO_WINDOW,
             )
         except (OSError, subprocess.SubprocessError):
             return None
-        for line in completed.stdout.splitlines():
+        output = (completed.stdout or b"").decode("utf-8", "replace")
+        for line in output.splitlines():
             parts = line.split()
             if len(parts) < 5 or parts[0].upper() != "TCP" or parts[3].upper() != "LISTENING":
                 continue
@@ -84,13 +84,13 @@ def _is_tela_process(pid: int) -> bool:
             completed = subprocess.run(
                 ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
                 capture_output=True,
-                text=True,
                 timeout=5,
                 creationflags=subprocess.CREATE_NO_WINDOW,
             )
         except (OSError, subprocess.SubprocessError):
             return False
-        return "tela.exe" in completed.stdout.lower()
+        output = (completed.stdout or b"").decode("utf-8", "replace").lower()
+        return "tela.exe" in output
     try:
         completed = subprocess.run(
             ["ps", "-p", str(pid), "-o", "comm="],
@@ -101,6 +101,25 @@ def _is_tela_process(pid: int) -> bool:
     except (OSError, subprocess.SubprocessError):
         return False
     return "tela" in completed.stdout.strip().lower()
+
+
+def terminate_tela_pid(pid: Any) -> bool:
+    """Terminate a leftover tela process only after confirming it is tela.
+
+    Shared by startup cleanup for both `tela serve` and orphan `tela render`
+    children so a recycled PID belonging to another program is never killed.
+    """
+    try:
+        value = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if value <= 0 or not _is_tela_process(value):
+        return False
+    try:
+        os.kill(value, signal.SIGTERM)
+    except OSError:
+        return False
+    return True
 
 
 def parse_listen(value: str) -> tuple[str, int]:
@@ -406,6 +425,43 @@ class ServeManager:
             UnicodeDecodeError,
         ):
             return None
+
+    def cleanup_orphan(self) -> dict[str, Any]:
+        """Stop a leftover `tela serve` from a previous WebUI session on startup.
+
+        WebUI normally stops its child in ``main()``'s finally block.  When the
+        WebUI process is killed or crashes, the child can survive and keep the
+        port and VRAM.  Stop it here so the new session owns a single clean
+        serve process (and new settings take effect on the next start) instead
+        of adopting a stale one.  Only terminates a process that answers like
+        tela serve and is confirmed to be a tela executable.
+        """
+        snapshot = self._snapshot()
+        listen = str(snapshot.get("serve_listen") or "127.0.0.1:8765").strip()
+        try:
+            _, port = parse_listen(listen)
+        except ApiError:
+            return {"stopped": False, "reason": "invalid_listen"}
+        api_key = str(snapshot.get("serve_api_key") or "").strip()
+        health = self._probe_tela_health(listen, api_key)
+        if health is None and api_key:
+            # A leftover serve may have been started before an API key was set.
+            health = self._probe_tela_health(listen)
+        if health is None:
+            return {"stopped": False, "reason": "no_serve"}
+        pid = _listening_pid(port)
+        if pid is None or not _is_tela_process(pid):
+            return {"stopped": False, "reason": "unverified_process"}
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError as error:
+            return {"stopped": False, "reason": f"kill_failed: {error}"}
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline:
+            if self._probe_tela_health(listen, api_key) is None:
+                break
+            time.sleep(0.1)
+        return {"stopped": True, "pid": pid}
 
     def proxy(
         self,
