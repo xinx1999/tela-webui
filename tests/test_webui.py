@@ -228,7 +228,76 @@ class RenderCommandTests(unittest.TestCase):
             normalized["warnings"],
         )
 
-    def test_host_ram_error_is_diagnosed_and_ram_budget_default_is_set(self) -> None:
+    def test_prequantized_checkpoint_aligns_dit_quant(self) -> None:
+        from webui.render_flags import _align_h3_dit_quant
+
+        self.assertEqual(
+            _align_h3_dit_quant(["dit=int8", "text=int8"], "x/nvfp4.safetensors"),
+            (["dit=nvfp4", "text=int8"], "nvfp4"),
+        )
+        self.assertEqual(
+            _align_h3_dit_quant(["dit=w4a8"], "x/int4.safetensors"),
+            (["dit=w4a8"], ""),
+        )
+        int4_checkpoint = self.root / "minimax-h3-fl2va-int4.safetensors"
+        int4_checkpoint.write_bytes(b"int4")
+        payload = {
+            "mode": "t2va",
+            "prompt": "Prequantized INT4 model.",
+            "checkpoint": str(int4_checkpoint),
+            "text_encoder": str(self.encoder),
+            "width": 736,
+            "height": 1312,
+            "frames": 73,
+            "sampler": "euler",
+            "steps": 4,
+            "cfg": 1.0,
+            "seed": -1,
+            "quant": ["dit=int8", "text=int8"],
+            "loras": [{"path": str(self.lora), "strength": 1.0, "modifier": "fold"}],
+        }
+        command, normalized = build_render_command(
+            payload, self.settings, self.output_dir / "int4.mp4"
+        )
+        quants = arguments_after(command, "--quant")
+        self.assertIn("dit=w4a8", quants)
+        self.assertIn("text=int8", quants)
+        self.assertNotIn("dit=int8", quants)
+        self.assertTrue(command[command.index("--lora") + 1].endswith(":branch"))
+        self.assertTrue(
+            any("dit=w4a8" in warning for warning in normalized["warnings"]),
+            normalized["warnings"],
+        )
+
+    def test_auto_ram_budget_resolves_to_conservative_value(self) -> None:
+        from webui.commands import _effective_ram_budget
+
+        self.assertEqual(_effective_ram_budget("4gb"), "4gb")
+        with patch("webui.commands._physical_memory_gb", return_value=15.73):
+            self.assertEqual(_effective_ram_budget(""), "8gb")
+            self.assertEqual(_effective_ram_budget("auto"), "8gb")
+        with patch("webui.commands._physical_memory_gb", return_value=31.8):
+            self.assertEqual(_effective_ram_budget(""), "24gb")
+
+        payload = {
+            "mode": "t2va",
+            "prompt": "Auto RAM budget.",
+            "checkpoint": str(self.checkpoint),
+            "width": 736,
+            "height": 1312,
+            "frames": 73,
+            "sampler": "euler",
+            "steps": 4,
+            "cfg": 1.0,
+            "seed": -1,
+        }
+        with patch("webui.commands._physical_memory_gb", return_value=15.73):
+            command, _normalized = build_render_command(
+                payload, self.settings, self.output_dir / "ram.mp4"
+            )
+        self.assertEqual(argument_after(command, "--ram-budget"), "8gb")
+
+    def test_host_ram_error_is_diagnosed_and_ram_budget_defaults_to_auto(self) -> None:
         diagnosis = diagnose_job_error(
             {
                 "status": "failed",
@@ -240,13 +309,12 @@ class RenderCommandTests(unittest.TestCase):
         self.assertIn("一键重试", diagnosis["hint"])
         self.assertIn("调低", diagnosis["hint"])
 
-        self.assertIn(
-            SettingsStore._default_ram_budget(),
-            {"3gb", "6gb", "8gb", "12gb", "16gb", "24gb", "48gb", "64gb", ""},
-        )
         with patch("webui.server.read_json", return_value={"ram_budget": ""}):
             migrated = SettingsStore()
-        self.assertEqual(migrated.snapshot()["ram_budget"], SettingsStore._default_ram_budget())
+        self.assertEqual(migrated.snapshot()["ram_budget"], "")
+        with patch("webui.server.read_json", return_value={}):
+            fresh = SettingsStore()
+        self.assertEqual(fresh.snapshot()["ram_budget"], "")
 
     def test_cfg_above_one_requires_negative_prompt(self) -> None:
         base = {
@@ -711,6 +779,9 @@ class RenderCommandTests(unittest.TestCase):
             argument_after(command, "--shots"),
             f"@{output.with_name('drama.storyboard.json')}",
         )
+        # Tela 拒绝 --shots 与 --prompt 同时出现（分镜提示词只走 storyboard.json）。
+        self.assertNotIn("--prompt", command)
+        self.assertIn("--frames", command)
         self.assertEqual(normalized["storyboard"][0]["ref"], [str(self.reference.resolve())])
         self.assertFalse(normalized["storyboard"][0]["chain"])
         self.assertTrue(normalized["storyboard"][1]["chain"])

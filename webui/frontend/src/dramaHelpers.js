@@ -27,6 +27,35 @@ function numberText(value, fallback) {
   return Number.isFinite(parsed) ? String(parsed) : String(fallback);
 }
 
+export function quantForCheckpoint(checkpoint, textEncoder = "") {
+  const checkpointName = basename(checkpoint || "").toLowerCase();
+  const encoderName = basename(textEncoder || "").toLowerCase();
+  const textQuant = /nvfp4/.test(encoderName)
+    ? "nvfp4"
+    : /int4|w4a8|w4a4/.test(encoderName)
+      ? "w4a8"
+      : "int8";
+  if (/nvfp4/.test(checkpointName)) return `dit=nvfp4 text=${textQuant}`;
+  if (/int4|w4a4/.test(checkpointName)) return `dit=w4a8 text=${textQuant}`;
+  return `dit=int8 text=${textQuant}`;
+}
+
+export function alignDramaModelForCheckpoint(model, checkpoint) {
+  const current = model || {};
+  const prequant = /int4|w4a4|nvfp4/i.test(basename(checkpoint || ""));
+  const modifier = prequant ? "branch" : "fold";
+  return {
+    ...current,
+    checkpoint,
+    quant: quantForCheckpoint(checkpoint, current.text_encoder || ""),
+    loras: (Array.isArray(current.loras) ? current.loras : []).map((item) => (
+      item && typeof item === "object"
+        ? { ...item, modifier: item.modifier === "ref" ? "ref" : modifier }
+        : item
+    )),
+  };
+}
+
 export function quickVideoModel(models, precision = "int4", steps = 6) {
   const preset = resolveQuickPreset("t2va", steps, models, precision);
   const base = preset.base || models.checkpoints?.[0] || null;

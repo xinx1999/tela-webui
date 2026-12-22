@@ -316,7 +316,7 @@ export function SettingsModal({ settings, system, models, onClose, onSaved }) {
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+      <div className="modal-card settings-modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <div>
             <span className="eyebrow">CONFIGURATION</span>
@@ -391,6 +391,7 @@ export function SettingsModal({ settings, system, models, onClose, onSaved }) {
               </Select>
               <small>
                 桌面系统建议比物理内存小 2–4 GB；预算越大，Tela 预留越多，解码余量反而越少。
+                「自动」会按物理内存换算成保守预算（如 16 GB → 8 GB），避免可用内存偏低时直接报 headroom 不足。
                 内存紧张时请同时设置内存换出目录到 NVMe。
               </small>
             </div>
@@ -435,7 +436,7 @@ export function SettingsModal({ settings, system, models, onClose, onSaved }) {
               <small>10–3600 秒；留出取消与保存时间。</small>
             </div>
           </div>
-          <div className="settings-field split-field">
+          <div className="modal-switch-group">
             <label className="switch-row modal-switch">
               <span><strong>桌面通知</strong><small>任务完成/失败时发送浏览器通知（需授予通知权限）。</small></span>
               <input type="checkbox" checked={draft.desktop_notify} onChange={(e) => setDraft({ ...draft, desktop_notify: e.target.checked })} />
@@ -446,12 +447,12 @@ export function SettingsModal({ settings, system, models, onClose, onSaved }) {
               <input type="checkbox" checked={draft.notify_sound} onChange={(e) => setDraft({ ...draft, notify_sound: e.target.checked })} />
               <span className="switch-track" />
             </label>
+            <label className="switch-row modal-switch">
+              <span><strong>离线模式</strong><small>禁止 Tela 从网络下载缺失权重。模型已齐全时建议开启。</small></span>
+              <input type="checkbox" checked={draft.offline} onChange={(e) => setDraft({ ...draft, offline: e.target.checked })} />
+              <span className="switch-track" />
+            </label>
           </div>
-          <label className="switch-row modal-switch">
-            <span><strong>离线模式</strong><small>禁止 Tela 从网络下载缺失权重。模型已齐全时建议开启。</small></span>
-            <input type="checkbox" checked={draft.offline} onChange={(e) => setDraft({ ...draft, offline: e.target.checked })} />
-            <span className="switch-track" />
-          </label>
           <div className="scan-summary">{summary}</div>
           <TelaPullSection />
           <div className="modal-actions">

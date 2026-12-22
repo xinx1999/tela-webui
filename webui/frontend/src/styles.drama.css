@@ -1172,7 +1172,7 @@
 
 .drama-render-panel {
   display: grid;
-  grid-template-columns: minmax(150px, .42fr) minmax(260px, 1fr) auto;
+  grid-template-columns: minmax(150px, 230px) minmax(0, 1fr) auto;
   align-items: center;
   gap: 14px;
   margin-top: 14px;
@@ -1187,6 +1187,8 @@
 .drama-render-panel video { width: 100%; max-height: 220px; display: block; border: 1px solid var(--border-soft); border-radius: 8px; background: #000; }
 .drama-render-wait { min-height: 120px; display: flex; align-items: center; justify-content: center; gap: 10px; border: 1px dashed var(--border); border-radius: 8px; color: var(--faint); font-size: 10.5px; }
 .drama-render-wait p { margin: 0; }
+.drama-render-wait.failed { border-color: rgba(239, 111, 111, .38); background: rgba(239, 111, 111, .06); }
+.drama-render-wait.failed p { color: var(--error); }
 .drama-render-actions { display: flex; flex-direction: column; gap: 6px; }
 
 .drama-extension-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 12px; margin-top: 14px; }
@@ -1702,7 +1704,7 @@
   .modal-card { max-height: calc(100vh - 20px); border-radius: 12px; }
   .modal-header { padding: 13px 16px; }
   .settings-field { padding: 8px 16px; }
-  .modal-switch { padding: 8px 16px; }
+  .modal-switch-group { padding: 8px 16px; }
   .modal-actions { padding: 10px 16px; }
 }
 @media (max-width: 680px) {

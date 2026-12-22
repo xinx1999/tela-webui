@@ -247,10 +247,9 @@ class SettingsStore:
             elif self.values.get("ai_api_key"):
                 # 旧版明文配置：首次启动时迁移为加密存储。
                 self._persist_locked()
-        # 旧配置里的空字符串代表 auto，会重新踩到解码阶段 headroom 归零的问题；
-        # 迁移到按物理内存计算出的默认档位。用户显式填 "auto" 时保持不动。
+        # 内存预算默认交给 Tela 自动决定（不传 --ram-budget）。
         if not self.values.get("ram_budget"):
-            self.values["ram_budget"] = self._default_ram_budget()
+            self.values["ram_budget"] = ""
 
     def _persist_locked(self) -> None:
         """Write settings, protecting the AI API key at rest when possible."""
@@ -285,57 +284,6 @@ class SettingsStore:
             return found
         return str(APP_ROOT / "bin" / names[0])
 
-    @staticmethod
-    def _default_ram_budget() -> str:
-        """给 Tela 的内存预算留出系统余量。
-
-        ``--ram-budget`` 是 Tela 允许使用的 host RAM 上限，不是"越大越好"：
-        Tela 会按这个上限的 12.5% 预留 headroom，上限设成物理内存满值时，
-        解码前进程 RSS 很容易顶满预算，可用余量反而小于预留量而失败。
-        桌面系统要留出 OS/浏览器余量；16 GiB 机器默认给 8gb 更稳，低内存机器再配合 spill-dir。
-        """
-        total_gb = 0.0
-        try:
-            if os.name == "nt":
-                import ctypes
-
-                class _MemoryStatus(ctypes.Structure):
-                    _fields_ = [
-                        ("dwLength", ctypes.c_ulong),
-                        ("dwMemoryLoad", ctypes.c_ulong),
-                        ("ullTotalPhys", ctypes.c_ulonglong),
-                        ("ullAvailPhys", ctypes.c_ulonglong),
-                        ("ullTotalPageFile", ctypes.c_ulonglong),
-                        ("ullAvailPageFile", ctypes.c_ulonglong),
-                        ("ullTotalVirtual", ctypes.c_ulonglong),
-                        ("ullAvailVirtual", ctypes.c_ulonglong),
-                        ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
-                    ]
-
-                status = _MemoryStatus()
-                status.dwLength = ctypes.sizeof(_MemoryStatus)
-                ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status))
-                total_gb = status.ullTotalPhys / (1024 ** 3)
-            else:
-                pages = os.sysconf("SC_PHYS_PAGES")
-                page_size = os.sysconf("SC_PAGE_SIZE")
-                total_gb = float(pages * page_size) / (1024 ** 3)
-        except (AttributeError, OSError, TypeError, ValueError):
-            return ""
-        # (物理内存上限, 给 Tela 的预算)。预算明显低于物理内存，留出 OS 余量。
-        # 16 GiB 桌面机默认 8gb，给系统/浏览器留足空间，避免 decode 阶段 headroom 归零。
-        for limit_gb, budget_gb in (
-            (4.5, 3),
-            (8.5, 6),
-            (16.5, 8),
-            (24.5, 16),
-            (34.0, 24),
-            (68.0, 48),
-        ):
-            if total_gb <= limit_gb:
-                return f"{budget_gb}gb"
-        return "64gb"
-
     def _defaults(self) -> dict[str, Any]:
         models_dir = os.environ.get("TELA_MODELS")
         if not models_dir:
@@ -347,7 +295,7 @@ class SettingsStore:
             "offline": os.environ.get("TELA_OFFLINE", "") == "1",
             "device": os.environ.get("TELA_DEVICE", "0"),
             "vram_budget": os.environ.get("TELA_VRAM_BUDGET", ""),
-            "ram_budget": os.environ.get("TELA_RAM_BUDGET") or self._default_ram_budget(),
+            "ram_budget": os.environ.get("TELA_RAM_BUDGET", ""),
             "spill_dir": "",
             "ai_base_url": os.environ.get("TELA_AI_BASE_URL", DEFAULT_AI_BASE_URL),
             "ai_api_key": os.environ.get("TELA_AI_API_KEY", ""),

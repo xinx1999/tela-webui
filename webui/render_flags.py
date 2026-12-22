@@ -1698,6 +1698,38 @@ def _is_int4_text_encoder(path: str | Path) -> bool:
     )
 
 
+def _align_h3_dit_quant(
+    quants: list[str],
+    checkpoint: str,
+) -> tuple[list[str], str]:
+    """Keep ``--quant dit=`` compatible with pre-quantized INT4/NVFP4 checkpoints.
+
+    Tela rejects ``dit=int8`` on a self-contained INT4/NVFP4 checkpoint and asks
+    for ``dit=w4a8``/``dit=w4a4`` (or ``dit=nvfp4``/``dit=nvfp4a8``).  Saved
+    project configs can still carry the old INT8 value after switching the main
+    model; return the corrected list plus the replacement type ("" if unchanged).
+    """
+    name = Path(checkpoint).name.lower() if checkpoint else ""
+    if "nvfp4" in name:
+        required = "nvfp4"
+        allowed = {"nvfp4", "nvfp4a8"}
+    elif "int4" in name or "w4a4" in name:
+        required = "w4a8"
+        allowed = {"w4a8", "w4a4"}
+    else:
+        return quants, ""
+    aligned: list[str] = []
+    changed = False
+    for spec in quants:
+        key, _, value = spec.partition("=")
+        if key == "dit" and value.strip().lower() not in allowed:
+            aligned.append(f"dit={required}")
+            changed = True
+        else:
+            aligned.append(spec)
+    return (aligned, required) if changed else (quants, "")
+
+
 def _align_h3_text_quant(
     quants: list[str],
     checkpoint: str,

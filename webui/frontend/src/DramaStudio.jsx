@@ -10,6 +10,7 @@ import { useFocusTrap } from "./useFocusTrap.js";
 import { LibraryAssetPicker } from "./LibraryAssetPicker.jsx";
 import {
   DRAMA_TABS,
+  alignDramaModelForCheckpoint,
   buildAssetImagePayload,
   buildExtensionPayload,
   buildKeyframePayload,
@@ -27,6 +28,7 @@ import {
   patchDramaProjectForJob,
   projectFromExample,
   projectFromJob,
+  quantForCheckpoint,
   quickVideoModel,
   recomputeShotChain,
   splitScriptToShots,
@@ -1341,11 +1343,14 @@ export function DramaStudio({
   const applyVideoPreset = useCallback((steps) => {
     const current = projectRef.current;
     if (!current) return;
+    const model = quickVideoModel(models, current.precision, steps);
+    const prequant = /int4|w4a4|nvfp4/i.test(basename(model.checkpoint || ""));
     setCurrentProject({
       ...current,
+      precision: prequant ? "int4" : "int8",
       model: {
         ...current.model,
-        ...quickVideoModel(models, current.precision, steps),
+        ...model,
       },
     });
   }, [models, setCurrentProject]);
@@ -1353,12 +1358,14 @@ export function DramaStudio({
   const changePrecision = useCallback((precision) => {
     const current = projectRef.current;
     if (!current) return;
+    const model = quickVideoModel(models, precision, Number(current.model.steps) || 6);
+    const prequant = /int4|w4a4|nvfp4/i.test(basename(model.checkpoint || ""));
     setCurrentProject({
       ...current,
-      precision,
+      precision: prequant ? "int4" : "int8",
       model: {
         ...current.model,
-        ...quickVideoModel(models, precision, Number(current.model.steps) || 6),
+        ...model,
       },
     });
   }, [models, setCurrentProject]);
@@ -1803,10 +1810,15 @@ export function DramaStudio({
               <label className="drama-model-field"><span>视频主模型</span>
                 <Select
                   value={project.model?.checkpoint || ""}
-                  onChange={(event) => setCurrentProject({
-                    ...project,
-                    model: { ...project.model, checkpoint: event.target.value },
-                  })}
+                  onChange={(event) => {
+                    const checkpoint = event.target.value;
+                    const prequant = /int4|w4a4|nvfp4/i.test(basename(checkpoint));
+                    setCurrentProject({
+                      ...project,
+                      precision: prequant ? "int4" : "int8",
+                      model: alignDramaModelForCheckpoint(project.model, checkpoint),
+                    });
+                  }}
                 >
                   <option value="">请选择主模型</option>
                   {models.checkpoints.map((item) => <option key={item.path} value={item.path}>{item.name}</option>)}
@@ -1852,10 +1864,17 @@ export function DramaStudio({
               <label className="drama-model-field"><span>文本编码器</span>
                 <Select
                   value={project.model?.text_encoder || ""}
-                  onChange={(event) => setCurrentProject({
-                    ...project,
-                    model: { ...project.model, text_encoder: event.target.value },
-                  })}
+                  onChange={(event) => {
+                    const textEncoder = event.target.value;
+                    setCurrentProject({
+                      ...project,
+                      model: {
+                        ...project.model,
+                        text_encoder: textEncoder,
+                        quant: quantForCheckpoint(project.model?.checkpoint || "", textEncoder),
+                      },
+                    });
+                  }}
                 >
                   <option value="">自动 / 不使用</option>
                   {models.text_encoders.map((item) => <option key={item.path} value={item.path}>{item.name}</option>)}
@@ -2077,10 +2096,18 @@ export function DramaStudio({
                 </div>
                 {project.render_output_url ? (
                   <video src={project.render_output_url} controls preload="metadata" />
-                ) : (
+                ) : ["submitting", "queued", "running", ""].includes(project.render_status || "") ? (
                   <div className="drama-render-wait">
                     <span className="drama-spinner small" />
                     <p>正在逐镜渲染并拼接，完成后会自动收进项目。</p>
+                  </div>
+                ) : (
+                  <div className="drama-render-wait failed">
+                    <p>
+                      {project.render_status === "failed"
+                        ? "成片渲染失败，没有生成成片；可查看任务日志后重新提交。"
+                        : "成片任务已停止，没有生成成片；可查看任务日志后重新提交。"}
+                    </p>
                   </div>
                 )}
                 <div className="drama-render-actions">

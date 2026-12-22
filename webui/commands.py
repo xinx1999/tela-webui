@@ -1,6 +1,7 @@
 """Render/upscale command builders and submission-time precheck."""
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 from typing import Any
@@ -26,6 +27,7 @@ from .core import (
     _upscaler_family,
 )
 from .render_flags import (
+    _align_h3_dit_quant,
     _align_h3_text_quant,
     _append_supported_flag,
     _apply_flag_specs,
@@ -206,6 +208,63 @@ def _upscale_payload_from_params(params: dict[str, Any], source: Path) -> dict[s
         "watermark_enabled": False,
     }
 
+def _physical_memory_gb() -> float:
+    try:
+        if os.name == "nt":
+            import ctypes
+
+            class _MemoryStatus(ctypes.Structure):
+                _fields_ = [
+                    ("dwLength", ctypes.c_ulong),
+                    ("dwMemoryLoad", ctypes.c_ulong),
+                    ("ullTotalPhys", ctypes.c_ulonglong),
+                    ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong),
+                    ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong),
+                    ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+                ]
+
+            status = _MemoryStatus()
+            status.dwLength = ctypes.sizeof(_MemoryStatus)
+            ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status))
+            return status.ullTotalPhys / (1024 ** 3)
+        pages = os.sysconf("SC_PHYS_PAGES")
+        page_size = os.sysconf("SC_PAGE_SIZE")
+        return float(pages * page_size) / (1024 ** 3)
+    except (AttributeError, OSError, TypeError, ValueError):
+        return 0.0
+
+
+def _effective_ram_budget(value: str) -> str:
+    """Translate an auto/blank RAM budget into a concrete desktop-safe value.
+
+    Tela reserves 12.5% of the host RAM budget as headroom.  Leaving the budget
+    unset makes it assume all physical RAM, so a 16 GiB desktop with a browser
+    open can fail before loading a single clip ("only 0.00 GiB headroom").
+    Auto therefore maps to the same conservative table shown in the settings
+    hint instead of letting Tela use the full physical RAM as its budget.
+    """
+    cleaned = str(value or "").strip()
+    if cleaned and cleaned.lower() != "auto":
+        return cleaned
+    total_gb = _physical_memory_gb()
+    if total_gb <= 0:
+        return ""
+    for limit_gb, budget in (
+        (4.5, "3gb"),
+        (8.5, "6gb"),
+        (16.5, "8gb"),
+        (24.5, "16gb"),
+        (34.0, "24gb"),
+        (68.0, "48gb"),
+    ):
+        if total_gb <= limit_gb:
+            return budget
+    return "64gb"
+
+
 def build_upscale_command(
     payload: dict[str, Any],
     settings: dict[str, Any],
@@ -275,6 +334,8 @@ def build_upscale_command(
         ("--spill-dir", "spill_dir"),
     ):
         value = str(settings.get(setting_key) or "").strip()
+        if flag == "--ram-budget":
+            value = _effective_ram_budget(value)
         if value:
             _append_supported_flag(command, flag, (value,), capabilities, warnings)
     if settings.get("offline"):
@@ -672,6 +733,7 @@ def build_render_command(
     dials = _parse_repeatable(payload.get("dials"), "方向调节")
 
     quants = _parse_quant(payload.get("quant"))
+    quants, dit_quant_aligned = _align_h3_dit_quant(quants, checkpoint)
     quants, text_quant_aligned = _align_h3_text_quant(
         quants, checkpoint, text_encoder
     )
@@ -759,6 +821,11 @@ def build_render_command(
         )
 
     structural_warnings: list[str] = []
+    if dit_quant_aligned:
+        structural_warnings.append(
+            f"主模型是预量化 {Path(checkpoint).name}，已将不匹配的 dit 量化自动纠正为 "
+            f"dit={dit_quant_aligned}。"
+        )
     if text_quant_aligned:
         structural_warnings.append(
             "H3 主模型使用 INT8 文本编码器，已将 text=w4a8/int4/w4a4/nvfp4 "
@@ -1090,20 +1157,36 @@ def build_render_command(
         _append_supported_flag(
             command, "--preset", (preset,), capabilities, warnings, critical=True
         )
-    command.extend(
-        [
-            "--prompt",
-            prompt,
-            "--size",
-            f"{width}x{height}",
-            "--frames",
-            str(frames),
-            "--cfg",
-            str(cfg),
-            "--seed",
-            str(seed),
-        ]
-    )
+    if normalized["storyboard_path"]:
+        # 分镜提示词写在 storyboard.json 的每镜 prompt 里；Tela 明确禁止
+        # --shots 与 --prompt 同时出现（"--shots cannot be combined with --prompt"）。
+        command.extend(
+            [
+                "--size",
+                f"{width}x{height}",
+                "--frames",
+                str(frames),
+                "--cfg",
+                str(cfg),
+                "--seed",
+                str(seed),
+            ]
+        )
+    else:
+        command.extend(
+            [
+                "--prompt",
+                prompt,
+                "--size",
+                f"{width}x{height}",
+                "--frames",
+                str(frames),
+                "--cfg",
+                str(cfg),
+                "--seed",
+                str(seed),
+            ]
+        )
     if not auto_schedule:
         command.extend(["--sampler", sampler])
         # tela 规定 --steps 与 --knots 互斥（后者覆盖前者）。显式 knots 时
@@ -1139,6 +1222,8 @@ def build_render_command(
         ("--spill-dir", "spill_dir"),
     ):
         value = str(settings.get(setting_key) or "").strip()
+        if flag == "--ram-budget":
+            value = _effective_ram_budget(value)
         if value:
             _append_supported_flag(
                 command, flag, (value,), capabilities, warnings
