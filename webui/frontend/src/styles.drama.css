@@ -627,6 +627,8 @@
 .drama-save-chip .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); opacity: .55; }
 .drama-save-chip.dirty { border-color: rgba(240,179,94,.45); color: var(--warn); background: rgba(240,179,94,.08); }
 .drama-save-chip.dirty .dot { background: var(--warn); opacity: 1; }
+.drama-save-chip.error { border-color: rgba(239,111,111,.5); color: var(--error); background: rgba(239,111,111,.1); }
+.drama-save-chip.error .dot { background: var(--error); opacity: 1; }
 .drama-save-chip:hover { border-color: var(--accent-border); color: var(--accent); }
 .drama-save-chip:disabled { opacity: .6; cursor: default; }
 .drama-more { position: relative; }

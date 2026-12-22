@@ -83,6 +83,8 @@ export function DramaStudio({
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const [saveError, setSaveError] = useState("");
+  const lastAutosaveAlertRef = useRef("");
   const [watchers, setWatchers] = useState([]);
   const [busy, setBusy] = useState({});
   const [preflight, setPreflight] = useState(null);
@@ -312,11 +314,14 @@ export function DramaStudio({
         projectRef.current = merged;
         setProject(merged);
         setDirty(false);
+        setSaveError("");
+        lastAutosaveAlertRef.current = "";
       }
       // 保存成功后用刚落盘的版本重检，避免预检面板停留在旧状态。
       checkProjectRef.current?.(saved);
       return saved;
     } catch (error) {
+      setSaveError(error?.message || "保存失败，请重试。");
       if (!quiet) toast(error.message, "error", 6500);
       throw error;
     } finally {
@@ -328,7 +333,17 @@ export function DramaStudio({
   useEffect(() => {
     if (!dirty || !project) return undefined;
     const timer = window.setTimeout(() => {
-      persistNow(projectRef.current, { quiet: true }).catch(() => {});
+      persistNow(projectRef.current, { quiet: true }).catch((error) => {
+        const message = error?.message || "未知错误";
+        // 相同错误连续出现时只提示一次，避免持续故障下每 900ms 刷屏；chip 失败态始终可见。
+        if (lastAutosaveAlertRef.current === message) return;
+        lastAutosaveAlertRef.current = message;
+        toast(
+          `自动保存失败，修改尚未落盘：${message}。请点击「保存」重试，勿直接关闭页面。`,
+          "error",
+          8000
+        );
+      });
     }, 900);
     return () => window.clearTimeout(timer);
   }, [dirty, persistNow, project]);
@@ -1730,13 +1745,19 @@ export function DramaStudio({
             />
             <button
               type="button"
-              className={`drama-save-chip${dirty ? " dirty" : ""}`}
+              className={`drama-save-chip${dirty ? " dirty" : ""}${saveError ? " error" : ""}`}
               onClick={saveProjectNow}
               disabled={saving}
-              title={dirty ? "点击保存项目" : "所有修改已保存"}
+              title={saveError ? `自动保存失败：${saveError}\n点击手动保存重试` : dirty ? "点击保存项目" : "所有修改已保存"}
             >
               <span className="dot" aria-hidden="true" />
-              {saving ? "保存中…" : dirty ? "未保存 · 点击保存" : "已保存"}
+              {saving
+                ? "保存中…"
+                : saveError
+                  ? "自动保存失败 · 点击重试"
+                  : dirty
+                    ? "未保存 · 点击保存"
+                    : "已保存"}
             </button>
           </div>
           <div className="drama-head-meta">
