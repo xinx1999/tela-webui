@@ -1356,9 +1356,14 @@ def build_render_command(
             )
         else:
             command.extend(["--steps", str(steps)])
-    _append_supported_flag(
-        command, "--spark", ("on" if spark else "off",), capabilities, warnings
-    )
+    # Ideogram 4.6 rejects --spark (Spark-H3 block-sparse attention is H3-only;
+    # allowed family options: vae, snapback, canvas, mask, denoise,
+    # diff-diffusion, facefix). Real tela 0.5.26 fails with
+    # "spark=on: unsupported Ideogram 4.6 option" if it is passed.
+    if not is_ideogram:
+        _append_supported_flag(
+            command, "--spark", ("on" if spark else "off",), capabilities, warnings
+        )
     # Tela 的采样预览是 ANSI 虚拟屏幕；默认 on 才会往管道输出 HUD 帧。
     _append_supported_flag(
         command, "--preview", (preview_mode or "on",), capabilities, warnings

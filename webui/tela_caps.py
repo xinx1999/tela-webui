@@ -14,6 +14,13 @@ VERSION_RE = re.compile(
 )
 _VERSION_CORE_RE = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 
+# Family-specific options validated by the engine's family option parser rather
+# than listed in generic `tela render --help`. Their absence from `--help` is
+# NOT evidence that the engine lacks them: on 0.5.26 the real engine accepts
+# `--snapback on` and `--vae` for Ideogram 4.6 even though `render --help` does
+# not enumerate them. Gate these by their semantic version rule instead.
+FAMILY_OPTION_FLAGS: frozenset[str] = frozenset({"--snapback", "--vae"})
+
 # Semantic capability rules: capability name -> (min tela version, required flags).
 # Versions come from sfumato-ai/tela release notes; capabilities whose version
 # is not recorded use `None` and fall back to flag probing only.
@@ -275,12 +282,14 @@ def derive_capabilities(
     evidence: dict[str, str] = {}
     for name, (min_version, required_flags) in SEMANTIC_CAPABILITY_RULES.items():
         version_ok = version_at_least(version_tuple, min_version)
+        flag_ok = all(
+            flag in flags or flag in FAMILY_OPTION_FLAGS
+            for flag in required_flags
+        )
         if probed and min_version:
-            flag_ok = all(flag in flags for flag in required_flags)
             semantic[name] = bool(version_ok and flag_ok)
             evidence[name] = "version+cli"
         elif probed:
-            flag_ok = all(flag in flags for flag in required_flags)
             semantic[name] = bool(flag_ok)
             evidence[name] = "cli"
         elif version_tuple is not None and min_version:
@@ -311,9 +320,21 @@ def supports_flag(capabilities: dict[str, Any] | None, flag: str) -> bool:
     flags = {
         str(item).lower() for item in (capabilities.get("flags") or [])
     }
-    if probed:
-        return lowered in flags
     version = parse_version(capabilities.get("version") or "")
+    if probed:
+        if lowered in flags:
+            return True
+        # Family-specific options are not enumerated in generic `render --help`,
+        # so their absence is not evidence of unsupported capability. Defer to
+        # the semantic version rule (and allow when no version is known).
+        if lowered in FAMILY_OPTION_FLAGS:
+            if version is None:
+                return True
+            for min_version, required_flags in SEMANTIC_CAPABILITY_RULES.values():
+                if min_version and lowered in required_flags:
+                    return version_at_least(version, min_version)
+            return True
+        return False
     if version is not None:
         for min_version, required_flags in SEMANTIC_CAPABILITY_RULES.values():
             if min_version and lowered in required_flags:
