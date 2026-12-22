@@ -310,11 +310,13 @@ class ModelInspector:
             try:
                 probe = run_doctor_json(tela, settings, device_index=index)
             except (OSError, subprocess.SubprocessError, ValueError):
-                continue
+                # 设备编号连续；探不到就停，避免单卡机器每次白跑 2/3 两次 doctor。
+                break
             gpu = probe.get("gpu") if isinstance(probe.get("gpu"), dict) else {}
-            if gpu.get("ok"):
-                devices.append(_gpu_entry(gpu, index))
-                seen.add(index)
+            if not gpu.get("ok"):
+                break
+            devices.append(_gpu_entry(gpu, index))
+            seen.add(index)
             if len(devices) >= 4:
                 break
         if primary is None and devices:

@@ -11,10 +11,12 @@ from __future__ import annotations
 import json
 import os
 import re
+import signal
 import subprocess
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -32,6 +34,73 @@ ALLOWED_PROXY_PREFIXES = (
     "/free",
 )
 _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]"}
+
+
+def _listening_pid(port: int) -> int | None:
+    """Best-effort lookup of the PID listening on a TCP port."""
+    if os.name == "nt":
+        try:
+            completed = subprocess.run(
+                ["netstat", "-ano", "-p", "tcp"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+        for line in completed.stdout.splitlines():
+            parts = line.split()
+            if len(parts) < 5 or parts[0].upper() != "TCP" or parts[3].upper() != "LISTENING":
+                continue
+            if parts[1].rsplit(":", 1)[-1] != str(port):
+                continue
+            try:
+                return int(parts[4])
+            except ValueError:
+                continue
+        return None
+    try:
+        completed = subprocess.run(
+            ["lsof", "-nP", f"-iTCP:{port}", "-sTCP:LISTEN", "-t"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    for line in completed.stdout.splitlines():
+        if line.strip().isdigit():
+            return int(line.strip())
+    return None
+
+
+def _is_tela_process(pid: int) -> bool:
+    """Only allow terminating a process that is actually tela."""
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        try:
+            completed = subprocess.run(
+                ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return False
+        return "tela.exe" in completed.stdout.lower()
+    try:
+        completed = subprocess.run(
+            ["ps", "-p", str(pid), "-o", "comm="],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return "tela" in completed.stdout.strip().lower()
 
 
 def parse_listen(value: str) -> tuple[str, int]:
@@ -95,12 +164,49 @@ class ServeManager:
         self._process: subprocess.Popen[str] | None = None
         self._listen = ""
         self._last_error = ""
+        # WebUI 重启后旧进程句柄丢失但端口上仍是 tela serve 时，接管它而不是再起一个。
+        self._adopted = False
 
     def _snapshot(self) -> dict[str, Any]:
         store = self.settings
         if hasattr(store, "snapshot"):
             return dict(store.snapshot())
         return dict(store or {})
+
+    def _is_running(self) -> bool:
+        process = self._process
+        if process is not None:
+            return process.poll() is None
+        return self._adopted
+
+    def _configured_listen(self) -> str:
+        return str(self._snapshot().get("serve_listen") or "127.0.0.1:8765").strip()
+
+    @staticmethod
+    def _probe_tela_health(listen: str, api_key: str = "") -> dict[str, Any] | None:
+        """Return /health payload when a tela serve answers on listen, else None."""
+        try:
+            host, port = parse_listen(listen)
+        except ApiError:
+            return None
+        headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+        base = f"http://{host}:{port}"
+        try:
+            request = urllib.request.Request(base + "/health", headers=headers, method="GET")
+            with urllib.request.urlopen(request, timeout=2.0) as response:
+                health = json.loads(response.read().decode("utf-8", "replace"))
+        except (
+            urllib.error.HTTPError,
+            urllib.error.URLError,
+            OSError,
+            TimeoutError,
+            ValueError,
+            UnicodeDecodeError,
+        ):
+            return None
+        if not isinstance(health, dict) or health.get("ok") is not True or "abi_version" not in health:
+            return None
+        return health
 
     def _base_url(self) -> str:
         host, port = parse_listen(self._listen)
@@ -116,10 +222,25 @@ class ServeManager:
 
     def start(self) -> dict[str, Any]:
         with self._lock:
-            if self._process is not None and self._process.poll() is None:
+            snapshot = self._snapshot()
+            api_key = str(snapshot.get("serve_api_key") or "").strip()
+            if self._is_running():
+                if not self._adopted:
+                    return self.status()
+                # 接管中的进程可能已退出；探活失败就清掉接管状态重新启动。
+                if self._probe_tela_health(self._listen, api_key) is not None:
+                    return self.status()
+                self._adopted = False
+                self._listen = ""
+            listen = self._configured_listen()
+            if self._probe_tela_health(listen, api_key) is not None:
+                # 端口上已有 tela serve（通常是上次 WebUI 会话启动的），接管避免重复进程抢端口。
+                self._listen = listen
+                self._adopted = True
+                self._last_error = ""
                 return self.status()
             command = self.command()
-            self._listen = str(self._snapshot().get("serve_listen") or "127.0.0.1:8765").strip()
+            self._listen = listen
             self.log_path.parent.mkdir(parents=True, exist_ok=True)
             try:
                 handle = self.log_path.open("a", encoding="utf-8", errors="replace")
@@ -134,6 +255,7 @@ class ServeManager:
             except (OSError, subprocess.SubprocessError) as error:
                 self._last_error = f"启动 tela serve 失败：{error}"
                 raise ApiError(self._last_error, 409) from error
+            self._adopted = False
             self._last_error = ""
             return self.status()
 
@@ -141,6 +263,25 @@ class ServeManager:
         with self._lock:
             process = self._process
             if process is None:
+                if not self._adopted:
+                    return self.status()
+                # 接管进程没有 Popen 句柄：按端口找 PID，确认是 tela 后再结束。
+                try:
+                    _, port = parse_listen(self._listen)
+                except ApiError as error:
+                    raise ApiError("无法确定 tela serve 的监听端口。", 409) from error
+                pid = _listening_pid(port)
+                if pid is None or not _is_tela_process(pid):
+                    raise ApiError(
+                        "无法结束上次会话启动的 tela serve（未找到可确认的 tela 进程），请手动结束后重试。",
+                        409,
+                    )
+                try:
+                    os.kill(pid, signal.SIGTERM)
+                except OSError as error:
+                    raise ApiError(f"结束 tela serve 进程失败：{error}", 409) from error
+                self._adopted = False
+                self._listen = ""
                 return self.status()
             if process.poll() is None:
                 process.terminate()
@@ -164,8 +305,8 @@ class ServeManager:
         if not self._listen:
             raise ApiError("tela serve 尚未启动。", 409)
         with self._lock:
-            process = self._process
-        if process is None or process.poll() is not None:
+            running = self._is_running()
+        if not running:
             raise ApiError("tela serve 进程已退出，请重新启动。", 409)
         url = self._base_url() + path
         headers: dict[str, str] = {}
@@ -183,27 +324,39 @@ class ServeManager:
         except (urllib.error.URLError, OSError, TimeoutError) as error:
             raise ApiError(f"请求 tela serve 失败：{error}", 502) from error
 
-    def status(self) -> dict[str, Any]:
+    def status(self, probe: bool = True) -> dict[str, Any]:
         with self._lock:
             process = self._process
-            alive = process is not None and process.poll() is None
+            adopted = self._adopted
+            alive = self._is_running()
             listen = self._listen
             error = self._last_error
             pid = process.pid if process is not None else 0
         result: dict[str, Any] = {
             "running": alive,
             "pid": pid,
+            "adopted": adopted,
             "listen": listen,
             "error": error,
             "log": str(self.log_path),
             "health": None,
             "metrics": "",
         }
-        if alive:
+        if alive and probe:
             try:
                 status, body, _ = self._request("/health", timeout=2.0)
                 result["health"] = json.loads(body.decode("utf-8", "replace")) if status == 200 else {"status": "error", "code": status}
             except (ApiError, ValueError, UnicodeDecodeError):
+                if adopted:
+                    # 接管进程已经不应答：清掉接管状态，下次启动会重新探测/拉起。
+                    with self._lock:
+                        if self._adopted and self._process is None:
+                            self._adopted = False
+                            self._listen = ""
+                    result["running"] = False
+                    result["adopted"] = False
+                    result["listen"] = ""
+                    return result
                 result["health"] = {"status": "starting"}
             try:
                 status, body, _ = self._request("/metrics", timeout=2.0)
@@ -236,18 +389,22 @@ class ServeManager:
         if host not in _LOOPBACK_HOSTS:
             return None
         api_key = str(snapshot.get("serve_api_key") or "").strip()
+        if self._probe_tela_health(listen, api_key) is None:
+            return None
         headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         base = f"http://{host}:{port}"
         try:
-            req = urllib.request.Request(base + "/health", headers=headers, method="GET")
-            with urllib.request.urlopen(req, timeout=2.0) as response:
-                health = json.loads(response.read().decode("utf-8", "replace"))
-            if not isinstance(health, dict) or health.get("ok") is not True or "abi_version" not in health:
-                return None
-            req = urllib.request.Request(base + "/free", data=b"{}", headers=headers, method="POST")
-            with urllib.request.urlopen(req, timeout=15.0) as response:
+            request = urllib.request.Request(base + "/free", data=b"{}", headers=headers, method="POST")
+            with urllib.request.urlopen(request, timeout=15.0) as response:
                 return json.loads(response.read().decode("utf-8", "replace"))
-        except (urllib.error.HTTPError, urllib.error.URLError, OSError, TimeoutError, ValueError, UnicodeDecodeError):
+        except (
+            urllib.error.HTTPError,
+            urllib.error.URLError,
+            OSError,
+            TimeoutError,
+            ValueError,
+            UnicodeDecodeError,
+        ):
             return None
 
     def proxy(

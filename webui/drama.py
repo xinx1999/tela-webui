@@ -409,6 +409,8 @@ class DramaProjectStore:
         self.directory = directory or DRAMA_PROJECTS_DIR
         self.directory.mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
+        # 每次写入递增，供调用方（如任务归类缓存）判断是否需要重新读取磁盘。
+        self.revision = 0
 
     def _path(self, project_id: str) -> Path:
         value = str(project_id or "").strip()
@@ -440,14 +442,16 @@ class DramaProjectStore:
         project = _normalize_drama_project(payload)
         with self.lock:
             write_json_atomic(self._path(project["id"]), project)
+            self.revision += 1
         return project
 
     def update(self, project_id: str, payload: dict[str, Any]) -> dict[str, Any]:
-        existing = self.get(project_id)
-        merged = {**existing, **payload, "id": project_id, "created_at": existing.get("created_at")}
-        project = _normalize_drama_project(merged, project_id)
         with self.lock:
+            existing = self.get(project_id)
+            merged = {**existing, **payload, "id": project_id, "created_at": existing.get("created_at")}
+            project = _normalize_drama_project(merged, project_id)
             write_json_atomic(self._path(project_id), project)
+            self.revision += 1
         return project
 
     def delete(self, project_id: str) -> dict[str, Any]:
@@ -456,6 +460,7 @@ class DramaProjectStore:
             raise ApiError("短剧项目不存在。", 404)
         with self.lock:
             path.unlink()
+            self.revision += 1
         return {"ok": True, "id": project_id}
 
     def preflight(
@@ -484,6 +489,7 @@ class DramaSeriesStore:
         self.directory = directory or DRAMA_SERIES_DIR
         self.directory.mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
+        self.revision = 0
 
     def _path(self, series_id: str) -> Path:
         value = str(series_id or "").strip()
@@ -515,14 +521,16 @@ class DramaSeriesStore:
         series = _normalize_drama_series(payload)
         with self.lock:
             write_json_atomic(self._path(series["id"]), series)
+            self.revision += 1
         return series
 
     def update(self, series_id: str, payload: dict[str, Any]) -> dict[str, Any]:
-        existing = self.get(series_id)
-        merged = {**existing, **payload, "id": series_id, "created_at": existing.get("created_at")}
-        series = _normalize_drama_series(merged, series_id)
         with self.lock:
+            existing = self.get(series_id)
+            merged = {**existing, **payload, "id": series_id, "created_at": existing.get("created_at")}
+            series = _normalize_drama_series(merged, series_id)
             write_json_atomic(self._path(series_id), series)
+            self.revision += 1
         return series
 
     def delete(self, series_id: str) -> dict[str, Any]:
@@ -531,4 +539,5 @@ class DramaSeriesStore:
             raise ApiError("短剧系列不存在。", 404)
         with self.lock:
             path.unlink()
+            self.revision += 1
         return {"ok": True, "id": series_id}

@@ -911,6 +911,41 @@ class DramaProjectTests(unittest.TestCase):
             self.assertEqual([item["title"] for item in store.list()], ["雨夜短剧 2"])
             self.assertTrue(store.delete(created["id"])["ok"])
 
+    def test_update_holds_store_lock_during_read_and_normalize(self) -> None:
+        from webui import drama as drama_module
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            cases = (
+                (DramaProjectStore(root / "projects"), "webui.drama._normalize_drama_project", {"title": "ep"}),
+                (DramaSeriesStore(root / "series"), "webui.drama._normalize_drama_series", {"title": "show"}),
+            )
+            for store, target, seed in cases:
+                record = store.create(seed)
+                entered = threading.Event()
+                started = threading.Event()
+                original = getattr(drama_module, target.rsplit(".", 1)[1])
+
+                def wrapped(payload, *args, _original=original, _entered=entered, **kwargs):
+                    _entered.set()
+                    return _original(payload, *args, **kwargs)
+
+                results = {}
+
+                def run():
+                    started.set()
+                    results["updated"] = store.update(record["id"], {"title": "renamed"})
+
+                with patch(target, side_effect=wrapped):
+                    with store.lock:
+                        thread = threading.Thread(target=run)
+                        thread.start()
+                        started.wait(2)
+                        time.sleep(0.25)
+                        self.assertFalse(entered.is_set(), "update 必须在持锁后才读取并归一化")
+                    thread.join(timeout=5)
+                self.assertEqual(results["updated"]["title"], "renamed")
+
 
 class DramaSeriesTests(unittest.TestCase):
     def test_series_store_round_trip_and_asset_normalization(self) -> None:
@@ -1119,6 +1154,55 @@ class ModelScanTests(unittest.TestCase):
                 [item["name"] for item in result["controlnet"]],
                 ["control.gguf"],
             )
+
+    def test_probe_gpus_stops_after_first_missing_device(self) -> None:
+        from webui.models import ModelInspector
+
+        inspector = ModelInspector(MemorySettings({"models_dir": "", "tela_path": "", "offline": True}))
+        probed: list[int] = []
+
+        def fake_doctor(tela, settings, device_index=None):
+            probed.append(int(device_index or 0))
+            return {
+                "gpu": {
+                    "ok": int(device_index or 0) == 0,
+                    "name": "GPU-0",
+                    "vram_total_mb": 8192,
+                    "vram_free_mb": 4096,
+                }
+            }
+
+        with patch("webui.models.run_doctor_json", side_effect=fake_doctor):
+            devices = inspector._probe_gpus(
+                Path("tela.exe"),
+                {"models_dir": "", "output_dir": "", "offline": True},
+                {"gpu": {"ok": True, "name": "GPU-0", "vram_total_mb": 8192, "vram_free_mb": 4096}},
+            )
+        self.assertEqual(len(devices), 1)
+        self.assertEqual(probed, [1])
+
+        probed.clear()
+
+        def two_gpu_doctor(tela, settings, device_index=None):
+            probed.append(int(device_index or 0))
+            index = int(device_index or 0)
+            return {
+                "gpu": {
+                    "ok": index in {0, 1},
+                    "name": f"GPU-{index}",
+                    "vram_total_mb": 8192,
+                    "vram_free_mb": 4096,
+                }
+            }
+
+        with patch("webui.models.run_doctor_json", side_effect=two_gpu_doctor):
+            devices = inspector._probe_gpus(
+                Path("tela.exe"),
+                {"models_dir": "", "output_dir": "", "offline": True},
+                {"gpu": {"ok": True, "name": "GPU-0", "vram_total_mb": 8192, "vram_free_mb": 4096}},
+            )
+        self.assertEqual([entry["index"] for entry in devices], [0, 1])
+        self.assertEqual(probed, [1, 2])
 
     def test_missing_encoder_blocks_readiness(self) -> None:
         models = {
@@ -2670,6 +2754,89 @@ class JobListPaginationTests(unittest.TestCase):
             collect_drama_job_ids(projects, series),
             {"render-1", "gen-char", "shot-1", "key-1", "ext-1", "gen-scene"},
         )
+
+
+class BootstrapFastPathTests(unittest.TestCase):
+    def test_bootstrap_skips_serve_probe(self) -> None:
+        from types import SimpleNamespace
+
+        calls: list[bool] = []
+        fake = SimpleNamespace(
+            inspector=SimpleNamespace(
+                get=lambda force=False: {"system": {}, "models": {}, "checked_at": ""}
+            ),
+            settings=SimpleNamespace(public_snapshot=lambda: {}),
+            jobs=SimpleNamespace(list_jobs=lambda: []),
+            downloads=SimpleNamespace(list=lambda: {"downloads": [], "categories": []}),
+            serve=SimpleNamespace(
+                status=lambda probe=True: calls.append(probe) or {"running": False}
+            ),
+            refmods_info=lambda: {"directory": "", "exists": False, "refmods": []},
+            presets=[],
+        )
+        payload = App.bootstrap(fake)
+        self.assertEqual(calls, [False])
+        self.assertFalse(payload["serve"]["running"])
+
+    def test_refmods_info_caches_until_directory_changes(self) -> None:
+        from types import SimpleNamespace
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "refmods").mkdir()
+            fake = SimpleNamespace(
+                settings=MemorySettings({"models_dir": str(root)}),
+                _refmods_cache=None,
+            )
+            with patch(
+                "webui.server.scan_refmods",
+                return_value={"directory": str(root / "refmods"), "exists": True, "refmods": []},
+            ) as scan:
+                first = App.refmods_info(fake)
+                second = App.refmods_info(fake)
+                self.assertEqual(scan.call_count, 1)
+                self.assertIsNot(first, second)
+                (root / "refmods" / "a.safetensors").write_bytes(b"x")
+                App.refmods_info(fake)
+                self.assertEqual(scan.call_count, 2)
+
+
+class DramaJobIdCacheTests(unittest.TestCase):
+    def test_drama_job_ids_cache_invalidates_on_store_mutation(self) -> None:
+        from types import SimpleNamespace
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            fake = SimpleNamespace(
+                drama=DramaProjectStore(root / "projects"),
+                drama_series=DramaSeriesStore(root / "series"),
+                _drama_ids_cache=None,
+            )
+            with patch(
+                "webui.server.collect_drama_job_ids", wraps=collect_drama_job_ids
+            ) as collect:
+                self.assertEqual(App._drama_job_ids(fake), set())
+                self.assertEqual(App._drama_job_ids(fake), set())
+                self.assertEqual(collect.call_count, 1)
+                fake.drama.create({"title": "ep", "render_job_id": "job-123"})
+                self.assertEqual(App._drama_job_ids(fake), {"job-123"})
+                self.assertEqual(collect.call_count, 2)
+                ids = App._drama_job_ids(fake)
+                ids.add("mutated")
+                self.assertNotIn("mutated", App._drama_job_ids(fake))
+
+
+class EngineUpgradeStreamHashTests(unittest.TestCase):
+    def test_sha256_file_streams_without_read_bytes(self) -> None:
+        from webui.engine_upgrade import _sha256_file
+
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "archive.zip"
+            payload = b"0123456789abcdef" * 200000  # 3.2 MB，跨多个读取分块
+            path.write_bytes(payload)
+            expected = hashlib.sha256(payload).hexdigest()
+            with patch.object(Path, "read_bytes", side_effect=AssertionError("read_bytes used")):
+                self.assertEqual(_sha256_file(path), expected)
 
 
 class EngineUpgradeAssetTests(unittest.TestCase):

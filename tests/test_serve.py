@@ -133,6 +133,107 @@ class ServeCommandTests(unittest.TestCase):
                 request.reset_mock()
 
 
+class ServeAdoptionTests(unittest.TestCase):
+    """After a WebUI restart an orphan tela serve must be adopted, not duplicated."""
+
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        self.executable = self.root / "tela.exe"
+        self.executable.write_bytes(b"fake")
+        self.settings = {
+            "tela_path": str(self.executable),
+            "models_dir": str(self.root / "models"),
+            "serve_listen": "127.0.0.1:8765",
+            "serve_api_key": "",
+            "serve_start_free": True,
+            "serve_idle_unload_seconds": "0",
+            "serve_allow_local_paths": False,
+            "serve_cors_origin": "",
+            "device": "0",
+            "vram_budget": "",
+            "ram_budget": "",
+        }
+        self.manager = ServeManager(self.settings, log_path=self.root / "serve.log")
+
+    def tearDown(self) -> None:
+        self.temporary.cleanup()
+
+    def test_start_adopts_existing_tela_serve_without_spawning(self) -> None:
+        health = {"ok": True, "abi_version": 5, "version": "0.5.26"}
+        with patch.object(self.manager, "_probe_tela_health", return_value=health), \
+                patch.object(self.manager, "_request", return_value=(200, json.dumps(health).encode(), "application/json")), \
+                patch("webui.serve_manager.subprocess.Popen", side_effect=AssertionError("must not spawn")):
+            status = self.manager.start()
+        self.assertTrue(status["running"])
+        self.assertTrue(status["adopted"])
+        self.assertEqual(status["pid"], 0)
+        self.assertEqual(status["health"]["abi_version"], 5)
+        self.assertEqual(status["listen"], "127.0.0.1:8765")
+
+        with patch("webui.serve_manager._listening_pid", return_value=4321) as find_pid, \
+                patch("webui.serve_manager._is_tela_process", return_value=True), \
+                patch("webui.serve_manager.os.kill") as kill:
+            stopped = self.manager.stop()
+        find_pid.assert_called_once_with(8765)
+        self.assertEqual(kill.call_args[0][0], 4321)
+        self.assertFalse(stopped["running"])
+        self.assertFalse(stopped["adopted"])
+
+    def test_start_spawns_when_no_existing_serve(self) -> None:
+        class FakeProcess:
+            pid = 777
+
+            def poll(self):
+                return None
+
+        health = {"ok": True, "abi_version": 5}
+        with patch.object(self.manager, "_probe_tela_health", return_value=None), \
+                patch.object(self.manager, "_request", return_value=(200, json.dumps(health).encode(), "application/json")), \
+                patch("webui.serve_manager.subprocess.Popen", return_value=FakeProcess()) as popen:
+            status = self.manager.start()
+        popen.assert_called_once()
+        self.assertTrue(status["running"])
+        self.assertFalse(status["adopted"])
+        self.assertEqual(status["pid"], 777)
+
+    def test_stop_adopted_refuses_unverified_process(self) -> None:
+        self.manager._adopted = True
+        self.manager._listen = "127.0.0.1:8765"
+        with patch("webui.serve_manager._listening_pid", return_value=999), \
+                patch("webui.serve_manager._is_tela_process", return_value=False), \
+                patch("webui.serve_manager.os.kill") as kill:
+            with self.assertRaises(ApiError) as context:
+                self.manager.stop()
+        self.assertIn("无法结束", str(context.exception))
+        kill.assert_not_called()
+        self.assertTrue(self.manager._adopted)
+
+    def test_status_without_probe_skips_http_checks(self) -> None:
+        class FakeProcess:
+            pid = 555
+
+            def poll(self):
+                return None
+
+        self.manager._process = FakeProcess()
+        with patch.object(self.manager, "_request", side_effect=AssertionError("must not probe")):
+            status = self.manager.status(probe=False)
+        self.assertTrue(status["running"])
+        self.assertIsNone(status["health"])
+
+    def test_proxy_works_for_adopted_serve(self) -> None:
+        self.manager._listen = "127.0.0.1:8765"
+        self.manager._adopted = True
+        with patch("webui.serve_manager.urllib.request.urlopen") as urlopen:
+            urlopen.return_value.__enter__.return_value.status = 200
+            urlopen.return_value.__enter__.return_value.read.return_value = b"{}"
+            urlopen.return_value.__enter__.return_value.headers.get.return_value = "application/json"
+            status, payload, _ = self.manager._request("/health")
+        self.assertEqual(status, 200)
+        self.assertEqual(payload, b"{}")
+
+
 class ServeHttpRouteTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()

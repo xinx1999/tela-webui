@@ -220,6 +220,18 @@ def compare(current: str, latest: str) -> bool:
     return right > left
 
 
+def _sha256_file(path: Path) -> str:
+    """Hash a file in chunks so large archives never load fully into RAM."""
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        while True:
+            chunk = handle.read(1024 * 1024)
+            if not chunk:
+                break
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def _report_download(downloaded: int, length: int) -> None:
     percent = min(99.0, downloaded / length * 100) if length else 0
     _set(
@@ -256,7 +268,7 @@ def _download(url: str, destination: Path, total: int) -> None:
             time.sleep(0.4)
         if process.returncode:
             raise RuntimeError("curl 下载失败：" + (process.stderr.read().decode("utf-8", errors="replace")[:200] if process.stderr else ""))
-    actual = hashlib.sha256(destination.read_bytes()).hexdigest()
+    actual = _sha256_file(destination)
     _set(sha256=actual, downloaded=destination.stat().st_size)
 
 
@@ -336,7 +348,7 @@ def _run(url: str, expected: str, size: int, install_dir: Path, executable: Path
         archive = temporary / ASSET_NAME
         _download(url, archive, size)
         _set(status="verifying", message="正在校验安装包…")
-        actual = hashlib.sha256(archive.read_bytes()).hexdigest()
+        actual = _sha256_file(archive)
         if actual != expected:
             raise RuntimeError(f"SHA-256 校验失败：{actual[:16]}… 与官方值不一致。")
         _set(status="installing", percent=100, message="正在写入引擎文件…")

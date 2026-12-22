@@ -655,90 +655,63 @@ class JobManager:
 
         provider = self.drama_job_ids_provider
         drama_ids = set(provider() or ()) if callable(provider) else set()
-        origins = {job.get("id"): _job_origin(job, drama_ids) for job in jobs}
-
-        def job_params(job: dict[str, Any]) -> dict[str, Any]:
-            params = job.get("params")
-            return params if isinstance(params, dict) else {}
-
-        def workflow_label(job: dict[str, Any]) -> str:
-            return JOB_WORKFLOW_LABELS.get(_job_workflow_id(job_params(job)), "")
-
-        def checkpoint_name(job: dict[str, Any]) -> str:
-            return _job_basename(job_params(job).get("checkpoint"))
-
-        def lora_names(job: dict[str, Any]) -> list[str]:
-            return _job_lora_names(job_params(job))
-
         query_tokens = [token for token in str(q or "").strip().lower().split() if token]
+        status_filter = str(status or "").strip().lower()
 
-        def job_search_text(job: dict[str, Any]) -> str:
-            params = job_params(job)
-            return " ".join(
-                (
-                    str(job.get("title") or ""),
-                    str(job.get("id") or ""),
-                    str(params.get("prompt") or ""),
-                    str(params.get("negative_prompt") or ""),
-                    str(params.get("name") or ""),
-                )
-            ).lower()
-
-        def match_query(job: dict[str, Any]) -> bool:
-            if not query_tokens:
-                return True
-            haystack = job_search_text(job)
-            return all(token in haystack for token in query_tokens)
-
-        def match_origin(job: dict[str, Any]) -> bool:
-            if origin not in {JOB_ORIGIN_STUDIO, JOB_ORIGIN_DRAMA}:
-                return True
-            return origins.get(job.get("id")) == origin
-
-        def match_category(job: dict[str, Any]) -> bool:
-            if category == "image":
-                return _job_is_image(job)
-            if category == "video":
-                return not _job_is_image(job)
-            return True
-
-        def match_workflow(job: dict[str, Any]) -> bool:
-            return not workflow or workflow_label(job) == workflow
-
-        def match_checkpoint(job: dict[str, Any]) -> bool:
-            return not checkpoint or checkpoint_name(job) == checkpoint
-
-        def match_lora(job: dict[str, Any]) -> bool:
-            return not lora or lora in lora_names(job)
-
-        def match_status(job: dict[str, Any]) -> bool:
-            job_status = job.get("status")
-            if status == "success":
-                return job_status == "completed"
-            if status == "failed":
-                return job_status == "failed"
-            if status == "active":
-                return job_status in {"queued", "running"}
-            if status == "canceled":
-                return job_status in {"canceled", "interrupted"}
-            return True
-
-        predicates = {
-            "origin": match_origin,
-            "category": match_category,
-            "workflow": match_workflow,
-            "checkpoint": match_checkpoint,
-            "lora": match_lora,
-            "status": match_status,
-            "q": match_query,
-        }
-
-        def matches(job: dict[str, Any], skip: tuple[str, ...] = ()) -> bool:
-            return all(
-                predicate(job)
-                for name, predicate in predicates.items()
-                if name not in skip
+        # 每个任务只解析一次字段，计数与分面共用，避免多次遍历重复取参。
+        records: list[dict[str, Any]] = []
+        for job in jobs:
+            params = job.get("params")
+            params = params if isinstance(params, dict) else {}
+            records.append(
+                {
+                    "job": job,
+                    "origin": _job_origin(job, drama_ids),
+                    "image": _job_is_image(job),
+                    "workflow": JOB_WORKFLOW_LABELS.get(_job_workflow_id(params), ""),
+                    "checkpoint": _job_basename(params.get("checkpoint")),
+                    "loras": _job_lora_names(params),
+                    "search": " ".join(
+                        (
+                            str(job.get("title") or ""),
+                            str(job.get("id") or ""),
+                            str(params.get("prompt") or ""),
+                            str(params.get("negative_prompt") or ""),
+                            str(params.get("name") or ""),
+                        )
+                    ).lower(),
+                }
             )
+
+        def match(record: dict[str, Any], skip: tuple[str, ...] = ()) -> bool:
+            if "origin" not in skip and origin in {JOB_ORIGIN_STUDIO, JOB_ORIGIN_DRAMA}:
+                if record["origin"] != origin:
+                    return False
+            if "category" not in skip:
+                if category == "image" and not record["image"]:
+                    return False
+                if category == "video" and record["image"]:
+                    return False
+            if "workflow" not in skip and workflow and record["workflow"] != workflow:
+                return False
+            if "checkpoint" not in skip and checkpoint and record["checkpoint"] != checkpoint:
+                return False
+            if "lora" not in skip and lora and lora not in record["loras"]:
+                return False
+            if "status" not in skip and status_filter:
+                job_status = record["job"].get("status")
+                if status_filter == "success" and job_status != "completed":
+                    return False
+                if status_filter == "failed" and job_status != "failed":
+                    return False
+                if status_filter == "active" and job_status not in {"queued", "running"}:
+                    return False
+                if status_filter == "canceled" and job_status not in {"canceled", "interrupted"}:
+                    return False
+            if "q" not in skip and query_tokens:
+                if not all(token in record["search"] for token in query_tokens):
+                    return False
+            return True
 
         # 分类计数与筛选项基于全部任务，但会按其他已选条件收敛。
         counts = {"all": 0, "video": 0, "image": 0}
@@ -746,24 +719,21 @@ class JobManager:
         workflows: set[str] = set()
         checkpoints: set[str] = set()
         loras: set[str] = set()
-        for job in jobs:
-            if matches(job, skip=("category",)):
+        for record in records:
+            if match(record, skip=("category",)):
                 counts["all"] += 1
-                counts["image" if _job_is_image(job) else "video"] += 1
-            if matches(job, skip=("origin",)):
-                job_origin = origins.get(job.get("id")) or JOB_ORIGIN_STUDIO
+                counts["image" if record["image"] else "video"] += 1
+            if match(record, skip=("origin",)):
                 origin_counts["all"] += 1
-                origin_counts[job_origin] += 1
-            if matches(job, skip=("workflow",)):
-                label = workflow_label(job)
-                if label:
-                    workflows.add(label)
-            if matches(job, skip=("checkpoint",)):
-                name = checkpoint_name(job)
-                if name:
-                    checkpoints.add(name)
-            if matches(job, skip=("lora",)):
-                loras.update(lora_names(job))
+                origin_counts[record["origin"]] += 1
+            if match(record, skip=("workflow",)):
+                if record["workflow"]:
+                    workflows.add(record["workflow"])
+            if match(record, skip=("checkpoint",)):
+                if record["checkpoint"]:
+                    checkpoints.add(record["checkpoint"])
+            if match(record, skip=("lora",)):
+                loras.update(record["loras"])
 
         # 已选中的值即使暂时没有匹配项也保留在选项里，避免下拉框显示为空。
         if workflow:
@@ -773,24 +743,25 @@ class JobManager:
         if lora:
             loras.add(lora)
 
-        filtered = [job for job in jobs if matches(job)]
+        filtered = [record for record in records if match(record)]
         sort_key = str(sort or "newest").strip().lower()
         if sort_key == "oldest":
             filtered = sorted(
                 filtered,
-                key=lambda job: job.get("created_at") or "",
+                key=lambda record: record["job"].get("created_at") or "",
             )
         elif sort_key == "elapsed":
-            def elapsed_value(job: dict[str, Any]) -> float:
+            def elapsed_value(record: dict[str, Any]) -> float:
+                job = record["job"]
                 if job.get("status") == "running" and job.get("started_epoch"):
                     return max(0.0, time.time() - float(job["started_epoch"]))
                 return float(job.get("elapsed_s") or 0)
 
             filtered = sorted(
                 filtered,
-                key=lambda job: (
-                    elapsed_value(job),
-                    job.get("created_at") or "",
+                key=lambda record: (
+                    elapsed_value(record),
+                    record["job"].get("created_at") or "",
                 ),
                 reverse=True,
             )
@@ -800,8 +771,8 @@ class JobManager:
         page = filtered[offset : offset + limit]
         return {
             "jobs": [
-                public_job(job, origin=origins.get(job.get("id")))
-                for job in page
+                public_job(record["job"], origin=record["origin"])
+                for record in page
             ],
             "total": total,
             "total_all": len(jobs),
@@ -2058,16 +2029,25 @@ class App:
         self.jobs = JobManager(self.settings)
         self.drama = DramaProjectStore()
         self.drama_series = DramaSeriesStore()
-        self.jobs.drama_job_ids_provider = lambda: collect_drama_job_ids(
-            self.drama.list(),
-            self.drama_series.list(),
-        )
+        self._drama_ids_cache: tuple[tuple[int, int], set[str]] | None = None
+        self._refmods_cache: tuple[Any, dict[str, Any]] | None = None
+        self.jobs.drama_job_ids_provider = self._drama_job_ids
         self.downloads = ModelDownloadManager(
             self.settings,
             DATA_DIR / "model_downloads.json",
         )
         self.presets = parse_presets(self.settings.snapshot())
         self.serve = ServeManager(self.settings)
+
+    def _drama_job_ids(self) -> set[str]:
+        """Collect drama-owned job ids, re-reading stores only after a mutation."""
+        key = (self.drama.revision, self.drama_series.revision)
+        cached = self._drama_ids_cache
+        if cached is not None and cached[0] == key:
+            return set(cached[1])
+        ids = collect_drama_job_ids(self.drama.list(), self.drama_series.list())
+        self._drama_ids_cache = (key, set(ids))
+        return set(ids)
 
     def capabilities(self) -> dict[str, Any]:
         inspection = self.inspector.get()
@@ -2569,7 +2549,24 @@ class App:
 
     def refmods_info(self) -> dict[str, Any]:
         settings = self.settings.snapshot()
-        return scan_refmods(Path(settings["models_dir"]))
+        directory = refmods_directory(Path(settings["models_dir"]))
+        try:
+            listing: Any = tuple(
+                sorted(
+                    (entry.name, entry.stat().st_size, entry.stat().st_mtime_ns)
+                    for entry in directory.iterdir()
+                )
+            ) if directory.is_dir() else ()
+        except OSError:
+            listing = None
+        key = (str(directory), listing)
+        cached = getattr(self, "_refmods_cache", None)
+        if listing is not None and cached is not None and cached[0] == key:
+            return {**cached[1], "refmods": list(cached[1].get("refmods") or [])}
+        value = scan_refmods(Path(settings["models_dir"]))
+        if listing is not None:
+            self._refmods_cache = (key, value)
+        return value
 
     def _adoptable_job_output(
         self, job_id: str
@@ -2764,7 +2761,9 @@ class App:
             "presets": self.presets,
             "jobs": self.jobs.list_jobs(),
             "model_downloads": self.downloads.list(),
-            "serve": self.serve.status(),
+            # bootstrap 是首屏关键路径：不在这里同步探测 serve /health 与 /metrics，
+            # 设置面板打开时会自己请求 /api/serve/status。
+            "serve": self.serve.status(probe=False),
             "upload_url": "/api/upload",
             **self.refmods_info(),
         }
