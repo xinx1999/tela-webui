@@ -47,7 +47,7 @@ try:
         probe_tela_capabilities,
         supports_flag,
     )
-    from .tela_hud import TelaHudParser, is_usable_frame, split_hud_row
+    from .tela_hud import TelaHudParser, should_replace_hud_frame, split_hud_row
     from .tela_runtime import prepare_tela_command
     from .events import EventBus, format_sse
 except ImportError:
@@ -64,7 +64,7 @@ except ImportError:
         probe_tela_capabilities,
         supports_flag,
     )
-    from tela_hud import TelaHudParser, is_usable_frame, split_hud_row
+    from tela_hud import TelaHudParser, should_replace_hud_frame, split_hud_row
     from tela_runtime import prepare_tela_command
     from events import EventBus, format_sse
 
@@ -1359,7 +1359,7 @@ class JobManager:
                 if plain:
                     texts.append(plain)
             with self.lock:
-                if is_usable_frame(pictures):
+                if should_replace_hud_frame(job.get("hud_lines"), pictures):
                     job["hud_lines"] = pictures
                 self._update_hud_progress(job, texts)
                 for text in texts:

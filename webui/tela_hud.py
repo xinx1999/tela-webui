@@ -66,6 +66,20 @@ def is_usable_frame(pictures: list[str]) -> bool:
     return any(picture.strip() for picture in pictures) and not is_placeholder_frame(pictures)
 
 
+def should_replace_hud_frame(previous: list[str] | None, candidate: list[str]) -> bool:
+    """Accept a usable frame unless it is a shrunk partial redraw.
+
+    Tela redraws the HUD row by row and emits growing partial row sets while a
+    full frame is being written.  Replacing a complete frame with such a
+    partial (or an empty row set) drops the preview.
+    """
+    if not is_usable_frame(candidate):
+        return False
+    previous_rows = sum(1 for row in (previous or []) if str(row).strip())
+    candidate_rows = sum(1 for row in candidate if str(row).strip())
+    return candidate_rows >= previous_rows
+
+
 def split_hud_row(row: str) -> tuple[str, str]:
     """Split one HUD row into its half-block picture and right-side status text.
 
@@ -103,9 +117,6 @@ class TelaHudParser:
         self.last_emit = 0.0
         self._dirty = False
         self._cr_wrote_row = False
-        # True while a full redraw is being written row by row; intermediate
-        # partial row sets must not be emitted as preview frames.
-        self._building = False
 
     def _notify_status(self, text: str) -> None:
         if self.on_status is not None:
@@ -122,11 +133,9 @@ class TelaHudParser:
         self.buf = ""
         self._dirty = False
         self._cr_wrote_row = False
-        self._building = True
         self._notify_status("")
 
     def _leave(self) -> None:
-        self._building = False
         self._emit(force=True)
         self.in_hud = False
         self._cr_wrote_row = False
@@ -142,7 +151,6 @@ class TelaHudParser:
             self.rows = []
             self.cursor = 0
             self._dirty = False
-            self._building = True
         else:
             self.cursor = max(0, self.cursor - count)
 
@@ -164,10 +172,6 @@ class TelaHudParser:
 
     def _emit(self, *, force: bool = False) -> None:
         if not self._dirty or not self.rows:
-            return
-        if self._building and not force:
-            # Row-by-row redraw in progress: wait until the frame is complete
-            # so partial/empty row sets never overwrite the last good preview.
             return
         now = time.monotonic()
         if (
@@ -254,7 +258,7 @@ class TelaHudParser:
             if rest:
                 self._write_row(rest, advance=False)
                 self._cr_wrote_row = True
-                self._emit(force=not self._building)
+                self._emit(force=True)
         elif down and self.in_hud:
             if up:
                 self._move_up(int(up.group(1)))
@@ -266,7 +270,7 @@ class TelaHudParser:
                 self._write_row(row, advance=False)
             if down:
                 self.cursor = min(len(self.rows), self.cursor + int(down.group(1)))
-            self._emit(force=not self._building)
+            self._emit(force=True)
         elif self.in_hud:
             row = clean_hud_row(segment)
             if row or ERASE_LINE in segment:

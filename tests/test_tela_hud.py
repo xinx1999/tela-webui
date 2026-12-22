@@ -8,6 +8,7 @@ from webui.tela_hud import (
     TelaHudParser,
     is_placeholder_frame,
     is_usable_frame,
+    should_replace_hud_frame,
     split_hud_row,
 )
 
@@ -50,59 +51,70 @@ class UsableFrameTests(unittest.TestCase):
         self.assertEqual(text, "step 2/8  116.5 s")
 
 
-class HudParserFrameTests(unittest.TestCase):
-    def build_parser(self) -> tuple[TelaHudParser, list[list[str]]]:
-        frames: list[list[str]] = []
-        parser = TelaHudParser(
-            on_frame=lambda rows: frames.append(list(rows)),
-            emit_interval=0,
-        )
-        return parser, frames
-
+class FrameReplacementTests(unittest.TestCase):
     def make_frame(self, seed: int, rows: int = 13) -> list[str]:
         return [""] + [pixel_row(seed + index) for index in range(rows - 1)]
 
-    def test_partial_redraw_rows_are_not_emitted_as_frames(self) -> None:
-        parser, frames = self.build_parser()
+    def test_empty_frame_never_replaces_good_frame(self) -> None:
+        previous = self.make_frame(1)
+        self.assertFalse(should_replace_hud_frame(previous, [""]))
+        self.assertFalse(should_replace_hud_frame(previous, []))
+
+    def test_partial_redraw_rows_do_not_replace_complete_frame(self) -> None:
+        previous = self.make_frame(1)
+        for rows in (1, 2, 5, 10, 12):
+            partial = [""] + [pixel_row(9 + index) for index in range(rows - 1)]
+            self.assertFalse(should_replace_hud_frame(previous, partial))
+
+    def test_complete_frame_replaces_previous(self) -> None:
+        previous = self.make_frame(1)
+        candidate = self.make_frame(5)
+        self.assertTrue(should_replace_hud_frame(previous, candidate))
+
+    def test_first_usable_frame_is_accepted(self) -> None:
+        candidate = self.make_frame(3)
+        self.assertTrue(should_replace_hud_frame([], candidate))
+        self.assertTrue(should_replace_hud_frame(None, candidate))
+
+    def test_parser_still_emits_complete_final_frame(self) -> None:
+        frames: list[list[str]] = []
+        parser = TelaHudParser(on_frame=lambda rows: frames.append(list(rows)), emit_interval=0)
         rows = self.make_frame(1)
         parser.feed(CURSOR_HIDE)
         for row in rows:
             parser.feed(row + "\n")
-        # Row-by-row redraw in progress: nothing may overwrite the preview yet.
-        self.assertEqual(frames, [])
         parser.feed(CURSOR_SHOW)
-        self.assertEqual(len(frames), 1)
-        self.assertEqual(frames[0], rows)
+        self.assertTrue(frames)
+        self.assertEqual(frames[-1], rows)
 
-    def test_complete_second_frame_replaces_first_without_partials(self) -> None:
-        parser, frames = self.build_parser()
+    def test_server_guard_keeps_last_complete_frame_across_partial_emits(self) -> None:
+        stored: list[str] = []
+        frames: list[list[str]] = []
+
+        def on_frame(rows: list[str]) -> None:
+            frames.append(list(rows))
+            nonlocal stored
+            if should_replace_hud_frame(stored, rows):
+                stored = list(rows)
+
+        parser = TelaHudParser(on_frame=on_frame, emit_interval=0)
         first = self.make_frame(1)
-        second = self.make_frame(4)
         parser.feed(CURSOR_HIDE)
         for row in first:
             parser.feed(row + "\n")
         parser.feed(CURSOR_SHOW)
-        self.assertEqual(frames, [first])
+        self.assertEqual(stored, first)
 
+        second = self.make_frame(6)
         parser.feed(CURSOR_HIDE)
-        for row in second[:4]:
+        parser.feed(second[0] + "\n")
+        parser.feed(second[1] + "\n")
+        # Partial redraw arrived but the complete previous frame stays intact.
+        self.assertEqual(stored, first)
+        for row in second[2:]:
             parser.feed(row + "\n")
-        self.assertEqual(frames, [first])
-        for row in second[4:]:
-            parser.feed(row + "\n")
-        self.assertEqual(frames, [first])
         parser.feed(CURSOR_SHOW)
-        self.assertEqual(frames, [first, second])
-
-    def test_cursor_up_redraw_waits_for_complete_frame(self) -> None:
-        parser, frames = self.build_parser()
-        rows = self.make_frame(2)
-        parser.feed(CURSOR_HIDE + "\x1b[13A")
-        for row in rows:
-            parser.feed(row + "\r\n")
-        self.assertEqual(frames, [])
-        parser.feed(CURSOR_SHOW)
-        self.assertEqual(frames, [rows])
+        self.assertEqual(stored, second)
 
 
 if __name__ == "__main__":
