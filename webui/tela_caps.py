@@ -32,6 +32,8 @@ SEMANTIC_CAPABILITY_RULES: dict[str, tuple[str | None, tuple[str, ...]]] = {
     "video_preset": ("0.5.24", ("--video-preset",)),
     "video_vae": (None, ("--video-vae",)),
     "audio_vae": (None, ("--audio-vae",)),
+    "vae": ("0.5.26", ("--vae",)),
+    "snapback": ("0.5.26", ("--snapback",)),
     "remake": (None, ("--remake",)),
     "preview": (None, ("--preview",)),
     "spark_reblock_reuse": (None, ("--spark-reblock-reuse",)),

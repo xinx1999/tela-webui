@@ -17,6 +17,8 @@ from .core import (
     H3_REF2VA_SWAP_GUIDE_SIZE,
     H3_REF2VA_SWAP_IMAGE_SIZE,
     H3_REF2VA_SWAP_LORA,
+    IDEOGRAM_DEFAULT_SAMPLER,
+    IDEOGRAM_DEFAULT_STEPS,
     PRECHECK_CRITICAL_CAPABILITY_FIELDS,
     RENDER_FLAG_SPECS,
     RENDER_REPEATED_FLAG_SPECS,
@@ -25,6 +27,7 @@ from .core import (
     UPSCALE_IMAGE_EXTENSIONS,
     UPSCALE_VIDEO_EXTENSIONS,
     _upscaler_family,
+    is_ideogram_checkpoint,
 )
 from .render_flags import (
     _align_h3_dit_quant,
@@ -494,6 +497,10 @@ def build_render_command(
             "视频换人缺少主模型。请选择 H3 Ref2VA（推荐 Singularity）checkpoint。"
         )
 
+    is_ideogram = is_ideogram_checkpoint(checkpoint)
+    if is_ideogram and mode != "image":
+        raise ApiError("Ideogram 4.6 仅支持「图片创作」模式。")
+
     # tela 明确禁止在自包含 INT4/NVFP4 checkpoint 上挂 :fold LoRA（会抛错）。
     # preset 内置的 LoRA 无法被 WebUI 改写成 :branch，所以预量化主模型 + 含 fold 的 preset
     # 必须拦截；提示改走该精度下的官方 8 步 / 6 步配方（用 :branch）。
@@ -512,19 +519,26 @@ def build_render_command(
         height = int(payload.get("height") or 0)
     except (TypeError, ValueError) as error:
         raise ApiError("输出分辨率无效。") from error
+    size_alignment = 16 if is_ideogram else 32
     if (
         width < 64
         or height < 64
         or width > 16384
         or height > 16384
-        or width % 32
-        or height % 32
+        or width % size_alignment
+        or height % size_alignment
     ):
-        raise ApiError("输出宽高必须是 32 的倍数，且位于 64 到 16384 之间。")
+        raise ApiError(
+            f"输出宽高必须是 {size_alignment} 的倍数，且位于 64 到 16384 之间。"
+        )
 
     try:
         frames = int(payload.get("frames") or 1)
-        default_steps = H3_IMAGE_DEFAULT_STEPS if mode == "image" else 1
+        default_steps = (
+            IDEOGRAM_DEFAULT_STEPS
+            if is_ideogram
+            else (H3_IMAGE_DEFAULT_STEPS if mode == "image" else 1)
+        )
         steps = int(payload.get("steps") or default_steps)
         cfg = float(payload.get("cfg") if payload.get("cfg") is not None else 1.0)
         seed = int(payload.get("seed") if payload.get("seed") is not None else -1)
@@ -569,20 +583,36 @@ def build_render_command(
         checkpoint_name = Path(checkpoint).name.lower() if checkpoint else ""
         auto_schedule = (
             mode == "image"
+            and not is_ideogram
             and steps == H3_IMAGE_DEFAULT_STEPS
             and not preset
-            and ("image" in checkpoint_name or "ideogram" in checkpoint_name)
+            and "image" in checkpoint_name
         )
     else:
         auto_schedule = (
             bool(auto_schedule_request)
             and mode == "image"
+            and not is_ideogram
             and steps == H3_IMAGE_DEFAULT_STEPS
         )
 
-    sampler = str(payload.get("sampler") or "lcm")
+    sampler = str(
+        payload.get("sampler")
+        or (IDEOGRAM_DEFAULT_SAMPLER if is_ideogram else "lcm")
+    )
     if sampler not in SAMPLERS:
         raise ApiError("不支持该采样器。")
+    ideogram_sampler_forced = ""
+    if is_ideogram and sampler != IDEOGRAM_DEFAULT_SAMPLER:
+        ideogram_sampler_forced = sampler
+        sampler = IDEOGRAM_DEFAULT_SAMPLER
+    if is_ideogram:
+        if cfg > 1.0:
+            raise ApiError("Ideogram 4.6 是 CFG-free 模型，请将 CFG 设为 1.0。")
+        if negative_prompt:
+            raise ApiError("Ideogram 4.6 是 CFG-free 模型，不支持负向提示词，请清空。")
+        if preset:
+            raise ApiError("Ideogram 4.6 不使用 H3 预设，请清空预设。")
     spark = bool(payload.get("spark", True))
     audio = str(payload.get("audio") or "generate")
     if audio not in {"generate", "forced", "none"}:
@@ -612,6 +642,11 @@ def build_render_command(
                     "url": str(raw.get("url") or ""),
                 }
             )
+    snapback = _parse_onoff(payload.get("snapback"))
+    if is_ideogram and not snapback:
+        # Official Ideogram 4.6 default: pixel-exact background lock for single-ref
+        # local edits, disabled for multi-ref fusion / global restyles.
+        snapback = "off" if len(references) > 1 else "on"
     refmods = _normalize_refmod_specs(payload.get("refmods"), "RefMod")
     if mode == "ref2va" and not references and not refmods:
         raise ApiError(
@@ -686,6 +721,10 @@ def build_render_command(
         if not encoder_path.exists():
             raise ApiError(f"找不到文本编码器：{text_encoder}")
         text_encoder = str(encoder_path.resolve())
+    ideogram_encoder_ignored = ""
+    if is_ideogram and text_encoder and "32b" in Path(text_encoder).name.lower():
+        ideogram_encoder_ignored = Path(text_encoder).name
+        text_encoder = ""
 
     image_vae = str(payload.get("image_vae") or "").strip()
     if image_vae:
@@ -737,6 +776,19 @@ def build_render_command(
     quants, text_quant_aligned = _align_h3_text_quant(
         quants, checkpoint, text_encoder
     )
+    ideogram_quant_removed: list[str] = []
+    if is_ideogram and quants:
+        kept_quants: list[str] = []
+        for item in quants:
+            lowered = item.lower()
+            if (
+                lowered.startswith("dit=")
+                and lowered.partition("=")[2] not in {"int8", "bf16"}
+            ):
+                ideogram_quant_removed.append(item)
+                continue
+            kept_quants.append(item)
+        quants = kept_quants
     crf = _parse_crf(payload.get("crf"))
     pix_fmt = _parse_pix_fmt(payload.get("pix_fmt"))
     video_codec = _parse_video_codec(payload.get("video_codec"))
@@ -750,7 +802,7 @@ def build_render_command(
     name_template = str(payload.get("name") or "").strip()
     ref_tokens = _parse_ref_tokens(payload.get("ref_tokens"))
     auto_codec_lora = ""
-    if ref_tokens.startswith("codec") and not preset:
+    if ref_tokens.startswith("codec") and not preset and not is_ideogram:
         has_codec_lora = any(
             "codecopsd" in Path(item["path"]).name.lower() for item in loras
         )
@@ -830,6 +882,30 @@ def build_render_command(
         structural_warnings.append(
             "H3 主模型使用 INT8 文本编码器，已将 text=w4a8/int4/w4a4/nvfp4 "
             "自动纠正为 text=int8。"
+        )
+    if ideogram_sampler_forced:
+        structural_warnings.append(
+            f"Ideogram 4.6 仅支持 euler 采样器，已将 {ideogram_sampler_forced} 自动改为 euler。"
+        )
+    if ideogram_encoder_ignored:
+        structural_warnings.append(
+            f"Ideogram 4.6 使用 Qwen3-VL-8B 文本编码器，已忽略 {ideogram_encoder_ignored}，"
+            "由引擎自动匹配 8B 编码器。"
+        )
+    if ideogram_quant_removed:
+        structural_warnings.append(
+            "Ideogram 4.6 的 dit 量化仅支持 int8 或 bf16，已移除不兼容参数："
+            + "、".join(ideogram_quant_removed)
+            + "。"
+        )
+    if is_ideogram and len(references) > 1:
+        structural_warnings.append(
+            "多参考 Ideogram 编辑已自动关闭 Snapback（--snapback off），"
+            "避免把首图背景贴回融合画面。"
+        )
+    elif is_ideogram and snapback == "on" and references:
+        structural_warnings.append(
+            "单图局部编辑已省略 --size，自动匹配参考图尺寸以启用像素级背景保持（--snapback on）。"
         )
     if auto_codec_lora:
         structural_warnings.append(
@@ -975,7 +1051,10 @@ def build_render_command(
         "last_frame": last_frame,
         "loras": loras,
         "text_encoder": text_encoder,
-        "image_vae": image_vae if mode == "image" else "",
+        "image_vae": "" if is_ideogram else (image_vae if mode == "image" else ""),
+        "vae": image_vae if is_ideogram else "",
+        "ideogram": is_ideogram,
+        "snapback": snapback if is_ideogram else "",
         "video_vae": video_vae,
         "video_vae_decode": video_vae_decode,
         "audio_vae": audio_vae,
@@ -1173,12 +1252,11 @@ def build_render_command(
             ]
         )
     else:
+        command.extend(["--prompt", prompt])
+        if not (is_ideogram and snapback == "on" and references):
+            command.extend(["--size", f"{width}x{height}"])
         command.extend(
             [
-                "--prompt",
-                prompt,
-                "--size",
-                f"{width}x{height}",
                 "--frames",
                 str(frames),
                 "--cfg",
@@ -1244,6 +1322,10 @@ def build_render_command(
             capabilities,
             warnings,
             critical=True,
+        )
+    if is_ideogram:
+        _append_supported_flag(
+            command, "--snapback", (snapback,), capabilities, warnings
         )
     if first_frame:
         _append_supported_flag(
@@ -1488,10 +1570,48 @@ def precheck_render_payload(
             "Viggle Remake（--remake on）仅支持「视频换人」工作流。",
             "关闭 Remake", {"remake": ""})
 
+    # --- Ideogram 4.6 (CFG-free Euler image model) ---
+    is_ideogram = is_ideogram_checkpoint(checkpoint)
+    if is_ideogram and mode != "image":
+        add("error", "ideogram_mode_invalid",
+            "Ideogram 4.6 仅支持「图片创作」模式。",
+            "切换为图片创作", {"mode": "image", "workflow": "image"})
+    if is_ideogram:
+        if preset:
+            add("error", "ideogram_preset_unsupported",
+                "Ideogram 4.6 不使用 H3 预设，请清空预设。",
+                "清除预设", {"preset": ""})
+        if negative_prompt:
+            add("error", "ideogram_negative_prompt",
+                "Ideogram 4.6 是 CFG-free 模型，不支持负向提示词，请清空。",
+                "清空负向提示词", {"negative_prompt": ""})
+        cfg_pre = _precheck_float(payload.get("cfg"), 1.0)
+        if cfg_pre is not None and cfg_pre > 1.0:
+            add("error", "ideogram_cfg_gt1",
+                "Ideogram 4.6 是 CFG-free 模型，CFG 必须为 1.0。",
+                "将 CFG 设为 1.0", {"cfg": 1.0, "guidance": "", "slg": ""})
+        sampler_pre = str(payload.get("sampler") or "").strip().lower()
+        if sampler_pre and sampler_pre != "euler":
+            add("warning", "ideogram_sampler_euler",
+                "Ideogram 4.6 仅支持 euler 采样器，将自动改为 euler。",
+                "切换为 euler", {"sampler": "euler"})
+        quant_pre = payload.get("quant") or []
+        if isinstance(quant_pre, (list, tuple)) and any(
+            str(item).lower().startswith("dit=")
+            and str(item).lower().partition("=")[2] not in {"int8", "bf16"}
+            for item in quant_pre
+        ):
+            add("warning", "ideogram_dit_quant",
+                "Ideogram 4.6 的 dit 量化仅支持 int8 或 bf16，不兼容项将被移除。",
+                "清空量化参数", {"quant": []})
+
     # --- Numeric ranges ---
     steps_raw = payload.get("steps")
     try:
-        steps_value = int(steps_raw) if steps_raw not in (None, "") else (6 if mode == "image" else 1)
+        steps_value = (
+            int(steps_raw) if steps_raw not in (None, "")
+            else (IDEOGRAM_DEFAULT_STEPS if is_ideogram else (6 if mode == "image" else 1))
+        )
     except (TypeError, ValueError):
         steps_value = 1
     cfg = _precheck_float(payload.get("cfg"), 1.0)
@@ -1681,7 +1801,9 @@ def precheck_render_payload(
     if isinstance(capabilities, dict) and capabilities.get("probed"):
         for field, flag, fix_value, label in PRECHECK_CRITICAL_CAPABILITY_FIELDS:
             raw = payload.get(field)
-            if field == "image_vae" and mode != "image":
+            if is_ideogram and field == "image_vae":
+                flag = "--vae"
+            elif field == "image_vae" and mode != "image":
                 continue
             if not raw:
                 continue

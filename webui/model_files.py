@@ -14,6 +14,7 @@ ROLE_LABELS = {
     "ref2va": "参考驱动",
     "hybrid": "混合视频",
     "image": "H3-Image",
+    "ideogram": "Ideogram 4.6",
     "text_encoder": "文本编码器",
     "vae_image": "图像 VAE",
     "vae_video": "视频 VAE",
@@ -144,6 +145,8 @@ def _checkpoint_role(name: str) -> str:
     low = name.lower()
     if "hybrid" in low:
         return "hybrid"
+    if "ideogram" in low:
+        return "ideogram"
     if re_match_any(
         low,
         (
@@ -181,6 +184,9 @@ def _vae_kind(name: str, tensor_names: list[str]) -> str:
         return "audio"
     if any(token in low for token in ("video_vae", "video-vae", "h3_vae", "causal")):
         return "video"
+    # Ideogram 4.6 uses Flux.2 32-ch VAE, which decodes PNG like an image VAE.
+    if any(token in low for token in ("flux2-vae", "flux_2-vae", "flux2_vae")):
+        return "image"
     if any(token in low for token in ("image_vae", "image-vae", "ostris", "2d")):
         return "image"
     return "unknown"
@@ -191,6 +197,8 @@ def _compatible_modes(category: str, role: str, kind: str) -> list[str]:
         return ["upscale"]
     if category == "checkpoints":
         if role == "image":
+            return ["image"]
+        if role == "ideogram":
             return ["image"]
         if role == "ref2va":
             return ["ref2va"]

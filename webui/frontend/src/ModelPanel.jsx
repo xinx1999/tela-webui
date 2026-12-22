@@ -15,6 +15,8 @@ const FL2VA_8STEP_RECIPE = {
   knots: "1.0,0.976744,0.947368,0.909091,0.857143,0.782609,0.666667,0.461538,0.0",
 };
 const IMAGE_RECIPE = { label: "PDD 默认", sampler: "euler", cfg: 1, shift: "", knots: "" };
+const IDEOGRAM_RECIPE = { label: "Ideogram 12步", sampler: "euler", cfg: 1, shift: "", knots: "" };
+const IDEOGRAM_STEPS = 12;
 const ANYFLOW2_RECIPE = { label: "AnyFlow2 4步", sampler: "euler", cfg: 1, shift: "12/3", knots: "" };
 const INT4_BRANCH_4STEP_RECIPE = { label: "INT4 4步·branch", sampler: "euler", cfg: 1, shift: "12/3", knots: "" };
 const REF2VA_8STEP_RECIPE = { label: "实验性·无官方配方", sampler: "euler", cfg: 1, shift: "12/3", knots: "" };
@@ -53,6 +55,41 @@ export function quantForPrecision(precision) {
 }
 export function loraModifierForPrecision(precision) {
   return precision === "int4" ? "branch" : "fold";
+}
+
+export function isIdeogramModel(item) {
+  const name = typeof item === "string" ? item : (item?.name || item?.path || "");
+  if (/ideogram/i.test(name)) return true;
+  return typeof item === "object" && item?.role === "ideogram";
+}
+
+export function findIdeogramModel(models) {
+  return (models?.checkpoints || []).find(isIdeogramModel) || null;
+}
+
+export function findFlux2Vae(models) {
+  return (models?.vaes || []).find(
+    (item) => /flux2[-_]vae|flux_2[-_]vae/i.test(item.name)
+  ) || null;
+}
+
+export function resolveIdeogramPreset(models) {
+  const base = findIdeogramModel(models);
+  if (!base) return null;
+  const fluxVae = findFlux2Vae(models);
+  const encoder = (models?.text_encoders || []).find((item) => /qwen3vl.*8b/i.test(item.name));
+  return {
+    kind: "ideogram",
+    steps: IDEOGRAM_STEPS,
+    precision: "int8",
+    recipe: IDEOGRAM_RECIPE,
+    base,
+    textEncoder: encoder || null,
+    imageVae: fluxVae || null,
+    quant: "",
+    preset: "",
+    experimental: false,
+  };
 }
 
 export function isH3Ref2vaSwapModel(item) {
@@ -355,6 +392,43 @@ export function ModelStep({
     }
   };
 
+  const applyIdeogramPreset = () => {
+    const preset = resolveIdeogramPreset(models);
+    if (!preset) {
+      toast("未找到 Ideogram 4.6 主模型（ideogram_4.6_*.safetensors）。", "warning", 7000);
+      return;
+    }
+    const next = new Map();
+    for (const item of models.loras) {
+      next.set(item.path, { checked: false, strength: 1, modifier: "" });
+    }
+    setLoras(next);
+    set({
+      checkpoint: preset.base.path,
+      preset: "",
+      precision: "int8",
+      sampler: preset.recipe.sampler,
+      steps: String(preset.steps),
+      cfg: String(preset.recipe.cfg),
+      spark: true,
+      knots: "",
+      shift: "",
+      quant: "",
+      textEncoder: preset.textEncoder?.path || "",
+      imageVae: preset.imageVae?.path || "",
+      snapback: "on",
+      negativePrompt: "",
+      dwdAdapter: "",
+      pins: "",
+      keyframeUntil: "",
+    });
+    toast(
+      `已应用 Ideogram 4.6 官方配方：12 步 CFG-free Euler · Qwen3-VL-8B + Flux.2 VAE · ${preset.base.name}`,
+      "success",
+      7000
+    );
+  };
+
   const applyInt4BranchPreset = () => {
     const preset = resolveInt4BranchPreset(creative.mode, models);
     if (!preset.base || !preset.lora) {
@@ -454,12 +528,19 @@ export function ModelStep({
     return { ...preset, active };
   });
   const activeQuick = quickPresets.find((preset) => preset.active);
+  const ideogramModel = creative.mode === "image" ? findIdeogramModel(models) : null;
+  const ideogramActive = Boolean(ideogramModel)
+    && creative.checkpoint === ideogramModel.path
+    && Number(creative.steps) === IDEOGRAM_STEPS
+    && creative.sampler === "euler";
 
   const visibleLoras = models.loras.filter((item) => loraVisibleFor(creative, item.name));
   const filteredLoras = visibleLoras.filter((item) =>
     item.name.toLowerCase().includes(loraQuery.trim().toLowerCase())
   );
-  const imageVaes = models.vaes.filter((item) => /image/i.test(item.name));
+  const imageVaes = models.vaes.filter(
+    (item) => /image/i.test(item.name) || /flux2[-_]vae|flux_2[-_]vae/i.test(item.name)
+  );
   const selectedLoras = [...loras.values()].filter((value) => value.checked).length;
   const total =
     (fields.checkpoint ? models.checkpoints.length : 0) +
@@ -511,8 +592,10 @@ export function ModelStep({
           </div>
         </div>
         <div className="precision-hint">
-          {creative.mode === "image"
-            ? "图片创作固定使用 INT8 主模型，不支持 INT4；默认 6 步 PDD，可在采样参数里改步数。"
+          {ideogramActive
+            ? "Ideogram 4.6 官方配方：12 步 CFG-free Euler · Qwen3-VL-8B + Flux.2 VAE，不支持负向提示词与 CFG>1；单图编辑用 Snapback on 保留背景，多参考融合用 off。"
+            : creative.mode === "image"
+              ? "图片创作固定使用 INT8 主模型，不支持 INT4；H3-Image 默认 6 步 PDD，检测到 Ideogram 4.6 主模型时可一键切到 12 步官方配方。"
             : creative.workflow === "character"
               ? "视频换人固定使用 H3 Ref2VA + Pika 6 步（官方唯一换人配方，4/8 步无官方换人方案）；可切 INT4，LoRA 会自动用 branch。切换会重新匹配主模型、文本编码器与量化参数。"
               : "切换精度会重新匹配主模型、文本编码器与量化参数。文生视频/首尾帧的 6 步 Pika 调度借用自官方 Ref2VA 配方，属实验性；官方推荐 4 步 AnyFlow2 或 8 步 Turbo。INT4 下的 4 步改用 :branch LoRA 且不套预设，属非官方配对，需实测画质。"}
@@ -534,13 +617,26 @@ export function ModelStep({
               <span>{preset.recipe.label}{preset.experimental ? " · 实验性" : ""}</span>
             </button>
           ))}
+          {ideogramModel && (
+            <button
+              type="button"
+              className={`quick-preset-button${ideogramActive ? " active" : ""}`}
+              onClick={applyIdeogramPreset}
+              title={`Ideogram 4.6 官方配方：12 步 CFG-free Euler · 清晰排版 / 零掩码编辑 · ${ideogramModel.name}`}
+            >
+              <strong>12步</strong>
+              <span>Ideogram</span>
+            </button>
+          )}
         </div>
-        <div className="quick-preset-hint" title={activeQuick ? `${activeQuick.base.name}${activeQuick.lora ? ` + ${activeQuick.lora.name}` : ""}` : ""}>
-          {activeQuick
-            ? `当前：${shortName(activeQuick.base.name, 36)}${activeQuick.lora ? ` + ${shortName(activeQuick.lora.name, 24)}` : ""}`
-            : creative.workflow === "character"
-              ? "未找到可用换人模型。请安装 Singularity / H3 Ref2VA 主模型。"
-              : "点击自动选择当前模式的主模型、加速 LoRA 与采样参数。"}
+        <div className="quick-preset-hint" title={ideogramActive ? ideogramModel.name : (activeQuick ? `${activeQuick.base.name}${activeQuick.lora ? ` + ${activeQuick.lora.name}` : ""}` : "")}>
+          {ideogramActive
+            ? `当前：Ideogram 4.6 · ${shortName(ideogramModel.name, 36)}`
+            : activeQuick
+              ? `当前：${shortName(activeQuick.base.name, 36)}${activeQuick.lora ? ` + ${shortName(activeQuick.lora.name, 24)}` : ""}`
+              : creative.workflow === "character"
+                ? "未找到可用换人模型。请安装 Singularity / H3 Ref2VA 主模型。"
+                : "点击自动选择当前模式的主模型、加速 LoRA 与采样参数。"}
         </div>
       </div>
 
@@ -580,6 +676,23 @@ export function ModelStep({
                 <option value="">自动匹配（推荐）</option>
                 {imageVaes.map((item) => <option key={item.path} value={item.path} title={item.path}>{shortName(item.name)}</option>)}
               </Select>
+            </div>
+          )}
+
+          {isIdeogramModel(creative.checkpoint) && (
+            <div className="form-field">
+              <label>背景保持（Snapback）</label>
+              <Select
+                value={creative.snapback || ""}
+                onChange={(e) => set({ snapback: e.target.value })}
+              >
+                <option value="">自动（按参考图数量）</option>
+                <option value="on">on · 单图局部编辑，保留未改区域</option>
+                <option value="off">off · 全局改图 / 多参考融合</option>
+              </Select>
+              <small>
+                on 时自动省略 <code>--size</code> 并匹配参考图尺寸，实现像素级背景保持；多参考默认 off，传 <code>--vae</code> 覆盖 Flux.2 VAE。
+              </small>
             </div>
           )}
 

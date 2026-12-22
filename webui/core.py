@@ -245,6 +245,12 @@ H3_IMAGE_SECONDS_PER_MP_STEP = 5.0
 
 H3_IMAGE_DEFAULT_STEPS = 6
 
+IDEOGRAM_DEFAULT_STEPS = 12
+
+IDEOGRAM_DEFAULT_SAMPLER = "euler"
+
+IDEOGRAM_CHECKPOINT_TOKEN = "ideogram"
+
 H3_INT4_SPEED_FACTOR = 1.15
 
 H3_NVFP4_SPEED_FACTOR = 0.55
@@ -294,7 +300,18 @@ RENDER_FLAG_SPECS: tuple[RenderFlagSpec, ...] = (
         "image_vae",
         critical=True,
         formatter=lambda value: value or "auto",
-        condition=lambda normalized: normalized.get("mode") == "image",
+        condition=lambda normalized: (
+            normalized.get("mode") == "image" and not normalized.get("ideogram")
+        ),
+    ),
+    # Ideogram 4.6 uses `--vae` (Flux.2 VAE) rather than H3's `--image-vae`.
+    RenderFlagSpec(
+        "--vae",
+        "vae",
+        critical=True,
+        condition=lambda normalized: (
+            normalized.get("mode") == "image" and bool(normalized.get("ideogram"))
+        ),
     ),
     # Explicit VAE paths must precede `--quant vae-video-dec=...` (tela resets
     # the decode VAE to its default filename when the quant flag is parsed).
@@ -415,6 +432,11 @@ JOB_WORKFLOW_LABELS = {
 JOB_ORIGIN_STUDIO = "studio"
 
 JOB_ORIGIN_DRAMA = "drama"
+
+
+def is_ideogram_checkpoint(path: str) -> bool:
+    """Whether a checkpoint filename belongs to the Ideogram 4.6 model family."""
+    return IDEOGRAM_CHECKPOINT_TOKEN in Path(str(path or "")).name.lower()
 
 
 def shutil_which(program: str) -> str | None:

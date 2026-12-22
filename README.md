@@ -73,7 +73,7 @@ Tela WebUI 是围绕 [Tela](https://github.com/sfumato-ai/tela) CLI 构建的本
 | **视频换人** | H3 Ref2VA + RefMod | 保留表演和机位，完整替换角色身份 | Singularity INT8、参考视频、人物图或 RefMod、原声沿用 |
 | **短剧创作 · 分镜** | `--shots` | 把剧情拆成多个连续镜头 | 项目角色/场景参考、逐镜提示词、时长、seed、RefMod 与衔接 |
 | **短剧创作 · 续写** | `--extend` | 从上一段结尾继续动作或对白 | 39 帧连续性锚点、成片自动接管、以本段继续 |
-| **图片创作** | H3-Image | 文生图、人物换装、换脸海报、图片精修 | 多参考图、默认 6 步 PDD Euler（可调）、自动图片 VAE |
+| **图片创作** | H3-Image / Ideogram 4.6 | 文生图、人物换装、换脸海报、图片精修、排版与零掩码编辑 | 多参考图、H3-Image 6 步 PDD 或 Ideogram 4.6 12 步 CFG-free Euler、Snapback、自动图片 / Flux.2 VAE |
 | **独立超分** | RelayVSR / SeedVR2 | 放大已有图片或视频 | 不加载主模型、保留视频 FPS 与音轨 |
 
 “配音重制”和“局部重绘”保留兼容与历史任务能力，但默认不出现在新任务主入口中。
@@ -217,6 +217,20 @@ hf download ostris/ostris_h3_image_vae `
   --local-dir "$MODELS\vae"
 ```
 
+#### 3.3b 图片创作（Ideogram 4.6，可选，需 Tela v0.5.26+）
+
+Ideogram 4.6 是 CFG-free 的 12 步 Euler 生图 / 零掩码编辑模型，擅长清晰排版与多参考融合；需先在 HuggingFace 接受许可并登录（`hf auth login`）。
+
+```powershell
+hf download ideogram-ai/Ideogram-4.6-dev-Comfy `
+  --include "diffusion_models/ideogram_4.6_int8_convrot.safetensors" `
+            "text_encoders/qwen3vl_8b_int8_convrot.safetensors" `
+            "vae/flux2-vae.safetensors" `
+  --local-dir $MODELS
+```
+
+扫描到 `ideogram_4.6_*.safetensors` 后，在「图片创作 → 一键步数预设」点 **12步 Ideogram** 即可套用官方配方：自动配 Qwen3-VL-8B 与 Flux.2 VAE、12 步 Euler、CFG 1.0、不挂 LoRA、自动排除 H3 预设与 H3 32B 编码器。单图局部编辑默认 `--snapback on` 并省略 `--size`（匹配参考图尺寸，像素级保背景）；多参考融合自动 `--snapback off`。
+
 #### 3.4 低显存 INT4 / Blackwell NVFP4（可选）
 
 ```powershell
@@ -248,6 +262,7 @@ Get-ChildItem "$MODELS\dit\*.safetensors" | Move-Item -Destination "$MODELS\diff
 | [sfumato-ai/MiniMax-H3-NVFP4](https://huggingface.co/sfumato-ai/MiniMax-H3-NVFP4) | Blackwell NVFP4 权重 | MiniMax-H3 社区许可（other） |
 | [sfumato-ai/AnyFlow2-H3-safetensors](https://huggingface.co/sfumato-ai/AnyFlow2-H3-safetensors) | AnyFlow2 4 步 LoRA | Apache-2.0 |
 | [ostris/ostris_h3_image_vae](https://huggingface.co/ostris/ostris_h3_image_vae) | H3-Image 2D VAE | MiniMax-H3-Image 社区许可（other） |
+| [ideogram-ai/Ideogram-4.6-dev-Comfy](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy) | Ideogram 4.6 DiT、Qwen3-VL-8B、Flux.2 VAE | 需接受 HF 许可并登录 |
 
 也可以在页面「模型管理」中粘贴 HTTPS 直链下载单个文件（仅支持 `.safetensors` / `.pth` / `.pt` / `.gguf`）。
 
@@ -394,6 +409,7 @@ python3 webui/server.py --open
 - **速度与画质**：INT8 DiT 比 INT4（W4A8）更快（实测约快 20%）；INT4 的价值是省显存，不是提速。追求又快又好优先 INT8。
 - **步数与配方**：4 步用官方 AnyFlow2 preset（INT8 + `fold`，`euler` / `shift 12/3`）；6 步 Pika H3 Flex 是官方 Ref2VA / 换人配方（`lcm`），用于文生视频 / 首尾帧时属于**实验性**用法（该调度借自官方 Ref2VA，Tela 无对应官方 6 步配方），界面会标注；8 步用 LightX2V Turbo（FL2VA 文生视频，`euler` / `shift 6/3`）。**视频换人锁定 6 步 Pika**。
 - **图片创作固定 INT8**：H3-Image 默认用 checkpoint 内置的 6 步 PDD Euler 调度；可在采样参数里手动改步数，非 6 步会覆盖内置 PDD 调度。官方配方为 `--lora none`，因此图片模式不显示 INT4、也不挂载 LoRA。
+- **Ideogram 4.6 独立配方**：按主模型文件名自动识别（`ideogram_4.6_*`），默认 12 步 `euler`、CFG 1.0、无负向提示词、无 H3 预设/LoRA；用 `--vae` 指定 Flux.2 VAE、`--snapback on/off` 控制背景锁定。不支持 CFG>1、负向提示词或非 `euler` 采样器（会自动纠正并提示）。
 - **LoRA 与精度匹配**：INT8/BF16 主模型用 `:fold`，INT4/NVFP4 用 `:branch`；WebUI 自动处理，切换精度会重新匹配主模型、文本编码器和量化参数，不要混用。预量化 INT4 主模型不能挂 `:fold` LoRA（Tela 会拒绝），此时请用 8 步 / 6 步配方或切回 INT8。
 - 8 GB 显存建议从 `736×1280`、`124` 帧、INT8 + 4 步开始；显存不足时再切 INT4。
 - 所有任务串行执行，避免多个 Tela 进程同时争抢显存。
@@ -429,6 +445,7 @@ python3 webui/server.py --open
 | 配方 | 主模型 | 文本编码器 | VAE | LoRA | 步数 | sampler | shift / knots | 说明 |
 | --- | --- | --- | --- | --- | ---: | --- | --- | --- |
 | **H3-Image PDD 默认** | `minimax_h3_image_pruned_int8_convrot.safetensors` | `qwen3vl_32b_minimax_h3_int8_convrot.safetensors` | `ostris_h3_image_vae_fp16.safetensors` | `--lora none` | 6 | `euler` | 由 checkpoint 内置 PDD 调度，不传 `--steps`/`--sampler`/`--shift` | 固定 INT8，无 INT4；手动改步数会覆盖内置 PDD |
+| **Ideogram 4.6** | `ideogram_4.6_int8_convrot.safetensors` | `qwen3vl_8b_int8_convrot.safetensors` | `flux2-vae.safetensors`（`--vae`） | `--lora none` | 12 | `euler` | CFG 1.0，无负向提示词；`--snapback on/off` | 单图编辑省略 `--size` 保背景；多参考自动 `--snapback off` |
 
 ### 独立超分配方
 

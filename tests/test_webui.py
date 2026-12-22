@@ -4298,3 +4298,220 @@ class LocalLlmVramTests(unittest.TestCase):
                 saved = json.loads(settings_file.read_text(encoding="utf-8"))
                 self.assertTrue(saved["ai_auto_unload"])
                 self.assertTrue(SettingsStore().snapshot()["ai_auto_unload"])
+
+
+class IdeogramSupportTests(unittest.TestCase):
+    """Ideogram 4.6 family: 12-step CFG-free Euler, snapback, Flux.2 VAE."""
+
+    def setUp(self) -> None:
+        from webui.model_files import (
+            ROLE_LABELS,
+            _checkpoint_role,
+            _compatible_modes,
+            _vae_kind,
+        )
+        from webui.tela_caps import SEMANTIC_CAPABILITY_RULES
+
+        self.ROLE_LABELS = ROLE_LABELS
+        self._checkpoint_role = _checkpoint_role
+        self._compatible_modes = _compatible_modes
+        self._vae_kind = _vae_kind
+        self.SEMANTIC_CAPABILITY_RULES = SEMANTIC_CAPABILITY_RULES
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        self.executable = self.root / "tela.exe"
+        self.executable.write_bytes(b"fake")
+        self.models_dir = self.root / "models"
+        self.models_dir.mkdir()
+        self.output_dir = self.root / "outputs"
+        self.output_dir.mkdir()
+        self.checkpoint = self.root / "ideogram_4.6_int8_convrot.safetensors"
+        self.checkpoint.write_bytes(b"checkpoint")
+        self.reference = self.root / "portrait.png"
+        self.reference.write_bytes(b"png")
+        self.second_ref = self.root / "outfit.png"
+        self.second_ref.write_bytes(b"png")
+        self.flux_vae = self.root / "flux2-vae.safetensors"
+        self.flux_vae.write_bytes(b"vae")
+        self.encoder_32b = self.root / "qwen3vl_32b.safetensors"
+        self.encoder_32b.write_bytes(b"encoder")
+        self.settings = {
+            "tela_path": str(self.executable),
+            "models_dir": str(self.models_dir),
+            "output_dir": str(self.output_dir),
+            "offline": True,
+        }
+        self.base_payload = {
+            "mode": "image",
+            "prompt": "Minimalist Swiss typographic poster reading MILANO DESIGN WEEK.",
+            "checkpoint": str(self.checkpoint),
+            "width": 1024,
+            "height": 1024,
+            "cfg": 1.0,
+            "sampler": "euler",
+            "watermark_image": False,
+        }
+
+    def tearDown(self) -> None:
+        self.temporary.cleanup()
+
+    def _build(self, **overrides: object) -> tuple[list[str], dict[str, object]]:
+        payload = dict(self.base_payload)
+        payload.update(overrides)
+        return build_render_command(
+            payload, self.settings, self.output_dir / "out.png"
+        )
+
+    def test_scanner_recognizes_ideogram_and_flux2_vae(self) -> None:
+        self.assertEqual(
+            self._checkpoint_role("ideogram_4.6_int8_convrot.safetensors"),
+            "ideogram",
+        )
+        self.assertEqual(
+            self._checkpoint_role("ideogram_4.6_bf16.safetensors"), "ideogram"
+        )
+        self.assertEqual(self.ROLE_LABELS["ideogram"], "Ideogram 4.6")
+        self.assertEqual(
+            self._compatible_modes("checkpoints", "ideogram", ""), ["image"]
+        )
+        self.assertEqual(self._vae_kind("flux2-vae.safetensors", []), "image")
+        self.assertEqual(
+            self._checkpoint_role("minimax-h3-image-int8.safetensors"), "image"
+        )
+
+    def test_capability_rules_include_snapback_and_vae(self) -> None:
+        self.assertIn("snapback", self.SEMANTIC_CAPABILITY_RULES)
+        self.assertIn("vae", self.SEMANTIC_CAPABILITY_RULES)
+        self.assertIn("--snapback", self.SEMANTIC_CAPABILITY_RULES["snapback"][1])
+        self.assertIn("--vae", self.SEMANTIC_CAPABILITY_RULES["vae"][1])
+        self.assertFalse(
+            supports_flag({"probed": False, "version": "0.5.25"}, "--snapback")
+        )
+        self.assertTrue(
+            supports_flag({"probed": False, "version": "0.5.26"}, "--snapback")
+        )
+        self.assertFalse(
+            supports_flag({"probed": False, "version": "0.5.25"}, "--vae")
+        )
+
+    def test_t2i_defaults_to_twelve_step_euler_and_snapback_on(self) -> None:
+        command, normalized = self._build()
+        self.assertEqual(normalized["steps"], 12)
+        self.assertEqual(normalized["sampler"], "euler")
+        self.assertFalse(normalized["auto_schedule"])
+        self.assertEqual(normalized["snapback"], "on")
+        self.assertEqual(argument_after(command, "--steps"), "12")
+        self.assertEqual(argument_after(command, "--sampler"), "euler")
+        self.assertEqual(argument_after(command, "--snapback"), "on")
+        self.assertEqual(argument_after(command, "--size"), "1024x1024")
+        self.assertEqual(argument_after(command, "--lora"), "none")
+        self.assertNotIn("--image-vae", command)
+        self.assertNotIn("--vae", command)
+
+    def test_single_ref_edit_omits_size_and_uses_explicit_vae(self) -> None:
+        command, normalized = self._build(
+            refs=[{"path": str(self.reference), "kind": "image"}],
+            image_vae=str(self.flux_vae),
+            snapback="on",
+        )
+        self.assertNotIn("--size", command)
+        self.assertEqual(argument_after(command, "--vae"), str(self.flux_vae.resolve()))
+        self.assertEqual(argument_after(command, "--ref"), str(self.reference.resolve()))
+        self.assertEqual(argument_after(command, "--snapback"), "on")
+        self.assertNotIn("--image-vae", command)
+        self.assertTrue(any("省略 --size" in item for item in normalized["warnings"]))
+
+    def test_multi_ref_edit_disables_snapback_and_keeps_size(self) -> None:
+        command, normalized = self._build(
+            refs=[
+                {"path": str(self.reference), "kind": "image"},
+                {"path": str(self.second_ref), "kind": "image"},
+            ]
+        )
+        self.assertEqual(normalized["snapback"], "off")
+        self.assertEqual(argument_after(command, "--snapback"), "off")
+        self.assertEqual(argument_after(command, "--size"), "1024x1024")
+        self.assertEqual(arguments_after(command, "--ref"), [
+            str(self.reference.resolve()),
+            str(self.second_ref.resolve()),
+        ])
+
+    def test_explicit_snapback_off_and_steps_are_respected(self) -> None:
+        command, normalized = self._build(snapback="off", steps=20)
+        self.assertEqual(normalized["snapback"], "off")
+        self.assertEqual(normalized["steps"], 20)
+        self.assertEqual(argument_after(command, "--snapback"), "off")
+        self.assertEqual(argument_after(command, "--steps"), "20")
+
+    def test_auto_corrects_sampler_encoder_and_dit_quant(self) -> None:
+        command, normalized = self._build(
+            sampler="lcm",
+            text_encoder=str(self.encoder_32b),
+            quant=["dit=w4a8", "text=int8"],
+        )
+        self.assertEqual(argument_after(command, "--sampler"), "euler")
+        self.assertNotIn("--text-encoder", command)
+        self.assertEqual(arguments_after(command, "--quant"), ["text=int8"])
+        self.assertTrue(any("仅支持 euler" in item for item in normalized["warnings"]))
+        self.assertTrue(any("Qwen3-VL-8B" in item for item in normalized["warnings"]))
+        self.assertTrue(any("dit 量化仅支持 int8 或 bf16" in item for item in normalized["warnings"]))
+
+    def test_rejects_cfg_negative_prompt_preset_and_video_mode(self) -> None:
+        with self.assertRaises(ApiError):
+            self._build(cfg=2.0)
+        with self.assertRaises(ApiError):
+            self._build(negative_prompt="blur")
+        with self.assertRaises(ApiError):
+            self._build(mode="t2va")
+        presets_dir = self.root / "presets"
+        presets_dir.mkdir(exist_ok=True)
+        (presets_dir / "four-step.txt").write_text(
+            "sampler=euler\nsteps=4\ncfg=1.0\n", encoding="utf-8"
+        )
+        with self.assertRaises(ApiError):
+            self._build(preset="four-step")
+
+    def test_accepts_16_pixel_alignment_only(self) -> None:
+        command, _ = self._build(width=1024, height=1296)
+        self.assertEqual(argument_after(command, "--size"), "1024x1296")
+        with self.assertRaises(ApiError):
+            self._build(width=1024, height=1297)
+
+    def test_precheck_ideogram_fixes_and_default_steps(self) -> None:
+        result = precheck_render_payload(
+            {
+                **self.base_payload,
+                "steps": None,
+                "cfg": 2.0,
+                "negative_prompt": "blur",
+                "sampler": "lcm",
+                "quant": ["dit=w4a8"],
+            },
+            self.settings,
+        )
+        codes = {item["code"] for item in result["conflicts"]}
+        self.assertIn("ideogram_cfg_gt1", codes)
+        self.assertIn("ideogram_negative_prompt", codes)
+        self.assertIn("ideogram_sampler_euler", codes)
+        self.assertIn("ideogram_dit_quant", codes)
+        self.assertNotIn("steps_range", codes)
+        fixes = {
+            item["code"]: item["fix_patch"]
+            for item in result["conflicts"]
+            if item.get("fix_patch")
+        }
+        self.assertEqual(fixes["ideogram_cfg_gt1"]["cfg"], 1.0)
+        self.assertEqual(fixes["ideogram_negative_prompt"]["negative_prompt"], "")
+        self.assertEqual(fixes["ideogram_sampler_euler"]["sampler"], "euler")
+
+    def test_non_ideogram_image_does_not_emit_snapback_or_vae(self) -> None:
+        h3_checkpoint = self.root / "minimax-h3-image-int8.safetensors"
+        h3_checkpoint.write_bytes(b"checkpoint")
+        command, _ = self._build(
+            checkpoint=str(h3_checkpoint),
+            snapback="on",
+            image_vae=str(self.flux_vae),
+        )
+        self.assertNotIn("--snapback", command)
+        self.assertNotIn("--vae", command)
+        self.assertEqual(argument_after(command, "--image-vae"), str(self.flux_vae.resolve()))
