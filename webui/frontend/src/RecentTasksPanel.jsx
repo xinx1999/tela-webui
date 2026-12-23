@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { STATUS_LABELS } from "./api.js";
 import { workflowLabel, workflowForParams } from "./workflows.js";
+import { ThumbImage } from "./ThumbImage.jsx";
 
 const IMAGE_EXTS = [".png", ".jpg", ".jpeg", ".webp", ".bmp"];
 
@@ -49,9 +50,15 @@ function MiniThumb({ job }) {
   if (!job.output_available) {
     return <div className="recent-mini-empty">{STATUS_LABELS[job.status] || job.status}</div>;
   }
-  return isVideo(job)
-    ? <video src={job.output_url} muted preload="metadata" playsInline />
-    : <img src={job.output_url} alt="" loading="lazy" />;
+  return (
+    <ThumbImage
+      jobId={job.id}
+      fallbackUrl={job.output_url}
+      videoFallback={isVideo(job)}
+      width={160}
+      alt=""
+    />
+  );
 }
 
 function RecentTaskRow({ job, selected, onSelect }) {

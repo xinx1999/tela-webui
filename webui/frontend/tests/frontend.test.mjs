@@ -11,6 +11,8 @@ import {
   recommendedLongVideoBeats,
   shortName,
   uploadPreviewUrl,
+  DEFAULT_VIDEO_DECODE_QUANT,
+  withDefaultVideoDecodeQuant,
 } from "../src/api.js";
 import { comparePairForJob } from "../src/comparePair.js";
 import {
@@ -481,4 +483,34 @@ test("megapixel, shortName and upload url helpers", () => {
   );
   assert.equal(uploadPreviewUrl("D:/data/outputs/a.png"), "");
   assert.equal(uploadPreviewUrl("", "/api/uploads/x.png"), "/api/uploads/x.png");
+});
+
+test("default video decode quant applies to video modes only and keeps explicit values", () => {
+  assert.equal(DEFAULT_VIDEO_DECODE_QUANT, "vae-video-dec=int8");
+  assert.equal(withDefaultVideoDecodeQuant("", "t2va"), "vae-video-dec=int8");
+  assert.equal(
+    withDefaultVideoDecodeQuant("dit=w4a8 text=w4a8", "fl2va"),
+    "dit=w4a8 text=w4a8 vae-video-dec=int8"
+  );
+  assert.equal(
+    withDefaultVideoDecodeQuant("dit=int8", "ref2va"),
+    "dit=int8 vae-video-dec=int8"
+  );
+  assert.equal(withDefaultVideoDecodeQuant("", "image"), "");
+  assert.equal(
+    withDefaultVideoDecodeQuant("dit=int8 text=int8", "image"),
+    "dit=int8 text=int8"
+  );
+  assert.equal(
+    withDefaultVideoDecodeQuant("dit=int8 vae-video-dec=fp16", "image"),
+    "dit=int8"
+  );
+  assert.equal(
+    withDefaultVideoDecodeQuant("dit=int8 vae-video-dec=fp16", "t2va"),
+    "dit=int8 vae-video-dec=fp16"
+  );
+  assert.equal(
+    withDefaultVideoDecodeQuant("vae-video-dec=int8:bf16", "t2va"),
+    "vae-video-dec=int8:bf16"
+  );
 });

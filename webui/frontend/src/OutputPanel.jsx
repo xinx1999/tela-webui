@@ -96,7 +96,7 @@ function useJobElapsed(job) {
 
 export function OutputPanel({
   selectedJobId, setSelectedJobId, logs, logRef, selectedJob,
-  onCancel, onReuse, onDelete, onRetry,
+  onCancel, onReuse, onDelete, onRetry, onRetryStage2,
 }) {
   const isRunning = selectedJob && ["queued", "running"].includes(selectedJob.status);
   const [compareOpen, setCompareOpen] = useState(false);
@@ -225,7 +225,7 @@ export function OutputPanel({
             ) : null}
           </div>
         )}
-        {(isRunning || comparePair || selectedJob?.stage1_output_available || (selectedJob?.params && onReuse) || (selectedJob && onDelete && !isRunning) || (selectedJob && onRetry && !isRunning)) && (
+        {(isRunning || comparePair || selectedJob?.stage1_output_available || selectedJob?.stage2_retry_available || (selectedJob?.params && onReuse) || (selectedJob && onDelete && !isRunning) || (selectedJob && onRetry && !isRunning)) && (
           <div className="stage-actions">
             {isRunning && <button className="mini-button" onClick={() => onCancel(selectedJob.id)}>停止任务</button>}
             {comparePair && !isRunning && (
@@ -233,6 +233,9 @@ export function OutputPanel({
             )}
             {selectedJob?.stage1_output_available && (
               <a className="mini-button" href={selectedJob.stage1_output_url} target="_blank" rel="noreferrer">查看第一阶段成片</a>
+            )}
+            {selectedJob?.stage2_retry_available && onRetryStage2 && !isRunning && (
+              <button type="button" className="mini-button accent-outline" onClick={() => onRetryStage2(selectedJob)}>只重跑阶段 2</button>
             )}
             {selectedJob?.params && onReuse && (
               <button className="mini-button" onClick={() => onReuse(selectedJob)}>复用此任务参数</button>

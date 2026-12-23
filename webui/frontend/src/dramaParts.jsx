@@ -4,6 +4,7 @@ import { Select } from "./Select.jsx";
 import { Pagination, usePagination } from "./Pagination.jsx";
 import { useFocusTrap } from "./useFocusTrap.js";
 import { composeExtensionPrompt, composeShotPrompt } from "./dramaHelpers.js";
+import { ThumbImage } from "./ThumbImage.jsx";
 
 export const EMPTY_LIST = [];
 
@@ -1226,7 +1227,18 @@ export function ShotCard({
         >
           <span className="drama-shot-caret" aria-hidden="true">{expanded ? "▾" : "▸"}</span>
           {shot.output_url ? (
-            <video className="drama-shot-thumb" src={shot.output_url} muted playsInline preload="metadata" />
+            shot.job_id ? (
+              <ThumbImage
+                className="drama-shot-thumb"
+                jobId={shot.job_id}
+                fallbackUrl={shot.output_url}
+                videoFallback
+                width={160}
+                alt=""
+              />
+            ) : (
+              <video className="drama-shot-thumb" src={shot.output_url} muted playsInline preload="metadata" />
+            )
           ) : shot.keyframe_url ? (
             <img className="drama-shot-thumb" src={shot.keyframe_url} alt="关键帧预览" />
           ) : shot.keyframe_status === "generating" ? (

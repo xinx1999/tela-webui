@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
+import { HardwareDock } from "./HardwareDock.jsx";
 
 export function Topbar({
   system, models, view = "create", onNavigate, jobCount = 0,
   onRefresh, onOpenSettings, onUpgrade, onOpenAIConfig, onCleanupUploads, onFreeVram, settings,
-  updateAvailable = false, loading = false,
+  updateAvailable = false, loading = false, renderPayload = null,
 }) {
   const gpu = system.gpu || {};
   const gpus = system.gpus || [];
@@ -136,6 +137,12 @@ export function Topbar({
       </nav>
       <div className="topbar-spacer" />
       <div className="topbar-tools" ref={wrapRef}>
+        <HardwareDock
+          payload={renderPayload}
+          open={openMenu === "hardware"}
+          onToggle={() => toggle("hardware")}
+          onOpenSettings={() => runAction(onOpenSettings)}
+        />
         <div className="topbar-status-wrap">
         <button
           type="button"

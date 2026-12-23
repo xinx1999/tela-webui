@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, ASPECTS, alignedResolution, nearestAlignedFrames, toast } from "./api.js";
+import { api, ASPECTS, alignedResolution, nearestAlignedFrames, toast, withDefaultVideoDecodeQuant } from "./api.js";
 import { resolveQuickPreset, loraModifierForPrecision } from "./ModelPanel.jsx";
 import { getWorkflow } from "./workflows.js";
 
@@ -89,7 +89,7 @@ export function characterPipelinePatch(models, precision = "auto", refs = []) {
     cfg: "1",
     spark: true,
     audio: "forced",
-    quant: "",
+    quant: withDefaultVideoDecodeQuant("", "ref2va"),
     checkpoint: "",
     ...(video ? { frames: Math.min(5000, nearestAlignedFrames(video.duration * 24)) } : {}),
   };
@@ -110,7 +110,7 @@ export function characterPipelinePatch(models, precision = "auto", refs = []) {
     knots: preset.recipe.knots,
     shift: preset.recipe.shift,
     textEncoder: preset.textEncoder?.path || "",
-    quant: preset.quant,
+    quant: withDefaultVideoDecodeQuant(preset.quant, "ref2va"),
   };
 }
 

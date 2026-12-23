@@ -333,6 +333,46 @@ class LocalLlmVramTests(unittest.TestCase):
                 self.assertTrue(saved["ai_auto_unload"])
                 self.assertTrue(SettingsStore().snapshot()["ai_auto_unload"])
 
+    def test_ram_auto_clean_setting_round_trips(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            settings_file = Path(temporary) / "settings.json"
+            with patch("webui.settings.SETTINGS_FILE", settings_file):
+                store = SettingsStore()
+                self.assertTrue(store.snapshot()["ram_auto_clean"])
+                tela = Path(temporary) / "tela.exe"
+                tela.write_text("", encoding="ascii")
+                public = store.update({
+                    "tela_path": str(tela),
+                    "models_dir": temporary,
+                    "output_dir": temporary,
+                    "ram_auto_clean": False,
+                })
+                self.assertFalse(public["ram_auto_clean"])
+                saved = json.loads(settings_file.read_text(encoding="utf-8"))
+                self.assertFalse(saved["ram_auto_clean"])
+                self.assertFalse(SettingsStore().snapshot()["ram_auto_clean"])
+
+    def test_auto_cleanup_respects_ram_auto_clean_setting(self) -> None:
+        from webui.server import auto_cleanup_for_memory
+
+        with patch(
+            "webui.server.unload_local_llms",
+            return_value={"unloaded_count": 0},
+        ) as unload, patch(
+            "webui.server.cleanup_orphan_spill_dirs", return_value=[]
+        ) as cleanup, patch(
+            "webui.server.memory_guard.trim_process_working_set", return_value=True
+        ) as trim:
+            with patch.dict("os.environ", {"TELA_WEBUI_RAM_AUTO_CLEAN": "1"}):
+                self.assertEqual(auto_cleanup_for_memory({"ram_auto_clean": False}), [])
+                unload.assert_not_called()
+                cleanup.assert_not_called()
+                trim.assert_not_called()
+                notes = auto_cleanup_for_memory({"ram_auto_clean": True})
+            self.assertEqual(notes, ["已修整 WebUI 工作集"])
+            unload.assert_called_once()
+            cleanup.assert_called_once()
+
 
 
 class RequestGuardTests(unittest.TestCase):

@@ -4,7 +4,7 @@ import { basename, shortName, toast } from "./api.js";
 import { AUDIO_LABELS, PreflightPanel } from "./creatorParts.jsx";
 import { storyboardSeconds } from "./storyboard.js";
 
-export function CreatorStepReview({ activeWorkflow, alignedFrames, creative, effectiveStepCount, firstFrame, invalidModels, lastFrame, loading, loras, modelReadiness, models, onApplyFix, onApplyRecipe, onDeleteRecipe, onImportRecipes, onOpenSettings, onSaveRecipe, precheck, preview, previewMeta, recipes, refmods, refs, resolution, selectedLoraList, settings, showCharacter, showDub, showUpscale, system }) {
+export function CreatorStepReview({ activeWorkflow, alignedFrames, creative, effectiveStepCount, firstFrame, invalidModels, lastFrame, loading, loras, modelReadiness, models, onApplyFix, onApplyRecipe, onDeleteRecipe, onImportRecipes, onOpenSettings, onRamAutoCleanChange, onSaveRecipe, precheck, preview, previewMeta, recipes, refmods, refs, resolution, selectedLoraList, settings, showCharacter, showDub, showUpscale, system }) {
   return (
     <>
           <div className="wizard-pane">
@@ -88,6 +88,7 @@ export function CreatorStepReview({ activeWorkflow, alignedFrames, creative, eff
               resolution={resolution}
               alignedFrames={alignedFrames}
               onOpenSettings={onOpenSettings}
+              onRamAutoCleanChange={onRamAutoCleanChange}
               previewMeta={previewMeta}
               precheck={precheck}
               onApplyFix={onApplyFix}
@@ -135,6 +136,48 @@ export function CreatorStepReview({ activeWorkflow, alignedFrames, creative, eff
                 </div>
               </div>
             )}
+
+            {previewMeta?.effective && Object.keys(previewMeta.effective).length ? (
+              <div className="preview-effective">
+                <div className="summary-section-head">
+                  <div><span className="eyebrow">EFFECTIVE</span><h2>服务端生效值</h2></div>
+                  <span>{previewMeta.readiness?.ready === false ? "尚未就绪" : "与执行同源"}</span>
+                </div>
+                <div className="preflight-estimate">
+                  {previewMeta.effective.mode === "upscale" ? (
+                    <>
+                      <div><span>源文件</span><strong title={previewMeta.effective.source_name}>{previewMeta.effective.source_name || "—"}</strong></div>
+                      <div><span>超分模型</span><strong title={previewMeta.effective.upscaler}>{previewMeta.effective.upscaler || "—"}</strong></div>
+                      <div><span>输出格式</span><strong>{previewMeta.effective.source_kind || "—"} · {previewMeta.effective.output_extension || "—"}</strong></div>
+                      <div><span>长视频分块</span><strong>{previewMeta.effective.chunk_enabled === false ? "已关闭" : `>${previewMeta.effective.chunk_threshold ?? 45} 秒按 ${previewMeta.effective.chunk_seconds ?? 30} 秒分块`}</strong></div>
+                    </>
+                  ) : (
+                    <>
+                      <div><span>主模型</span><strong title={previewMeta.effective.checkpoint}>{previewMeta.effective.checkpoint || "未指定"}</strong></div>
+                      <div><span>尺寸 / 帧数</span><strong>{previewMeta.effective.width} × {previewMeta.effective.height} · {previewMeta.effective.frames} 帧</strong></div>
+                      <div><span>步数 / 采样器</span><strong>{previewMeta.effective.steps} · {previewMeta.effective.sampler || "—"}{previewMeta.effective.auto_schedule ? " · 自动调度" : ""}</strong></div>
+                      <div><span>CFG / SEED</span><strong>{previewMeta.effective.cfg} · {Number(previewMeta.effective.seed) === -1 ? "随机" : previewMeta.effective.seed}</strong></div>
+                      <div><span>量化</span><strong>{previewMeta.effective.quant?.length ? previewMeta.effective.quant.join(" ") : "默认"}</strong></div>
+                      <div><span>音频 / Spark</span><strong>{previewMeta.effective.audio || "—"} · {previewMeta.effective.spark ? "开" : "关"}</strong></div>
+                      <div><span>LoRA</span><strong>{previewMeta.effective.loras?.length ? previewMeta.effective.loras.map((item) => `${item.name}${item.modifier ? `（${item.modifier}）` : ""} ×${item.strength}`).join("、") : "未启用"}</strong></div>
+                      <div><span>超分</span><strong>{previewMeta.effective.upscaler || previewMeta.effective.latent_upscaler || "关闭"}</strong></div>
+                      {previewMeta.effective.window_count > 1 ? (
+                        <div><span>分窗</span><strong>{previewMeta.effective.window_count} 窗 · {previewMeta.effective.window_frames} 帧 / 重叠 {previewMeta.effective.window_overlap}</strong></div>
+                      ) : null}
+                      {previewMeta.effective.chained_upscale ? (
+                        <div><span>两阶段超分</span><strong>{previewMeta.effective.chained_upscale.upscaler} · x{previewMeta.effective.chained_upscale.scale}</strong></div>
+                      ) : null}
+                    </>
+                  )}
+                </div>
+                {(previewMeta.readiness?.reasons || []).map((reason, index) => (
+                  <div className="command-state error" key={`ready-${index}`}>{reason}</div>
+                ))}
+                {(previewMeta.ignoredFields || []).length ? (
+                  <div className="command-state warning">已忽略未知字段：{previewMeta.ignoredFields.join("、")}</div>
+                ) : null}
+              </div>
+            ) : null}
 
             <details className="command-block final-command-block">
               <summary>

@@ -3,6 +3,7 @@ import { postJson, toast } from "./api.js";
 import { workflowForParams, workflowLabel } from "./workflows.js";
 import { Pagination, usePagination } from "./Pagination.jsx";
 import { useFocusTrap } from "./useFocusTrap.js";
+import { ThumbImage } from "./ThumbImage.jsx";
 
 const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".webp", ".bmp"]);
 const VIDEO_EXTENSIONS = new Set([".mp4", ".mov", ".webm", ".mkv"]);
@@ -234,7 +235,7 @@ export function LibraryAssetPicker({
                         {kind === "image" ? (
                           <img src={job.output_url} alt={job.title || job.id} loading="lazy" />
                         ) : kind === "video" ? (
-                          <video src={job.output_url} muted preload="metadata" />
+                          <ThumbImage jobId={job.id} fallbackUrl={job.output_url} videoFallback width={240} alt={job.title || job.id} />
                         ) : (
                           <span className="asset-picker-audio">♪</span>
                         )}

@@ -1,9 +1,10 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import {
   ASPECTS, alignedResolution, H3_MAX_SINGLE_PASS_FRAMES,
   countPromptBeats, recommendedLongVideoBeats,
 } from "./api.js";
 import { isCharacterSwapModel } from "./ModelPanel.jsx";
+import { PreflightMemory } from "./PreflightMemory.jsx";
 import { storyboardMaxShotFrames } from "./storyboard.js";
 import { WORKFLOW_GUIDES } from "./workflowGuides.js";
 
@@ -294,9 +295,14 @@ export function probeVideoURL(url) {
 
 export function PreflightPanel({
   creative, refs, firstFrame, lastFrame, settings, system, models, refmods = [],
-  modelReadiness, invalidModels, resolution, alignedFrames, onOpenSettings, previewMeta, loading = false,
-  precheck = null, onApplyFix,
+  modelReadiness, invalidModels, resolution, alignedFrames, onOpenSettings, onRamAutoCleanChange,
+  previewMeta, loading = false, precheck = null, onApplyFix,
 }) {
+  const videoMode = creative?.mode !== "image";
+  const [memoryLevel, setMemoryLevel] = useState("");
+  useEffect(() => {
+    if (!videoMode) setMemoryLevel("");
+  }, [videoMode]);
   if (loading) {
     return (
       <div className="preflight-card" data-state="checking">
@@ -559,8 +565,12 @@ export function PreflightPanel({
 
   const errors = issues.filter((item) => item.level === "error");
   const warnings = issues.filter((item) => item.level === "warning");
-  const state = errors.length ? "error" : warnings.length ? "warn" : "ok";
-  const badge = errors.length ? `${errors.length} 项阻塞` : warnings.length ? `${warnings.length} 项提示` : "全部通过";
+  const memoryError = videoMode && memoryLevel === "error";
+  const memoryWarning = videoMode && memoryLevel === "warn";
+  const blockingCount = errors.length + (memoryError ? 1 : 0);
+  const cautionCount = warnings.length + (memoryWarning ? 1 : 0);
+  const state = blockingCount ? "error" : cautionCount ? "warn" : "ok";
+  const badge = blockingCount ? `${blockingCount} 项阻塞` : cautionCount ? `${cautionCount} 项提示` : "全部通过";
 
   return (
     <div className="preflight-card" data-state={state}>
@@ -568,11 +578,30 @@ export function PreflightPanel({
         <div><span className="eyebrow">PRE-FLIGHT</span><h2>运行前检查</h2></div>
         <span className="preflight-badge">{badge}</span>
       </div>
+      {videoMode ? (
+        <PreflightMemory
+          mode={creative.mode}
+          frames={alignedFrames}
+          width={resolution.width}
+          height={resolution.height}
+          preloadCodecs={creative.preloadCodecs || settings?.preload_codecs || ""}
+          qkvChunk={creative.qkvChunk || settings?.qkv_chunk || ""}
+          quant={creative.quant || ""}
+          onOpenSettings={onOpenSettings}
+          onVerdict={setMemoryLevel}
+        />
+      ) : null}
       {issues.length === 0 ? (
-        <div className="preflight-item ok">
-          <span className="preflight-icon">✓</span>
-          <span className="preflight-text">引擎、模型、提示词与素材检查通过，可以开始生成。</span>
-        </div>
+        !videoMode || memoryLevel === "ok" ? (
+          <div className="preflight-item ok">
+            <span className="preflight-icon">✓</span>
+            <span className="preflight-text">
+              {videoMode
+                ? "引擎、模型、提示词、素材与提交内存检查通过，可以开始生成。"
+                : "引擎、模型、提示词与素材检查通过，可以开始生成。"}
+            </span>
+          </div>
+        ) : null
       ) : (
         <div className="preflight-list">
           {issues.map((item, index) => (
@@ -600,6 +629,23 @@ export function PreflightPanel({
           近期同类任务 {previewMeta.history.total} 个 · 成功 {previewMeta.history.completed} · 失败 {previewMeta.history.failed}
           {previewMeta.history.average_elapsed_s ? ` · 平均耗时 ${Math.round(previewMeta.history.average_elapsed_s / 60 * 10) / 10} 分钟` : ""}
         </div>
+      ) : null}
+      {creative?.mode !== "image" ? (
+        <label className="switch-row preflight-switch" title="低于安全线时自动释放 WebUI 可安全清理的主机内存">
+          <span>
+            <strong>低内存时自动清理</strong>
+            <small>
+              渲染前余量低于安全线时，自动卸载本地 LLM 模型、清理残留溢出目录并修整本进程工作集；不会结束其它程序。关闭后只等待内存释放。
+            </small>
+          </span>
+          <input
+            type="checkbox"
+            checked={settings.ram_auto_clean !== false}
+            disabled={!onRamAutoCleanChange}
+            onChange={(event) => onRamAutoCleanChange?.(event.target.checked)}
+          />
+          <span className="switch-track" />
+        </label>
       ) : null}
     </div>
   );

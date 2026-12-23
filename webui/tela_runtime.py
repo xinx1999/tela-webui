@@ -40,6 +40,14 @@ _DIRECTORY_FLAGS = {"--models", "--spill-dir"}
 _PROMPT_FLAGS = {"--prompt", "--prompt-neg"}
 _OUTPUT_FLAGS = {"-o", "--output"}
 
+# Prompts longer than this go through ``@file`` on Windows even when ASCII so
+# CreateProcess never approaches the 32K command-line ceiling.  Storyboard
+# shots use the same threshold so a multi-shot JSON stays small.
+LONG_PROMPT_CHARS = 400
+# When the whole command line grows past this, stage values that can be
+# externalised (prompt files / storyboard) before spawning tela.exe.
+WINDOWS_COMMAND_SOFT_LIMIT = 7000
+
 
 @dataclass
 class PreparedTelaCommand:
@@ -59,6 +67,20 @@ class PreparedTelaCommand:
             os.replace(self.staged_output, self.final_output)
         except OSError:
             shutil.move(str(self.staged_output), str(self.final_output))
+        # Tela's --metadata sidecar writes beside the staged output; move those
+        # JSON files with the finished media instead of deleting them.
+        for source, destination in _sidecar_pairs(self.staged_output, self.final_output):
+            if not source.is_file():
+                continue
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                os.replace(source, destination)
+            except OSError:
+                try:
+                    shutil.copy2(source, destination)
+                    source.unlink(missing_ok=True)
+                except OSError:
+                    pass
         self.staged_output = None
 
     def cleanup(self) -> None:
@@ -194,6 +216,27 @@ def _stage_spec(
     return f"{staged}{suffix}", True
 
 
+def _sidecar_pairs(source: Path, destination: Path) -> list[tuple[Path, Path]]:
+    """Candidate Tela ``--metadata sidecar`` JSON paths next to media files."""
+    src_meta = source.with_suffix(".meta.json")
+    dst_meta = destination.with_suffix(".meta.json")
+    pairs: list[tuple[Path, Path]] = []
+    for src_sc, dst_sc in (
+        (Path(f"{source}.json"), Path(f"{destination}.json")),
+        (source.with_suffix(".json"), destination.with_suffix(".json")),
+    ):
+        if (
+            src_sc == src_meta
+            or dst_sc == dst_meta
+            or src_sc.name.lower().endswith(".meta.json")
+            or dst_sc.name.lower().endswith(".meta.json")
+        ):
+            continue
+        if (src_sc, dst_sc) not in pairs:
+            pairs.append((src_sc, dst_sc))
+    return pairs
+
+
 def _write_prompt_file(raw: str, root: Path, prefix: str) -> str:
     cleaned = (
         str(raw)
@@ -208,25 +251,46 @@ def _write_prompt_file(raw: str, root: Path, prefix: str) -> str:
     return f"@{path}"
 
 
+def _prompt_needs_file(value: str) -> bool:
+    return bool(value) and not value.startswith("@") and (
+        not value.isascii() or len(value) > LONG_PROMPT_CHARS
+    )
+
+
+def _storyboard_needs_staging(path: Path) -> bool:
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    shots = payload.get("shots") if isinstance(payload, dict) else None
+    if not isinstance(shots, list):
+        return False
+    for shot in shots:
+        if not isinstance(shot, dict):
+            continue
+        for key in ("prompt", "prompt_neg"):
+            prompt = shot.get(key)
+            if isinstance(prompt, str) and _prompt_needs_file(prompt.strip()):
+                return True
+    return False
+
+
 def _needs_staging(arguments: Iterable[str]) -> bool:
     values = [str(item) for item in arguments]
     if any(not item.isascii() for item in values):
         return True
     for index, item in enumerate(values[:-1]):
-        if item != "--shots":
-            continue
-        value = values[index + 1]
-        if not value.startswith("@"):
-            continue
-        try:
-            if not Path(value[1:]).read_text(encoding="utf-8").isascii():
+        if item in _PROMPT_FLAGS and _prompt_needs_file(values[index + 1]):
+            return True
+        if item == "--shots":
+            value = values[index + 1]
+            if value.startswith("@") and _storyboard_needs_staging(Path(value[1:])):
                 return True
-        except OSError:
-            continue
-    return False
+    total = sum(len(item) + 3 for item in values)
+    return total > WINDOWS_COMMAND_SOFT_LIMIT
 
 
-def _stage_storyboard(raw: str, root: Path) -> tuple[str, bool]:
+def _stage_storyboard(raw: str, root: Path, *, force: bool = False) -> tuple[str, bool]:
     value = str(raw or "").strip()
     if not value.startswith("@"):
         return raw, False
@@ -253,8 +317,7 @@ def _stage_storyboard(raw: str, root: Path) -> tuple[str, bool]:
             if (
                 isinstance(prompt, str)
                 and prompt.strip()
-                and not prompt.lstrip().startswith("@")
-                and not prompt.isascii()
+                and (force or _prompt_needs_file(prompt.strip()))
             ):
                 obj[key] = _write_prompt_file(prompt, root, f"shot{index}-{key}")
                 changed = True
@@ -298,6 +361,10 @@ def prepare_tela_command(
         )
         return result
 
+    long_command = (
+        sum(len(str(item)) + 3 for item in arguments)
+        > WINDOWS_COMMAND_SOFT_LIMIT
+    )
     result._stage_root = root
     output: list[str] = []
     index = 0
@@ -309,6 +376,7 @@ def prepare_tela_command(
                 break
             value = arguments[index + 1]
             changed = False
+            custom_warning = False
 
             if item in _DIRECTORY_FLAGS:
                 value, changed = _stage_input(
@@ -322,11 +390,23 @@ def prepare_tela_command(
             elif item in _SPEC_FLAGS:
                 value, changed = _stage_spec(value, root=root, prefix="spec")
             elif item in _PROMPT_FLAGS:
-                if value and not value.startswith("@") and not value.isascii():
+                if value and not value.startswith("@") and (
+                    long_command or _prompt_needs_file(value)
+                ):
                     value = _write_prompt_file(value, root, "prompt")
                     changed = True
+                    result.warnings.append(
+                        f"已将提示词写入 @ 文件传给 Tela（{item}，避免 Windows 命令行超长）"
+                    )
+                    custom_warning = True
             elif item == "--shots":
-                value, changed = _stage_storyboard(value, root)
+                staged_shots = value.startswith("@")
+                value, changed = _stage_storyboard(value, root, force=long_command)
+                if changed and staged_shots:
+                    result.warnings.append(
+                        "已验证分镜脚本：长提示词/中文提示词改用 @ 文件引用，避免 Windows 命令行超长"
+                    )
+                    custom_warning = True
             elif item in _OUTPUT_FLAGS:
                 final = Path(value)
                 if not str(final).isascii():
@@ -341,7 +421,7 @@ def prepare_tela_command(
                     value, changed = _stage_spec(value, root=root, prefix="audio")
 
             output.extend([item, value])
-            if changed:
+            if changed and not custom_warning:
                 result.warnings.append(f"已为中文路径创建 ASCII 临时映射：{item}")
             index += 2
     except OSError as error:

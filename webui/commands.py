@@ -1,12 +1,15 @@
 """Render/upscale command builders and submission-time precheck."""
 from __future__ import annotations
 
+import json
 import os
 import re
 from pathlib import Path
 from typing import Any
 
 from .model_files import checkpoint_mode_check
+from . import memory_guard
+from . import vram_guard
 from .core import (
     ALLOWED_EXTENSIONS,
     ApiError,
@@ -29,6 +32,7 @@ from .core import (
     _upscaler_family,
     is_ideogram_checkpoint,
 )
+from .payload_schema import normalize_payload
 from .render_flags import (
     _align_h3_dit_quant,
     _align_h3_text_quant,
@@ -246,14 +250,56 @@ def _physical_memory_gb() -> float:
         return 0.0
 
 
-def _effective_ram_budget(value: str) -> str:
-    """Translate an auto/blank RAM budget into a concrete desktop-safe value.
+#: Conservative desktop tiers for the ``auto`` RAM budget fallback.  They are
+#: only injected when real host headroom is below the decode safety line:
+#: a smaller budget lowers Tela's reserve (budget/8) and asks it to limit its
+#: own host pinning.  When memory is healthy no flag is passed at all, matching
+#: Tela-H3-Studio ("auto" = let the engine see real RAM, no artificial cap).
+_RAM_BUDGET_TIERS: tuple[tuple[float, str], ...] = (
+    (4.5, "3gb"),
+    (8.5, "6gb"),
+    (16.5, "8gb"),
+    (24.5, "16gb"),
+    (34.0, "24gb"),
+    (68.0, "48gb"),
+)
 
-    Tela reserves 12.5% of the host RAM budget as headroom.  Leaving the budget
-    unset makes it assume all physical RAM, so a 16 GiB desktop with a browser
-    open can fail before loading a single clip ("only 0.00 GiB headroom").
-    Auto therefore maps to the same conservative table shown in the settings
-    hint instead of letting Tela use the full physical RAM as its budget.
+
+def _ram_budget_tier(total_gb: float) -> str:
+    for limit_gb, budget in _RAM_BUDGET_TIERS:
+        if total_gb <= limit_gb:
+            return budget
+    return "64gb"
+
+
+def resolve_ram_budget(value: str, need_bytes: int = 0) -> tuple[str, str]:
+    """Resolve a RAM budget setting into ``(flag_value, source)``.
+
+    ``source`` is ``explicit`` for a user-provided value, ``auto`` when auto
+    leaves the budget unset (healthy headroom), or ``auto_tight`` when the
+    auto fallback tier is injected because headroom is below the decode line.
+    """
+    cleaned = str(value or "").strip()
+    if cleaned and cleaned.lower() != "auto":
+        return cleaned, "explicit"
+    resolved = _effective_ram_budget(cleaned, need_bytes)
+    if resolved:
+        return resolved, "auto_tight"
+    return "", "auto"
+
+
+def _effective_ram_budget(value: str, need_bytes: int = 0) -> str:
+    """Translate an auto/blank RAM budget into the flag to pass to Tela.
+
+    Auto is dynamic (aligned with Tela-H3-Studio's "auto = no cap"):
+
+    * Healthy host memory: return ``""`` so ``--ram-budget`` is not passed.
+      Tela then sees the real available/commit memory and is not exposed to
+      the ``budget - own committed memory`` clamp, which could otherwise turn
+      a healthy machine into "only 0.00 GiB headroom".
+    * Tight host memory (headroom below the decode safety line): fall back to
+      the conservative desktop tier for the physical RAM size, reducing
+      Tela's reserve and capping its host pinning while the render runs.
     """
     cleaned = str(value or "").strip()
     if cleaned and cleaned.lower() != "auto":
@@ -261,17 +307,80 @@ def _effective_ram_budget(value: str) -> str:
     total_gb = _physical_memory_gb()
     if total_gb <= 0:
         return ""
-    for limit_gb, budget in (
-        (4.5, "3gb"),
-        (8.5, "6gb"),
-        (16.5, "8gb"),
-        (24.5, "16gb"),
-        (34.0, "24gb"),
-        (68.0, "48gb"),
+    snapshot = memory_guard.host_memory_snapshot("")
+    required = memory_guard.required_headroom_bytes(need_bytes)
+    if snapshot is not None and snapshot.headroom_bytes >= required:
+        return ""
+    return _ram_budget_tier(total_gb)
+
+
+# Windows ffmpeg mux passes metadata on its command line; keep well below the
+# 32K CreateProcess limit.  Mirrors Tela-H3-Studio's 8000-char estimate.
+WIN_FFMPEG_METADATA_SAFE_CHARS = 8000
+
+
+def _is_windows_host() -> bool:
+    return os.name == "nt"
+
+
+def _metadata_estimate_chars(
+    prompt: str,
+    negative_prompt: str,
+    storyboard: list[dict[str, Any]] | None,
+) -> int:
+    shots_blob = (
+        json.dumps(storyboard, ensure_ascii=False)
+        if isinstance(storyboard, list) and storyboard
+        else ""
+    )
+    raw = json.dumps(
+        {"prompt": prompt, "prompt_neg": negative_prompt, "shots": shots_blob},
+        ensure_ascii=False,
+    )
+    return len(raw) + raw.count('"') * 2 + raw.count("\\") * 2 + 2500
+
+
+def _resolve_metadata_mode(
+    metadata: str,
+    *,
+    mode: str,
+    prompt: str,
+    negative_prompt: str,
+    storyboard: list[dict[str, Any]] | None,
+    capabilities: dict[str, Any] | None,
+) -> tuple[str, str]:
+    """Return ``(metadata_mode, warning)``; auto-switch to sidecar on Windows."""
+    if (
+        not metadata
+        and mode != "image"
+        and _is_windows_host()
+        and supports_flag(capabilities, "--metadata")
+        and _metadata_estimate_chars(prompt, negative_prompt, storyboard)
+        >= WIN_FFMPEG_METADATA_SAFE_CHARS
     ):
-        if total_gb <= limit_gb:
-            return budget
-    return "64gb"
+        return (
+            "sidecar",
+            "提示词或分镜脚本较长，Windows 下已自动将元数据切换为独立 .json 文件"
+            "（--metadata sidecar），避免最终合成 MP4 时触发 FFmpeg 命令行超长"
+            "（WinError 206）。",
+        )
+    return metadata, ""
+
+
+def _apply_vram_auto_overrides(
+    normalized: dict[str, Any],
+    plan: dict[str, Any],
+) -> None:
+    """Low-VRAM cards disable codec preloading and let QKV chunk auto-decide."""
+    normalized["vram_budget_effective"] = plan.get("budget") or "auto"
+    normalized["vram_budget_source"] = plan.get("source") or "auto"
+    normalized["vram_safe_gb"] = plan.get("safe_gb") or 0.0
+    normalized["vram_total_gb"] = plan.get("total_gb") or 0.0
+    if plan.get("low_vram"):
+        if not normalized.get("qkv_chunk"):
+            normalized["qkv_chunk"] = "auto"
+        if not normalized.get("preload_codecs"):
+            normalized["preload_codecs"] = "off"
 
 
 def build_upscale_command(
@@ -337,16 +446,35 @@ def build_upscale_command(
             warnings,
             critical=True,
         )
+    vram_plan = vram_guard.resolve_vram_plan(settings.get("vram_budget"), device)
+    preload = str(payload.get("preload_codecs") or "").strip().lower()
+    if preload not in {"on", "off"}:
+        preload = "off" if vram_plan["low_vram"] else ""
+    qkv_chunk = str(payload.get("qkv_chunk") or "").strip()
+    if not qkv_chunk and vram_plan["low_vram"]:
+        qkv_chunk = "auto"
     for flag, setting_key in (
         ("--vram-budget", "vram_budget"),
         ("--ram-budget", "ram_budget"),
         ("--spill-dir", "spill_dir"),
     ):
         value = str(settings.get(setting_key) or "").strip()
-        if flag == "--ram-budget":
-            value = _effective_ram_budget(value)
+        if flag == "--vram-budget":
+            value = vram_plan["budget"]
+        elif flag == "--ram-budget":
+            value = _effective_ram_budget(value, 0)
+        elif flag == "--spill-dir":
+            value = memory_guard.resolve_spill_dir(settings, output_path)
         if value:
             _append_supported_flag(command, flag, (value,), capabilities, warnings)
+    if qkv_chunk:
+        _append_supported_flag(
+            command, "--qkv-chunk", (qkv_chunk,), capabilities, warnings
+        )
+    if preload:
+        _append_supported_flag(
+            command, "--preload-codecs", (preload,), capabilities, warnings
+        )
     if settings.get("offline"):
         _append_supported_flag(command, "--offline", (), capabilities, warnings)
     command.extend(["-o", str(output_path)])
@@ -398,7 +526,10 @@ def build_upscale_command(
         "watermark_text": watermark["text"],
         "watermark_image": watermark["image"],
         "watermark_video": watermark["video"],
+        "preload_codecs": preload,
+        "qkv_chunk": qkv_chunk if qkv_chunk != "auto" else "",
     }
+    _apply_vram_auto_overrides(normalized, vram_plan)
     return command, normalized
 
 def preview_upscale_command(
@@ -406,26 +537,226 @@ def preview_upscale_command(
     settings: dict[str, Any],
     capabilities: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    source = _resolve_file_payload(
-        payload.get("source") or payload.get("input"),
-        "超分源文件",
-    )
+    clean, ignored = normalize_payload("upscale", payload)
+    precheck = precheck_upscale_payload(clean, settings, capabilities)
+    source = str(clean.get("source") or clean.get("input") or "").strip()
     if not source:
-        raise ApiError("请先选择要放大的图片或视频。")
+        raise ApiError(precheck["errors"][0]["message"] if precheck["errors"] else "请先选择要放大的图片或视频。")
     extension = _upscale_output_extension(Path(source))
     output_path = Path(settings["output_dir"]) / f"tela-upscale-preview{extension}"
-    command, normalized = build_upscale_command(
-        payload,
+    compiled = compile_upscale_plan(
+        clean,
         settings,
         output_path,
         capabilities=capabilities,
+        _prechecked=precheck,
+        _ignored=ignored,
+    )
+    if not compiled["ok"]:
+        raise ApiError(compiled["errors"][0]["message"])
+    return compiled["preview"]
+
+
+def _effective_summary(normalized: dict[str, Any] | None) -> dict[str, Any]:
+    """Compact view of what the engine will actually receive."""
+    if not isinstance(normalized, dict):
+        return {}
+    if normalized.get("kind") == "upscale" or normalized.get("mode") == "upscale":
+        chunking = normalized.get("chunking") if isinstance(normalized.get("chunking"), dict) else {}
+        return {
+            "mode": "upscale",
+            "source_name": normalized.get("source_name") or "",
+            "source_kind": normalized.get("source_kind") or "",
+            "upscaler": normalized.get("upscaler") or "",
+            "output_extension": normalized.get("output_extension") or "",
+            "chunk_enabled": bool(chunking.get("enabled", True)),
+            "chunk_seconds": chunking.get("seconds"),
+            "chunk_threshold": chunking.get("threshold"),
+        }
+    loras = []
+    for item in normalized.get("loras") or []:
+        if not isinstance(item, dict):
+            continue
+        loras.append(
+            {
+                "name": Path(str(item.get("path") or "")).name,
+                "strength": item.get("strength", 1.0),
+                "modifier": item.get("modifier") or "",
+            }
+        )
+    checkpoint = str(normalized.get("checkpoint") or "")
+    chained = normalized.get("chained_upscale") if isinstance(normalized.get("chained_upscale"), dict) else None
+    return {
+        "mode": normalized.get("mode") or "",
+        "workflow": normalized.get("workflow") or "",
+        "checkpoint": Path(checkpoint).name if checkpoint else "",
+        "preset": normalized.get("preset") or "",
+        "width": normalized.get("width"),
+        "height": normalized.get("height"),
+        "frames": normalized.get("frames"),
+        "steps": normalized.get("steps"),
+        "cfg": normalized.get("cfg"),
+        "seed": normalized.get("seed"),
+        "sampler": normalized.get("sampler") or "",
+        "spark": normalized.get("spark"),
+        "audio": normalized.get("audio") or "",
+        "quant": list(normalized.get("quant") or []),
+        "loras": loras,
+        "upscaler": normalized.get("upscaler") or "",
+        "latent_upscaler": normalized.get("latent_upscaler") or "",
+        "window_frames": normalized.get("window_frames") or 0,
+        "window_overlap": normalized.get("window_overlap") or 0,
+        "window_count": normalized.get("window_count"),
+        "auto_schedule": bool(normalized.get("auto_schedule")),
+        "chained_upscale": (
+            {
+                "upscaler": chained.get("upscaler_base") or chained.get("upscaler") or "",
+                "scale": chained.get("scale") or "",
+            }
+            if chained
+            else None
+        ),
+    }
+
+
+def _plan_readiness(
+    settings: dict[str, Any],
+    normalized: dict[str, Any] | None,
+    errors: list[dict[str, Any]],
+) -> dict[str, Any]:
+    reasons: list[str] = [str(item.get("message") or "") for item in errors if item.get("message")]
+    tela_path = Path(str(settings.get("tela_path") or ""))
+    if not tela_path.is_file():
+        reasons.append("未找到 Tela 可执行文件，请先在“模型路径”中配置。")
+    if isinstance(normalized, dict):
+        checkpoint = str(normalized.get("checkpoint") or "")
+        if checkpoint and not Path(checkpoint).is_file():
+            reasons.append(f"找不到主模型文件：{Path(checkpoint).name}")
+        source = str(normalized.get("source") or "")
+        if normalized.get("kind") == "upscale" and source and not Path(source).is_file():
+            reasons.append(f"找不到超分源文件：{Path(source).name}")
+    return {"ready": not reasons, "reasons": list(dict.fromkeys(reasons))}
+
+
+def compile_render_plan(
+    payload: dict[str, Any],
+    settings: dict[str, Any],
+    output_path: Path,
+    capabilities: dict[str, Any] | None = None,
+    *,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Single render compiler shared by precheck, preview and job submission.
+
+    Always runs the conflict precheck first, then builds the command. Any
+    failure raised while building is folded back into ``errors`` so callers
+    see one consistent conflict list regardless of entry point.
+    """
+    clean, ignored = normalize_payload("render", payload)
+    precheck = precheck_render_payload(clean, settings, capabilities)
+    errors: list[dict[str, Any]] = list(precheck["errors"])
+    warnings: list[dict[str, Any]] = list(precheck["warnings"])
+    command: list[str] | None = None
+    normalized: dict[str, Any] | None = None
+
+    tela_available = Path(str(settings.get("tela_path") or "")).is_file()
+    if not errors and (tela_available or not dry_run):
+        try:
+            command, normalized = build_render_command(
+                clean,
+                settings,
+                output_path,
+                capabilities=capabilities,
+                write_storyboard=not dry_run,
+            )
+        except ApiError as error:
+            errors.append(_precheck_conflict("build_error", "error", error.message))
+
+    effective = _effective_summary(normalized)
+    readiness = _plan_readiness(settings, normalized, errors)
+    warning_messages = (
+        list(normalized.get("warnings") or [])
+        if isinstance(normalized, dict)
+        else [item["message"] for item in warnings]
     )
     return {
-        "command": command_display(command),
-        "arguments": command[1:],
-        "warnings": normalized.get("warnings", []),
+        "ok": not errors,
+        "errors": errors,
+        "warnings": warnings,
+        "warning_messages": warning_messages,
+        "conflicts": [*errors, *warnings],
+        "ignored_fields": ignored,
+        "command": command,
+        "normalized": normalized,
+        "effective": effective,
+        "readiness": readiness,
+    }
+
+
+def compile_upscale_plan(
+    payload: dict[str, Any],
+    settings: dict[str, Any],
+    output_path: Path,
+    capabilities: dict[str, Any] | None = None,
+    *,
+    dry_run: bool = False,
+    _prechecked: dict[str, Any] | None = None,
+    _ignored: list[str] | None = None,
+) -> dict[str, Any]:
+    clean, ignored = normalize_payload("upscale", payload)
+    precheck = _prechecked or precheck_upscale_payload(clean, settings, capabilities)
+    if _ignored is not None:
+        ignored = _ignored
+    errors: list[dict[str, Any]] = list(precheck["errors"])
+    warnings: list[dict[str, Any]] = list(precheck["warnings"])
+    command: list[str] | None = None
+    normalized: dict[str, Any] | None = None
+    tela_available = Path(str(settings.get("tela_path") or "")).is_file()
+    if not errors and (tela_available or not dry_run):
+        try:
+            command, normalized = build_upscale_command(
+                clean,
+                settings,
+                output_path,
+                capabilities=capabilities,
+                allow_missing_source=dry_run,
+            )
+        except ApiError as error:
+            errors.append(_precheck_conflict("build_error", "error", error.message))
+    effective = _effective_summary(normalized)
+    readiness = _plan_readiness(settings, normalized, errors)
+    preview = {
+        "command": command_display(command) if command else "",
+        "arguments": command[1:] if command else [],
+        "warnings": (
+            list(normalized.get("warnings") or [])
+            if isinstance(normalized, dict)
+            else [item["message"] for item in warnings]
+        ),
+        "warning_messages": (
+            list(normalized.get("warnings") or [])
+            if isinstance(normalized, dict)
+            else [item["message"] for item in warnings]
+        ),
         "output_path": str(output_path),
         "estimate": {},
+        "effective": effective,
+        "readiness": readiness,
+        "conflicts": [*errors, *warnings],
+        "ignored_fields": ignored,
+    }
+    return {
+        "ok": not errors,
+        "errors": errors,
+        "warnings": warnings,
+        "warning_messages": preview["warning_messages"],
+        "conflicts": [*errors, *warnings],
+        "ignored_fields": ignored,
+        "command": command,
+        "normalized": normalized,
+        "effective": effective,
+        "readiness": readiness,
+        "preview": preview,
     }
 
 def _resolve_render_checkpoint(
@@ -903,6 +1234,7 @@ def _assemble_render_command(
     warnings: list[str],
     settings: dict[str, Any],
     h3_ref2va_swap: bool,
+    output_path: Path,
 ) -> list[str]:
     """Append every render flag to the base tela command in CLI order."""
     prompt = normalized["prompt"]
@@ -1007,14 +1339,28 @@ def _assemble_render_command(
             warnings,
             critical=True,
         )
+    decode_need = 0
+    if mode != "image":
+        try:
+            decode_need = memory_guard.decode_need_bytes(
+                int(frames), int(width), int(height)
+            )
+        except (TypeError, ValueError):
+            decode_need = 0
+    vram_plan = vram_guard.resolve_vram_plan(settings.get("vram_budget"), device)
+    _apply_vram_auto_overrides(normalized, vram_plan)
     for flag, setting_key in (
         ("--vram-budget", "vram_budget"),
         ("--ram-budget", "ram_budget"),
         ("--spill-dir", "spill_dir"),
     ):
         value = str(settings.get(setting_key) or "").strip()
-        if flag == "--ram-budget":
-            value = _effective_ram_budget(value)
+        if flag == "--vram-budget":
+            value = vram_plan["budget"]
+        elif flag == "--ram-budget":
+            value = _effective_ram_budget(value, decode_need)
+        elif flag == "--spill-dir":
+            value = memory_guard.resolve_spill_dir(settings, output_path)
         if value:
             _append_supported_flag(
                 command, flag, (value,), capabilities, warnings
@@ -1137,6 +1483,8 @@ def build_render_command(
     settings: dict[str, Any],
     output_path: Path,
     capabilities: dict[str, Any] | None = None,
+    *,
+    write_storyboard: bool = True,
 ) -> tuple[list[str], dict[str, Any]]:
     tela = Path(settings["tela_path"])
     if not tela.is_file():
@@ -1388,7 +1736,14 @@ def build_render_command(
     if remake == "on" and not video_swap:
         raise ApiError("Viggle Remake（--remake on）仅支持「视频换人」工作流。")
     step_cache = _parse_step_cache(payload.get("step_cache"))
-    metadata = _parse_metadata(payload.get("metadata"))
+    metadata, metadata_warning = _resolve_metadata_mode(
+        _parse_metadata(payload.get("metadata")),
+        mode=mode,
+        prompt=prompt,
+        negative_prompt=negative_prompt,
+        storyboard=storyboard,
+        capabilities=capabilities,
+    )
     name_template = str(payload.get("name") or "").strip()
     ref_tokens = _parse_ref_tokens(payload.get("ref_tokens"))
     auto_codec_lora = ""
@@ -1675,8 +2030,15 @@ def build_render_command(
     }
 
     if storyboard:
-        storyboard_path = _write_storyboard_file(output_path, storyboard)
-        normalized["storyboard_path"] = str(storyboard_path)
+        if write_storyboard:
+            storyboard_path = _write_storyboard_file(output_path, storyboard)
+            normalized["storyboard_path"] = str(storyboard_path)
+        else:
+            # Dry-run compiles (precheck) must not touch disk; keep the same
+            # path the real build would write so the command shape matches.
+            normalized["storyboard_path"] = str(
+                output_path.with_suffix(".storyboard.json")
+            )
 
     prompt_warnings = _render_prompt_warnings(
         mode=mode,
@@ -1689,6 +2051,8 @@ def build_render_command(
     )
 
     warnings: list[str] = [*structural_warnings, *long_video_warnings, *prompt_warnings]
+    if metadata_warning:
+        warnings.append(metadata_warning)
     if chained_upscale:
         warnings.append(
             "两阶段超分：生成完成后将自动执行第二阶段超分（"
@@ -1710,7 +2074,7 @@ def build_render_command(
             f"水印将在 Tela 完成后由 ffmpeg 叠加到右下角：{watermark['text']}"
         )
     command = _assemble_render_command(
-        tela, normalized, capabilities, warnings, settings, h3_ref2va_swap
+        tela, normalized, capabilities, warnings, settings, h3_ref2va_swap, output_path
     )
     command.extend(["-o", str(output_path)])
     normalized["warnings"] = list(dict.fromkeys(warnings))
@@ -1820,7 +2184,7 @@ def precheck_render_payload(
 
     workflow = str(payload.get("workflow") or "").strip().lower()
     video_swap = workflow == "character"
-    raw_storyboard = payload.get("storyboard")
+    raw_storyboard = payload.get("storyboard") or payload.get("shots")
     storyboard_active = isinstance(raw_storyboard, list) and len(raw_storyboard) > 0
     prompt = str(payload.get("prompt") or "").strip()
     negative_prompt = str(payload.get("negative_prompt") or "").strip()
@@ -1880,7 +2244,10 @@ def precheck_render_payload(
     ):
         add("error", "image_refs_invalid", "H3-Image 模式仅接受图片参考素材。")
     if not checkpoint:
-        add("error", "checkpoint_missing", "还没有可用的主模型，请先选择主模型。")
+        # The compiler itself allows an empty checkpoint (engine defaults /
+        # internal retry jobs rely on it); keep it as a prominent warning so
+        # precheck and build agree while the UI still blocks via validateCreative.
+        add("warning", "checkpoint_missing", "还没有可用的主模型，请先选择主模型。")
     elif video_swap and not _is_character_swap_checkpoint(checkpoint):
         add("error", "swap_model_invalid",
             "视频换人需要使用 H3 Ref2VA（推荐 Singularity）主模型。",
@@ -2302,12 +2669,18 @@ def preview_render_command(
         return preview_upscale_command(payload, settings, capabilities)
     extension = ".png" if str(payload.get("mode") or "").lower() == "image" else ".mp4"
     output_path = Path(settings["output_dir"]) / f"tela-preview{extension}"
-    command, normalized = build_render_command(
+    compiled = compile_render_plan(
         payload,
         settings,
         output_path,
         capabilities=capabilities,
+        dry_run=False,
     )
+    if not compiled["ok"]:
+        raise ApiError(compiled["errors"][0]["message"])
+    command = compiled["command"]
+    normalized = compiled["normalized"]
+    assert command is not None and normalized is not None
     if normalized["checkpoint"]:
         valid, message, _ = checkpoint_mode_check(
             Path(normalized["checkpoint"]),
@@ -2338,11 +2711,16 @@ def preview_render_command(
             }
         except ApiError as error:
             chained_stage = {"error": error.message}
+    warnings = list(normalized.get("warnings") or [])
     return {
         "command": command_display(command),
         "arguments": command[1:],
-        "warnings": normalized.get("warnings", []),
+        "warnings": warnings,
         "output_path": str(output_path),
         "estimate": normalized.get("estimate") or {},
         "chained_stage": chained_stage,
+        "effective": compiled["effective"],
+        "readiness": compiled["readiness"],
+        "conflicts": compiled["conflicts"],
+        "ignored_fields": compiled["ignored_fields"],
     }

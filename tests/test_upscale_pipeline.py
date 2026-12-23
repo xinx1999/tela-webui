@@ -524,3 +524,112 @@ class UpscalePipelineTests(unittest.TestCase):
             self.assertEqual(current["stage1_output_url"], f"/api/jobs/{job['id']}/output?stage=1")
         finally:
             manager.shutdown()
+
+    def test_retry_stage2_only_reuses_saved_stage1(self) -> None:
+        fail_marker = self.root / "fail_stage2"
+        fail_marker.write_text("1", encoding="ascii")
+        fake_tela = self.root / "fake-tela-retry.cmd"
+        fake_tela.write_text(
+            "@echo off\r\n"
+            "setlocal\r\n"
+            "set \"out=\"\r\n"
+            "set \"upscale=0\"\r\n"
+            "set \"args=%*\"\r\n"
+            ":parse\r\n"
+            "if \"%~1\"==\"\" goto parsed\r\n"
+            "if /I \"%~1\"==\"-o\" set \"out=%~2\"\r\n"
+            "if /I \"%~1\"==\"--upscaler\" set \"upscale=1\"\r\n"
+            "shift\r\n"
+            "goto parse\r\n"
+            ":parsed\r\n"
+            "if \"%upscale%\"==\"1\" (\r\n"
+            f"  if exist \"{fail_marker}\" exit /b 3\r\n"
+            "  echo FAKE_UPSCALE_OK>\"%out%\"\r\n"
+            ") else (\r\n"
+            "  echo FAKE_STAGE1_OK>\"%out%\"\r\n"
+            ")\r\n"
+            "exit /b 0\r\n",
+            encoding="ascii",
+        )
+        self.settings["tela_path"] = str(fake_tela)
+        manager = JobManager(MemorySettings(self.settings), jobs_file=self.root / "jobs.json")
+        try:
+            job = manager.create_job(
+                self._render_payload(
+                    checkpoint="",
+                    chained_upscale={
+                        "enabled": True,
+                        "upscaler": "relayvsr",
+                        "scale": "2",
+                        "upscaler_quant": "int8",
+                    },
+                )
+            )
+            deadline = time.monotonic() + 15
+            current = job
+            while time.monotonic() < deadline:
+                current = manager.get_job(job["id"])
+                if current["status"] not in {"queued", "running"}:
+                    break
+                time.sleep(0.05)
+            self.assertEqual(current["status"], "failed")
+            self.assertTrue(current["stage2_retry_available"])
+            saved = self.output_dir / f"{job['id']}_stage1_saved.mp4"
+            self.assertTrue(saved.is_file())
+
+            fail_marker.unlink()
+            retried = manager.retry_stage2(job["id"])
+            self.assertNotEqual(retried["id"], job["id"])
+            deadline = time.monotonic() + 15
+            current = retried
+            while time.monotonic() < deadline:
+                current = manager.get_job(retried["id"])
+                if current["status"] not in {"queued", "running"}:
+                    break
+                time.sleep(0.05)
+            self.assertEqual(current["status"], "completed", current.get("error"))
+            self.assertTrue(current["params"]["stage2_only"])
+            self.assertEqual(current["params"]["stage2_source_job_id"], job["id"])
+            final_output = self.output_dir / f"{retried['id']}.mp4"
+            self.assertEqual(final_output.read_text(encoding="ascii").strip(), "FAKE_UPSCALE_OK")
+            logs = manager.read_logs(retried["id"])
+            self.assertIn("超分", logs["text"])
+            self.assertNotIn("阶段 1/2", logs["text"])
+
+            # The original failure stays visible and its saved stage-1 remains.
+            original = manager.get_job(job["id"])
+            self.assertEqual(original["status"], "failed")
+            self.assertTrue(original["stage1_output_available"])
+        finally:
+            manager.shutdown()
+
+    def test_retry_stage2_rejects_ineligible_jobs(self) -> None:
+        manager = JobManager(MemorySettings(self.settings), jobs_file=self.root / "jobs.json")
+        try:
+            with manager.lock:
+                manager.jobs["plain"] = {
+                    "id": "plain",
+                    "kind": "render",
+                    "status": "failed",
+                    "params": {"mode": "t2va"},
+                }
+                manager.jobs["no-saved"] = {
+                    "id": "no-saved",
+                    "kind": "render",
+                    "status": "failed",
+                    "params": {
+                        "mode": "t2va",
+                        "chained_upscale": {"enabled": True, "upscaler": "relayvsr"},
+                    },
+                }
+            with self.assertRaises(ApiError) as plain_error:
+                manager.retry_stage2("plain")
+            self.assertEqual(plain_error.exception.status, 409)
+            with self.assertRaises(ApiError) as missing_error:
+                manager.retry_stage2("no-saved")
+            self.assertEqual(missing_error.exception.status, 409)
+            with self.assertRaises(ApiError) as unknown_error:
+                manager.retry_stage2("missing-job")
+            self.assertEqual(unknown_error.exception.status, 404)
+        finally:
+            manager.shutdown()

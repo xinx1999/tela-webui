@@ -9,6 +9,7 @@ if __package__ in (None, ""):
     __package__ = "webui"
 
 import argparse
+import gc
 import ipaddress
 import json
 import math
@@ -19,6 +20,7 @@ import re
 import secrets
 import shlex
 import shutil
+import socket
 import struct
 import subprocess
 import sys
@@ -72,6 +74,8 @@ except ImportError:
 # Core modules used by the server; tests import shared helpers from their own modules.
 from . import media as _media_module
 from .serve_manager import ServeManager, terminate_tela_pid
+from . import instance_guard
+from . import thumbnails
 from .settings import (
     browse_paths,
     SettingsStore,
@@ -162,14 +166,21 @@ from .refmods import (
     build_refmod_command,
 )
 from .commands import (
+    _effective_ram_budget,
+    resolve_ram_budget,
     _upscale_output_extension,
     build_upscale_command,
     build_render_command,
+    compile_render_plan,
+    compile_upscale_plan,
     precheck_render_payload,
     precheck_upscale_payload,
     preview_render_command,
     _upscale_payload_from_params,
 )
+from .payload_schema import normalize_payload, payload_kind
+from . import memory_guard
+from . import vram_guard
 
 
 # Wrappers preserve monkeypatching of ``webui.server._find_ffmpeg`` in tests
@@ -758,6 +769,10 @@ class JobManager:
         self,
         payload: dict[str, Any],
         capabilities: dict[str, Any] | None = None,
+        *,
+        extra_params: dict[str, Any] | None = None,
+        title: str = "",
+        origin: str = "",
     ) -> dict[str, Any]:
         settings = self.settings_store.snapshot()
         source = _resolve_file_payload(
@@ -771,21 +786,82 @@ class JobManager:
         output_dir = Path(settings["output_dir"])
         output_dir.mkdir(parents=True, exist_ok=True)
         output_path = output_dir / f"{job_id}{extension}"
-        command, normalized = build_upscale_command(
-            payload,
+        clean_payload, _ignored = normalize_payload("upscale", payload)
+        compiled = compile_upscale_plan(
+            clean_payload,
             settings,
             output_path,
             capabilities=capabilities,
         )
-        normalized["origin"] = _normalized_origin(payload)
-        title = f"超分 · {normalized.get('source_name') or Path(source).name}"
+        if not compiled["ok"]:
+            raise ApiError(compiled["errors"][0]["message"])
+        command = compiled["command"]
+        normalized = compiled["normalized"]
+        assert command is not None and normalized is not None
+        normalized["origin"] = origin or _normalized_origin(payload)
+        if extra_params:
+            normalized.update(extra_params)
+        job_title = title or f"超分 · {normalized.get('source_name') or Path(source).name}"
         return self._create_command_job(
             command,
             normalized,
-            title=title,
+            title=job_title,
             output_path=output_path,
             output_extension=extension,
             job_id=job_id,
+        )
+
+    def retry_stage2(
+        self,
+        job_id: str,
+        capabilities: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Start a stage-2-only upscale job from the preserved stage-1 video."""
+        with self.lock:
+            source = self.jobs.get(job_id)
+            if not source:
+                raise ApiError("任务不存在。", 404)
+            if source.get("status") in {"queued", "running"}:
+                raise ApiError("任务正在排队或运行中，无需重跑阶段 2。", 409)
+            params = json.loads(
+                json.dumps(source.get("params") or {}, ensure_ascii=False)
+            )
+            title = str(source.get("title") or "").strip()
+            origin = str(source.get("origin") or "")
+        chained = params.get("chained_upscale")
+        if not isinstance(chained, dict) or not chained.get("enabled"):
+            raise ApiError("该任务未开启两阶段超分，无法只重跑阶段 2。", 409)
+        stage1_saved = str(params.get("stage1_saved") or "").strip()
+        stage1_path = Path(stage1_saved) if stage1_saved else None
+        if stage1_path is None or not stage1_path.is_file():
+            raise ApiError(
+                "没有找到可复用的第一阶段成片，无法只重跑阶段 2；请使用一键重试。",
+                409,
+            )
+        chunking = chained.get("chunking") if isinstance(chained.get("chunking"), dict) else {}
+        watermark = params.get("watermark") if isinstance(params.get("watermark"), dict) else {}
+        payload: dict[str, Any] = {
+            "source": str(stage1_path),
+            "source_name": stage1_path.name,
+            "upscaler": chained.get("upscaler") or "",
+            "chunk_enabled": chunking.get("enabled", True),
+            "chunk_seconds": chunking.get("seconds", 30),
+            "chunk_threshold": chunking.get("threshold", 45),
+            "watermark_enabled": bool(watermark.get("enabled", False)),
+            "watermark_text": watermark.get("text", "xin"),
+            "watermark_image": bool(watermark.get("image", True)),
+            "watermark_video": bool(watermark.get("video", True)),
+        }
+        new_title = f"仅重跑阶段 2 · {title}" if title else "仅重跑阶段 2"
+        return self.create_upscale_job(
+            payload,
+            capabilities=capabilities,
+            extra_params={
+                "stage2_only": True,
+                "stage2_source_job_id": job_id,
+            },
+            title=new_title,
+            origin=origin,
         )
 
     def create_refmod_job(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -834,12 +910,18 @@ class JobManager:
         stage1_output = (
             output_dir / f"{job_id}_stage1{extension}" if chained_enabled else None
         )
-        command, normalized = build_render_command(
-            payload,
+        clean_payload, _ignored = normalize_payload("render", payload)
+        compiled = compile_render_plan(
+            clean_payload,
             settings,
             stage1_output or output_path,
             capabilities=capabilities,
         )
+        if not compiled["ok"]:
+            raise ApiError(compiled["errors"][0]["message"])
+        command = compiled["command"]
+        normalized = compiled["normalized"]
+        assert command is not None and normalized is not None
         if normalized.get("chained_upscale") and stage1_output is not None:
             normalized["stage1_output"] = str(stage1_output)
         origin = _normalized_origin(payload)
@@ -1191,6 +1273,7 @@ class JobManager:
             return [
                 {
                     "kind": "tela",
+                    "role": "upscale",
                     "label": f"{label_prefix}{label}",
                     "command": base_command,
                     "output": final_output,
@@ -1212,6 +1295,7 @@ class JobManager:
             stages.append(
                 {
                     "kind": "tela",
+                    "role": "upscale",
                     "label": f"{label_prefix}长视频分块超分 {index}/{len(chunks)}",
                     "command": self._command_with_io(base_command, chunk, out),
                     "output": out,
@@ -1256,6 +1340,7 @@ class JobManager:
             return [
                 {
                     "kind": "tela",
+                    "role": "generate",
                     "label": "阶段 1/2 · 生成",
                     "command": [tela, *job["command"]],
                     "output": stage1_output,
@@ -1267,6 +1352,7 @@ class JobManager:
         return [
             {
                 "kind": "tela",
+                "role": "generate",
                 "label": "生成",
                 "command": [tela, *job["command"]],
                 "output": final_output,
@@ -1308,6 +1394,107 @@ class JobManager:
         with self.lock:
             self._append_log(job, f"[stage] 已保留第一阶段成片：{saved.name}")
 
+    def _wait_for_host_memory(
+        self,
+        job: dict[str, Any],
+        settings: dict[str, Any],
+        stage: dict[str, Any],
+    ) -> bool:
+        """Wait until host headroom covers the decode stage; True if canceled.
+
+        Tela only checks ``os::require_host_ram()`` after sampling, right
+        before the VAE decode, and aborts with "needs X GiB host RAM, but
+        only Y GiB headroom".  Waiting here mirrors that formula so other
+        programs can release memory instead of losing the whole run.
+        """
+        if str(stage.get("role") or "generate") != "generate":
+            return False
+        need = memory_guard.decode_need_bytes_for_job(job.get("params") or {})
+        if need <= 0:
+            return False
+        # Mirror the exact flag baked into this stage's command so the guard
+        # and the engine agree on the budget clamp even if settings changed
+        # between queueing and launching the render.
+        budget = ""
+        stage_command = stage.get("command") or []
+        if "--ram-budget" in stage_command:
+            index = stage_command.index("--ram-budget")
+            if index + 1 < len(stage_command):
+                budget = str(stage_command[index + 1])
+        required = memory_guard.required_headroom_bytes(need)
+        deadline = time.monotonic() + memory_guard.wait_timeout_seconds()
+        poll_seconds = 3.0
+        first_wait_logged = False
+        cleanup_done = False
+        while True:
+            if self.stop_event.is_set() or job.get("cancel_requested"):
+                return True
+            snapshot = memory_guard.host_memory_snapshot(budget)
+            if snapshot is None:
+                # 读不到系统内存时交给 Tela 自己判定，不阻塞渲染。
+                return False
+            if snapshot.headroom_bytes >= required:
+                with self.lock:
+                    if job.get("cancel_requested") or self.stop_event.is_set():
+                        return True
+                    line = (
+                        memory_guard.describe_recovered(snapshot, need)
+                        if first_wait_logged
+                        else memory_guard.describe_ready(snapshot, need)
+                    )
+                    self._append_log(job, line)
+                    if first_wait_logged:
+                        job["hud_status"] = ""
+                    self._emit_progress(job, force=True)
+                return False
+            if not cleanup_done:
+                cleanup_done = True
+                if memory_guard.auto_cleanup_enabled(settings.get("ram_auto_clean", True)):
+                    notes = auto_cleanup_for_memory(settings)
+                    if notes:
+                        with self.lock:
+                            self._append_log(job, memory_guard.describe_cleanup(notes))
+                            self._emit_progress(job, force=True)
+                        refreshed = memory_guard.host_memory_snapshot(budget)
+                        if refreshed is not None:
+                            snapshot = refreshed
+                            if snapshot.headroom_bytes >= required:
+                                with self.lock:
+                                    self._append_log(
+                                        job,
+                                        memory_guard.describe_recovered(snapshot, need),
+                                    )
+                                    self._emit_progress(job, force=True)
+                                return False
+                    elif not first_wait_logged:
+                        with self.lock:
+                            self._append_log(job, memory_guard.describe_cleanup([]))
+            remaining = deadline - time.monotonic()
+            if not first_wait_logged:
+                first_wait_logged = True
+                with self.lock:
+                    self._append_log(
+                        job,
+                        memory_guard.describe_waiting(
+                            snapshot, need, required, max(0, int(remaining))
+                        ),
+                    )
+                    job["hud_status"] = "等待主机内存释放…"
+                    self._emit_progress(job, force=True)
+            if remaining <= 0:
+                with self.lock:
+                    self._append_log(
+                        job, memory_guard.describe_timeout(snapshot, need, required)
+                    )
+                    job["hud_status"] = ""
+                    self._emit_progress(job, force=True)
+                return False
+            wake = time.monotonic() + min(poll_seconds, max(0.2, remaining))
+            while time.monotonic() < wake:
+                if self.stop_event.is_set() or job.get("cancel_requested"):
+                    return True
+                time.sleep(0.25)
+
     def _run_tela_stage(
         self,
         job: dict[str, Any],
@@ -1315,6 +1502,8 @@ class JobManager:
         stage: dict[str, Any],
     ) -> tuple[int, str, bool]:
         """Run one Tela command stage and stream its HUD into the job."""
+        if self._wait_for_host_memory(job, settings, stage):
+            return 1, "", True
         command = list(stage["command"])
         prepared = prepare_tela_command(command)
         command = prepared.arguments
@@ -1914,6 +2103,9 @@ class App:
     def retry_job(self, job_id: str) -> dict[str, Any]:
         return self.jobs.retry_job(job_id, capabilities=self.capabilities())
 
+    def retry_stage2(self, job_id: str) -> dict[str, Any]:
+        return self.jobs.retry_stage2(job_id, capabilities=self.capabilities())
+
     def start_model_download(self, payload: dict[str, Any]) -> dict[str, Any]:
         try:
             return self.downloads.start(payload)
@@ -2069,17 +2261,42 @@ class App:
             raise ApiError(str(error), 409) from error
 
     def precheck_command(self, payload: dict[str, Any]) -> dict[str, Any]:
-        if str(payload.get("kind") or "").strip().lower() == "upscale":
-            return precheck_upscale_payload(
-                payload,
-                self.settings.snapshot(),
-                self.capabilities(),
+        kind = payload_kind(payload)
+        settings = self.settings.snapshot()
+        capabilities = self.capabilities()
+        output_dir = Path(settings.get("output_dir") or ".")
+        if kind == "upscale":
+            clean, _ignored = normalize_payload("upscale", payload)
+            source = str(clean.get("source") or clean.get("input") or "").strip()
+            extension = _upscale_output_extension(Path(source)) if source else ".mp4"
+            output_path = output_dir / f"tela-upscale-precheck{extension}"
+            compiled = compile_upscale_plan(
+                clean,
+                settings,
+                output_path,
+                capabilities=capabilities,
+                dry_run=True,
             )
-        return precheck_render_payload(
-            payload,
-            self.settings.snapshot(),
-            self.capabilities(),
-        )
+        else:
+            clean, _ignored = normalize_payload("render", payload)
+            extension = ".png" if str(clean.get("mode") or "").lower() == "image" else ".mp4"
+            output_path = output_dir / f"tela-precheck{extension}"
+            compiled = compile_render_plan(
+                clean,
+                settings,
+                output_path,
+                capabilities=capabilities,
+                dry_run=True,
+            )
+        return {
+            "ok": compiled["ok"],
+            "errors": compiled["errors"],
+            "warnings": compiled["warnings"],
+            "conflicts": compiled["conflicts"],
+            "ignored_fields": compiled["ignored_fields"],
+            "effective": compiled["effective"],
+            "readiness": compiled["readiness"],
+        }
 
     def preview_command(self, payload: dict[str, Any]) -> dict[str, Any]:
         result = preview_render_command(
@@ -2864,6 +3081,28 @@ class WebUIHandler(BaseHTTPRequestHandler):
             raise ApiError("禁止访问该路径。", 403)
         self._serve_path(candidate, cache_control="no-cache", head_only=head_only)
 
+    def _serve_job_thumb(self, job_id: str, width: int, head_only: bool) -> None:
+        """Serve a cached JPEG thumbnail for a completed job's output."""
+        if not job_id:
+            raise ApiError("缺少任务编号。", 400)
+        manager = getattr(self.app, "jobs", None)
+        job = None
+        if manager is not None:
+            with manager.lock:
+                job = manager.jobs.get(job_id)
+        if not job:
+            raise ApiError("任务不存在。", 404)
+        output = Path(str(job.get("output_path") or ""))
+        if not output.is_file():
+            raise ApiError("任务暂无可用输出。", 404)
+        cached = thumbnails.thumbnail_for(output, width)
+        self._serve_path(
+            cached,
+            "image/jpeg",
+            cache_control="private, max-age=600",
+            head_only=head_only,
+        )
+
     def _handle_events(self) -> None:
         """Stream job snapshots, progress and log lines over Server-Sent Events."""
         events = self.app.jobs.events
@@ -2910,11 +3149,84 @@ class WebUIHandler(BaseHTTPRequestHandler):
         if path.startswith("/static/"):
             self._serve_static(path[len("/static/") :], head_only)
             return
+        if path == "/api/identity":
+            self._send_json(200, instance_guard.webui_identity(self._request_port()))
+            return
+        if path == "/api/thumb":
+            job_id = str((query.get("job") or [""])[0] or "").strip()
+            width = _query_int(query, "w", 360, minimum=96, maximum=960)
+            self._serve_job_thumb(job_id, width, head_only)
+            return
         if path == "/api/bootstrap":
             self._send_json(200, self.app.bootstrap(bool(query.get("refresh"))))
             return
         if path == "/api/doctor":
             self._send_json(200, self.app.bootstrap(True))
+            return
+        if path == "/api/system/memory":
+            settings = self.app.settings.snapshot()
+            preview = query.get("ram_budget")
+            raw_budget = preview[0] if preview else settings.get("ram_budget") or ""
+            mode = str((query.get("mode") or [""])[0] or "").strip().lower()
+            frames = _query_int(query, "frames", 0, minimum=0, maximum=1000000)
+            width = _query_int(query, "width", 0, minimum=0, maximum=65536)
+            height = _query_int(query, "height", 0, minimum=0, maximum=65536)
+            need = (
+                0
+                if mode == "image"
+                else memory_guard.decode_need_bytes(frames, width, height)
+            )
+            resolved, source = resolve_ram_budget(raw_budget, need)
+            snapshot = memory_guard.host_memory_snapshot(resolved)
+            report = memory_guard.report(snapshot, resolved, budget_source=source)
+            requested_vram = (query.get("vram_budget") or [""])[0]
+            vram_budget = (
+                requested_vram
+                if "vram_budget" in query
+                else settings.get("vram_budget") or ""
+            )
+            preload = str(
+                (query.get("preload_codecs") or [""])[0]
+                or settings.get("preload_codecs")
+                or ""
+            ).strip()
+            qkv_chunk = str(
+                (query.get("qkv_chunk") or [""])[0]
+                or settings.get("qkv_chunk")
+                or ""
+            ).strip()
+            quant_text = str((query.get("quant") or [""])[0] or "")
+            device = str(
+                (query.get("device") or [""])[0]
+                or settings.get("device")
+                or ""
+            )
+            vram_plan = vram_guard.resolve_vram_plan(vram_budget, device)
+            low_vram = bool(vram_plan.get("low_vram"))
+            report["vram"] = vram_plan
+            report["effective"] = {
+                "vram_budget": vram_plan.get("budget") or "auto",
+                "vram_budget_setting": str(vram_budget or "").strip() or "auto",
+                "vram_budget_source": vram_plan.get("source") or "auto",
+                "ram_budget": resolved or "auto",
+                "ram_budget_source": source,
+                "preload_codecs": preload or ("off" if low_vram else "auto"),
+                "qkv_chunk": qkv_chunk or "auto",
+                "quant": [part for part in quant_text.split() if part],
+            }
+            if snapshot is not None:
+                required = memory_guard.required_headroom_bytes(need)
+                report["decode_need_gib"] = round(need / memory_guard.GIB, 3)
+                report["required_headroom_gib"] = round(required / memory_guard.GIB, 3)
+                report["safe"] = (
+                    snapshot.headroom_bytes >= required if need > 0 else None
+                )
+            report["traffic_light"] = memory_guard.traffic_light(
+                snapshot,
+                need,
+                pagefiles=report.get("pagefiles") or [],
+            )
+            self._send_json(200, report)
             return
         if path == "/api/serve/status":
             self._send_json(200, self.app.serve_status())
@@ -3236,6 +3548,12 @@ class WebUIHandler(BaseHTTPRequestHandler):
             job_id = urllib.parse.unquote(retry_match.group(1))
             self._send_json(202, self.app.retry_job(job_id))
             return
+        stage2_match = re.fullmatch(r"/api/jobs/([^/]+)/retry-stage2", path)
+        if stage2_match:
+            self._drain_body()
+            job_id = urllib.parse.unquote(stage2_match.group(1))
+            self._send_json(202, self.app.retry_stage2(job_id))
+            return
         download_cancel_match = re.fullmatch(r"/api/model-downloads/([^/]+)/cancel", path)
         if download_cancel_match:
             self._drain_body()
@@ -3345,10 +3663,7 @@ class WebUIHandler(BaseHTTPRequestHandler):
         if path == "/api/open-spill":
             self._drain_body()
             snapshot = self.app.settings.snapshot()
-            spill = snapshot.get("spill_dir") or str(
-                Path(os.environ.get("TELA_CACHE") or Path.home() / ".cache" / "tela") / "spill"
-            )
-            directory = Path(spill)
+            directory = Path(memory_guard.resolve_spill_dir(snapshot))
             directory.mkdir(parents=True, exist_ok=True)
             try:
                 if os.name == "nt":
@@ -3416,11 +3731,25 @@ class WebUIHandler(BaseHTTPRequestHandler):
 
 class TelaHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
-    allow_reuse_address = True
+    # Windows lets two sockets bind the same port when both use SO_REUSEADDR,
+    # which used to leave the previous WebUI listening beside a new one.  Use
+    # exclusive binding on Windows; on POSIX SO_REUSEADDR only skips TIME_WAIT
+    # and never allows two simultaneous listeners.
+    allow_reuse_address = os.name != "nt"
 
     def __init__(self, address: tuple[str, int], app: App) -> None:
         self.app = app
         super().__init__(address, WebUIHandler)
+
+    def server_bind(self) -> None:
+        if os.name == "nt":
+            exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+            if exclusive is not None:
+                try:
+                    self.socket.setsockopt(socket.SOL_SOCKET, exclusive, 1)
+                except OSError:
+                    pass
+        super().server_bind()
 
     def handle_error(self, request: Any, client_address: Any) -> None:
         error_type = sys.exc_info()[0]
@@ -3435,6 +3764,39 @@ class TelaHTTPServer(ThreadingHTTPServer):
 _SPILL_RUN_RE = re.compile(r"^run_(\d+)_")
 
 
+def auto_cleanup_for_memory(settings: dict[str, Any]) -> list[str]:
+    """Best-effort, reversible cleanup when host headroom is below the line.
+
+    Never kills user processes or deletes outputs.  It only releases what
+    the WebUI and its helper runtimes hold: Python garbage and own working
+    set, stale spill folders left by dead renders, and models loaded inside
+    local LLM servers (Ollama / LM Studio), which reload on next use.
+    Set ``TELA_WEBUI_RAM_AUTO_CLEAN=0`` to disable.
+    """
+    notes: list[str] = []
+    if not memory_guard.auto_cleanup_enabled(settings.get("ram_auto_clean", True)):
+        return notes
+    gc.collect()
+    if memory_guard.trim_process_working_set():
+        notes.append("已修整 WebUI 工作集")
+    try:
+        removed = cleanup_orphan_spill_dirs(settings)
+    except Exception as error:  # noqa: BLE001 - cleanup must never fail the job
+        notes.append(f"清理残留溢出目录失败：{error}")
+    else:
+        if removed:
+            notes.append(f"清理残留溢出目录 {len(removed)} 个")
+    try:
+        result = unload_local_llms(settings)
+    except Exception as error:  # noqa: BLE001 - cleanup must never fail the job
+        notes.append(f"卸载本地 LLM 失败：{error}")
+    else:
+        unloaded = int(result.get("unloaded_count") or 0)
+        if unloaded:
+            notes.append(f"卸载本地 LLM 模型 {unloaded} 个")
+    return notes
+
+
 def cleanup_orphan_spill_dirs(settings: dict[str, Any]) -> list[str]:
     """Delete ``run_<pid>_*`` spill folders whose owning process is gone.
 
@@ -3443,12 +3805,7 @@ def cleanup_orphan_spill_dirs(settings: dict[str, Any]) -> list[str]:
     behind (many GB).  Only folders whose PID is no longer alive are removed;
     a live PID is always kept so running renders are never disturbed.
     """
-    spill_value = str(settings.get("spill_dir") or "").strip()
-    if spill_value:
-        spill = Path(spill_value)
-    else:
-        cache = os.environ.get("TELA_CACHE")
-        spill = Path(cache if cache else Path.home() / ".cache" / "tela") / "spill"
+    spill = Path(memory_guard.resolve_spill_dir(settings))
     if not spill.is_dir():
         return []
     removed: list[str] = []
@@ -3475,6 +3832,18 @@ def main() -> int:
     if args.port < 1 or args.port > 65535:
         parser.error("端口必须在 1 到 65535 之间")
 
+    # 启动前关闭旧的本项目 WebUI 实例与它的黑色控制台窗口，只保留当前这个。
+    try:
+        guard = instance_guard.stop_previous_webui(args.port)
+    except Exception as error:  # noqa: BLE001 - cleanup must never crash startup
+        print(f"检查旧 WebUI 实例失败（不影响启动）：{error}")
+    else:
+        for line in guard.get("messages") or []:
+            print(line)
+        if guard.get("blocked"):
+            print(f"[错误] {guard.get('error')}")
+            return 1
+
     app = App()
     try:
         cleanup = app.serve.cleanup_orphan()
@@ -3488,7 +3857,21 @@ def main() -> int:
             print(f"已清理残留溢出目录：{name}")
     except Exception as error:
         print(f"清理残留溢出目录失败（不影响 WebUI 启动）：{error}")
-    server = TelaHTTPServer((args.host, args.port), app)
+    try:
+        server = TelaHTTPServer((args.host, args.port), app)
+    except OSError as error:
+        print(f"[错误] 无法监听 {args.host}:{args.port}：{error}")
+        print(
+            f"端口 {args.port} 可能仍被旧 Tela WebUI 或其他程序占用。"
+            "请关闭旧的 Tela WebUI 控制台窗口，或以管理员身份运行 启动Tela-WebUI.bat 后重试。"
+        )
+        app.jobs.shutdown()
+        app.downloads.shutdown()
+        try:
+            app.serve.stop()
+        except Exception:
+            pass
+        return 1
     shown_host = "127.0.0.1" if args.host in {"0.0.0.0", "::"} else args.host
     url = f"http://{shown_host}:{args.port}/"
     print(f"Tela WebUI 已启动：{url}")

@@ -3,6 +3,7 @@ import {
   api, postJson, alignedResolution, align32,
   alignFramesUp, basename, toast, uploadPreviewUrl,
   DEFAULT_VIDEO_MEGAPIXELS, defaultMegapixelsForMode, normalizeMegapixels,
+  DEFAULT_VIDEO_DECODE_QUANT, withDefaultVideoDecodeQuant,
 } from "./api.js";
 import { Topbar } from "./Topbar.jsx";
 import { CreatorPanel } from "./CreatorPanel.jsx";
@@ -108,7 +109,7 @@ export default function App() {
     customRes: false, customWidth: 1312, customHeight: 736,
     pins: "", keyframeUntil: "", knots: "", shift: "",
     canvas: "", mask: "", denoise: "", diffDiffusion: "", controlnet: "", control: "", facefix: false,
-    guidance: "", slg: "", spectral: "", dials: "", refmods: "", quant: "",
+    guidance: "", slg: "", spectral: "", dials: "", refmods: "", quant: DEFAULT_VIDEO_DECODE_QUANT,
     crf: "", pixFmt: "", videoCodec: "", stepCache: "", metadata: "", name: "",
     refTokens: "", refMask: "", refVlmDrop: "", refCache: "",
     windowFrames: "", windowOverlap: "", windowRope: "", windowBlend: "",
@@ -234,6 +235,10 @@ export default function App() {
     estimate: null,
     history: null,
     chainedStage: null,
+    effective: null,
+    readiness: null,
+    conflicts: [],
+    ignoredFields: [],
     error: "",
     loading: false,
   });
@@ -352,6 +357,7 @@ export default function App() {
         ...prev,
         ...workflowPatch(flow.id),
         ...patch,
+        quant: withDefaultVideoDecodeQuant(patch.quant, mode),
         megapixels: defaultMegapixelsForMode(flow.mode),
       }));
       setLoras(pipelineLoraMap(models, patch));
@@ -383,6 +389,7 @@ export default function App() {
         ...prev,
         ...workflowPatch(flow.id),
         ...(mode === "image" ? { storyboard: [], steps: "6" } : {}),
+        quant: withDefaultVideoDecodeQuant(prev.quant, mode),
         megapixels: defaultMegapixelsForMode(flow.mode),
       }));
       if (notify) {
@@ -406,7 +413,7 @@ export default function App() {
       knots: preset.recipe.knots,
       shift: preset.recipe.shift,
       textEncoder: preset.textEncoder?.path || "",
-      quant: preset.quant,
+      quant: withDefaultVideoDecodeQuant(preset.quant, mode),
       dwdAdapter: "",
       ...(mode === "image" ? { storyboard: [] } : {}),
       megapixels: defaultMegapixelsForMode(flow.mode),
@@ -693,6 +700,24 @@ export default function App() {
     [creative, resolution, effectiveFrames, refs, firstFrame, lastFrame, selectedLoras],
   );
 
+  const hardwarePayload = useMemo(() => ({
+    mode: creative.mode,
+    frames: effectiveFrames,
+    width: resolution.width,
+    height: resolution.height,
+    preload_codecs: creative.preloadCodecs,
+    qkv_chunk: creative.qkvChunk,
+    quant: String(creative.quant || "").split(/\s+/).filter(Boolean),
+  }), [
+    creative.mode,
+    effectiveFrames,
+    resolution.width,
+    resolution.height,
+    creative.preloadCodecs,
+    creative.qkvChunk,
+    creative.quant,
+  ]);
+
   const previewReady = useMemo(() => {
     if (creative.workflow === "upscale" || creative.mode === "upscale") {
       return Boolean(creative.upscaleSource && String(creative.upscaler || "").trim());
@@ -713,7 +738,7 @@ export default function App() {
     if (!settings || step !== 5) return undefined;
     if (!previewReady) {
       setPreviewState({
-        command: "", warnings: [], estimate: null, history: null, chainedStage: null, error: "", loading: false,
+        command: "", warnings: [], estimate: null, history: null, chainedStage: null, effective: null, readiness: null, conflicts: [], ignoredFields: [], error: "", loading: false,
       });
       setPrecheckState({ ok: true, errors: [], warnings: [], conflicts: [], loading: false });
       return undefined;
@@ -748,6 +773,10 @@ export default function App() {
           estimate: result.estimate || null,
           history: result.history || null,
           chainedStage: result.chained_stage || null,
+          effective: result.effective || null,
+          readiness: result.readiness || null,
+          conflicts: result.conflicts || [],
+          ignoredFields: result.ignored_fields || [],
           error: "",
           loading: false,
         });
@@ -759,6 +788,10 @@ export default function App() {
           estimate: null,
           history: null,
           chainedStage: null,
+          effective: null,
+          readiness: null,
+          conflicts: [],
+          ignoredFields: [],
           error: error.message,
           loading: false,
         });
@@ -952,6 +985,20 @@ export default function App() {
     }
   };
 
+  const onRetryStage2 = async (job) => {
+    if (!job) return;
+    try {
+      const retried = await postJson(`/api/jobs/${encodeURIComponent(job.id)}/retry-stage2`, {});
+      setSelectedJobId(retried.id);
+      selectedJobRef.current = retried.id;
+      await refreshJobs();
+      await loadLogs(retried.id);
+      toast(`已创建仅重跑阶段 2 的任务 ${retried.id}，复用第一阶段成片。`, "success", 5500);
+    } catch (error) {
+      toast(error.message, "error", 6500);
+    }
+  };
+
   const jobsRef = useRef(jobs);
   useEffect(() => { jobsRef.current = jobs; }, [jobs]);
 
@@ -989,6 +1036,22 @@ export default function App() {
     });
     toast(`已应用修复：${conflict.fix_label || "参数已更新"}`, "success", 2600);
   }, []);
+
+  const changeRamAutoClean = useCallback(async (enabled) => {
+    try {
+      const payload = await postJson("/api/settings", { ram_auto_clean: Boolean(enabled) });
+      if (payload && payload.settings) setData(payload);
+      toast(
+        enabled
+          ? "已开启低内存自动清理：渲染前余量不足时会先自动释放可清理的内存。"
+          : "已关闭低内存自动清理：渲染前余量不足时只等待，不自动清理。",
+        "success",
+        3200
+      );
+    } catch (error) {
+      toast(error.message, "error", 5000);
+    }
+  }, [setData]);
 
   const onSubmit = async () => {
     if (submitting) return;
@@ -1359,6 +1422,7 @@ export default function App() {
         </div>
       ) : null}
       <Topbar system={system} models={models} settings={settings} view={view} onNavigate={setView} jobCount={jobTotal}
+        renderPayload={hardwarePayload}
         onRefresh={() => refresh(true)} onOpenSettings={() => setSettingsOpen(true)}
         onOpenAIConfig={() => setAiConfigOpen(true)} onCleanupUploads={cleanupUploads}
         onFreeVram={freeVram}
@@ -1472,6 +1536,7 @@ export default function App() {
               modelReadiness={modelReadiness} invalidModels={invalidModels}
               onSubmit={onSubmit} submitting={submitting} jobs={jobs}
               onCancel={onCancel} settings={settings} system={system} onOpenSettings={() => setSettingsOpen(true)}
+              onRamAutoCleanChange={changeRamAutoClean}
               refmods={refmods}
               onOpenRefModManager={() => setRefModManagerOpen(true)}
               onUseRefmod={useRefmod}
@@ -1488,7 +1553,8 @@ export default function App() {
               step={step} setStep={setStep} />
             <OutputPanel selectedJobId={selectedJobId} setSelectedJobId={selectJob}
               logs={logs} logRef={logRef} selectedJob={selectedJob}
-              onCancel={onCancel} onReuse={reuseJob} onDelete={onDeleteJob} onRetry={onRetry} />
+              onCancel={onCancel} onReuse={reuseJob} onDelete={onDeleteJob} onRetry={onRetry}
+              onRetryStage2={onRetryStage2} />
             <RecentTasksPanel jobs={jobs} selectedJobId={selectedJobId} onSelect={selectJob} onNavigate={setView}
               collapsed={recentCollapsed} onToggleCollapsed={() => setRecentCollapsed((value) => !value)} />
           </div>

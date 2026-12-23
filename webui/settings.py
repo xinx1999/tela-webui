@@ -313,6 +313,11 @@ class SettingsStore:
             "vram_budget": os.environ.get("TELA_VRAM_BUDGET", ""),
             "ram_budget": os.environ.get("TELA_RAM_BUDGET", ""),
             "spill_dir": "",
+            # 渲染前主机内存低于安全线时，自动卸载本地 LLM / 清理残留 spill / 修整工作集。
+            "ram_auto_clean": (
+                os.environ.get("TELA_WEBUI_RAM_AUTO_CLEAN", "1").strip().lower()
+                not in {"0", "off", "false", "no", "disabled"}
+            ),
             "ai_base_url": os.environ.get("TELA_AI_BASE_URL", DEFAULT_AI_BASE_URL),
             "ai_api_key": os.environ.get("TELA_AI_API_KEY", ""),
             "ai_model": os.environ.get("TELA_AI_MODEL", DEFAULT_AI_MODEL),
@@ -374,6 +379,8 @@ class SettingsStore:
                 candidate["ram_budget"] = str(incoming["ram_budget"]).strip()
             if "spill_dir" in incoming:
                 candidate["spill_dir"] = str(incoming["spill_dir"]).strip()
+            if "ram_auto_clean" in incoming:
+                candidate["ram_auto_clean"] = bool(incoming["ram_auto_clean"])
             if "auto_shutdown" in incoming:
                 mode = str(incoming.get("auto_shutdown") or "").strip().lower()
                 if mode not in {"", "success", "always"}:

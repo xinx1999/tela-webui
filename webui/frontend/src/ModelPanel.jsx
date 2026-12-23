@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { toast, shortName } from "./api.js";
+import { toast, shortName, withDefaultVideoDecodeQuant } from "./api.js";
 import { Select } from "./Select.jsx";
 
 const QUICK_STEPS = [4, 6, 8];
@@ -364,7 +364,7 @@ export function ModelStep({
       knots: preset.recipe.knots,
       shift: preset.recipe.shift,
       textEncoder: preset.textEncoder?.path || "",
-      quant: preset.quant,
+      quant: withDefaultVideoDecodeQuant(preset.quant, creative.mode),
       dwdAdapter: "",
       ...(preset.audio ? { audio: preset.audio } : {}),
       ...(creative.workflow === "character"
@@ -452,7 +452,7 @@ export function ModelStep({
       knots: preset.recipe.knots,
       shift: preset.recipe.shift,
       textEncoder: preset.textEncoder?.path || "",
-      quant: preset.quant,
+      quant: withDefaultVideoDecodeQuant(preset.quant, creative.mode),
       dwdAdapter: "",
       audio: creative.audio || "generate",
     });

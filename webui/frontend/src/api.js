@@ -21,6 +21,12 @@ export function postJson(path, body) {
   });
 }
 
+export function thumbUrl(jobId, width = 360) {
+  const id = String(jobId || "").trim();
+  if (!id) return "";
+  return `/api/thumb?job=${encodeURIComponent(id)}&w=${Number(width) || 360}`;
+}
+
 export function formatBytes(bytes) {
   const value = Number(bytes || 0);
   if (!value) return "";
@@ -197,6 +203,18 @@ export function megapixelOptionsForMode(mode) {
 
 export function defaultMegapixelsForMode(mode) {
   return mode === "image" ? DEFAULT_IMAGE_MEGAPIXELS : DEFAULT_VIDEO_MEGAPIXELS;
+}
+
+// 视频类模式默认使用最省资源的 INT8 视频 VAE 解码（与 Tela-H3-Studio 默认一致）。
+// 图片创作不使用视频 VAE 解码，需剥离该项；显式指定的 vae-video-dec= 值优先保留。
+export const DEFAULT_VIDEO_DECODE_QUANT = "vae-video-dec=int8";
+
+export function withDefaultVideoDecodeQuant(quant, mode) {
+  const parts = String(quant || "").split(/\s+/).filter(Boolean);
+  const kept = parts.filter((item) => !item.toLowerCase().startsWith("vae-video-dec="));
+  if (mode === "image") return kept.join(" ");
+  const explicit = parts.find((item) => item.toLowerCase().startsWith("vae-video-dec="));
+  return [...kept, explicit || DEFAULT_VIDEO_DECODE_QUANT].join(" ");
 }
 
 export function usesImageBuiltinSchedule(

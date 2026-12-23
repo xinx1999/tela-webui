@@ -88,6 +88,13 @@ def public_job(job: dict[str, Any], origin: str | None = None) -> dict[str, Any]
     value["stage1_output_url"] = (
         f"/api/jobs/{job['id']}/output?stage=1" if stage1_available else ""
     )
+    chained = params.get("chained_upscale")
+    value["stage2_retry_available"] = bool(
+        job.get("status") not in {"queued", "running"}
+        and isinstance(chained, dict)
+        and chained.get("enabled")
+        and stage1_available
+    )
     value["stage_label"] = str(job.get("stage_label") or "")
     return value
 

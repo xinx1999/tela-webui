@@ -2,7 +2,19 @@ import React, { useEffect, useState } from "react";
 import { api, postJson, toast } from "./api.js";
 import { Select } from "./Select.jsx";
 
-const BUDGET_STEPS = [6, 8, 12, 16, 24, 32];
+const BUDGET_STEPS = [4, 6, 8, 12, 16, 24, 32];
+
+const TABS = [
+  { id: "paths", label: "模型与路径" },
+  { id: "memory", label: "显存与内存" },
+  { id: "automation", label: "通知与自动化" },
+  { id: "serve", label: "常驻服务" },
+];
+
+function formatGib(value) {
+  const number = Number(value);
+  return Number.isFinite(number) ? `${number.toFixed(1)} GB` : "—";
+}
 
 function ServeSection({ settings, draft, setDraft }) {
   const [status, setStatus] = useState(null);
@@ -77,11 +89,30 @@ function ServeSection({ settings, draft, setDraft }) {
   );
 }
 
+// Mirrors Tela-H3-Studio compute_safe_vram_gb: leave room for Windows
+// desktop / browser composition plus a safety cushion instead of recommending
+// the card's full VRAM.
+function computeSafeVramGb(totalGb, freeGb = 0) {
+  if (!(totalGb > 0)) return 0;
+  let desktopReserve = 1.1;
+  let safetyPad = 0.4;
+  if (totalGb >= 28) { desktopReserve = 3.2; safetyPad = 0.8; }
+  else if (totalGb >= 20) { desktopReserve = 2.8; safetyPad = 0.8; }
+  else if (totalGb >= 14) { desktopReserve = 2.2; safetyPad = 0.8; }
+  else if (totalGb >= 9.5) { desktopReserve = 1.8; safetyPad = 0.6; }
+  else if (totalGb > 7) { desktopReserve = 1.2; safetyPad = 0.5; }
+  const idleAvail = Math.max(3.5, totalGb - desktopReserve);
+  const usable = freeGb > 0 && freeGb >= totalGb * 0.45 ? Math.min(idleAvail, freeGb) : idleAvail;
+  return Math.max(3.5, Math.round((usable - safetyPad) * 10) / 10);
+}
+
 function recommendedBudget(gpu) {
   if (!gpu?.vram_total_mb) return "";
   const totalGb = gpu.vram_total_mb / 1024;
-  const fit = BUDGET_STEPS.filter((gb) => gb <= totalGb);
-  return fit.length ? `${fit[fit.length - 1]}gb` : "";
+  const freeGb = gpu.vram_free_mb ? gpu.vram_free_mb / 1024 : 0;
+  const safe = computeSafeVramGb(totalGb, freeGb);
+  const floor = Math.max(4, Math.floor(safe));
+  return `${floor}gb`;
 }
 
 function PathPicker({ kind, extensions, initial, onPick, onClose }) {
@@ -252,6 +283,19 @@ export function SettingsModal({ settings, system, models, onClose, onSaved, onOp
   });
   const [saving, setSaving] = useState(false);
   const [pickingSpill, setPickingSpill] = useState(false);
+  const [memory, setMemory] = useState(null);
+  const [tab, setTab] = useState("paths");
+
+  useEffect(() => {
+    let alive = true;
+    const query = `?ram_budget=${encodeURIComponent(draft.ram_budget || "")}`
+      + `&vram_budget=${encodeURIComponent(draft.vram_budget || "")}`
+      + `&device=${encodeURIComponent(draft.device || "")}`;
+    api(`/api/system/memory${query}`)
+      .then((data) => { if (alive) setMemory(data); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [draft.ram_budget, draft.vram_budget, draft.device]);
 
   const save = async (e) => {
     e.preventDefault();
@@ -269,9 +313,17 @@ export function SettingsModal({ settings, system, models, onClose, onSaved, onOp
   const gpus = system.gpus || [];
   const selectedGpu = gpus.find((g) => String(g.index) === String(draft.device)) || gpus[0] || null;
   const selectedVramGb = selectedGpu?.vram_total_mb ? Math.round(selectedGpu.vram_total_mb / 1024) : 0;
+  const selectedVramFreeGb = selectedGpu?.vram_free_mb ? selectedGpu.vram_free_mb / 1024 : 0;
+  const safeVramGb = computeSafeVramGb(selectedVramGb, selectedVramFreeGb);
   const recommended = recommendedBudget(selectedGpu);
+  const recommendedGb = recommended ? Number(recommended.replace(/gb$/i, "")) : 0;
   const budgetGb = draft.vram_budget ? Number(String(draft.vram_budget).replace(/gb$/i, "")) : 0;
-  const budgetTooHigh = selectedVramGb > 0 && budgetGb > selectedVramGb;
+  const budgetTooHigh = selectedVramGb > 0 && budgetGb > 0
+    && (budgetGb > selectedVramGb || (safeVramGb > 0 && budgetGb > safeVramGb + 0.05));
+  const vramOptionValues = [...new Set([
+    ...BUDGET_STEPS,
+    ...(recommendedGb ? [recommendedGb] : []),
+  ])].sort((a, b) => a - b);
   const deviceOptions = gpus.length
     ? gpus.map((g) => [String(g.index), `显卡 ${g.index} · ${g.name}（${Math.round(g.vram_total_mb / 1024)} GB）`])
     : [["0", "显卡 0（默认）"], ["1", "显卡 1"], ["2", "显卡 2"], ["3", "显卡 3"]];
@@ -298,142 +350,205 @@ export function SettingsModal({ settings, system, models, onClose, onSaved, onOp
         <div className="modal-header">
           <div>
             <span className="eyebrow">CONFIGURATION</span>
-            <h2>模型与运行路径</h2>
+            <h2>设置</h2>
           </div>
-          <button className="icon-button" onClick={onClose}>✕</button>
+          <button type="button" className="icon-button" onClick={onClose}>✕</button>
+        </div>
+        <div className="settings-tabs" role="tablist" aria-label="设置分类">
+          {TABS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={tab === item.id}
+              className={`settings-tab${tab === item.id ? " active" : ""}`}
+              onClick={() => setTab(item.id)}
+            >
+              {item.label}
+            </button>
+          ))}
         </div>
         <form onSubmit={save}>
-          <PathRow
-            emphasized
-            label="模型根目录"
-            value={draft.models_dir}
-            onChange={(value) => setDraft({ ...draft, models_dir: value })}
-            kind="directory"
-            hint={<>对应 <code>TELA_MODELS</code>。Tela 会从 <code>diffusion_models</code>、<code>loras</code>、<code>text_encoders</code>、<code>vae</code> 等子目录读取。</>}
-          />
-          <PathRow
-            label="Tela 可执行文件"
-            value={draft.tela_path}
-            onChange={(value) => setDraft({ ...draft, tela_path: value })}
-            kind="file"
-            extensions={[".exe"]}
-          />
-          <PathRow
-            label="作品输出目录"
-            value={draft.output_dir}
-            onChange={(value) => setDraft({ ...draft, output_dir: value })}
-            kind="directory"
-          />
-          <div className="settings-field">
-            <label>使用显卡</label>
-            <Select value={draft.device} onChange={(e) => setDraft({ ...draft, device: e.target.value })}>
-              {deviceOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-            </Select>
-            <small>多卡机器可指定渲染所用显卡。检测到的显卡见扫描摘要。</small>
-          </div>
-          <div className="settings-field split-field">
-            <div>
-              <label>显存预算</label>
-              <Select value={draft.vram_budget} onChange={(e) => setDraft({ ...draft, vram_budget: e.target.value })}>
-                <option value="">自动</option>
-                <option value="6gb">6 GB</option>
-                <option value="8gb">8 GB</option>
-                <option value="12gb">12 GB</option>
-                <option value="16gb">16 GB</option>
-                <option value="24gb">24 GB</option>
-                <option value="32gb">32 GB</option>
+          <div className="settings-tab-panel" role="tabpanel" hidden={tab !== "paths"}>
+            <PathRow
+              emphasized
+              label="模型根目录"
+              value={draft.models_dir}
+              onChange={(value) => setDraft({ ...draft, models_dir: value })}
+              kind="directory"
+              hint={<>对应 <code>TELA_MODELS</code>。Tela 会从 <code>diffusion_models</code>、<code>loras</code>、<code>text_encoders</code>、<code>vae</code> 等子目录读取。</>}
+            />
+            <PathRow
+              label="Tela 可执行文件"
+              value={draft.tela_path}
+              onChange={(value) => setDraft({ ...draft, tela_path: value })}
+              kind="file"
+              extensions={[".exe"]}
+            />
+            <PathRow
+              label="作品输出目录"
+              value={draft.output_dir}
+              onChange={(value) => setDraft({ ...draft, output_dir: value })}
+              kind="directory"
+            />
+            <div className="settings-field">
+              <label>使用显卡</label>
+              <Select value={draft.device} onChange={(e) => setDraft({ ...draft, device: e.target.value })}>
+                {deviceOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </Select>
-              {recommended ? (
-                <small className="budget-hint">
-                  {selectedVramGb} GB 显存，推荐 {recommended.replace("gb", " GB")}
-                  {draft.vram_budget !== recommended ? (
-                    <button type="button" className="budget-apply" onClick={() => setDraft({ ...draft, vram_budget: recommended })}>应用</button>
-                  ) : null}
+              <small>多卡机器可指定渲染所用显卡。检测到的显卡见扫描摘要。</small>
+            </div>
+            <TelaPullEntry settings={settings} onOpen={onOpenModels} />
+            <div className="scan-summary">{summary}</div>
+          </div>
+
+          <div className="settings-tab-panel" role="tabpanel" hidden={tab !== "memory"}>
+            <div className="settings-field split-field">
+              <div>
+                <label>显存预算</label>
+                <Select value={draft.vram_budget} onChange={(e) => setDraft({ ...draft, vram_budget: e.target.value })}>
+                  <option value="">自动（按安全线护航）</option>
+                  {vramOptionValues.map((gb) => <option key={gb} value={`${gb}gb`}>{gb} GB</option>)}
+                </Select>
+                {recommended ? (
+                  <small className="budget-hint">
+                    {selectedVramGb} GB 显存，建议安全线 {recommendedGb} GB（扣除桌面占用与安全余量）
+                    {draft.vram_budget !== recommended ? (
+                      <button type="button" className="budget-apply" onClick={() => setDraft({ ...draft, vram_budget: recommended })}>应用</button>
+                    ) : null}
+                  </small>
+                ) : null}
+                {budgetTooHigh ? (
+                  <small className="budget-warning">
+                    预算接近或超过桌面安全线{recommendedGb ? `（建议不高于 ${recommendedGb} GB）` : ""}，浏览器/桌面占显存时可能触发换出或 OOM。
+                  </small>
+                ) : null}
+                <small>
+                  「自动」会按所选显卡的实时显存扣除桌面占用后注入安全线；显存不超过 13.5 GB 时自动关闭编解码预载并启用 QKV 分块。
                 </small>
-              ) : null}
-              {budgetTooHigh ? <small className="budget-warning">预算高于显卡显存，可能触发换出或 OOM。</small> : null}
+              </div>
+              <div>
+                <label>内存预算</label>
+                <Select value={draft.ram_budget} onChange={(e) => setDraft({ ...draft, ram_budget: e.target.value })}>
+                  <option value="">自动（动态，余量不足时才护航）</option>
+                  <option value="3gb">3 GB</option>
+                  <option value="6gb">6 GB</option>
+                  <option value="8gb">8 GB</option>
+                  <option value="12gb">12 GB</option>
+                  <option value="16gb">16 GB</option>
+                  <option value="24gb">24 GB</option>
+                  <option value="32gb">32 GB</option>
+                  <option value="48gb">48 GB</option>
+                  <option value="64gb">64 GB</option>
+                </Select>
+                <small>
+                  「自动」平时不设上限，让 Tela 看到真实可用内存，避免把可用提交量钳在「预算 − 进程自身占用」内；
+                  只有渲染前余量低于解码安全线时，才按物理内存落到保守档位并配合等待/清理。
+                  物理内存不超过 32 GB 的机器建议把 Windows 虚拟内存（页面文件）设为 45–65 GB 并放到 SSD 上。
+                </small>
+              </div>
             </div>
-            <div>
-              <label>内存预算</label>
-              <Select value={draft.ram_budget} onChange={(e) => setDraft({ ...draft, ram_budget: e.target.value })}>
-                <option value="">自动</option>
-                <option value="3gb">3 GB</option>
-                <option value="6gb">6 GB</option>
-                <option value="8gb">8 GB</option>
-                <option value="12gb">12 GB</option>
-                <option value="16gb">16 GB</option>
-                <option value="24gb">24 GB</option>
-                <option value="32gb">32 GB</option>
-                <option value="48gb">48 GB</option>
-                <option value="64gb">64 GB</option>
-              </Select>
-              <small>
-                桌面系统建议比物理内存小 2–4 GB；预算越大，Tela 预留越多，解码余量反而越少。
-                「自动」会按物理内存换算成保守预算（如 16 GB → 8 GB），避免可用内存偏低时直接报 headroom 不足。
-                内存紧张时请同时设置内存换出目录到 NVMe。
-              </small>
-            </div>
-          </div>
-          <div className="settings-field">
-            <label>显存溢出目录</label>
-            <div className="input-with-button">
-              <input value={draft.spill_dir} onChange={(e) => setDraft({ ...draft, spill_dir: e.target.value })} spellCheck="false" placeholder="留空使用默认缓存目录" />
-              <button type="button" className="mini-button" onClick={() => setPickingSpill(true)}>选择</button>
-              <button type="button" className="mini-button" onClick={() => postJson("/api/open-spill", {}).catch((err) => toast(err.message, "error"))}>打开</button>
-            </div>
-            {pickingSpill ? (
-              <PathPicker
-                kind="directory"
-                initial={draft.spill_dir}
-                onClose={() => setPickingSpill(false)}
-                onPick={(path) => { setDraft({ ...draft, spill_dir: path }); setPickingSpill(false); }}
-              />
+            {memory?.available ? (
+              <div className="settings-field memory-status">
+                <label>当前主机内存（解码安全余量）</label>
+                <div className="memory-status-grid">
+                  <span>物理内存 {formatGib(memory.physical_total_gib)} · 可用 {formatGib(memory.physical_available_gib)}</span>
+                  <span>提交余量 {formatGib(memory.commit_available_gib)} / 上限 {formatGib(memory.commit_limit_gib)}</span>
+                  <span>
+                    解码可用余量 ≈ {formatGib(memory.headroom_gib)}（内存预算{" "}
+                    {memory.budget_source === "auto_tight"
+                      ? `自动护航 ${memory.budget_gib ? `${Math.round(memory.budget_gib)} GB` : ""}`
+                      : memory.budget_gib ? `手动 ${Math.round(memory.budget_gib)} GB` : "自动 · 未设上限"}）
+                  </span>
+                  {memory.vram && Number(memory.vram.total_gb) > 0 ? (
+                    <span>
+                      显存 {memory.vram.name || `显卡 ${memory.vram.device ?? ""}`} {formatGib(memory.vram.total_gb)}
+                      {" · "}安全线 {formatGib(memory.vram.safe_gb)}
+                      {" · "}
+                      {memory.vram.source === "explicit"
+                        ? `手动 ${memory.effective?.vram_budget || ""}`
+                        : memory.vram.source === "auto_safe"
+                          ? `自动护航 ${memory.effective?.vram_budget || ""}`
+                          : "自动（引擎决定）"}
+                      {memory.vram.low_vram ? " · 低显存自动关闭编解码预载" : ""}
+                    </span>
+                  ) : null}
+                  {Array.isArray(memory.pagefiles) && memory.pagefiles.length ? (
+                    <span>
+                      页面文件：{memory.pagefiles.map((pf) => `${pf.path} ${pf.max_mb ? `上限 ${(pf.max_mb / 1024).toFixed(0)} GB` : "系统管理"}`).join("；")}
+                    </span>
+                  ) : null}
+                </div>
+                {memory.warning ? <small className="budget-warning">{memory.warning}</small> : null}
+                <small>启动渲染前 WebUI 会按引擎同一口径检查余量：不足时先暂停启动、等待内存释放，而不是采样完才在解码阶段失败。</small>
+              </div>
             ) : null}
-            <small>显存不足时将中间张量换出到该目录。留空使用 Tela 默认缓存目录。</small>
-          </div>
-          <div className="settings-field split-field">
-            <div>
-              <label>任务完成后自动关机</label>
-              <Select value={draft.auto_shutdown} onChange={(e) => setDraft({ ...draft, auto_shutdown: e.target.value })}>
-                <option value="">关闭</option>
-                <option value="success">仅全部成功</option>
-                <option value="always">任意结果</option>
-              </Select>
-              <small>队列清空后执行，默认倒计时 60 秒，可在顶部横幅取消。</small>
-            </div>
-            <div>
-              <label>关机倒计时（秒）</label>
-              <input
-                type="number"
-                min="10"
-                max="3600"
-                value={draft.shutdown_delay_s}
-                disabled={!draft.auto_shutdown}
-                onChange={(e) => setDraft({ ...draft, shutdown_delay_s: e.target.value })}
-              />
-              <small>10–3600 秒；留出取消与保存时间。</small>
+            <div className="settings-field">
+              <label>显存溢出目录</label>
+              <div className="input-with-button">
+                <input value={draft.spill_dir} onChange={(e) => setDraft({ ...draft, spill_dir: e.target.value })} spellCheck="false" placeholder="留空自动使用输出目录下的 spill 子目录" />
+                <button type="button" className="mini-button" onClick={() => setPickingSpill(true)}>选择</button>
+                <button type="button" className="mini-button" onClick={() => postJson("/api/open-spill", {}).catch((err) => toast(err.message, "error"))}>打开</button>
+              </div>
+              {pickingSpill ? (
+                <PathPicker
+                  kind="directory"
+                  initial={draft.spill_dir}
+                  onClose={() => setPickingSpill(false)}
+                  onPick={(path) => { setDraft({ ...draft, spill_dir: path }); setPickingSpill(false); }}
+                />
+              ) : null}
+              <small>显存不足时的换出目录（--spill-dir），请指向 NVMe/SSD 而不是内存盘。留空自动使用输出目录下的 spill 子目录。</small>
             </div>
           </div>
-          <div className="modal-switch-group">
-            <label className="switch-row modal-switch">
-              <span><strong>桌面通知</strong><small>任务完成/失败时发送浏览器通知（需授予通知权限）。</small></span>
-              <input type="checkbox" checked={draft.desktop_notify} onChange={(e) => setDraft({ ...draft, desktop_notify: e.target.checked })} />
-              <span className="switch-track" />
-            </label>
-            <label className="switch-row modal-switch">
-              <span><strong>提示音</strong><small>任务完成或失败时播放提示音。</small></span>
-              <input type="checkbox" checked={draft.notify_sound} onChange={(e) => setDraft({ ...draft, notify_sound: e.target.checked })} />
-              <span className="switch-track" />
-            </label>
-            <label className="switch-row modal-switch">
-              <span><strong>离线模式</strong><small>禁止 Tela 从网络下载缺失权重。模型已齐全时建议开启。</small></span>
-              <input type="checkbox" checked={draft.offline} onChange={(e) => setDraft({ ...draft, offline: e.target.checked })} />
-              <span className="switch-track" />
-            </label>
+
+          <div className="settings-tab-panel" role="tabpanel" hidden={tab !== "automation"}>
+            <div className="settings-field split-field">
+              <div>
+                <label>任务完成后自动关机</label>
+                <Select value={draft.auto_shutdown} onChange={(e) => setDraft({ ...draft, auto_shutdown: e.target.value })}>
+                  <option value="">关闭</option>
+                  <option value="success">仅全部成功</option>
+                  <option value="always">任意结果</option>
+                </Select>
+                <small>队列清空后执行，默认倒计时 60 秒，可在顶部横幅取消。</small>
+              </div>
+              <div>
+                <label>关机倒计时（秒）</label>
+                <input
+                  type="number"
+                  min="10"
+                  max="3600"
+                  value={draft.shutdown_delay_s}
+                  disabled={!draft.auto_shutdown}
+                  onChange={(e) => setDraft({ ...draft, shutdown_delay_s: e.target.value })}
+                />
+                <small>10–3600 秒；留出取消与保存时间。</small>
+              </div>
+            </div>
+            <div className="modal-switch-group">
+              <label className="switch-row modal-switch">
+                <span><strong>桌面通知</strong><small>任务完成/失败时发送浏览器通知（需授予通知权限）。</small></span>
+                <input type="checkbox" checked={draft.desktop_notify} onChange={(e) => setDraft({ ...draft, desktop_notify: e.target.checked })} />
+                <span className="switch-track" />
+              </label>
+              <label className="switch-row modal-switch">
+                <span><strong>提示音</strong><small>任务完成或失败时播放提示音。</small></span>
+                <input type="checkbox" checked={draft.notify_sound} onChange={(e) => setDraft({ ...draft, notify_sound: e.target.checked })} />
+                <span className="switch-track" />
+              </label>
+              <label className="switch-row modal-switch">
+                <span><strong>离线模式</strong><small>禁止 Tela 从网络下载缺失权重。模型已齐全时建议开启。</small></span>
+                <input type="checkbox" checked={draft.offline} onChange={(e) => setDraft({ ...draft, offline: e.target.checked })} />
+                <span className="switch-track" />
+              </label>
+            </div>
           </div>
-          <div className="scan-summary">{summary}</div>
-          <ServeSection settings={settings} draft={draft} setDraft={setDraft} />
-          <TelaPullEntry settings={settings} onOpen={onOpenModels} />
+
+          <div className="settings-tab-panel" role="tabpanel" hidden={tab !== "serve"}>
+            <ServeSection settings={settings} draft={draft} setDraft={setDraft} />
+          </div>
+
           <div className="modal-actions">
             <button type="button" className="button secondary-button" onClick={onClose}>取消</button>
             <button type="submit" className="button model-path-button" disabled={saving}>{saving ? "正在扫描…" : "保存并重新扫描"}</button>

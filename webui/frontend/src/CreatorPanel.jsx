@@ -4,6 +4,7 @@ import {
   SAMPLERS, ASPECTS, basename, toast, formatBytes,
   H3_MAX_SINGLE_PASS_FRAMES, countPromptBeats, recommendedLongVideoBeats,
   DEFAULT_VIDEO_MEGAPIXELS, megapixelOptionsForMode, normalizeMegapixels,
+  DEFAULT_VIDEO_DECODE_QUANT,
 } from "./api.js";
 import { Select, SelectField } from "./Select.jsx";
 import { AdvancedPanel } from "./AdvancedPanel.jsx";
@@ -41,7 +42,7 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
   fileInputRef, preview, previewMeta, precheck = null, onApplyFix,
   modelReadiness, invalidModels,
   onSubmit, submitting, jobs, onCancel,
-  settings, system, models, onOpenSettings, onModeChange, onWorkflowChange,
+  settings, system, models, onOpenSettings, onRamAutoCleanChange, onModeChange, onWorkflowChange,
   refmods = [], onOpenRefModManager, onUseRefmod, step = 1, setStep,
   recipes = [], onSaveRecipe, onApplyRecipe, onDeleteRecipe, onImportRecipes, loading = false,
   promptLanguage = "zh", onPromptLanguageChange }) {
@@ -272,7 +273,7 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
       imageVae: "", upscaler: "", customRes: false, customWidth: 1312, customHeight: 736,
       pins: "", keyframeUntil: "", knots: "", shift: "",
       canvas: "", mask: "", denoise: "", diffDiffusion: "", controlnet: "", control: "", facefix: false,
-      guidance: "", slg: "", spectral: "", dials: "", refmods: "", quant: "",
+      guidance: "", slg: "", spectral: "", dials: "", refmods: "", quant: DEFAULT_VIDEO_DECODE_QUANT,
       crf: "", pixFmt: "", videoCodec: "", stepCache: "", metadata: "", name: "",
       refTokens: "", refMask: "", refVlmDrop: "", refCache: "",
       windowFrames: "", windowOverlap: "", windowRope: "", windowBlend: "",
@@ -722,7 +723,7 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
 
         {step === finalStep && (
           <CreatorStepReview
-            {...{ activeWorkflow, alignedFrames, creative, effectiveStepCount, firstFrame, invalidModels, lastFrame, loading, loras, modelReadiness, models, onApplyFix, onApplyRecipe, onDeleteRecipe, onImportRecipes, onOpenSettings, onSaveRecipe, precheck, preview, previewMeta, recipes, refmods, refs, resolution, selectedLoraList, settings, showCharacter, showDub, showUpscale, system }}
+            {...{ activeWorkflow, alignedFrames, creative, effectiveStepCount, firstFrame, invalidModels, lastFrame, loading, loras, modelReadiness, models, onApplyFix, onApplyRecipe, onDeleteRecipe, onImportRecipes, onOpenSettings, onRamAutoCleanChange, onSaveRecipe, precheck, preview, previewMeta, recipes, refmods, refs, resolution, selectedLoraList, settings, showCharacter, showDub, showUpscale, system }}
           />
         )}
       </div>

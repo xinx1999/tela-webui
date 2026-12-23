@@ -7,6 +7,7 @@ import { DEFAULT_PAGE_SIZE, PAGE_SIZES, Pagination } from "./Pagination.jsx";
 import { ConfirmDialog } from "./ConfirmDialog.jsx";
 import { useFocusTrap } from "./useFocusTrap.js";
 import { comparePairForJob } from "./comparePair.js";
+import { ThumbImage } from "./ThumbImage.jsx";
 
 const CompareView = lazy(() => import("./CompareView.jsx").then((module) => ({ default: module.CompareView })));
 
@@ -174,7 +175,12 @@ function JobMeta({ job }) {
 }
 
 function JobThumb({ job }) {
-  const videoRef = useRef(null);
+  const [hovered, setHovered] = useState(false);
+  const [videoFailed, setVideoFailed] = useState(false);
+  useEffect(() => {
+    setHovered(false);
+    setVideoFailed(false);
+  }, [job.id]);
   if (!job.output_available) {
     const active = ["queued", "running"].includes(job.status);
     if (active) {
@@ -196,30 +202,34 @@ function JobThumb({ job }) {
   }
   if (isVideo(job)) {
     return (
-      <video
-        ref={videoRef}
-        src={job.output_url}
-        preload="metadata"
-        muted
-        loop
-        playsInline
-        onMouseEnter={() => {
-          const node = videoRef.current;
-          if (!node) return;
-          node.muted = true;
-          node.play?.().catch(() => {});
-        }}
-        onMouseLeave={() => {
-          const node = videoRef.current;
-          if (!node) return;
-          node.pause?.();
-          try {
-            node.currentTime = 0;
-          } catch {
-            // 忽略尚未加载元数据时的跳转异常。
-          }
-        }}
-      />
+      <span
+        className="library-thumb-media"
+        onMouseEnter={() => setHovered(true)}
+        onMouseLeave={() => setHovered(false)}
+      >
+        {hovered && !videoFailed ? (
+          <video
+            src={job.output_url}
+            autoPlay
+            muted
+            loop
+            playsInline
+            preload="metadata"
+            onError={() => {
+              setVideoFailed(true);
+              setHovered(false);
+            }}
+          />
+        ) : (
+          <ThumbImage
+            jobId={job.id}
+            fallbackUrl={job.output_url}
+            videoFallback
+            width={480}
+            alt={job.title || ""}
+          />
+        )}
+      </span>
     );
   }
   return <img src={job.output_url} alt={job.title} loading="lazy" />;
