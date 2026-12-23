@@ -3084,6 +3084,115 @@ def _is_ip_literal(host: str) -> bool:
     return True
 
 
+class _RequestContext:
+    """Parsed request context passed to route handlers."""
+
+    __slots__ = ("path", "query", "head_only", "match")
+
+    def __init__(
+        self,
+        path: str,
+        query: dict[str, list[str]],
+        *,
+        head_only: bool = False,
+        match: re.Match[str] | None = None,
+    ) -> None:
+        self.path = path
+        self.query = query
+        self.head_only = head_only
+        self.match = match
+
+
+# Declarative route tables: exact paths first, then ordered regex patterns.
+GET_ROUTES: dict[str, str] = {
+    "/api/events": "_get_events",
+    "": "_get_index",
+    "/": "_get_index",
+    "/index.html": "_get_index",
+    "/api/identity": "_get_identity",
+    "/api/thumb": "_get_thumb",
+    "/api/bootstrap": "_get_bootstrap",
+    "/api/capabilities": "_get_capabilities",
+    "/api/doctor": "_get_doctor",
+    "/api/system/memory": "_get_system_memory",
+    "/api/serve/status": "_get_serve_status",
+    "/api/serve/proxy": "_get_serve_proxy",
+    "/api/jobs": "_get_jobs",
+    "/api/canvas/projects": "_get_canvas_projects",
+    "/api/drama/projects": "_get_drama_projects",
+    "/api/drama/series": "_get_drama_series",
+    "/api/model-downloads": "_get_model_downloads",
+    "/api/refmods": "_get_refmods",
+    "/api/engine/upgrade": "_get_engine_upgrade",
+    "/api/tela-pull": "_get_tela_pull",
+    "/api/system/power": "_get_system_power",
+    "/api/llm/status": "_get_llm_status",
+    "/api/uploads/stats": "_get_uploads_stats",
+    "/favicon.ico": "_get_favicon",
+}
+
+GET_PATTERNS: tuple[tuple[str, str], ...] = (
+    (r"/api/canvas/projects/([^/]+)", "_get_canvas_project"),
+    (r"/api/drama/series/([^/]+)", "_get_drama_series_item"),
+    (r"/api/drama/projects/([^/]+)", "_get_drama_project"),
+    (r"/api/refmods/thumb/([^/]+)", "_get_refmod_thumb"),
+    (r"/api/jobs/([^/]+)/logs", "_get_job_logs"),
+    (r"/api/jobs/([^/]+)/output", "_get_job_output"),
+    (r"/api/jobs/([^/]+)", "_get_job"),
+    (r"/api/uploads/([^/]+)", "_get_upload"),
+)
+
+POST_ROUTES: dict[str, str] = {
+    "/api/upload": "_post_upload",
+    "/api/serve/start": "_post_serve_start",
+    "/api/serve/stop": "_post_serve_stop",
+    "/api/serve/free": "_post_serve_free",
+    "/api/free-vram": "_post_free_vram",
+    "/api/serve/proxy": "_post_serve_proxy",
+    "/api/precheck": "_post_precheck",
+    "/api/preview": "_post_preview",
+    "/api/upscale/preview": "_post_upscale_preview",
+    "/api/upscale": "_post_upscale",
+    "/api/refmods/bake": "_post_refmod_bake",
+    "/api/refmods/delete": "_post_refmod_delete",
+    "/api/refmods/update": "_post_refmod_update",
+    "/api/jobs": "_post_jobs",
+    "/api/canvas/projects": "_post_canvas_create",
+    "/api/drama/projects": "_post_drama_project_create",
+    "/api/drama/series": "_post_drama_series_create",
+    "/api/model-downloads": "_post_model_download",
+    "/api/engine/upgrade": "_post_engine_upgrade",
+    "/api/tela-pull/cancel": "_post_tela_pull_cancel",
+    "/api/tela-pull": "_post_tela_pull",
+    "/api/uploads/cleanup": "_post_uploads_cleanup",
+    "/api/system/shutdown/cancel": "_post_shutdown_cancel",
+    "/api/llm/unload": "_post_llm_unload",
+    "/api/ai/config": "_post_ai_config",
+    "/api/ai/test": "_post_ai_test",
+    "/api/ai/models": "_post_ai_models",
+    "/api/prompt/assistant": "_post_prompt_assistant",
+    "/api/drama/ai-storyboard": "_post_drama_ai_storyboard",
+    "/api/settings": "_post_settings",
+    "/api/browse-paths": "_post_browse_paths",
+    "/api/open-output": "_post_open_output",
+    "/api/open-spill": "_post_open_spill",
+}
+
+POST_PATTERNS: tuple[tuple[str, str], ...] = (
+    (r"/api/jobs/([^/]+)/adopt", "_post_job_adopt"),
+    (r"/api/jobs/([^/]+)/frame", "_post_job_frame"),
+    (r"/api/canvas/projects/([^/]+)", "_post_canvas_update"),
+    (r"/api/drama/series/([^/]+)", "_post_drama_series_update"),
+    (r"/api/drama/projects/([^/]+)/preflight", "_post_drama_preflight"),
+    (r"/api/drama/projects/([^/]+)", "_post_drama_project_update"),
+    (r"/api/jobs/([^/]+)/cancel", "_post_job_cancel"),
+    (r"/api/jobs/([^/]+)/retry-stage2", "_post_job_retry_stage2"),
+    (r"/api/jobs/([^/]+)/retry", "_post_job_retry"),
+    (r"/api/model-downloads/([^/]+)/cancel", "_post_download_cancel"),
+    (r"/api/jobs/([^/]+)/delete", "_post_job_delete"),
+)
+
+
 class WebUIHandler(BaseHTTPRequestHandler):
     server_version = "TelaWebUI/1.0"
     protocol_version = "HTTP/1.1"
@@ -3320,241 +3429,269 @@ class WebUIHandler(BaseHTTPRequestHandler):
         finally:
             events.unsubscribe(subscriber)
 
+    def _dispatch_route(
+        self,
+        routes: dict[str, str],
+        patterns: tuple[tuple[str, str], ...],
+        ctx: "_RequestContext",
+    ) -> bool:
+        """Dispatch a request through the declared route tables."""
+        handler_name = routes.get(ctx.path)
+        if handler_name:
+            getattr(self, handler_name)(ctx)
+            return True
+        for pattern, name in patterns:
+            match = re.fullmatch(pattern, ctx.path)
+            if match:
+                ctx.match = match
+                getattr(self, name)(ctx)
+                return True
+        return False
+
     def _handle_get(self, head_only: bool = False) -> None:
         parsed = urllib.parse.urlsplit(self.path)
         path = urllib.parse.unquote(parsed.path)
         query = urllib.parse.parse_qs(parsed.query)
-        if path == "/api/events":
-            if head_only:
-                raise ApiError("SSE 流不支持 HEAD 请求。", 405)
-            self._handle_events()
-            return
-        if path in {"", "/", "/index.html"}:
-            self._serve_static("index.html", head_only)
-            return
+        ctx = _RequestContext(path, query, head_only=head_only)
         if path.startswith("/static/"):
             self._serve_static(path[len("/static/") :], head_only)
             return
-        if path == "/api/identity":
-            self._send_json(200, instance_guard.webui_identity(self._request_port()))
-            return
-        if path == "/api/thumb":
-            job_id = str((query.get("job") or [""])[0] or "").strip()
-            width = _query_int(query, "w", 360, minimum=96, maximum=960)
-            self._serve_job_thumb(job_id, width, head_only)
-            return
-        if path == "/api/bootstrap":
-            self._send_json(200, self.app.bootstrap(bool(query.get("refresh"))))
-            return
-        if path == "/api/capabilities":
-            capabilities = self.app.capabilities()
-            self._send_json(
-                200,
-                {
-                    "version": 1,
-                    "capabilities": capabilities,
-                    "features": capabilities.get("features") or {},
-                    "field_meta": payload_meta(),
-                },
-            )
-            return
-        if path == "/api/doctor":
-            self._send_json(200, self.app.bootstrap(True))
-            return
-        if path == "/api/system/memory":
-            settings = self.app.settings.snapshot()
-            preview = query.get("ram_budget")
-            raw_budget = preview[0] if preview else settings.get("ram_budget") or ""
-            mode = str((query.get("mode") or [""])[0] or "").strip().lower()
-            frames = _query_int(query, "frames", 0, minimum=0, maximum=1000000)
-            width = _query_int(query, "width", 0, minimum=0, maximum=65536)
-            height = _query_int(query, "height", 0, minimum=0, maximum=65536)
-            need = (
-                0
-                if mode == "image"
-                else memory_guard.decode_need_bytes(frames, width, height)
-            )
-            resolved, source = resolve_ram_budget(raw_budget, need)
-            snapshot = memory_guard.host_memory_snapshot(resolved)
-            report = memory_guard.report(snapshot, resolved, budget_source=source)
-            requested_vram = (query.get("vram_budget") or [""])[0]
-            vram_budget = (
-                requested_vram
-                if "vram_budget" in query
-                else settings.get("vram_budget") or ""
-            )
-            preload = str(
-                (query.get("preload_codecs") or [""])[0]
-                or settings.get("preload_codecs")
-                or ""
-            ).strip()
-            qkv_chunk = str(
-                (query.get("qkv_chunk") or [""])[0]
-                or settings.get("qkv_chunk")
-                or ""
-            ).strip()
-            quant_text = str((query.get("quant") or [""])[0] or "")
-            device = str(
-                (query.get("device") or [""])[0]
-                or settings.get("device")
-                or ""
-            )
-            vram_plan = vram_guard.resolve_vram_plan(vram_budget, device)
-            low_vram = bool(vram_plan.get("low_vram"))
-            report["vram"] = vram_plan
-            report["effective"] = {
-                "vram_budget": vram_plan.get("budget") or "auto",
-                "vram_budget_setting": str(vram_budget or "").strip() or "auto",
-                "vram_budget_source": vram_plan.get("source") or "auto",
-                "ram_budget": resolved or "auto",
-                "ram_budget_source": source,
-                "preload_codecs": preload or ("off" if low_vram else "auto"),
-                "qkv_chunk": qkv_chunk or "auto",
-                "quant": [part for part in quant_text.split() if part],
-            }
-            if snapshot is not None:
-                required = memory_guard.required_headroom_bytes(need)
-                report["decode_need_gib"] = round(need / memory_guard.GIB, 3)
-                report["required_headroom_gib"] = round(required / memory_guard.GIB, 3)
-                report["safe"] = (
-                    snapshot.headroom_bytes >= required if need > 0 else None
-                )
-            report["traffic_light"] = memory_guard.traffic_light(
-                snapshot,
-                need,
-                pagefiles=report.get("pagefiles") or [],
-            )
-            self._send_json(200, report)
-            return
-        if path == "/api/serve/status":
-            self._send_json(200, self.app.serve_status())
-            return
-        if path == "/api/serve/proxy":
-            target = str((query.get("path") or [""])[0] or "").strip()
-            if not target.startswith("/"):
-                raise ApiError("缺少要转发的路径。")
-            status, payload, served_type = self.app.serve.proxy(
-                target, "GET", None, ""
-            )
-            self._send_bytes(status, payload, served_type or "application/json", head_only)
-            return
-        if path == "/api/jobs":
-            self._send_json(
-                200,
-                self.app.jobs.list_jobs_page(
-                    offset=_query_int(query, "offset", 0),
-                    limit=_query_int(query, "limit", 200, minimum=1, maximum=200),
-                    category=(query.get("category") or [""])[0].strip().lower(),
-                    workflow=(query.get("workflow") or [""])[0].strip(),
-                    checkpoint=(query.get("checkpoint") or [""])[0].strip(),
-                    lora=(query.get("lora") or [""])[0].strip(),
-                    status=(query.get("status") or [""])[0].strip().lower(),
-                    origin=(query.get("origin") or [""])[0].strip().lower(),
-                    q=(query.get("q") or [""])[0].strip()[:200],
-                    sort=(query.get("sort") or ["newest"])[0].strip().lower(),
-                ),
-            )
-            return
-        if path == "/api/canvas/projects":
-            self._send_json(200, {"projects": self.app.canvas.list()})
-            return
-        canvas_match = re.fullmatch(r"/api/canvas/projects/([^/]+)", path)
-        if canvas_match:
-            project_id = urllib.parse.unquote(canvas_match.group(1))
-            self._send_json(200, self.app.canvas.get(project_id))
-            return
-        if path == "/api/drama/projects":
-            self._send_json(200, {"projects": self.app.drama.list()})
-            return
-        if path == "/api/drama/series":
-            self._send_json(200, {"series": self.app.drama_series.list()})
-            return
-        series_match = re.fullmatch(r"/api/drama/series/([^/]+)", path)
-        if series_match:
-            series_id = urllib.parse.unquote(series_match.group(1))
-            self._send_json(200, self.app.drama_series.get(series_id))
-            return
-        drama_match = re.fullmatch(r"/api/drama/projects/([^/]+)", path)
-        if drama_match:
-            project_id = urllib.parse.unquote(drama_match.group(1))
-            self._send_json(200, self.app.drama.get(project_id))
-            return
-        if path == "/api/model-downloads":
-            self._send_json(200, self.app.downloads.list())
-            return
-        if path == "/api/refmods":
-            self._send_json(200, self.app.refmods_info())
-            return
-        thumb_match = re.fullmatch(r"/api/refmods/thumb/([^/]+)", path)
-        if thumb_match:
-            name = Path(urllib.parse.unquote(thumb_match.group(1))).name
-            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*\.thumb\.png", name):
-                raise ApiError("无效的缩略图名称。", 400)
-            settings = self.app.settings.snapshot()
-            directory = refmods_directory(Path(settings["models_dir"])).resolve()
-            target = (directory / name).resolve()
-            if target.parent != directory or not target.is_file():
-                raise ApiError("缩略图不存在。", 404)
-            self._serve_path(target, cache_control="public, max-age=3600", head_only=head_only)
-            return
-        if path == "/api/engine/upgrade":
-            self._send_json(200, self.app.engine_upgrade_info(bool(query.get("refresh"))))
-            return
-        if path == "/api/tela-pull":
-            self._send_json(200, self.app.tela_pull_info())
-            return
-        if path == "/api/system/power":
-            self._send_json(200, self.app.power_status())
-            return
-        if path == "/api/llm/status":
-            self._send_json(200, self.app.llm_vram_status())
-            return
-        if path == "/api/uploads/stats":
-            self._send_json(200, self.app.uploads_stats())
-            return
-        job_match = re.fullmatch(r"/api/jobs/([^/]+)", path)
-        if job_match:
-            self._send_json(200, self.app.jobs.get_job(job_match.group(1)))
-            return
-        log_match = re.fullmatch(r"/api/jobs/([^/]+)/logs", path)
-        if log_match:
-            try:
-                tail = int((query.get("tail") or ["320"])[0])
-            except ValueError:
-                tail = 320
-            self._send_json(200, self.app.jobs.read_logs(log_match.group(1), tail))
-            return
-        output_match = re.fullmatch(r"/api/jobs/([^/]+)/output", path)
-        if output_match:
-            job_id = output_match.group(1)
-            want_stage1 = str((query.get("stage") or [""])[0]).strip() == "1"
-            with self.app.jobs.lock:
-                job = self.app.jobs.jobs.get(job_id)
-                if not job:
-                    raise ApiError("任务不存在。", 404)
-                if want_stage1:
-                    stage1_raw = str((job.get("params") or {}).get("stage1_saved") or "")
-                    output_path = Path(stage1_raw)
-                    if not stage1_raw or not output_path.is_file():
-                        raise ApiError("没有可用的第一阶段成片。", 404)
-                    if not job.get("expose_output", True):
-                        raise ApiError("该任务没有可下载的输出。", 404)
-                else:
-                    if job.get("status") != "completed":
-                        raise ApiError("任务尚未完成。", 409)
-                    if not job.get("expose_output", True):
-                        raise ApiError("该任务没有可下载的输出。", 404)
-                    output_path = Path(job["output_path"])
-            self._serve_path(output_path, cache_control="private, max-age=3600", head_only=head_only)
-            return
-        if path.startswith("/api/uploads/"):
-            name = Path(path[len("/api/uploads/") :]).name
-            self._serve_path(UPLOADS_DIR / name, cache_control="private, max-age=3600", head_only=head_only)
-            return
-        if path == "/favicon.ico":
-            self._send_bytes(204, b"", "image/x-icon", head_only=head_only)
+        if self._dispatch_route(GET_ROUTES, GET_PATTERNS, ctx):
             return
         raise ApiError("未找到该页面。", 404)
+
+    # --- GET route handlers -------------------------------------------------
+    def _get_events(self, ctx: "_RequestContext") -> None:
+        if ctx.head_only:
+            raise ApiError("SSE 流不支持 HEAD 请求。", 405)
+        self._handle_events()
+
+    def _get_index(self, ctx: "_RequestContext") -> None:
+        self._serve_static("index.html", ctx.head_only)
+
+    def _get_identity(self, ctx: "_RequestContext") -> None:
+        self._send_json(200, instance_guard.webui_identity(self._request_port()))
+
+    def _get_thumb(self, ctx: "_RequestContext") -> None:
+        job_id = str((ctx.query.get("job") or [""])[0] or "").strip()
+        width = _query_int(ctx.query, "w", 360, minimum=96, maximum=960)
+        self._serve_job_thumb(job_id, width, ctx.head_only)
+
+    def _get_bootstrap(self, ctx: "_RequestContext") -> None:
+        self._send_json(200, self.app.bootstrap(bool(ctx.query.get("refresh"))))
+
+    def _get_capabilities(self, ctx: "_RequestContext") -> None:
+        capabilities = self.app.capabilities()
+        self._send_json(
+            200,
+            {
+                "version": 1,
+                "capabilities": capabilities,
+                "features": capabilities.get("features") or {},
+                "field_meta": payload_meta(),
+            },
+        )
+
+    def _get_doctor(self, ctx: "_RequestContext") -> None:
+        self._send_json(200, self.app.bootstrap(True))
+
+    def _get_system_memory(self, ctx: "_RequestContext") -> None:
+        query = ctx.query
+        settings = self.app.settings.snapshot()
+        preview = query.get("ram_budget")
+        raw_budget = preview[0] if preview else settings.get("ram_budget") or ""
+        mode = str((query.get("mode") or [""])[0] or "").strip().lower()
+        frames = _query_int(query, "frames", 0, minimum=0, maximum=1000000)
+        width = _query_int(query, "width", 0, minimum=0, maximum=65536)
+        height = _query_int(query, "height", 0, minimum=0, maximum=65536)
+        need = (
+            0
+            if mode == "image"
+            else memory_guard.decode_need_bytes(frames, width, height)
+        )
+        resolved, source = resolve_ram_budget(raw_budget, need)
+        snapshot = memory_guard.host_memory_snapshot(resolved)
+        report = memory_guard.report(snapshot, resolved, budget_source=source)
+        requested_vram = (query.get("vram_budget") or [""])[0]
+        vram_budget = (
+            requested_vram
+            if "vram_budget" in query
+            else settings.get("vram_budget") or ""
+        )
+        preload = str(
+            (query.get("preload_codecs") or [""])[0]
+            or settings.get("preload_codecs")
+            or ""
+        ).strip()
+        qkv_chunk = str(
+            (query.get("qkv_chunk") or [""])[0]
+            or settings.get("qkv_chunk")
+            or ""
+        ).strip()
+        quant_text = str((query.get("quant") or [""])[0] or "")
+        device = str(
+            (query.get("device") or [""])[0]
+            or settings.get("device")
+            or ""
+        )
+        vram_plan = vram_guard.resolve_vram_plan(vram_budget, device)
+        low_vram = bool(vram_plan.get("low_vram"))
+        report["vram"] = vram_plan
+        report["effective"] = {
+            "vram_budget": vram_plan.get("budget") or "auto",
+            "vram_budget_setting": str(vram_budget or "").strip() or "auto",
+            "vram_budget_source": vram_plan.get("source") or "auto",
+            "ram_budget": resolved or "auto",
+            "ram_budget_source": source,
+            "preload_codecs": preload or ("off" if low_vram else "auto"),
+            "qkv_chunk": qkv_chunk or "auto",
+            "quant": [part for part in quant_text.split() if part],
+        }
+        if snapshot is not None:
+            required = memory_guard.required_headroom_bytes(need)
+            report["decode_need_gib"] = round(need / memory_guard.GIB, 3)
+            report["required_headroom_gib"] = round(required / memory_guard.GIB, 3)
+            report["safe"] = (
+                snapshot.headroom_bytes >= required if need > 0 else None
+            )
+        report["traffic_light"] = memory_guard.traffic_light(
+            snapshot,
+            need,
+            pagefiles=report.get("pagefiles") or [],
+        )
+        self._send_json(200, report)
+
+    def _get_serve_status(self, ctx: "_RequestContext") -> None:
+        self._send_json(200, self.app.serve_status())
+
+    def _get_serve_proxy(self, ctx: "_RequestContext") -> None:
+        target = str((ctx.query.get("path") or [""])[0] or "").strip()
+        if not target.startswith("/"):
+            raise ApiError("缺少要转发的路径。")
+        status, payload, served_type = self.app.serve.proxy(
+            target, "GET", None, ""
+        )
+        self._send_bytes(
+            status, payload, served_type or "application/json", ctx.head_only
+        )
+
+    def _get_jobs(self, ctx: "_RequestContext") -> None:
+        query = ctx.query
+        self._send_json(
+            200,
+            self.app.jobs.list_jobs_page(
+                offset=_query_int(query, "offset", 0),
+                limit=_query_int(query, "limit", 200, minimum=1, maximum=200),
+                category=(query.get("category") or [""])[0].strip().lower(),
+                workflow=(query.get("workflow") or [""])[0].strip(),
+                checkpoint=(query.get("checkpoint") or [""])[0].strip(),
+                lora=(query.get("lora") or [""])[0].strip(),
+                status=(query.get("status") or [""])[0].strip().lower(),
+                origin=(query.get("origin") or [""])[0].strip().lower(),
+                q=(query.get("q") or [""])[0].strip()[:200],
+                sort=(query.get("sort") or ["newest"])[0].strip().lower(),
+            ),
+        )
+
+    def _get_canvas_projects(self, ctx: "_RequestContext") -> None:
+        self._send_json(200, {"projects": self.app.canvas.list()})
+
+    def _get_canvas_project(self, ctx: "_RequestContext") -> None:
+        project_id = urllib.parse.unquote(ctx.match.group(1))
+        self._send_json(200, self.app.canvas.get(project_id))
+
+    def _get_drama_projects(self, ctx: "_RequestContext") -> None:
+        self._send_json(200, {"projects": self.app.drama.list()})
+
+    def _get_drama_series(self, ctx: "_RequestContext") -> None:
+        self._send_json(200, {"series": self.app.drama_series.list()})
+
+    def _get_drama_series_item(self, ctx: "_RequestContext") -> None:
+        series_id = urllib.parse.unquote(ctx.match.group(1))
+        self._send_json(200, self.app.drama_series.get(series_id))
+
+    def _get_drama_project(self, ctx: "_RequestContext") -> None:
+        project_id = urllib.parse.unquote(ctx.match.group(1))
+        self._send_json(200, self.app.drama.get(project_id))
+
+    def _get_model_downloads(self, ctx: "_RequestContext") -> None:
+        self._send_json(200, self.app.downloads.list())
+
+    def _get_refmods(self, ctx: "_RequestContext") -> None:
+        self._send_json(200, self.app.refmods_info())
+
+    def _get_refmod_thumb(self, ctx: "_RequestContext") -> None:
+        name = Path(urllib.parse.unquote(ctx.match.group(1))).name
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*\.thumb\.png", name):
+            raise ApiError("无效的缩略图名称。", 400)
+        settings = self.app.settings.snapshot()
+        directory = refmods_directory(Path(settings["models_dir"])).resolve()
+        target = (directory / name).resolve()
+        if target.parent != directory or not target.is_file():
+            raise ApiError("缩略图不存在。", 404)
+        self._serve_path(
+            target, cache_control="public, max-age=3600", head_only=ctx.head_only
+        )
+
+    def _get_engine_upgrade(self, ctx: "_RequestContext") -> None:
+        self._send_json(200, self.app.engine_upgrade_info(bool(ctx.query.get("refresh"))))
+
+    def _get_tela_pull(self, ctx: "_RequestContext") -> None:
+        self._send_json(200, self.app.tela_pull_info())
+
+    def _get_system_power(self, ctx: "_RequestContext") -> None:
+        self._send_json(200, self.app.power_status())
+
+    def _get_llm_status(self, ctx: "_RequestContext") -> None:
+        self._send_json(200, self.app.llm_vram_status())
+
+    def _get_uploads_stats(self, ctx: "_RequestContext") -> None:
+        self._send_json(200, self.app.uploads_stats())
+
+    def _get_job(self, ctx: "_RequestContext") -> None:
+        self._send_json(200, self.app.jobs.get_job(ctx.match.group(1)))
+
+    def _get_job_logs(self, ctx: "_RequestContext") -> None:
+        try:
+            tail = int((ctx.query.get("tail") or ["320"])[0])
+        except ValueError:
+            tail = 320
+        self._send_json(200, self.app.jobs.read_logs(ctx.match.group(1), tail))
+
+    def _get_job_output(self, ctx: "_RequestContext") -> None:
+        job_id = ctx.match.group(1)
+        want_stage1 = str((ctx.query.get("stage") or [""])[0]).strip() == "1"
+        with self.app.jobs.lock:
+            job = self.app.jobs.jobs.get(job_id)
+            if not job:
+                raise ApiError("任务不存在。", 404)
+            if want_stage1:
+                stage1_raw = str((job.get("params") or {}).get("stage1_saved") or "")
+                output_path = Path(stage1_raw)
+                if not stage1_raw or not output_path.is_file():
+                    raise ApiError("没有可用的第一阶段成片。", 404)
+                if not job.get("expose_output", True):
+                    raise ApiError("该任务没有可下载的输出。", 404)
+            else:
+                if job.get("status") != "completed":
+                    raise ApiError("任务尚未完成。", 409)
+                if not job.get("expose_output", True):
+                    raise ApiError("该任务没有可下载的输出。", 404)
+                output_path = Path(job["output_path"])
+        self._serve_path(
+            output_path, cache_control="private, max-age=3600", head_only=ctx.head_only
+        )
+
+    def _get_upload(self, ctx: "_RequestContext") -> None:
+        name = Path(ctx.path[len("/api/uploads/") :]).name
+        self._serve_path(
+            UPLOADS_DIR / name,
+            cache_control="private, max-age=3600",
+            head_only=ctx.head_only,
+        )
+
+    def _get_favicon(self, ctx: "_RequestContext") -> None:
+        self._send_bytes(204, b"", "image/x-icon", head_only=ctx.head_only)
 
     def do_GET(self) -> None:
         try:
@@ -3625,256 +3762,239 @@ class WebUIHandler(BaseHTTPRequestHandler):
         }
 
     def _handle_post(self) -> None:
-        path = urllib.parse.urlsplit(self.path).path
-        if path == "/api/upload":
-            self._send_json(201, self._upload())
-            return
-        if path == "/api/serve/start":
-            self._drain_body()
-            self._send_json(200, self.app.serve_start())
-            return
-        if path == "/api/serve/stop":
-            self._drain_body()
-            self._send_json(200, self.app.serve_stop())
-            return
-        if path == "/api/serve/free":
-            self._drain_body()
-            self._send_json(200, self.app.serve_free())
-            return
-        if path == "/api/free-vram":
-            self._drain_body()
-            self._send_json(200, self.app.free_all_vram())
-            return
-        if path == "/api/serve/proxy":
-            query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
-            target = str((query.get("path") or [""])[0] or "").strip()
-            if not target.startswith("/"):
-                raise ApiError("缺少要转发的路径。")
-            body = None
-            content_type = ""
-            try:
-                length = int(self.headers.get("Content-Length") or 0)
-            except ValueError:
-                length = 0
-            if length > 0:
-                body = self.rfile.read(length)
-                content_type = str(self.headers.get("Content-Type") or "")
-            status, payload, served_type = self.app.serve.proxy(
-                target, "POST", body, content_type
-            )
-            self._send_bytes(status, payload, served_type or "application/json")
-            return
-        if path == "/api/precheck":
-            self._send_json(200, self.app.precheck_command(self._read_json()))
-            return
-        if path == "/api/preview":
-            self._send_json(200, self.app.preview_command(self._read_json()))
-            return
-        if path == "/api/upscale/preview":
-            payload = self._read_json()
-            payload["kind"] = "upscale"
-            self._send_json(200, self.app.preview_command(payload))
-            return
-        if path == "/api/upscale":
-            payload = self._read_json()
-            payload["kind"] = "upscale"
-            job = self.app.jobs.create_job(payload, capabilities=self.app.capabilities())
-            self._send_json(202, job)
-            return
-        if path == "/api/refmods/bake":
-            payload = self._read_json()
-            payload["kind"] = "refmod"
-            self._send_json(202, self.app.jobs.create_job(payload))
-            return
-        if path == "/api/refmods/delete":
-            self._send_json(200, self.app.delete_refmod(self._read_json()))
-            return
-        if path == "/api/refmods/update":
-            self._send_json(200, self.app.update_refmod(self._read_json()))
-            return
-        if path == "/api/jobs":
-            job = self.app.create_job(self._read_json())
-            self._send_json(202, job)
-            return
-        adopt_match = re.fullmatch(r"/api/jobs/([^/]+)/adopt", path)
-        if adopt_match:
-            self._drain_body()
-            job_id = urllib.parse.unquote(adopt_match.group(1))
-            self._send_json(201, self.app.adopt_job_output(job_id))
-            return
-        frame_match = re.fullmatch(r"/api/jobs/([^/]+)/frame", path)
-        if frame_match:
-            self._drain_body()
-            job_id = urllib.parse.unquote(frame_match.group(1))
-            query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
-            position = (query.get("position") or ["first"])[0]
-            self._send_json(201, self.app.adopt_job_frame(job_id, position))
-            return
-        if path == "/api/canvas/projects":
-            self._send_json(201, self.app.canvas.create(self._read_json()))
-            return
-        canvas_match = re.fullmatch(r"/api/canvas/projects/([^/]+)", path)
-        if canvas_match:
-            project_id = urllib.parse.unquote(canvas_match.group(1))
-            self._send_json(200, self.app.canvas.update(project_id, self._read_json()))
-            return
-        if path == "/api/drama/projects":
-            self._send_json(201, self.app.drama.create(self._read_json()))
-            return
-        if path == "/api/drama/series":
-            self._send_json(201, self.app.drama_series.create(self._read_json()))
-            return
-        series_match = re.fullmatch(r"/api/drama/series/([^/]+)", path)
-        if series_match:
-            series_id = urllib.parse.unquote(series_match.group(1))
-            self._send_json(200, self.app.drama_series.update(series_id, self._read_json()))
-            return
-        drama_match = re.fullmatch(r"/api/drama/projects/([^/]+)", path)
-        if drama_match:
-            project_id = urllib.parse.unquote(drama_match.group(1))
-            self._send_json(200, self.app.drama.update(project_id, self._read_json()))
-            return
-        cancel_match = re.fullmatch(r"/api/jobs/([^/]+)/cancel", path)
-        if cancel_match:
-            self._drain_body()
-            job_id = urllib.parse.unquote(cancel_match.group(1))
-            self._send_json(200, self.app.jobs.cancel_job(job_id))
-            return
-        retry_match = re.fullmatch(r"/api/jobs/([^/]+)/retry", path)
-        if retry_match:
-            self._drain_body()
-            job_id = urllib.parse.unquote(retry_match.group(1))
-            self._send_json(202, self.app.retry_job(job_id))
-            return
-        stage2_match = re.fullmatch(r"/api/jobs/([^/]+)/retry-stage2", path)
-        if stage2_match:
-            self._drain_body()
-            job_id = urllib.parse.unquote(stage2_match.group(1))
-            self._send_json(202, self.app.retry_stage2(job_id))
-            return
-        download_cancel_match = re.fullmatch(r"/api/model-downloads/([^/]+)/cancel", path)
-        if download_cancel_match:
-            self._drain_body()
-            download_id = urllib.parse.unquote(download_cancel_match.group(1))
-            try:
-                self._send_json(200, self.app.downloads.cancel(download_id))
-            except ValueError as error:
-                raise ApiError(str(error), 409) from error
-            return
-        if path == "/api/model-downloads":
-            self._send_json(202, self.app.start_model_download(self._read_json()))
-            return
-        if path == "/api/engine/upgrade":
-            self._send_json(202, self.app.start_engine_upgrade(self._read_json()))
-            return
-        if path == "/api/tela-pull/cancel":
-            self._drain_body()
-            self._send_json(200, self.app.cancel_tela_pull())
-            return
-        if path == "/api/tela-pull":
-            self._send_json(202, self.app.start_tela_pull(self._read_json()))
-            return
-        if path == "/api/uploads/cleanup":
-            self._send_json(200, self.app.cleanup_uploads(self._read_json()))
-            return
-        if path == "/api/system/shutdown/cancel":
-            self._send_json(200, self.app.cancel_shutdown())
-            return
-        if path == "/api/llm/unload":
-            self._drain_body()
-            self._send_json(200, self.app.unload_llm_vram())
-            return
-        if path == "/api/ai/config":
-            self._send_json(200, self.app.update_ai_config(self._read_json()))
-            return
-        if path == "/api/ai/test":
-            self._send_json(200, self.app.test_ai_config(self._read_json()))
-            return
-        if path == "/api/ai/models":
-            self._send_json(200, self.app.list_ai_models(self._read_json()))
-            return
-        if path == "/api/prompt/assistant":
-            self._send_json(
-                200,
-                _run_ai_request(
-                    self.app.ai_prompt,
-                    self._read_json(),
-                    self.app.settings.snapshot(),
-                ),
-            )
-            return
-        if path == "/api/drama/ai-storyboard":
-            self._send_json(
-                200,
-                _run_ai_request(
-                    self.app.ai_storyboard,
-                    self._read_json(),
-                    self.app.settings.snapshot(),
-                ),
-            )
-            return
-        delete_match = re.fullmatch(r"/api/jobs/([^/]+)/delete", path)
-        if delete_match:
-            self._drain_body()
-            job_id = urllib.parse.unquote(delete_match.group(1))
-            self._send_json(200, self.app.jobs.delete_job(job_id))
-            return
-        if path == "/api/settings":
-            incoming = self._read_json()
-            updated = self.app.settings.update(incoming)
-            self.app.presets = parse_presets(updated)
-            self.app.inspector.get(force=True)
-            bootstrap = self.app.bootstrap()
-            self._send_json(200, bootstrap)
-            return
-        preflight_match = re.fullmatch(r"/api/drama/projects/([^/]+)/preflight", path)
-        if preflight_match:
-            incoming = self._read_json() if self._content_length() > 0 else {}
-            project_id = urllib.parse.unquote(preflight_match.group(1))
-            payload = incoming.get("project") if isinstance(incoming.get("project"), dict) else None
-            self._send_json(200, self.app.drama_preflight(project_id, payload))
-            return
-        if path == "/api/browse-paths":
-            incoming = self._read_json()
-            listing = browse_paths(
-                str(incoming.get("path") or ""),
-                str(incoming.get("kind") or "directory"),
-                incoming.get("extensions"),
-            )
-            self._send_json(200, listing)
-            return
-        if path == "/api/open-output":
-            self._drain_body()
-            directory = Path(self.app.settings.snapshot()["output_dir"])
-            directory.mkdir(parents=True, exist_ok=True)
-            try:
-                if os.name == "nt":
-                    os.startfile(str(directory))
-                elif sys.platform == "darwin":
-                    subprocess.Popen(["open", str(directory)])
-                else:
-                    subprocess.Popen(["xdg-open", str(directory)])
-            except OSError as error:
-                raise ApiError(f"无法打开输出目录：{error}") from error
-            self._send_json(200, {"ok": True, "path": str(directory)})
-            return
-        if path == "/api/open-spill":
-            self._drain_body()
-            snapshot = self.app.settings.snapshot()
-            directory = Path(memory_guard.resolve_spill_dir(snapshot))
-            directory.mkdir(parents=True, exist_ok=True)
-            try:
-                if os.name == "nt":
-                    os.startfile(str(directory))
-                elif sys.platform == "darwin":
-                    subprocess.Popen(["open", str(directory)])
-                else:
-                    subprocess.Popen(["xdg-open", str(directory)])
-            except OSError as error:
-                raise ApiError(f"无法打开溢出目录：{error}") from error
-            self._send_json(200, {"ok": True, "path": str(directory)})
-            return
-        raise ApiError("接口不存在。", 404)
+        parsed = urllib.parse.urlsplit(self.path)
+        path = parsed.path
+        query = urllib.parse.parse_qs(parsed.query)
+        ctx = _RequestContext(path, query)
+        if not self._dispatch_route(POST_ROUTES, POST_PATTERNS, ctx):
+            raise ApiError("接口不存在。", 404)
+
+    # --- POST route handlers ------------------------------------------------
+    def _post_upload(self, ctx: "_RequestContext") -> None:
+        self._send_json(201, self._upload())
+
+    def _post_serve_start(self, ctx: "_RequestContext") -> None:
+        self._drain_body()
+        self._send_json(200, self.app.serve_start())
+
+    def _post_serve_stop(self, ctx: "_RequestContext") -> None:
+        self._drain_body()
+        self._send_json(200, self.app.serve_stop())
+
+    def _post_serve_free(self, ctx: "_RequestContext") -> None:
+        self._drain_body()
+        self._send_json(200, self.app.serve_free())
+
+    def _post_free_vram(self, ctx: "_RequestContext") -> None:
+        self._drain_body()
+        self._send_json(200, self.app.free_all_vram())
+
+    def _post_serve_proxy(self, ctx: "_RequestContext") -> None:
+        target = str((ctx.query.get("path") or [""])[0] or "").strip()
+        if not target.startswith("/"):
+            raise ApiError("缺少要转发的路径。")
+        body = None
+        content_type = ""
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        if length > 0:
+            body = self.rfile.read(length)
+            content_type = str(self.headers.get("Content-Type") or "")
+        status, payload, served_type = self.app.serve.proxy(
+            target, "POST", body, content_type
+        )
+        self._send_bytes(status, payload, served_type or "application/json")
+
+    def _post_precheck(self, ctx: "_RequestContext") -> None:
+        self._send_json(200, self.app.precheck_command(self._read_json()))
+
+    def _post_preview(self, ctx: "_RequestContext") -> None:
+        self._send_json(200, self.app.preview_command(self._read_json()))
+
+    def _post_upscale_preview(self, ctx: "_RequestContext") -> None:
+        payload = self._read_json()
+        payload["kind"] = "upscale"
+        self._send_json(200, self.app.preview_command(payload))
+
+    def _post_upscale(self, ctx: "_RequestContext") -> None:
+        payload = self._read_json()
+        payload["kind"] = "upscale"
+        job = self.app.jobs.create_job(payload, capabilities=self.app.capabilities())
+        self._send_json(202, job)
+
+    def _post_refmod_bake(self, ctx: "_RequestContext") -> None:
+        payload = self._read_json()
+        payload["kind"] = "refmod"
+        self._send_json(202, self.app.jobs.create_job(payload))
+
+    def _post_refmod_delete(self, ctx: "_RequestContext") -> None:
+        self._send_json(200, self.app.delete_refmod(self._read_json()))
+
+    def _post_refmod_update(self, ctx: "_RequestContext") -> None:
+        self._send_json(200, self.app.update_refmod(self._read_json()))
+
+    def _post_jobs(self, ctx: "_RequestContext") -> None:
+        self._send_json(202, self.app.create_job(self._read_json()))
+
+    def _post_job_adopt(self, ctx: "_RequestContext") -> None:
+        self._drain_body()
+        job_id = urllib.parse.unquote(ctx.match.group(1))
+        self._send_json(201, self.app.adopt_job_output(job_id))
+
+    def _post_job_frame(self, ctx: "_RequestContext") -> None:
+        self._drain_body()
+        job_id = urllib.parse.unquote(ctx.match.group(1))
+        position = (ctx.query.get("position") or ["first"])[0]
+        self._send_json(201, self.app.adopt_job_frame(job_id, position))
+
+    def _post_canvas_create(self, ctx: "_RequestContext") -> None:
+        self._send_json(201, self.app.canvas.create(self._read_json()))
+
+    def _post_canvas_update(self, ctx: "_RequestContext") -> None:
+        project_id = urllib.parse.unquote(ctx.match.group(1))
+        self._send_json(200, self.app.canvas.update(project_id, self._read_json()))
+
+    def _post_drama_project_create(self, ctx: "_RequestContext") -> None:
+        self._send_json(201, self.app.drama.create(self._read_json()))
+
+    def _post_drama_series_create(self, ctx: "_RequestContext") -> None:
+        self._send_json(201, self.app.drama_series.create(self._read_json()))
+
+    def _post_drama_series_update(self, ctx: "_RequestContext") -> None:
+        series_id = urllib.parse.unquote(ctx.match.group(1))
+        self._send_json(200, self.app.drama_series.update(series_id, self._read_json()))
+
+    def _post_drama_project_update(self, ctx: "_RequestContext") -> None:
+        project_id = urllib.parse.unquote(ctx.match.group(1))
+        self._send_json(200, self.app.drama.update(project_id, self._read_json()))
+
+    def _post_job_cancel(self, ctx: "_RequestContext") -> None:
+        self._drain_body()
+        job_id = urllib.parse.unquote(ctx.match.group(1))
+        self._send_json(200, self.app.jobs.cancel_job(job_id))
+
+    def _post_job_retry(self, ctx: "_RequestContext") -> None:
+        self._drain_body()
+        job_id = urllib.parse.unquote(ctx.match.group(1))
+        self._send_json(202, self.app.retry_job(job_id))
+
+    def _post_job_retry_stage2(self, ctx: "_RequestContext") -> None:
+        self._drain_body()
+        job_id = urllib.parse.unquote(ctx.match.group(1))
+        self._send_json(202, self.app.retry_stage2(job_id))
+
+    def _post_download_cancel(self, ctx: "_RequestContext") -> None:
+        self._drain_body()
+        download_id = urllib.parse.unquote(ctx.match.group(1))
+        try:
+            self._send_json(200, self.app.downloads.cancel(download_id))
+        except ValueError as error:
+            raise ApiError(str(error), 409) from error
+
+    def _post_model_download(self, ctx: "_RequestContext") -> None:
+        self._send_json(202, self.app.start_model_download(self._read_json()))
+
+    def _post_engine_upgrade(self, ctx: "_RequestContext") -> None:
+        self._send_json(202, self.app.start_engine_upgrade(self._read_json()))
+
+    def _post_tela_pull_cancel(self, ctx: "_RequestContext") -> None:
+        self._drain_body()
+        self._send_json(200, self.app.cancel_tela_pull())
+
+    def _post_tela_pull(self, ctx: "_RequestContext") -> None:
+        self._send_json(202, self.app.start_tela_pull(self._read_json()))
+
+    def _post_uploads_cleanup(self, ctx: "_RequestContext") -> None:
+        self._send_json(200, self.app.cleanup_uploads(self._read_json()))
+
+    def _post_shutdown_cancel(self, ctx: "_RequestContext") -> None:
+        self._send_json(200, self.app.cancel_shutdown())
+
+    def _post_llm_unload(self, ctx: "_RequestContext") -> None:
+        self._drain_body()
+        self._send_json(200, self.app.unload_llm_vram())
+
+    def _post_ai_config(self, ctx: "_RequestContext") -> None:
+        self._send_json(200, self.app.update_ai_config(self._read_json()))
+
+    def _post_ai_test(self, ctx: "_RequestContext") -> None:
+        self._send_json(200, self.app.test_ai_config(self._read_json()))
+
+    def _post_ai_models(self, ctx: "_RequestContext") -> None:
+        self._send_json(200, self.app.list_ai_models(self._read_json()))
+
+    def _post_prompt_assistant(self, ctx: "_RequestContext") -> None:
+        self._send_json(
+            200,
+            _run_ai_request(
+                self.app.ai_prompt,
+                self._read_json(),
+                self.app.settings.snapshot(),
+            ),
+        )
+
+    def _post_drama_ai_storyboard(self, ctx: "_RequestContext") -> None:
+        self._send_json(
+            200,
+            _run_ai_request(
+                self.app.ai_storyboard,
+                self._read_json(),
+                self.app.settings.snapshot(),
+            ),
+        )
+
+    def _post_job_delete(self, ctx: "_RequestContext") -> None:
+        self._drain_body()
+        job_id = urllib.parse.unquote(ctx.match.group(1))
+        self._send_json(200, self.app.jobs.delete_job(job_id))
+
+    def _post_settings(self, ctx: "_RequestContext") -> None:
+        incoming = self._read_json()
+        updated = self.app.settings.update(incoming)
+        self.app.presets = parse_presets(updated)
+        self.app.inspector.get(force=True)
+        self._send_json(200, self.app.bootstrap())
+
+    def _post_drama_preflight(self, ctx: "_RequestContext") -> None:
+        incoming = self._read_json() if self._content_length() > 0 else {}
+        project_id = urllib.parse.unquote(ctx.match.group(1))
+        payload = incoming.get("project") if isinstance(incoming.get("project"), dict) else None
+        self._send_json(200, self.app.drama_preflight(project_id, payload))
+
+    def _post_browse_paths(self, ctx: "_RequestContext") -> None:
+        incoming = self._read_json()
+        listing = browse_paths(
+            str(incoming.get("path") or ""),
+            str(incoming.get("kind") or "directory"),
+            incoming.get("extensions"),
+        )
+        self._send_json(200, listing)
+
+    def _open_directory(self, directory: Path, label: str) -> None:
+        directory.mkdir(parents=True, exist_ok=True)
+        try:
+            if os.name == "nt":
+                os.startfile(str(directory))
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", str(directory)])
+            else:
+                subprocess.Popen(["xdg-open", str(directory)])
+        except OSError as error:
+            raise ApiError(f"无法打开{label}：{error}") from error
+        self._send_json(200, {"ok": True, "path": str(directory)})
+
+    def _post_open_output(self, ctx: "_RequestContext") -> None:
+        self._drain_body()
+        directory = Path(self.app.settings.snapshot()["output_dir"])
+        self._open_directory(directory, "输出目录")
+
+    def _post_open_spill(self, ctx: "_RequestContext") -> None:
+        self._drain_body()
+        snapshot = self.app.settings.snapshot()
+        directory = Path(memory_guard.resolve_spill_dir(snapshot))
+        self._open_directory(directory, "溢出目录")
 
     def do_POST(self) -> None:
         try:

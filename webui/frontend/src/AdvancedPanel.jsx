@@ -160,7 +160,7 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
             <Field label="引导模式 guidance" value={creative.guidance} onChange={(v) => set({ guidance: v })} placeholder="apg:0.5" hint="off/linear/apg/tcfg/zero-star/norm=。" disabled={!supports("--guidance")} />
             <Field label="SLG 块" value={creative.slg} onChange={(v) => set({ slg: v })} placeholder="off" hint="off 或 blocks:scale=。" disabled={!supports("--slg")} />
             <Field label="Spectral" value={creative.spectral} onChange={(v) => set({ spectral: v })} placeholder="on" hint="on / speed / off / fixed:0.65@0,1.0@2；speed 粗到细加速，会缩小密集参考。" disabled={!supports("--spectral")} />
-            <Choice label="差分扩散" value={creative.diffDiffusion} onChange={(v) => set({ diffDiffusion: v })} options={[["on", "on"], ["off", "off"]]} disabled={!supports("--diff-diffusion")} />
+            <Choice label="差分扩散" value={creative.diffDiffusion} onChange={(v) => set({ diffDiffusion: v })} options={enumOptions("onoff_modes", [["on", "on"], ["off", "off"]])} disabled={!supports("--diff-diffusion")} />
             <Field label="方向调节 dial" value={creative.dials} onChange={(v) => set({ dials: v })} placeholder="name:1.0" hint="空格分隔多个。" disabled={!supports("--dial")} />
           </Group>
         )}
@@ -291,7 +291,7 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
             </label>
             <Field label="参考编码" value={creative.refTokens} onChange={(v) => set({ refTokens: v })} placeholder="full" hint="full / codec:drop / pcrg。" disabled={!supports("--ref-tokens")} />
             <Field label="参考遮罩" value={creative.refMask} onChange={(v) => set({ refMask: v })} hint="路径或 off。" disabled={!supports("--ref-mask")} />
-            <Choice label="VLM 丢弃" value={creative.refVlmDrop} onChange={(v) => set({ refVlmDrop: v })} options={[["on", "on"], ["off", "off"]]} disabled={!supports("--ref-vlm-drop")} />
+            <Choice label="VLM 丢弃" value={creative.refVlmDrop} onChange={(v) => set({ refVlmDrop: v })} options={enumOptions("onoff_modes", [["on", "on"], ["off", "off"]])} disabled={!supports("--ref-vlm-drop")} />
             <Field label="参考缓存" value={creative.refCache} onChange={(v) => set({ refCache: v })} placeholder="dna" hint="off / auto / dna。" disabled={!supports("--ref-cache")} />
           </Group>
         )}
@@ -299,18 +299,18 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
         <Group title="量化与编码">
             <Field label="量化 quant" value={creative.quant} onChange={(v) => set({ quant: v })} placeholder="dit=int8" hint="空格分隔，如 dit=int8 attn=fp8 vae-video-dec=int8:bf16 text=int4。" disabled={!supports("--quant")} />
             <Field label="CRF" value={creative.crf} onChange={(v) => set({ crf: v })} type="number" hint="0–51，越小越清晰。" disabled={!supports("--crf")} />
-            <Choice label="像素格式" value={creative.pixFmt} onChange={(v) => set({ pixFmt: v })} options={[["yuv420p", "yuv420p"], ["yuv444p", "yuv444p"]]} disabled={!supports("--pix-fmt")} />
-            <Choice label="视频编码器" value={creative.videoCodec} onChange={(v) => set({ videoCodec: v })} options={[["auto", "auto（默认）"], ["libx264", "libx264（CPU）"], ["h264_nvenc", "h264_nvenc（显卡）"]]} disabled={!supports("--video-codec")} />
+            <Choice label="像素格式" value={creative.pixFmt} onChange={(v) => set({ pixFmt: v })} options={enumOptions("pix_fmt_modes", [["yuv420p", "yuv420p"], ["yuv444p", "yuv444p"]])} disabled={!supports("--pix-fmt")} />
+            <Choice label="视频编码器" value={creative.videoCodec} onChange={(v) => set({ videoCodec: v })} options={enumOptions("video_codec_modes", [["auto", "auto（默认）"], ["libx264", "libx264（CPU）"], ["h264_nvenc", "h264_nvenc（显卡）"]])} disabled={!supports("--video-codec")} />
             <Choice label="编码预设" value={creative.videoPreset || ""} onChange={(v) => set({ videoPreset: v })} options={
               creative.videoCodec === "h264_nvenc"
                 ? [["p1", "p1（最快）"], ["p2", "p2"], ["p3", "p3"], ["p4", "p4（推荐）"], ["p5", "p5"], ["p6", "p6"], ["p7", "p7（最慢）"]]
                 : [["ultrafast", "ultrafast"], ["superfast", "superfast"], ["veryfast", "veryfast"], ["faster", "faster"], ["fast", "fast"], ["medium", "medium（默认）"], ["slow", "slow"], ["slower", "slower"], ["veryslow", "veryslow"], ["placebo", "placebo"]]
             } disabled={!supports("--video-preset")} />
-            <Choice label="采样预览" value={creative.previewMode || ""} onChange={(v) => set({ previewMode: v })} options={[["on", "on（实时 HUD，默认）"], ["off", "off（关闭预览）"], ["auto", "auto"], ["taeh3_12", "taeh3_12"], ["taeh3_24", "taeh3_24"], ["linear", "linear"]]} disabled={!supports("--preview")} />
+            <Choice label="采样预览" value={creative.previewMode || ""} onChange={(v) => set({ previewMode: v })} options={enumOptions("preview_modes", [["on", "on（实时 HUD，默认）"], ["off", "off（关闭预览）"], ["auto", "auto"], ["taeh3_12", "taeh3_12"], ["taeh3_24", "taeh3_24"], ["linear", "linear"]])} disabled={!supports("--preview")} />
             <ComboField label="视频 VAE" value={creative.videoVae || ""} onChange={(v) => set({ videoVae: v })} placeholder="自动" options={(models?.vaes || []).filter((item) => item.kind === "video" || item.kind === "unknown").map((item) => ({ value: item.path, label: item.name, title: item.path }))} hint="留空自动；显式路径会排在 --quant vae-video-dec 之前。" disabled={!supports("--video-vae")} />
             <ComboField label="视频解码 VAE" value={creative.videoVaeDecode || ""} onChange={(v) => set({ videoVaeDecode: v })} placeholder="自动" options={(models?.vaes || []).filter((item) => item.kind === "video" || item.kind === "unknown").map((item) => ({ value: item.path, label: item.name, title: item.path }))} hint="fp16 解码需对应权重；留空跟随 --quant vae-video-dec。" disabled={!supports("--video-vae-decode")} />
             <ComboField label="音频 VAE" value={creative.audioVae || ""} onChange={(v) => set({ audioVae: v })} placeholder="自动" options={(models?.vaes || []).filter((item) => item.kind === "audio" || item.kind === "unknown").map((item) => ({ value: item.path, label: item.name, title: item.path }))} hint="留空自动。" disabled={!supports("--audio-vae")} />
-            <Choice label="元数据" value={creative.metadata} onChange={(v) => set({ metadata: v })} options={[["embed", "embed"], ["sidecar", "sidecar"], ["none", "none"]]} disabled={!supports("--metadata")} />
+            <Choice label="元数据" value={creative.metadata} onChange={(v) => set({ metadata: v })} options={enumOptions("metadata_modes", [["embed", "embed"], ["sidecar", "sidecar"], ["none", "none"]])} disabled={!supports("--metadata")} />
             <Field label="输出命名" value={creative.name} onChange={(v) => set({ name: v })} placeholder="job-{seed}" hint="文件名模板。" disabled={!supports("--name")} />
         </Group>
 
@@ -318,7 +318,7 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
           <Group title="长视频分窗">
             <Field label="窗口帧数" value={creative.windowFrames} onChange={(v) => set({ windowFrames: v })} hint="0/留空自动；长视频按 || 段数计算。" disabled={!supports("--window-frames")} />
             <Field label="窗口重叠" value={creative.windowOverlap} onChange={(v) => set({ windowOverlap: v })} hint="0/留空自动；也可与窗口帧数同时手填。" disabled={!supports("--window-overlap")} />
-            <Choice label="窗口 RoPE" value={creative.windowRope} onChange={(v) => set({ windowRope: v })} options={[["local", "local"], ["global", "global"]]} disabled={!supports("--window-rope")} />
+            <Choice label="窗口 RoPE" value={creative.windowRope} onChange={(v) => set({ windowRope: v })} options={enumOptions("window_rope_modes", [["local", "local"], ["global", "global"]])} disabled={!supports("--window-rope")} />
             <Field label="窗口混合" value={creative.windowBlend} onChange={(v) => set({ windowBlend: v })} placeholder="average" hint="average/pin/warmup。" disabled={!supports("--window-blend")} />
           </Group>
         )}
@@ -330,13 +330,13 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
                 onChange={(e) => set({ spark: e.target.checked })} />
               <span className="switch-track" />
             </label>
-            <Choice label="CUDA Graph" value={creative.cudaGraph} onChange={(v) => set({ cudaGraph: v })} options={[["on", "on"], ["off", "off"]]} disabled={!supports("--cuda-graph")} />
-            <Choice label="Step Cache" value={creative.stepCache} onChange={(v) => set({ stepCache: v })} options={[["auto", "auto（默认关）"], ["reuse", "reuse"], ["tea", "tea"], ["taylor", "taylor"], ["reuse+tea", "reuse+tea"], ["reuse+taylor", "reuse+taylor"], ["liteca", "liteca（≥10 步 euler）"]]} disabled={!supports("--step-cache")} />
-            <Choice label="SwiGLU 量化" value={creative.swiglu} onChange={(v) => set({ swiglu: v })} options={[["on", "on"], ["off", "off"]]} disabled={!supports("--swiglu-quant")} />
-            <Choice label="Spark 重块复用" value={creative.sparkReblock} onChange={(v) => set({ sparkReblock: v })} options={[["on", "on"], ["off", "off"]]} disabled={!supports("--spark-reblock-reuse")} />
+            <Choice label="CUDA Graph" value={creative.cudaGraph} onChange={(v) => set({ cudaGraph: v })} options={enumOptions("onoff_modes", [["on", "on"], ["off", "off"]])} disabled={!supports("--cuda-graph")} />
+            <Choice label="Step Cache" value={creative.stepCache} onChange={(v) => set({ stepCache: v })} options={enumOptions("step_cache_modes", [["auto", "auto（默认关）"], ["reuse", "reuse"], ["tea", "tea"], ["taylor", "taylor"], ["reuse+tea", "reuse+tea"], ["reuse+taylor", "reuse+taylor"], ["liteca", "liteca（≥10 步 euler）"]])} disabled={!supports("--step-cache")} />
+            <Choice label="SwiGLU 量化" value={creative.swiglu} onChange={(v) => set({ swiglu: v })} options={enumOptions("onoff_modes", [["on", "on"], ["off", "off"]])} disabled={!supports("--swiglu-quant")} />
+            <Choice label="Spark 重块复用" value={creative.sparkReblock} onChange={(v) => set({ sparkReblock: v })} options={enumOptions("onoff_modes", [["on", "on"], ["off", "off"]])} disabled={!supports("--spark-reblock-reuse")} />
             <Field label="显存占用上限" value={creative.gpuLimit} onChange={(v) => set({ gpuLimit: v })} placeholder="85" hint="10–100 或带 %。" disabled={!supports("--gpu-limit")} />
             <Field label="QKV 分块" value={creative.qkvChunk} onChange={(v) => set({ qkvChunk: v })} hint="auto / off / N。" disabled={!supports("--qkv-chunk")} />
-            <Choice label="预加载编解码" value={creative.preloadCodecs} onChange={(v) => set({ preloadCodecs: v })} options={[["on", "on"], ["off", "off"]]} disabled={!supports("--preload-codecs")} />
+            <Choice label="预加载编解码" value={creative.preloadCodecs} onChange={(v) => set({ preloadCodecs: v })} options={enumOptions("onoff_modes", [["on", "on"], ["off", "off"]])} disabled={!supports("--preload-codecs")} />
             <Choice label="Refiner 驻留" value={creative.refinerResidency} onChange={(v) => set({ refinerResidency: v })} options={[["host", "host"]]} disabled={!supports("--refiner-residency")} />
         </Group>
 
@@ -421,8 +421,8 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
             <Field label="从输出复现 --from" value={creative.fromPath || ""} onChange={(v) => set({ fromPath: v })} placeholder="hero.png 或 hero.json" hint="从嵌入的 tela 元数据 1:1 复现；显式参数会覆盖保存的字段。" disabled={!supports("--from")} />
             <Field label="编码请求 --request" value={creative.requestPath || ""} onChange={(v) => set({ requestPath: v })} placeholder="request.safetensors" hint="重放已保存的文本编码请求，跳过 Qwen3-VL；与 --from 互斥。" disabled={!supports("--request")} />
             <Field label="保存请求 --save-request" value={creative.saveRequest || ""} onChange={(v) => set({ saveRequest: v })} placeholder="request.safetensors" hint="把 prompt/参考编码保存为可复用的请求文件。" disabled={!supports("--save-request")} />
-            <Choice label="潜变量解码 --decode" value={creative.decode || ""} onChange={(v) => set({ decode: v })} options={[["on", "on（解码为媒体）"], ["off", "off（输出原始潜变量）"]]} disabled={!supports("--decode")} />
-            <Choice label="潜变量精度 --save-dtype" value={creative.saveDtype || ""} onChange={(v) => set({ saveDtype: v })} options={[["f32", "f32"], ["f16", "f16"], ["bf16", "bf16"]]} disabled={!supports("--save-dtype")} />
+            <Choice label="潜变量解码 --decode" value={creative.decode || ""} onChange={(v) => set({ decode: v })} options={enumOptions("decode_modes", [["on", "on（解码为媒体）"], ["off", "off（输出原始潜变量）"]])} disabled={!supports("--decode")} />
+            <Choice label="潜变量精度 --save-dtype" value={creative.saveDtype || ""} onChange={(v) => set({ saveDtype: v })} options={enumOptions("save_dtype_modes", [["f32", "f32"], ["f16", "f16"], ["bf16", "bf16"]])} disabled={!supports("--save-dtype")} />
             <Field label="早停步数 --stop-after-step" value={creative.stopAfterStep || ""} onChange={(v) => set({ stopAfterStep: v })} type="number" hint="在指定步早停并转储潜变量（须小于总步数）。" disabled={!supports("--stop-after-step")} />
             <Field label="早停预览 --stop-preview" value={creative.stopPreview || ""} onChange={(v) => set({ stopPreview: v })} placeholder="preview.mp4" hint="早停同时解码一份确认预览；需配合早停步数。" disabled={!supports("--stop-preview")} />
             <Field label="续跑步数 --resume-step" value={creative.resumeStep || ""} onChange={(v) => set({ resumeStep: v })} type="number" hint="从早停潜变量继续；需要潜变量画布，且步数一致。" disabled={!supports("--resume-step")} />
@@ -431,10 +431,10 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
         <Group title="精细采样与缓存">
             <Field label="Step Cache 阈值" value={creative.stepCacheThresh || ""} onChange={(v) => set({ stepCacheThresh: v })} placeholder="0.30" hint="TEA/taylor 相邻步相对 L1 复用阈值。" disabled={!supports("--step-cache-thresh")} />
             <Field label="Step Cache 外推系数" value={creative.stepCacheAlpha || ""} onChange={(v) => set({ stepCacheAlpha: v })} placeholder="-0.15" hint="taylor 外推系数，范围 -1 到 2。" disabled={!supports("--step-cache-alpha")} />
-            <Choice label="块级 KV 复用 --reuse" value={creative.reuse || ""} onChange={(v) => set({ reuse: v })} options={[["on", "on"], ["off", "off"]]} disabled={!supports("--reuse")} />
+            <Choice label="块级 KV 复用 --reuse" value={creative.reuse || ""} onChange={(v) => set({ reuse: v })} options={enumOptions("onoff_modes", [["on", "on"], ["off", "off"]])} disabled={!supports("--reuse")} />
             <Field label="复用块数 --reuse-blocks" value={creative.reuseBlocks || ""} onChange={(v) => set({ reuseBlocks: v })} placeholder="0" hint="0 关闭；与 ControlNet 冲突。" disabled={!supports("--reuse-blocks")} />
             <Field label="复用起始步 --reuse-anchor" value={creative.reuseAnchor || ""} onChange={(v) => set({ reuseAnchor: v })} placeholder="0" hint="此步之前不做块级复用。" disabled={!supports("--reuse-anchor")} />
-            <Choice label="复用调度 --reuse-schedule" value={creative.reuseSchedule || ""} onChange={(v) => set({ reuseSchedule: v })} options={[["adaptive", "adaptive"], ["flat", "flat"]]} disabled={!supports("--reuse-schedule")} />
+            <Choice label="复用调度 --reuse-schedule" value={creative.reuseSchedule || ""} onChange={(v) => set({ reuseSchedule: v })} options={enumOptions("reuse_schedule_modes", [["adaptive", "adaptive"], ["flat", "flat"]])} disabled={!supports("--reuse-schedule")} />
             <Field label="前缀噪声增强" value={creative.prefixNoiseAug || ""} onChange={(v) => set({ prefixNoiseAug: v })} placeholder="0.05" hint="固定视频前缀的噪声增强，范围 0 到 0.5；与画布/遮罩冲突。" disabled={!supports("--prefix-noise-aug")} />
             <Choice label="严格快速路径" value={creative.strictFastpath || ""} onChange={(v) => set({ strictFastpath: v })} options={[["on", "on（无法激活则报错）"], ["off", "off"]]} disabled={!supports("--strict-fastpath")} />
             <Field label="批量提示词 --guides" value={creative.guides || ""} onChange={(v) => set({ guides: v })} placeholder="guides.txt" hint="每行一条提示词，逐条渲染；不支持参考视频与分镜。" disabled={!supports("--guides")} />
