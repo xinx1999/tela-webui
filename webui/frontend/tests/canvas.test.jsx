@@ -167,6 +167,7 @@ describe("canvas payload builders", () => {
     const eight = buildCanvasVideoPayload({ models: MODELS, prompt: "x", steps: "8" });
     expect(eight.steps).toBe(8);
     expect(eight.loras).toEqual([]);
+    expect(buildCanvasVideoPayload({ models: MODELS, prompt: "x", steps: "7" }).steps).toBe(7);
 
     // 手选视频模型：不再自动挂 preset/LoRA，按模型文件名推断精度
     const manual = buildCanvasVideoPayload({
@@ -247,29 +248,33 @@ describe("canvas payload builders", () => {
       checkpoint: IMAGE_INT4.path,
       steps: "8",
       aspect: "4:3",
+      megapixels: "4",
       seconds: 5,
     });
     expect(resolveRememberedOptions("video", stored, MODELS)).toEqual({
       checkpoint: VIDEO_INT4.path,
-      steps: "",
+      steps: "7",
       aspect: "16:9",
+      megapixels: "1",
       seconds: 8,
     });
-    // 记错的模式（视频模型存进图片记忆）或模型已被移除：丢弃 checkpoint
-    expect(resolveRememberedOptions("image", { image: { checkpoint: VIDEO_INT4.path, aspect: "21:9" } }, MODELS))
-      .toEqual({ checkpoint: "", steps: "", aspect: "21:9", seconds: 5 });
+    // 记错的模式（视频模型存进图片记忆）或模型已被移除：丢弃 checkpoint，步数默认 6
+    expect(resolveRememberedOptions("image", { image: { checkpoint: VIDEO_INT4.path, aspect: "21:9", megapixels: "16" } }, MODELS))
+      .toEqual({ checkpoint: "", steps: "6", aspect: "21:9", megapixels: "16", seconds: 5 });
     expect(resolveRememberedOptions("video", { video: { checkpoint: "C:/models/gone.safetensors" } }, MODELS))
-      .toEqual({ checkpoint: "", steps: "", aspect: "16:9", seconds: 5 });
+      .toEqual({ checkpoint: "", steps: "6", aspect: "16:9", megapixels: "1", seconds: 5 });
     expect(resolveRememberedOptions("image", null, MODELS)).toEqual({
       checkpoint: "",
-      steps: "",
+      steps: "6",
       aspect: "1:1",
+      megapixels: "4",
       seconds: 5,
     });
     expect(resolveRememberedOptions("video", {}, MODELS)).toEqual({
       checkpoint: "",
-      steps: "",
+      steps: "6",
       aspect: "16:9",
+      megapixels: "1",
       seconds: 5,
     });
   });

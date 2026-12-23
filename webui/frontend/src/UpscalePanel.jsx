@@ -7,7 +7,7 @@ export const DEFAULT_CHAINED_UPSCALE = {
   upscaler: "",
   scale: "2",
   upscaler_quant: "auto",
-  upscaler_seed: "-1",
+  upscaler_seed: "",
   upscaler_vae: "",
   upscaler_detail: "1",
   upscaler_interval: "15",
@@ -198,11 +198,12 @@ export function UpscaleOptions({ creative, set, resolution }) {
             <span>种子</span>
             <input
               type="number"
-              min="-1"
-              value={creative.upscaleSeed ?? "123"}
+              min="0"
+              value={creative.upscaleSeed ?? ""}
+              placeholder="留空自动"
               onChange={(event) => set({ upscaleSeed: event.target.value })}
             />
-            <small>−1 表示随机。</small>
+            <small>留空自动/随机；支持 0 或正整数（Tela 超分不支持 −1）。</small>
           </label>
           <label className="settings-field">
             <span>显式 VAE / Flash decoder</span>

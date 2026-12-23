@@ -530,13 +530,18 @@ def concat_video_chunks(
     find_ffmpeg: Any = None,
     find_ffprobe: Any = None,
     should_cancel: Any = None,
+    label: str = "超分分段",
 ) -> None:
-    """Losslessly concatenate upscaled chunks, keeping the original audio track."""
+    """Losslessly concatenate chunks, keeping the original audio track.
+
+    Also used to assemble per-shot drama clips into one episode; ``label`` only
+    affects error messages.
+    """
     if not chunks:
-        raise ApiError("没有可拼接的超分分段。", 500)
+        raise ApiError(f"没有可拼接的{label}。", 500)
     ffmpeg = (find_ffmpeg or _find_ffmpeg)(settings)
     if not ffmpeg:
-        raise ApiError("找不到 ffmpeg，无法拼接超分分段。", 500)
+        raise ApiError(f"找不到 ffmpeg，无法拼接{label}。", 500)
     ffprobe = (find_ffprobe or _find_ffprobe)(settings, ffmpeg)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     temporary = output_path.with_name(f".{output_path.stem}.{secrets.token_hex(4)}.concat{output_path.suffix}")
@@ -585,7 +590,7 @@ def concat_video_chunks(
                 creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
             )
         except (OSError, subprocess.SubprocessError) as error:
-            raise ApiError(f"超分分段拼接异常：{error}", 500) from error
+            raise ApiError(f"{label}拼接异常：{error}", 500) from error
         stdout = stderr = ""
         while True:
             try:
@@ -598,18 +603,18 @@ def concat_video_chunks(
                         process.wait(timeout=5)
                     except subprocess.SubprocessError:
                         process.kill()
-                    raise ApiError("超分分段拼接已取消。", 409)
+                    raise ApiError(f"{label}拼接已取消。", 409)
                 continue
         if process.returncode != 0:
             detail = (stderr or stdout or "").strip()
             if len(detail) > 500:
                 detail = detail[-500:]
-            raise ApiError(f"超分分段拼接失败：{detail or f'退出码 {process.returncode}'}", 500)
+            raise ApiError(f"{label}拼接失败：{detail or f'退出码 {process.returncode}'}", 500)
         if not temporary.is_file() or temporary.stat().st_size <= 0:
-            raise ApiError("超分分段拼接未生成输出文件。", 500)
+            raise ApiError(f"{label}拼接未生成输出文件。", 500)
         os.replace(temporary, output_path)
     except (OSError, subprocess.SubprocessError) as error:
-        raise ApiError(f"超分分段拼接异常：{error}", 500) from error
+        raise ApiError(f"{label}拼接异常：{error}", 500) from error
     finally:
         for path in (temporary, list_path):
             try:

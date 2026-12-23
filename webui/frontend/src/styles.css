@@ -20,9 +20,29 @@
   --warn: #f0b35e;
   --error: #ef6f6f;
   --mono: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+  color-scheme: dark;
+  --scrollbar-thumb: rgba(123, 138, 149, 0.42);
+  --scrollbar-thumb-hover: rgba(63, 224, 180, 0.55);
+  --scrollbar-thumb-active: rgba(63, 224, 180, 0.78);
 }
 
 * { box-sizing: border-box; }
+
+/* ===== 全局统一滚动条：细轨道、透明底、圆角滑块，悬停时透出主题色 ===== */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  min-width: 36px; min-height: 36px;
+  border: 2px solid transparent; border-radius: 999px;
+  background: var(--scrollbar-thumb); background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover { background: var(--scrollbar-thumb-hover); background-clip: content-box; }
+::-webkit-scrollbar-thumb:active { background: var(--scrollbar-thumb-active); background-clip: content-box; }
+::-webkit-scrollbar-corner { background: transparent; }
+/* Firefox 等不支持 ::-webkit-scrollbar 的引擎走标准属性回退 */
+@supports not selector(::-webkit-scrollbar) {
+  * { scrollbar-width: thin; scrollbar-color: var(--scrollbar-thumb) transparent; }
+}
 
 html, body, #root { height: 100%; margin: 0; overflow: hidden; }
 
@@ -450,7 +470,7 @@ input, select, textarea { font-family: inherit; }
 .prompt-field-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .prompt-expand-button { background: none; border: none; padding: 0; color: var(--accent); font-size: 11px; cursor: pointer; }
 .prompt-expand-button:hover { text-decoration: underline; }
-.prompt-viewer-backdrop { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: 24px; background: rgba(2,5,8,.8); backdrop-filter: blur(4px); animation: confirm-fade .16s ease; }
+.prompt-viewer-backdrop { position: fixed; inset: 0; z-index: 180; display: grid; place-items: center; padding: 24px; background: rgba(2,5,8,.8); backdrop-filter: blur(4px); animation: confirm-fade .16s ease; }
 .prompt-viewer-card { width: min(820px, 94vw); max-height: 88vh; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--border); border-radius: 14px; box-shadow: 0 20px 60px rgba(0,0,0,.55); overflow: hidden; }
 .prompt-viewer-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 16px 20px; border-bottom: 1px solid var(--border-soft); }
 .prompt-viewer-head h3 { margin: 0 0 3px; font-size: 14px; font-weight: 640; }
@@ -591,8 +611,6 @@ input, select, textarea { font-family: inherit; }
 }
 .ui-select-search input::placeholder { color: var(--faint); }
 .ui-select-options { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-.ui-select-options::-webkit-scrollbar { width: 6px; }
-.ui-select-options::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
 .ui-select-option {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   padding: 7px 8px; border-radius: 6px;
@@ -690,11 +708,46 @@ input, select, textarea { font-family: inherit; }
 }
 .advanced-block summary::-webkit-details-marker, .command-block summary::-webkit-details-marker { display: none; }
 .advanced-body, .command-block .body { padding: 4px 14px 14px; }
+.advanced-body { display: flex; flex-direction: column; gap: 12px; }
 
-.advanced-group { margin-top: 14px; }
-.advanced-group h3 { margin: 0 0 8px; color: #7fae9f; font-size: 11px; font-weight: 640; letter-spacing: 0.08em; text-transform: uppercase; }
-.advanced-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.advanced-grid .form-field { margin-bottom: 10px; }
+.advanced-group {
+  margin-top: 0;
+  padding: 14px;
+  border: 1px solid var(--border-soft);
+  border-radius: 12px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, .028), rgba(255, 255, 255, .008)),
+    var(--bg-soft);
+}
+.advanced-group h3 {
+  display: flex; align-items: center; gap: 8px;
+  margin: 0 0 13px; color: #8fc4b4; font-size: 11px; font-weight: 680;
+  letter-spacing: 0.08em; text-transform: uppercase;
+}
+.advanced-group h3::before {
+  content: ""; flex: none; width: 3px; height: 12px; border-radius: 2px;
+  background: linear-gradient(180deg, var(--accent), var(--accent-border));
+}
+.advanced-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 16px; align-items: start; }
+.advanced-grid .form-field { margin-bottom: 0; min-width: 0; }
+.advanced-grid .form-field label { color: var(--text-soft); flex-wrap: wrap; }
+.advanced-grid .form-field small { font-size: 11px; line-height: 1.5; }
+.advanced-grid > .switch-row,
+.advanced-grid > .advanced-switch { grid-column: 1 / -1; }
+.advanced-grid .span-2 { grid-column: span 2; }
+.advanced-grid .span-full { grid-column: 1 / -1; }
+.advanced-grid .advanced-textarea { font-family: var(--mono); font-size: 11.5px; line-height: 1.6; }
+.advanced-grid .advanced-textarea::placeholder { color: var(--faint); opacity: .85; }
+.advanced-grid.lora-grid { grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.7fr) minmax(0, 1.05fr); }
+.field-code {
+  margin-left: 4px; padding: 1px 5px; border: 1px solid var(--border-soft); border-radius: 4px;
+  background: var(--bg); color: var(--faint); font-family: var(--mono); font-size: 10px; font-weight: 500;
+  letter-spacing: 0; text-transform: none; vertical-align: 1px;
+}
+@media (max-width: 720px) {
+  .advanced-grid, .advanced-grid.lora-grid { grid-template-columns: 1fr; }
+  .advanced-grid .span-2, .advanced-grid .span-full { grid-column: 1 / -1; }
+}
 .selected-option-row {
   grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between;
   gap: 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: #090d11;
@@ -847,7 +900,8 @@ input, select, textarea { font-family: inherit; }
 .lora-modifier-hint { margin-top: 7px; padding: 7px 8px; border: 1px solid var(--border-soft); border-radius: 6px; background: var(--panel-deep); color: var(--faint); font-size: 10.5px; line-height: 1.5; }
 .form-field input:disabled, .form-field select:disabled { opacity: .42; cursor: not-allowed; }
 
-.stage-panel { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+/* 不压缩 stage-panel：面板高度不足时由 monitor-column 滚动，避免 .panel 的 overflow:clip 裁掉底部操作按钮。 */
+.stage-panel { display: flex; flex-direction: column; flex: 1 0 auto; min-height: 0; }
 .stage-viewport { flex: 1; min-height: 240px; display: grid; grid-template-rows: minmax(0, 1fr); place-items: center; overflow: hidden; background: #060a0d; border-top: 1px solid var(--border-soft); border-bottom: 1px solid var(--border-soft); }
 .stage-viewport img, .stage-viewport video { display: block; width: 100%; height: 100%; min-width: 0; min-height: 0; object-fit: contain; border-radius: 8px; }
 .stage-empty { text-align: center; color: var(--faint); }
@@ -1687,9 +1741,9 @@ input, select, textarea { font-family: inherit; }
   display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px;
   margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border-soft);
 }
-.preflight-estimate > div { display: flex; flex-direction: column; gap: 3px; }
+.preflight-estimate > div { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .preflight-estimate span { color: var(--faint); font-size: 10.5px; }
-.preflight-estimate strong { color: var(--text-soft); font-family: var(--mono); font-size: 11.5px; }
+.preflight-estimate strong { color: var(--text-soft); font-family: var(--mono); font-size: 11.5px; line-height: 1.5; min-width: 0; overflow-wrap: anywhere; word-break: break-word; white-space: normal; }
 .preflight-history { margin-top: 8px; color: var(--faint); font-size: 11px; }
 .preflight-memory { display: flex; align-items: flex-start; gap: 10px; margin: 0 0 10px; padding: 10px 12px; border: 1px solid var(--border-soft); border-radius: 10px; background: var(--bg); }
 .preflight-memory[data-level="ok"] { border-color: var(--accent-border); }
@@ -1809,11 +1863,8 @@ input, select, textarea { font-family: inherit; }
 .refmod-list {
   display: flex; flex-direction: column; gap: 8px;
   flex: 1; min-height: 120px; overflow-y: auto; overflow-x: hidden;
-  padding-right: 4px; scrollbar-width: thin; scrollbar-color: var(--border) transparent;
+  padding-right: 4px;
 }
-.refmod-list::-webkit-scrollbar { width: 7px; }
-.refmod-list::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
-.refmod-list::-webkit-scrollbar-track { background: transparent; }
 .refmod-row {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
   padding: 10px; border: 1px solid var(--border-soft); border-radius: 9px;

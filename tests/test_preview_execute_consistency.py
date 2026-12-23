@@ -39,8 +39,8 @@ class PreviewExecuteConsistencyTests(unittest.TestCase):
         self.lora.write_bytes(b"lora")
         self.controlnet = self.models_dir / "model_patches" / "cn.safetensors"
         self.controlnet.write_bytes(b"cn")
-        self.output_dir = self.root / "outputs"
-        self.output_dir.mkdir()
+        self.output_dir = self.root / "outputs" / "studio"
+        self.output_dir.mkdir(parents=True)
         self.checkpoint = self.root / "checkpoint.safetensors"
         header = json.dumps(
             {
@@ -62,7 +62,7 @@ class PreviewExecuteConsistencyTests(unittest.TestCase):
         self.settings = {
             "tela_path": str(self.executable),
             "models_dir": str(self.models_dir),
-            "output_dir": str(self.output_dir),
+            "output_dir": str(self.output_dir.parent),
             "offline": True,
         }
 

@@ -163,8 +163,8 @@ export function CreatorStepReview({ activeWorkflow, alignedFrames, creative, eff
                       <div><span>CFG / SEED</span><strong>{previewMeta.effective.cfg} · {Number(previewMeta.effective.seed) === -1 ? "随机" : previewMeta.effective.seed}</strong></div>
                       <div><span>量化</span><strong>{previewMeta.effective.quant?.length ? previewMeta.effective.quant.join(" ") : "默认"}</strong></div>
                       <div><span>音频 / Spark</span><strong>{previewMeta.effective.audio || "—"} · {previewMeta.effective.spark ? "开" : "关"}</strong></div>
-                      <div><span>LoRA</span><strong>{previewMeta.effective.loras?.length ? previewMeta.effective.loras.map((item) => `${item.name}${item.modifier ? `（${item.modifier}）` : ""} ×${item.strength}`).join("、") : "未启用"}</strong></div>
-                      <div><span>超分</span><strong>{previewMeta.effective.upscaler || previewMeta.effective.latent_upscaler || "关闭"}</strong></div>
+                      <div><span>LoRA</span><strong title={previewMeta.effective.loras?.length ? previewMeta.effective.loras.map((item) => `${item.name}${item.modifier ? `（${item.modifier}）` : ""} ×${item.strength}`).join("、") : "未启用"}>{previewMeta.effective.loras?.length ? previewMeta.effective.loras.map((item) => `${item.name}${item.modifier ? `（${item.modifier}）` : ""} ×${item.strength}`).join("、") : "未启用"}</strong></div>
+                      <div><span>超分</span><strong title={previewMeta.effective.upscaler || previewMeta.effective.latent_upscaler || "关闭"}>{previewMeta.effective.upscaler || previewMeta.effective.latent_upscaler || "关闭"}</strong></div>
                       {previewMeta.effective.color_match ? (
                         <div><span>色彩匹配</span><strong>{previewMeta.effective.color_match}</strong></div>
                       ) : null}

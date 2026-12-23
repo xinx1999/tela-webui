@@ -69,6 +69,37 @@ class DramaProjectTests(unittest.TestCase):
             self.assertEqual([item["title"] for item in store.list()], ["雨夜短剧 2"])
             self.assertTrue(store.delete(created["id"])["ok"])
 
+    def test_project_store_round_trip_keeps_chained_upscale_config(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            store = DramaProjectStore(Path(temporary))
+            created = store.create({
+                "title": "超分短剧",
+                "model": {"checkpoint": "m.safetensors"},
+                "chained_upscale": {
+                    "enabled": True,
+                    "upscaler": "relayvsr",
+                    "scale": "4",
+                    "upscaler_seed": "7",
+                    "upscaler_detail": "0.8",
+                    "chunk_enabled": False,
+                    "chunk_seconds": "20",
+                    "chunk_threshold": "50",
+                },
+            })
+            self.assertTrue(created["chained_upscale"]["enabled"])
+            self.assertEqual(created["chained_upscale"]["upscaler"], "relayvsr")
+            self.assertEqual(created["chained_upscale"]["scale"], "4")
+            self.assertEqual(created["chained_upscale"]["upscaler_seed"], "7")
+            self.assertEqual(created["chained_upscale"]["upscaler_detail"], "0.8")
+            self.assertFalse(created["chained_upscale"]["chunk_enabled"])
+            self.assertEqual(created["chained_upscale"]["chunk_seconds"], "20")
+
+            loaded = store.get(created["id"])
+            self.assertEqual(loaded["chained_upscale"]["upscaler"], "relayvsr")
+            legacy = store.create({"title": "旧项目", "model": {"checkpoint": "m.safetensors"}})
+            self.assertFalse(legacy["chained_upscale"]["enabled"])
+            self.assertEqual(legacy["chained_upscale"]["scale"], "2")
+
     def test_update_holds_store_lock_during_read_and_normalize(self) -> None:
         from webui import drama as drama_module
 
@@ -169,6 +200,34 @@ class DramaSeriesTests(unittest.TestCase):
 
 
 class PreflightAggregationTests(unittest.TestCase):
+    def test_chained_upscale_requires_a_model_when_enabled(self) -> None:
+        from webui.drama import validate_drama_project
+
+        base = {
+            "model": {"checkpoint": "m.safetensors"},
+            "style": "统一风格",
+            "shots": [{"prompt": "镜1"}],
+            "extensions": [],
+        }
+        missing = validate_drama_project({
+            **base,
+            "chained_upscale": {"enabled": True, "upscaler": ""},
+        })
+        self.assertFalse(missing["ok"])
+        self.assertTrue(any("超分模型" in error for error in missing["errors"]))
+
+        ready = validate_drama_project({
+            **base,
+            "chained_upscale": {"enabled": True, "upscaler": "relayvsr"},
+        })
+        self.assertTrue(ready["ok"], ready["errors"])
+
+        off = validate_drama_project({
+            **base,
+            "chained_upscale": {"enabled": False, "upscaler": ""},
+        })
+        self.assertTrue(off["ok"], off["errors"])
+
     def test_missing_refs_are_aggregated_not_repeated_per_shot(self) -> None:
         from webui.drama import validate_drama_project
 
@@ -213,6 +272,101 @@ class PreflightAggregationTests(unittest.TestCase):
             # 磁盘本身没被这次预检改动。
             self.assertEqual(store.get(saved["id"])["shots"][0]["prompt"], "")
 
+
+
+class PerShotRenderFieldTests(unittest.TestCase):
+    def test_project_store_keeps_fingerprint_queue_and_state_carry(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            store = DramaProjectStore(Path(temporary))
+            created = store.create({
+                "title": "逐镜短剧",
+                "state_carry": "上一集结尾在雨里",
+                "model": {"checkpoint": "m.safetensors"},
+                "render_queue": ["shot-2", "shot-3"],
+                "shots": [
+                    {
+                        "prompt": "镜一",
+                        "status": "rendered",
+                        "output_path": "C:/uploads/asset-1.mp4",
+                        "output_fingerprint": "fp-1",
+                    },
+                    {"prompt": "镜二"},
+                ],
+            })
+            self.assertEqual(created["state_carry"], "上一集结尾在雨里")
+            self.assertEqual(created["render_queue"], ["shot-2", "shot-3"])
+            self.assertEqual(created["shots"][0]["output_fingerprint"], "fp-1")
+            self.assertEqual(created["shots"][1]["output_fingerprint"], "")
+            loaded = store.get(created["id"])
+            self.assertEqual(loaded["render_queue"], ["shot-2", "shot-3"])
+            self.assertEqual(loaded["shots"][0]["output_fingerprint"], "fp-1")
+
+    def test_assemble_requires_every_shot_clip(self) -> None:
+        from types import SimpleNamespace
+        from webui.server import App
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            uploads = root / "uploads"
+            uploads.mkdir()
+            store = DramaProjectStore(root)
+            created = store.create({
+                "title": "拼接检查",
+                "model": {"checkpoint": "m.safetensors"},
+                "shots": [{"prompt": "镜一"}, {"prompt": "镜二"}],
+            })
+            fake = SimpleNamespace(
+                drama=store,
+                settings=SimpleNamespace(snapshot=lambda: {}),
+            )
+            with patch("webui.server.UPLOADS_DIR", uploads), patch(
+                "webui.server.concat_video_chunks"
+            ) as concat:
+                result = App.assemble_drama_video(fake, created["id"])
+                self.assertEqual(result["status"], "missing")
+                self.assertEqual(len(result["missing"]), 2)
+                self.assertIn("缺失", result["detail"])
+                concat.assert_not_called()
+
+    def test_assemble_concatenates_shot_clips_in_order(self) -> None:
+        from types import SimpleNamespace
+        from webui.server import App
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            drama_out = root / "output" / "drama"
+            drama_out.mkdir(parents=True)
+            clips = []
+            for index in (1, 2):
+                path = drama_out / f"asset-{index}.mp4"
+                path.write_bytes(b"fake-mp4")
+                clips.append(path)
+            store = DramaProjectStore(root)
+            created = store.create({
+                "title": "拼接成片",
+                "model": {"checkpoint": "m.safetensors"},
+                "shots": [
+                    {"prompt": "镜一", "output_path": str(clips[0])},
+                    {"prompt": "镜二", "output_path": str(clips[1])},
+                ],
+            })
+            fake = SimpleNamespace(
+                drama=store,
+                settings=SimpleNamespace(snapshot=lambda: {"output_dir": str(root / "output")}),
+            )
+
+            def fake_concat(chunks, output_path, settings, **kwargs):
+                self.assertEqual(chunks, clips)
+                self.assertEqual(kwargs.get("label"), "短剧镜头")
+                output_path.write_bytes(b"joined")
+
+            with patch(
+                "webui.server.concat_video_chunks", side_effect=fake_concat
+            ):
+                result = App.assemble_drama_video(fake, created["id"])
+            self.assertEqual(result["shots"], 2)
+            self.assertEqual(result["url"], "/api/output/drama/" + result["name"])
+            self.assertTrue((drama_out / result["name"]).is_file())
 
 
 class KeyframeFieldTests(unittest.TestCase):

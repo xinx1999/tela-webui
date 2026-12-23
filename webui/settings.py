@@ -307,7 +307,7 @@ class SettingsStore:
         return {
             "tela_path": self._default_tela(),
             "models_dir": os.path.abspath(os.path.expanduser(models_dir)),
-            "output_dir": str(DATA_DIR / "outputs"),
+            "output_dir": str(DATA_DIR / "output"),
             "offline": os.environ.get("TELA_OFFLINE", "") == "1",
             "device": os.environ.get("TELA_DEVICE", "0"),
             "vram_budget": os.environ.get("TELA_VRAM_BUDGET", ""),

@@ -16,13 +16,15 @@ import {
   buildExtensionPayload,
   buildKeyframePayload,
   buildSingleShotPayload,
-  buildStoryboardPayload,
   createDramaProject,
   createEpisodeFromProject,
   createExtension,
   createShot,
   dramaAssetReadiness,
+  dramaJobLabel,
   patchDramaProjectForJob,
+  planDramaJobBatch,
+  planDramaRender,
   projectFromExample,
   projectFromJob,
   quickVideoModel,
@@ -112,6 +114,9 @@ export function DramaStudio({
   const saveCountRef = useRef(0);
   const checkProjectRef = useRef(null);
   const handlingRef = useRef(new Set());
+  const continueQueueRef = useRef(null);
+  const assembleResumeRef = useRef("");
+  const queueResumeRef = useRef("");
   const processedImportRef = useRef("");
   const dirtyRef = useRef(false);
   const pageRef = useRef(null);
@@ -390,14 +395,10 @@ export function DramaStudio({
       );
       setPreflight(payload);
       if (!full) return payload;
-      // 进一步用 /api/precheck 校验真正要提交的渲染 payload（整集 / 单镜 / 续写）。
+      // 进一步用 /api/precheck 校验真正要提交的渲染 payload（逐镜 / 续写）。
+      // B 方案下整集由逐镜任务 + 拼接组成，不再提交整集 --shots 载荷。
       const checks = [];
       if (Array.isArray(snapshot.shots) && snapshot.shots.length) {
-        try {
-          checks.push({ label: "整集渲染", payload: buildStoryboardPayload(snapshot) });
-        } catch (error) {
-          checks.push({ label: "整集渲染", error: error.message });
-        }
         if (snapshot.shots.length <= 12) {
           for (const shot of snapshot.shots) {
             const name = shot.title || shot.name || `分镜 ${shot.number || snapshot.shots.indexOf(shot) + 1}`;
@@ -638,7 +639,30 @@ export function DramaStudio({
           return;
         }
       }
-      const next = patchDramaProjectForJob(base, watch, job, adopted);
+      let next = patchDramaProjectForJob(base, watch, job, adopted);
+      // 逐镜渲染队列：完成一个镜头就出队并推进下一个；失败/取消则终止队列，
+      // 已完成的镜头片段与指纹都保留，下次点「生成短剧成片」会自动只补缺失镜头。
+      const queue = Array.isArray(next.render_queue) ? next.render_queue : [];
+      const inQueue = watch.type === "shot" && queue.includes(watch.targetId);
+      const advance = inQueue && job.status === "completed";
+      if (inQueue) {
+        next = {
+          ...next,
+          render_queue: advance ? queue.filter((id) => id !== watch.targetId) : [],
+          ...(advance ? {} : { render_status: job.status }),
+        };
+        if (!advance) {
+          // 整集一次性入队后，某镜失败要把后面还在排队/运行的任务一并停掉，
+          // 避免它们继续跑（chain 依赖已断）或白占显存。
+          const jobMap = next.render_job_ids || {};
+          const rest = queue.filter((id) => id !== watch.targetId && jobMap[id]);
+          if (rest.length) {
+            await Promise.all(rest.map((id) => postJson(
+              `/api/jobs/${encodeURIComponent(jobMap[id])}/cancel`, {}
+            ).catch(() => null)));
+          }
+        }
+      }
       const revision = revisionRef.current;
       if (projectRef.current?.id === watch.projectId) {
         projectRef.current = next;
@@ -680,7 +704,22 @@ export function DramaStudio({
           : "短剧成片已生成。";
         toast(label, "success", 5200);
       } else {
-        toast(`短剧任务${statusText(job.status)}：${job.error || job.id}`, "error", 7000);
+        const stage2Failed = job.status === "failed"
+          && job.stage1_output_available
+          && job.stage2_retry_available;
+        if (stage2Failed) {
+          toast(
+            `第二阶段超分失败，第一阶段成片已保留；可在任务日志里点「只重跑阶段 2」。${job.error ? `（${job.error}）` : ""}`,
+            "error",
+            9000
+          );
+        } else {
+          toast(`短剧任务${statusText(job.status)}：${job.error || job.id}`, "error", 7000);
+        }
+      }
+      // 队列推进放在 watcher 收尾之后，避免旧 watcher 的移除影响新任务监听。
+      if (advance) {
+        await continueQueueRef.current?.(next);
       }
     } catch (error) {
       if (progressKey) {
@@ -1251,6 +1290,148 @@ export function DramaStudio({
     });
   }, [setCurrentProject]);
 
+  /**
+   * B 方案逐镜队列：整集镜头在 submitStoryboard 里一次性按分镜顺序提交，
+   * 服务端单 worker FIFO 严格逐镜执行，chain 镜头的首帧由服务端在本镜真正
+   * 开始前从上一镜成片抽取，衔接不会因排队错乱。这里只负责队空后拼接成片，
+   * 以及为刷新/中断的旧项目补提交缺失的队首镜头。
+   * 已生成且指纹一致的镜头不会进入队列。
+   */
+  const continueDramaQueue = useCallback(async (snapshot) => {
+    const current = snapshot || projectRef.current;
+    if (!current?.id) return;
+    const queue = Array.isArray(current.render_queue) ? current.render_queue : [];
+    // 队列清空后拼成整集；整集 URL 只写项目级字段，不覆盖任何单镜片段。
+    if (!queue.length) {
+      assembleResumeRef.current = `${current.id}:assembling`;
+      let finished = { ...current, render_status: "assembling", render_queue: [] };
+      setCurrentProject(finished, { markDirty: false });
+      await persistNow(finished, { quiet: true });
+      try {
+        const result = await postJson(
+          `/api/drama/projects/${encodeURIComponent(current.id)}/assemble`,
+          {}
+        );
+        if (result.status === "missing" && Array.isArray(result.missing) && result.missing.length) {
+          // 成片文件被清理或 adopt 产物丢失：只把缺失镜头重新入队，不重跑已存在的片段。
+          const retry = {
+            ...finished,
+            render_output_url: "",
+            render_status: "queued",
+            render_queue: result.missing,
+          };
+          setCurrentProject(retry, { markDirty: false });
+          await persistNow(retry, { quiet: true });
+          toast(result.detail || "部分镜头成片缺失，正在自动补齐。", "warning", 6200);
+          await continueDramaQueue(retry);
+          return;
+        }
+        finished = {
+          ...finished,
+          render_output_url: result.url || "",
+          render_status: "completed",
+          render_queue: [],
+        };
+        toast("短剧成片已生成，可在项目成片处预览和下载。", "success", 5200);
+      } catch (error) {
+        finished = { ...finished, render_status: "failed", render_queue: [] };
+        toast(`成片拼接失败：${error.message}`, "error", 7200);
+      }
+      setCurrentProject(finished, { markDirty: false });
+      await persistNow(finished, { quiet: true });
+      return;
+    }
+    const shotId = queue[0];
+    const jobMap = current.render_job_ids || {};
+    // 整集一次性入队后队首已有任务，等 watcher 推进即可，绝不重复提交，
+    // 也就不会出现「生成一个再排下一个」导致插队或衔接错乱。
+    if (jobMap[shotId]) return;
+    const index = (current.shots || []).findIndex((item) => item.id === shotId);
+    const shot = index >= 0 ? current.shots[index] : null;
+    if (!shot) {
+      const skipped = { ...current, render_queue: queue.slice(1) };
+      setCurrentProject(skipped, { markDirty: false });
+      await persistNow(skipped, { quiet: true });
+      await continueDramaQueue(skipped);
+      return;
+    }
+    // 兼容刷新/提交中断的旧项目：只补提交队首这一个镜头，其余沿用原映射。
+    const previous = index > 0 ? current.shots[index - 1] : null;
+    let firstFrameFromJob = "";
+    if (shot.chain !== false && previous) {
+      firstFrameFromJob = jobMap[previous.id] || String(previous.source_job_id || "");
+    }
+    queueResumeRef.current = `${current.id}:${shotId}`;
+    const payload = buildSingleShotPayload(current, shot, {
+      dramaLabel: dramaJobLabel(current).label,
+      shotIndex: index + 1,
+      shotTotal: current.shots.length,
+      firstFrameFromJob,
+    });
+    const job = await postJson("/api/jobs", payload);
+    const next = {
+      ...current,
+      render_job_id: job.id,
+      render_job_ids: { ...jobMap, [shotId]: job.id },
+      render_status: "running",
+      shots: current.shots.map((item) => (
+        item.id === shotId ? { ...item, status: "queued", job_id: job.id } : item
+      )),
+    };
+    setCurrentProject(next, { markDirty: false });
+    addWatchers([{
+      key: `${job.id}:shot:${shotId}`,
+      jobId: job.id,
+      projectId: current.id,
+      type: "shot",
+      targetId: shotId,
+    }]);
+    await persistNow(next, { quiet: true });
+    toast(`镜头 ${index + 1} 已补入生成队列（${queue.length} 镜待生成）。`, "success", 4200);
+  }, [addWatchers, persistNow, setCurrentProject]);
+
+  continueQueueRef.current = continueDramaQueue;
+
+  // 刷新或中断正好落在拼接阶段 / 队首提交前时，自动续上逐镜队列。
+  useEffect(() => {
+    const current = projectRef.current;
+    if (!current?.id || current.render_output_url) return;
+    const queue = current.render_queue || [];
+    if (!["queued", "running", "assembling"].includes(current.render_status)) return;
+    if (!queue.length) {
+      if (current.render_status !== "assembling") return;
+      const key = `${current.id}:assembling`;
+      if (assembleResumeRef.current === key) return;
+      assembleResumeRef.current = key;
+      continueQueueRef.current?.(current);
+      return;
+    }
+    const head = queue[0];
+    const jobMap = current.render_job_ids || {};
+    // 一次性入队模式：任务已全部在服务端队列里，刷新后只需把 watcher 补齐，
+    // 绝不再提交任务，顺序与衔接完全交给服务端 FIFO 保证。
+    if (jobMap[head]) {
+      const missing = queue
+        .filter((id) => jobMap[id])
+        .map((id) => ({
+          key: `${jobMap[id]}:shot:${id}`,
+          jobId: jobMap[id],
+          projectId: current.id,
+          type: "shot",
+          targetId: id,
+        }))
+        .filter((item) => !watchersRef.current.some((watch) => watch.key === item.key));
+      if (missing.length) addWatchers(missing);
+      return;
+    }
+    // 队首还没有任务 id，说明上一次提交在入队后被打断。
+    if ((current.shots || []).find((item) => item.id === head)?.job_id) return;
+    const key = `${current.id}:${head}`;
+    if (queueResumeRef.current === key) return;
+    queueResumeRef.current = key;
+    continueQueueRef.current?.(current);
+  }, [addWatchers, project?.id, project?.render_status, project?.render_queue, project?.render_output_url]);
+
   const submitStoryboard = useCallback(() => {
     runBusy("storyboard-render", async () => {
       const current = projectRef.current;
@@ -1259,28 +1440,189 @@ export function DramaStudio({
       if (finalCheck && !finalCheck.ok) {
         throw new Error(`提交前检查未通过：${(finalCheck.errors || []).slice(0, 3).join(" ")}`);
       }
-      const payload = buildStoryboardPayload(current);
-      const job = await postJson("/api/jobs", payload);
-      const latest = projectRef.current;
+      const plan = planDramaRender(current);
+      if (!plan.total) throw new Error("至少添加一个分镜后才能生成。");
+      const batch = planDramaJobBatch(current, plan);
+      // 先校验一次单镜载荷，参数问题在入队前就暴露，而不是排队到该镜才失败。
+      if (batch.length) {
+        buildSingleShotPayload(current, batch[0].shot, {
+          dramaLabel: batch[0].label,
+          shotIndex: batch[0].shotIndex,
+          shotTotal: batch[0].shotTotal,
+        });
+      }
+      // 按分镜顺序一次性全部提交：服务端是单 worker FIFO 队列，提交顺序即执行顺序。
+      const jobIds = {};
+      const watches = [];
+      for (const entry of batch) {
+        const upstream = entry.chainFrom
+          ? (entry.chainFrom.pendingShotId
+            ? jobIds[entry.chainFrom.pendingShotId] || ""
+            : entry.chainFrom.jobId)
+          : "";
+        const payload = buildSingleShotPayload(current, entry.shot, {
+          dramaLabel: entry.label,
+          shotIndex: entry.shotIndex,
+          shotTotal: entry.shotTotal,
+          firstFrameFromJob: upstream,
+        });
+        const job = await postJson("/api/jobs", payload);
+        jobIds[entry.shotId] = job.id;
+        watches.push({
+          key: `${job.id}:shot:${entry.shotId}`,
+          jobId: job.id,
+          projectId: current.id,
+          type: "shot",
+          targetId: entry.shotId,
+        });
+      }
+      const pendingSet = new Set(plan.pending);
       const next = {
-        ...latest,
-        render_job_id: job.id,
-        render_status: "queued",
+        ...current,
+        render_queue: plan.pending,
+        render_job_ids: jobIds,
+        render_job_id: batch.length ? jobIds[batch[0].shotId] : current.render_job_id,
+        render_status: "running",
         render_output_url: "",
-        shots: latest.shots.map((shot) => ({ ...shot, status: "queued", job_id: job.id })),
+        shots: current.shots.map((shot) => (
+          pendingSet.has(shot.id) ? { ...shot, status: "queued", job_id: jobIds[shot.id] || "" } : shot
+        )),
       };
-      setCurrentProject(next);
-      addWatchers([{
-        key: `${job.id}:render:${latest.id}`,
-        jobId: job.id,
-        projectId: latest.id,
-        type: "render",
-        targetId: latest.id,
-      }]);
+      queueResumeRef.current = "";
+      setCurrentProject(next, { markDirty: false });
+      addWatchers(watches);
       await persistNow(next, { quiet: true });
-      toast(`短剧成片任务 ${job.id} 已加入队列。`, "success", 5200);
+      if (!batch.length) {
+        toast(`全部 ${plan.reusableCount} 个镜头均已成片，直接拼接整集。`, "success", 5200);
+        await continueDramaQueue(next);
+        return;
+      }
+      const first = batch[0].shotIndex;
+      const last = batch[batch.length - 1].shotIndex;
+      toast(
+        `${batch[0].label}：已按镜头顺序一次性排入 ${batch.length} 个任务（第 ${first}~${last}/${next.shots.length} 镜），`
+        + "服务端严格逐个执行，衔接镜头自动取上一镜尾帧。",
+        "success", 7200
+      );
     });
-  }, [addWatchers, checkProject, persistNow, runBusy, settings?.tela_exists, setCurrentProject]);
+  }, [addWatchers, checkProject, continueDramaQueue, persistNow, runBusy, settings?.tela_exists, setCurrentProject]);
+
+  const redrawAllShots = useCallback(() => {
+    runBusy("storyboard-redraw", async () => {
+      const current = projectRef.current;
+      if (!current?.shots?.length) throw new Error("没有可重绘的镜头。");
+      const next = {
+        ...current,
+        render_output_url: "",
+        render_status: "",
+        render_queue: [],
+        render_job_ids: {},
+        shots: current.shots.map((shot) => ({
+          ...shot,
+          status: "draft",
+          job_id: "",
+          output_url: "",
+          output_path: "",
+          output_name: "",
+          output_fingerprint: "",
+          source_job_id: "",
+        })),
+      };
+      setCurrentProject(next, { markDirty: false });
+      await persistNow(next, { quiet: true });
+      toast("已清空全部镜头成片，将全部重新生成。", "success", 4200);
+      await submitStoryboard();
+    });
+  }, [persistNow, runBusy, setCurrentProject, submitStoryboard]);
+
+  /** 只清项目级成片引用，不动各镜头片段，也不删磁盘文件。 */
+  const clearRenderOutput = useCallback(() => {
+    const current = projectRef.current;
+    if (!current?.render_output_url) return;
+    if (current.render_queue?.length
+      || ["submitting", "queued", "running", "assembling"].includes(current.render_status)) {
+      toast("正在生成短剧成片，请等任务结束后再移除。", "warning");
+      return;
+    }
+    setConfirmDialog({
+      title: "移除项目成片",
+      message: "确定要移除项目成片引用吗？",
+      detail: "只清除项目级的成片 URL 与任务记录，磁盘文件和各镜头片段都保留；之后可重新点「生成短剧成片」拼接。",
+      confirmLabel: "确认移除",
+      cancelLabel: "取消",
+      tone: "danger",
+      onConfirm: async () => {
+        try {
+          const next = {
+            ...current,
+            render_output_url: "",
+            render_job_id: "",
+            render_status: "",
+            render_queue: [],
+          };
+          setCurrentProject(next, { markDirty: false });
+          await persistNow(next, { quiet: true });
+          toast("已移除项目成片引用，镜头片段保持不变。", "success", 4200);
+        } catch (error) {
+          toast(error.message, "error", 6500);
+        } finally {
+          setConfirmDialog(null);
+        }
+      },
+    });
+  }, [persistNow, setCurrentProject]);
+
+  /** 清掉单镜引用；后续 chain 镜头上游已变，指纹一并失效以便规划自动补跑。 */
+  const clearShotOutput = useCallback((shotId) => {
+    const current = projectRef.current;
+    const index = current?.shots.findIndex((item) => item.id === shotId) ?? -1;
+    if (!current || index < 0 || !current.shots[index].output_url) return;
+    if (current.render_queue?.includes(shotId)) {
+      toast("这一镜正在生成中，请等任务结束后再移除。", "warning");
+      return;
+    }
+    setConfirmDialog({
+      title: "移除本镜成片",
+      message: `确定要移除镜头 ${index + 1} 的成片引用吗？`,
+      detail: "只清除项目里的引用与生成指纹，磁盘上的视频文件保留；后续衔接镜头会因此失效并在下次生成时自动补跑。",
+      confirmLabel: "确认移除",
+      cancelLabel: "取消",
+      tone: "danger",
+      onConfirm: async () => {
+        try {
+          const next = {
+            ...current,
+            render_output_url: "",
+            shots: current.shots.map((item, itemIndex) => {
+              if (item.id === shotId) {
+                return {
+                  ...item,
+                  status: "draft",
+                  job_id: "",
+                  output_url: "",
+                  output_path: "",
+                  output_name: "",
+                  output_fingerprint: "",
+                  source_job_id: "",
+                };
+              }
+              if (itemIndex > index && item.chain !== false && item.output_fingerprint) {
+                return { ...item, output_fingerprint: "" };
+              }
+              return item;
+            }),
+          };
+          setCurrentProject(next, { markDirty: false });
+          await persistNow(next, { quiet: true });
+          toast("已移除本镜成片，下次生成短剧成片会补跑这一镜。", "success", 4800);
+        } catch (error) {
+          toast(error.message, "error", 6500);
+        } finally {
+          setConfirmDialog(null);
+        }
+      },
+    });
+  }, [persistNow, setCurrentProject]);
 
   const renderShot = useCallback((shotId) => {
     runBusy(`shot-render-${shotId}`, async () => {
@@ -1292,14 +1634,36 @@ export function DramaStudio({
       if (finalCheck && !finalCheck.ok) {
         throw new Error(`提交前检查未通过：${(finalCheck.errors || []).slice(0, 3).join(" ")}`);
       }
-      const payload = buildSingleShotPayload(current, shot);
+      const index = current.shots.findIndex((item) => item.id === shotId);
+      const previous = index > 0 ? current.shots[index - 1] : null;
+      let firstFramePath = "";
+      if (shot.chain !== false && previous?.source_job_id) {
+        try {
+          const frame = await postJson(
+            `/api/jobs/${encodeURIComponent(previous.source_job_id)}/frame?position=last`,
+            {}
+          );
+          firstFramePath = frame.path || "";
+        } catch {
+          // 取不到尾帧时降级为独立生成，不阻塞单镜重做。
+        }
+      }
+      const payload = buildSingleShotPayload(current, shot, { firstFramePath });
       const job = await postJson("/api/jobs", payload);
       const latest = projectRef.current;
+      // 本镜重画后，后续 chain 镜头的上游指纹已变，清掉指纹让规划自动把它们排队补跑。
+      let downstream = 0;
       const next = {
         ...latest,
-        shots: latest.shots.map((item) => (
-          item.id === shotId ? { ...item, status: "queued", job_id: job.id } : item
-        )),
+        render_output_url: "",
+        shots: latest.shots.map((item, itemIndex) => {
+          if (item.id === shotId) return { ...item, status: "queued", job_id: job.id };
+          if (itemIndex > index && item.chain !== false && item.output_fingerprint) {
+            downstream += 1;
+            return { ...item, output_fingerprint: "" };
+          }
+          return item;
+        }),
       };
       setCurrentProject(next);
       addWatchers([{
@@ -1310,7 +1674,10 @@ export function DramaStudio({
         targetId: shotId,
       }]);
       await persistNow(next, { quiet: true });
-      toast(`镜头 ${latest.shots.findIndex((item) => item.id === shotId) + 1} 试拍任务 ${job.id} 已加入队列。`, "success", 5200);
+      toast(
+        `镜头 ${index + 1} 试拍任务 ${job.id} 已加入队列。${downstream ? `另有 ${downstream} 个后续镜头需要重新生成，点「生成短剧成片」会自动补齐。` : ""}`,
+        "success", 6200
+      );
     });
   }, [addWatchers, checkProject, persistNow, runBusy, settings?.tela_exists, setCurrentProject]);
 
@@ -1735,7 +2102,7 @@ export function DramaStudio({
   return (
     <div className="drama-page" ref={pageRef} onScroll={handlePageScroll}>
       <DramaDetailPage
-        {...{ activeSeries, activeTab, addShot, aiSplitScript, aiSplitting, applyBatchShotSeconds, applyVideoPreset, assetProgress, backToEpisodes, batchShotSeconds, busy, changePrecision, characterPager, continueExtension, deleteAsset, deleteProject, deleteShot, dirty, extensionPager, generateAssetImage, jumpToShot, keyframing, modelLabel, models, moveShot, onOpenJob, openNewEpisodeDialog, preflight, previewKeyframes, project, projectRef, projects, readiness, refmods, renderCheck, renderShot, requestBatchDeleteShots, runBusy, runPreflight, saveError, saveProjectNow, saving, scenePager, selectedShotIds, seriesSyncError, setActiveTab, setAssetLibraryTarget, setAssetPreview, setBatchShotSeconds, setCurrentProject, setSelectedShotIds, setSettingsOpen, setShotFilter, setShotJumpValue, setShotSelectMode, settingsOpen, shotEntries, shotFilter, shotJumpValue, shotPager, shotSelectMode, shotStats, splitCount, splitScript, submitExtension, submitStoryboard, switchProject, toggleSelectCurrentPage, toggleSelectShot, totalFrames, updateAsset, updateExtension, updateScript, updateShot, updateSplitCount, updateStateCarry, uploadAssetImage, uploadExtensionSource }}
+        {...{ activeSeries, activeTab, addShot, aiSplitScript, aiSplitting, applyBatchShotSeconds, applyVideoPreset, assetProgress, backToEpisodes, batchShotSeconds, busy, changePrecision, characterPager, clearRenderOutput, clearShotOutput, continueExtension, deleteAsset, deleteProject, deleteShot, dirty, extensionPager, generateAssetImage, jumpToShot, keyframing, modelLabel, models, moveShot, onOpenJob, openNewEpisodeDialog, preflight, previewKeyframes, project, projectRef, projects, readiness, redrawAllShots, refmods, renderCheck, renderShot, requestBatchDeleteShots, runBusy, runPreflight, saveError, saveProjectNow, saving, scenePager, selectedShotIds, seriesSyncError, setActiveTab, setAssetLibraryTarget, setAssetPreview, setBatchShotSeconds, setCurrentProject, setSelectedShotIds, setSettingsOpen, setShotFilter, setShotJumpValue, setShotSelectMode, settingsOpen, shotEntries, shotFilter, shotJumpValue, shotPager, shotSelectMode, shotStats, splitCount, splitScript, submitExtension, submitStoryboard, switchProject, toggleSelectCurrentPage, toggleSelectShot, totalFrames, updateAsset, updateExtension, updateScript, updateShot, updateSplitCount, updateStateCarry, uploadAssetImage, uploadExtensionSource }}
       />
       {assetPreview ? (
         <AssetPreviewModal preview={assetPreview} onClose={closeAssetPreview} />

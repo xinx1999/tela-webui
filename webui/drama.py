@@ -84,6 +84,7 @@ def _drama_shot(raw: Any, index: int) -> dict[str, Any] | None:
         "output_url": _drama_text(raw.get("output_url"), 2000),
         "output_path": _drama_text(raw.get("output_path"), 2000),
         "output_name": _drama_text(raw.get("output_name"), 500),
+        "output_fingerprint": _drama_text(raw.get("output_fingerprint"), 200),
         "source_job_id": _drama_text(raw.get("source_job_id"), 120),
         "keyframe_url": _drama_text(raw.get("keyframe_url"), 2000),
         "keyframe_path": _drama_text(raw.get("keyframe_path"), 2000),
@@ -161,6 +162,33 @@ def _normalize_drama_model(model: Any) -> dict[str, Any]:
         "loras": model_loras,
     }
 
+def _normalize_drama_chained_upscale(raw: Any) -> dict[str, Any]:
+    """Normalize the project-level stage-2 upscale config (same shape as render payloads)."""
+    raw = raw if isinstance(raw, dict) else {}
+    scale = _drama_text(raw.get("scale"), 10) or "2"
+    if scale not in {"1", "2", "4"} and not scale.isdigit():
+        scale = "2"
+    return {
+        "enabled": bool(raw.get("enabled", False)),
+        "upscaler": _drama_text(raw.get("upscaler"), 2000),
+        "scale": scale,
+        "upscaler_quant": _drama_text(raw.get("upscaler_quant"), 20) or "auto",
+        "upscaler_seed": _drama_text(raw.get("upscaler_seed"), 40),
+        "upscaler_vae": _drama_text(raw.get("upscaler_vae"), 2000),
+        "upscaler_detail": _drama_text(raw.get("upscaler_detail"), 20) or "1",
+        "upscaler_interval": _drama_text(raw.get("upscaler_interval"), 20) or "15",
+        "upscaler_color_fix": _drama_text(raw.get("upscaler_color_fix"), 20) or "lab",
+        "upscaler_batch": _drama_text(raw.get("upscaler_batch"), 20) or "0",
+        "upscaler_overlap": _drama_text(raw.get("upscaler_overlap"), 20) or "2",
+        "upscaler_tile": _drama_text(raw.get("upscaler_tile"), 20) or "0",
+        "upscaler_tile_overlap": _drama_text(raw.get("upscaler_tile_overlap"), 20) or "64",
+        "upscaler_noise": _drama_text(raw.get("upscaler_noise"), 20) or "1",
+        "chunk_enabled": bool(raw.get("chunk_enabled", True)),
+        "chunk_seconds": _drama_text(raw.get("chunk_seconds"), 20) or "30",
+        "chunk_threshold": _drama_text(raw.get("chunk_threshold"), 20) or "45",
+    }
+
+
 def _normalize_drama_series(payload: dict[str, Any], series_id: str = "") -> dict[str, Any]:
     now = utc_now()
     characters = payload.get("characters")
@@ -208,11 +236,14 @@ def _normalize_drama_project(payload: dict[str, Any], project_id: str = "") -> d
         "title": _drama_text(payload.get("title"), 120) or "未命名短剧",
         "script": _drama_text(payload.get("script"), 12000),
         "style": _drama_text(payload.get("style"), 6000),
+        # 提示词会用到 state_carry，必须随项目一起持久化，否则刷新后镜头指纹漂移。
+        "state_carry": _drama_text(payload.get("state_carry"), 4000),
         "aspect": _drama_text(payload.get("aspect"), 20) or "16:9",
         "megapixels": _drama_text(payload.get("megapixels"), 20) or "1.5",
         "precision": _drama_text(payload.get("precision"), 20) or "int4",
         "audio": _drama_text(payload.get("audio"), 40) or "generate",
         "model": _normalize_drama_model(model),
+        "chained_upscale": _normalize_drama_chained_upscale(payload.get("chained_upscale")),
         "characters": [
             item
             for item in (
@@ -248,6 +279,20 @@ def _normalize_drama_project(payload: dict[str, Any], project_id: str = "") -> d
         "render_job_id": _drama_text(payload.get("render_job_id"), 120),
         "render_status": _drama_text(payload.get("render_status"), 40),
         "render_output_url": _drama_text(payload.get("render_output_url"), 2000),
+        # 一次性入队的逐镜任务映射：镜头 id -> 任务 id，用于顺序展示与断点恢复。
+        "render_job_ids": {
+            _drama_text(key, 120): _drama_text(value, 120)
+            for key, value in list(
+                (payload.get("render_job_ids") if isinstance(payload.get("render_job_ids"), dict) else {}).items()
+            )[:128]
+            if _drama_text(key, 120) and _drama_text(value, 120)
+        },
+        # 逐镜渲染队列：按分镜顺序保存仍需生成的镜头 id，完成后清空。
+        "render_queue": [
+            _drama_text(item, 120)
+            for item in (payload.get("render_queue") if isinstance(payload.get("render_queue"), list) else [])[:128]
+            if _drama_text(item, 120)
+        ],
         "status": _drama_text(payload.get("status"), 40) or "draft",
         "created_at": _drama_text(payload.get("created_at"), 80) or now,
         "updated_at": now,
@@ -261,6 +306,13 @@ def validate_drama_project(project: dict[str, Any]) -> dict[str, Any]:
     checkpoint = project.get("checkpoint") or model.get("checkpoint")
     if not checkpoint:
         errors.append("请选择视频主模型。")
+    chained_upscale = (
+        project.get("chained_upscale")
+        if isinstance(project.get("chained_upscale"), dict)
+        else {}
+    )
+    if chained_upscale.get("enabled") and not str(chained_upscale.get("upscaler") or "").strip():
+        errors.append("已开启两阶段超分，请选择第二阶段超分模型。")
 
     characters = project.get("characters") or []
     scenes = project.get("scenes") or []

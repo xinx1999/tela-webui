@@ -8,6 +8,40 @@ import { neutralizeTemplatePlaceholders } from "./storyboard.js";
 import { parseExtraLoras } from "./paramParsers.js";
 
 // 创作台提交载荷与本地校验：纯函数，便于独立测试。
+export function buildChainedUpscalePayload(config) {
+  const source = config && typeof config === "object" ? config : {};
+  const chained = { ...DEFAULT_CHAINED_UPSCALE, ...source };
+  const upscalerText = String(chained.upscaler || "").toLowerCase();
+  const family = upscalerText.includes("seedvr2")
+    ? "seedvr2"
+    : upscalerText.includes("relayvsr")
+      ? "relayvsr"
+      : "custom";
+  return {
+    enabled: Boolean(source.enabled),
+    upscaler: chained.upscaler,
+    scale: chained.scale,
+    upscaler_quant: chained.upscaler_quant,
+    upscaler_seed: chained.upscaler_seed === "-1" ? "" : (chained.upscaler_seed ?? ""),
+    upscaler_vae: chained.upscaler_vae,
+    chunk_enabled: chained.chunk_enabled,
+    chunk_seconds: chained.chunk_seconds,
+    chunk_threshold: chained.chunk_threshold,
+    ...(family === "relayvsr" ? {
+      upscaler_detail: chained.upscaler_detail,
+      upscaler_interval: chained.upscaler_interval,
+    } : {}),
+    ...(family === "seedvr2" ? {
+      upscaler_color_fix: chained.upscaler_color_fix,
+      upscaler_batch: chained.upscaler_batch,
+      upscaler_overlap: chained.upscaler_overlap,
+      upscaler_tile: chained.upscaler_tile,
+      upscaler_tile_overlap: chained.upscaler_tile_overlap,
+      upscaler_noise: chained.upscaler_noise,
+    } : {}),
+  };
+}
+
 export function buildRenderPayload({ creative, resolution, effectiveFrames, refs, firstFrame, lastFrame, selectedLoras }) {
     const mode = creative.mode;
     if (creative.workflow === "upscale" || mode === "upscale") {
@@ -25,7 +59,7 @@ export function buildRenderPayload({ creative, resolution, effectiveFrames, refs
         upscaler: creative.upscaler,
         scale: creative.upscaleScale || "2",
         upscaler_quant: creative.upscaleQuant || "auto",
-        upscaler_seed: creative.upscaleSeed || "123",
+        upscaler_seed: creative.upscaleSeed === "-1" ? "" : (creative.upscaleSeed ?? ""),
         upscaler_vae: creative.upscaleVae.trim(),
         chunk_enabled: creative.upscaleChunkEnabled !== false,
         chunk_seconds: String(creative.upscaleChunkSeconds || "30").trim(),
@@ -205,11 +239,7 @@ export function buildRenderPayload({ creative, resolution, effectiveFrames, refs
       extend_at: creative.extendAt === "" ? null : creative.extendAt,
       extend_no_audio: creative.extendNoAudio,
       extend_soft: creative.extendSoft,
-      chained_upscale: {
-        ...DEFAULT_CHAINED_UPSCALE,
-        ...(creative.chainedUpscale || {}),
-        enabled: Boolean(creative.chainedUpscale?.enabled),
-      },
+      chained_upscale: buildChainedUpscalePayload(creative.chainedUpscale),
       watermark_enabled: creative.watermarkEnabled !== false,
       watermark_text: String(creative.watermarkText || "xin").trim() || "xin",
       watermark_image: creative.watermarkImage !== false,

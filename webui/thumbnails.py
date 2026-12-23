@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import ctypes
 import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -32,6 +33,8 @@ from .core import ApiError, DATA_DIR
 
 THUMB_CACHE_DIR = DATA_DIR / "thumb_cache"
 MAX_CACHE_FILES = 1500
+MAX_CACHE_AGE_DAYS = 7
+CACHE_INDEX_NAME = "index.json"
 IMAGE_EXTS = frozenset({".png", ".jpg", ".jpeg", ".webp", ".bmp"})
 VIDEO_EXTS = frozenset({".mp4", ".webm", ".mov", ".mkv", ".avi", ".m4v"})
 MIN_WIDTH = 96
@@ -40,6 +43,7 @@ MAX_WIDTH = 960
 _LOCKS_GUARD = threading.Lock()
 _KEY_LOCKS: dict[str, threading.Lock] = {}
 _PRUNE_GUARD = threading.Lock()
+_INDEX_GUARD = threading.Lock()
 _LAST_PRUNE = 0.0
 
 
@@ -83,6 +87,104 @@ def _prune_cache_if_needed(cache_dir: Path) -> None:
                 pass
     except OSError:
         pass
+
+
+def _cache_index_path(cache_dir: Path) -> Path:
+    return cache_dir / CACHE_INDEX_NAME
+
+
+def _load_cache_index(cache_dir: Path) -> dict[str, str]:
+    """Read the best-effort mapping of cache key -> source output path."""
+    try:
+        payload = json.loads(_cache_index_path(cache_dir).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(payload, dict):
+        return {}
+    return {
+        str(key): str(source)
+        for key, source in payload.items()
+        if isinstance(key, str) and isinstance(source, str)
+    }
+
+
+def _write_cache_index(cache_dir: Path, index: dict[str, str]) -> None:
+    target = _cache_index_path(cache_dir)
+    temporary = target.with_name(
+        f".{target.name}.{os.getpid()}.{threading.get_ident()}.tmp"
+    )
+    try:
+        temporary.write_text(
+            json.dumps(index, ensure_ascii=False, sort_keys=True), encoding="utf-8"
+        )
+        os.replace(temporary, target)
+    except OSError:
+        temporary.unlink(missing_ok=True)
+
+
+def _note_cache_source(cache_dir: Path, key: str, source: Path) -> None:
+    """Record which output a cached thumbnail belongs to; never raises."""
+    try:
+        resolved = str(source.resolve())
+        with _INDEX_GUARD:
+            index = _load_cache_index(cache_dir)
+            if index.get(key) == resolved:
+                return
+            index[key] = resolved
+            _write_cache_index(cache_dir, index)
+    except Exception:
+        pass
+
+
+def cleanup_cache_on_startup(
+    cache_dir: Path | None = None,
+    *,
+    max_age_days: int = MAX_CACHE_AGE_DAYS,
+) -> dict[str, int]:
+    """Remove expired or orphaned JPEG thumbnails at WebUI startup.
+
+    A thumbnail is expired when its mtime is older than ``max_age_days``, or
+    orphaned when its recorded source output no longer exists.  Entries created
+    before the source index existed are kept until they expire, so a fresh
+    cache is never discarded.  Never raises for I/O errors.
+    """
+    cache = Path(cache_dir) if cache_dir is not None else THUMB_CACHE_DIR
+    result = {"removed": 0, "expired": 0, "orphans": 0}
+    if not cache.is_dir():
+        return result
+    try:
+        with _INDEX_GUARD:
+            index = _load_cache_index(cache)
+            cutoff = time.time() - max(0, max_age_days) * 86400
+            live_keys: set[str] = set()
+            for path in cache.iterdir():
+                if not path.is_file() or path.suffix.lower() != ".jpg":
+                    continue
+                key = path.stem
+                try:
+                    stat = path.stat()
+                except OSError:
+                    continue
+                if stat.st_mtime < cutoff:
+                    reason = "expired"
+                elif key in index and not Path(index[key]).exists():
+                    reason = "orphans"
+                else:
+                    live_keys.add(key)
+                    continue
+                try:
+                    path.unlink()
+                except OSError:
+                    live_keys.add(key)
+                    continue
+                result["removed"] += 1
+                result[reason] += 1
+            cleaned = {key: index[key] for key in live_keys if key in index}
+            if cleaned != index:
+                _write_cache_index(cache, cleaned)
+    except OSError:
+        pass
+    return result
 
 
 def _pillow_thumbnail(source: Path, temporary: Path, max_side: int) -> bool:
@@ -373,11 +475,14 @@ def thumbnail_for(
     key = hashlib.sha1(seed.encode("utf-8", "replace")).hexdigest()[:24]
     target = cache / f"{key}.jpg"
     if target.is_file() and target.stat().st_size > 0:
+        _note_cache_source(cache, key, path)
         return target
     with _key_lock(key):
         if target.is_file() and target.stat().st_size > 0:
+            _note_cache_source(cache, key, path)
             return target
         if not generate_thumbnail(path, target, resolved_width):
             raise ApiError("无法生成缩略图。", 404)
         _prune_cache_if_needed(cache)
+    _note_cache_source(cache, key, path)
     return target

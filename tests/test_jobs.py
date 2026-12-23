@@ -30,8 +30,8 @@ class JobPipelineTests(unittest.TestCase):
         self.root = Path(self.temporary.name)
         self.models_dir = self.root / "models"
         self.models_dir.mkdir()
-        self.output_dir = self.root / "outputs"
-        self.output_dir.mkdir()
+        self.output_dir = self.root / "outputs" / "studio"
+        self.output_dir.mkdir(parents=True)
         self.fake_tela = self.root / "fake-tela.cmd"
         self.fake_tela.write_text(
             "@echo off\r\n"
@@ -54,7 +54,7 @@ class JobPipelineTests(unittest.TestCase):
             {
                 "tela_path": str(self.fake_tela),
                 "models_dir": str(self.models_dir),
-                "output_dir": str(self.output_dir),
+                "output_dir": str(self.output_dir.parent),
                 "offline": True,
             }
         )
@@ -513,7 +513,10 @@ class FrameAdoptionTests(unittest.TestCase):
                     },
                 }
             )
-            app.settings = MemorySettings({"tela_path": ""})
+            app.settings = MemorySettings({
+                "tela_path": "",
+                "output_dir": str(root / "outputs"),
+            })
             uploads = root / "uploads"
             with patch("webui.server.UPLOADS_DIR", uploads):
                 video_frame = app.adopt_job_frame("job-video", "last")
@@ -540,13 +543,13 @@ class SseEventTests(unittest.TestCase):
         self.root = Path(self.temporary.name)
         self.models_dir = self.root / "models"
         self.models_dir.mkdir()
-        self.output_dir = self.root / "outputs"
-        self.output_dir.mkdir()
+        self.output_dir = self.root / "outputs" / "studio"
+        self.output_dir.mkdir(parents=True)
         self.settings = MemorySettings(
             {
                 "tela_path": "",
                 "models_dir": str(self.models_dir),
-                "output_dir": str(self.output_dir),
+                "output_dir": str(self.output_dir.parent),
                 "offline": True,
             }
         )
@@ -618,6 +621,23 @@ class SseEventTests(unittest.TestCase):
         )
         self.assertIsNotNone(progress_event)
         self.assertGreaterEqual(progress_event["data"]["progress"], 42.0)
+
+    def test_storyboard_progress_is_distributed_across_shots(self) -> None:
+        job: dict[str, object] = {"progress": 0.0, "_stage_range": [1.0, 99.0]}
+        with self.manager.lock:
+            self.manager._update_hud_progress(job, ["→ shot_1_7  (enc -- · dit -- · dec --)"])
+            self.manager._update_hud_progress(job, ["step 4/4   ██████████   139.0 s / ~178 s"])
+            after_first = float(job["progress"])
+            self.manager._update_progress(job, "shot i=1/7 frames=158 encode_ms=1 sample_ms=1 decode_ms=1")
+            self.manager._update_hud_progress(job, ["→ shot_2_7  (enc -- · dit -- · dec --)"])
+            after_second_start = float(job["progress"])
+            self.manager._update_hud_progress(job, ["step 2/4   ██████▒░   66.2 s / ~207 s"])
+            during_second = float(job["progress"])
+        self.assertLess(after_first, 25.0)
+        self.assertGreater(after_second_start, after_first)
+        self.assertLess(after_second_start, 25.0)
+        self.assertGreater(during_second, after_second_start)
+        self.assertLess(during_second, 30.0)
 
     def test_http_events_endpoint_streams_snapshot_and_updates(self) -> None:
         import threading

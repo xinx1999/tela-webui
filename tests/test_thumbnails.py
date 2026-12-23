@@ -5,6 +5,7 @@ import json
 import os
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -63,6 +64,41 @@ class ThumbnailCacheTests(unittest.TestCase):
             with self.assertRaises(ApiError) as missing:
                 thumbnails.thumbnail_for(root / "nope.mp4", 200, cache_dir=root / "cache")
             self.assertEqual(missing.exception.status, 404)
+
+    @unittest.skipUnless(Image is not None, "Pillow required")
+    def test_startup_cleanup_removes_expired_and_orphan_thumbnails(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            live = root / "live.png"
+            orphan_source = root / "gone.png"
+            Image.new("RGB", (320, 240), (20, 40, 60)).save(live)
+            Image.new("RGB", (320, 240), (60, 40, 20)).save(orphan_source)
+            cache = root / "cache"
+            live_thumb = thumbnails.thumbnail_for(live, 240, cache_dir=cache)
+            orphan_thumb = thumbnails.thumbnail_for(orphan_source, 240, cache_dir=cache)
+            stale_thumb = thumbnails.thumbnail_for(live, 360, cache_dir=cache)
+            self.assertEqual(len(thumbnails._load_cache_index(cache)), 3)
+
+            # A legacy cache entry without an index record is kept while fresh.
+            legacy = cache / ("a" * 24 + ".jpg")
+            legacy.write_bytes(live_thumb.read_bytes())
+
+            orphan_source.unlink()
+            old = time.time() - (thumbnails.MAX_CACHE_AGE_DAYS + 1) * 86400
+            os.utime(stale_thumb, (old, old))
+
+            summary = thumbnails.cleanup_cache_on_startup(cache)
+            self.assertEqual(summary, {"removed": 2, "expired": 1, "orphans": 1})
+            self.assertTrue(live_thumb.is_file())
+            self.assertTrue(legacy.is_file())
+            self.assertFalse(orphan_thumb.is_file())
+            self.assertFalse(stale_thumb.is_file())
+            self.assertEqual(set(thumbnails._load_cache_index(cache)), {live_thumb.stem})
+
+            self.assertEqual(
+                thumbnails.cleanup_cache_on_startup(root / "missing"),
+                {"removed": 0, "expired": 0, "orphans": 0},
+            )
 
     @unittest.skipUnless(os.name == "nt" and Image is not None, "Windows Shell provider")
     def test_windows_shell_thumbnail_provider(self) -> None:

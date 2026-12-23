@@ -251,7 +251,7 @@ export function Topbar({
               </button>
               <button type="button" role="menuitem" onClick={() => runAction(onCleanupUploads)}>
                 <strong>清理素材缓存</strong>
-                <small>删除未被任务引用的上传素材</small>
+                <small>删除未被任务或项目引用的素材文件</small>
               </button>
             </div>
           ) : null}

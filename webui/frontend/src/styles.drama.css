@@ -705,6 +705,7 @@
 }
 .drama-settings-body label { display: flex; min-width: 0; flex-direction: column; gap: 5px; }
 .drama-settings-body label > span { color: var(--faint); font-size: 10.5px; }
+.drama-settings-body .ui-select--sm { min-height: 36px; padding: 8px 9px; border-radius: 7px; font-size: 11.5px; line-height: 1.55; }
 .drama-settings-body input,
 .drama-settings-body select,
 .drama-settings-body textarea,
@@ -742,24 +743,135 @@
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 .drama-config-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
-.drama-config-grid.model-grid { grid-template-columns: minmax(0, 1.7fr) minmax(0, .8fr) minmax(90px, .55fr) minmax(80px, .5fr); }
-.drama-model-field { grid-column: span 2; }
-.drama-preset-row { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
-.drama-preset-row > span { margin-right: 3px; color: var(--faint); font-size: 10.5px; }
-.drama-preset-row small { color: var(--faint); font-size: 10px; }
+.drama-config-grid.model-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.drama-model-field,
+.drama-sampler-field { grid-column: span 2; }
+.drama-config-grid input[type="number"] { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.drama-preset-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.drama-preset-row > span { margin-right: 2px; color: var(--faint); font-size: 10.5px; }
+.drama-preset-row small { flex: 1 1 200px; color: var(--faint); font-size: 10px; }
+.drama-preset-segment {
+  display: inline-flex;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--panel-deep);
+}
+.drama-preset-segment .mini-button { padding: 4px 9px; border-color: transparent; border-radius: 6px; background: transparent; }
+.drama-preset-segment .mini-button:hover { color: var(--accent); border-color: transparent; background: rgba(63, 224, 180, .06); }
+.drama-preset-segment .mini-button.accent-outline { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent); }
 .drama-model-hint {
   display: flex;
+  align-items: center;
+  flex-wrap: wrap;
   min-width: 0;
-  flex-direction: column;
-  justify-content: center;
-  gap: 3px;
-  padding: 8px 9px;
-  border: 1px dashed var(--border);
+  gap: 4px 10px;
+  padding: 6px 10px;
+  border: 1px solid var(--border-soft);
   border-radius: 7px;
   background: var(--bg-soft);
 }
-.drama-model-hint span { color: var(--text-soft); font-family: var(--mono); font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.drama-model-hint small { color: var(--faint); font-size: 10px; line-height: 1.4; }
+.drama-model-hint span { min-width: 0; flex: 0 1 auto; max-width: 100%; color: var(--text-soft); font-family: var(--mono); font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.drama-model-hint small { flex: 1 1 auto; min-width: 0; color: var(--faint); font-size: 10px; line-height: 1.4; }
+
+.drama-upscale-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid var(--border-soft);
+  border-radius: 9px;
+  background: var(--bg-soft);
+}
+.drama-settings-body label.drama-upscale-toggle {
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.drama-settings-body label.drama-upscale-toggle:hover {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+.drama-settings-body label.drama-upscale-toggle > span:first-child {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  color: inherit;
+  font-size: inherit;
+}
+.drama-settings-body .drama-upscale-toggle input[type="checkbox"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.drama-settings-body .drama-upscale-toggle .switch-track { flex: none; }
+.drama-upscale-grid { display: grid; grid-template-columns: minmax(0, 1.8fr) minmax(0, .8fr) minmax(0, .8fr) minmax(0, 1fr); gap: 8px; }
+.drama-upscale-model { min-width: 0; }
+.drama-upscale-advanced { padding-top: 8px; border-top: 1px solid var(--border-soft); }
+.drama-upscale-advanced > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  color: var(--faint);
+  font-size: 10.5px;
+  list-style: none;
+}
+.drama-upscale-advanced > summary::-webkit-details-marker { display: none; }
+.drama-upscale-advanced > summary::before {
+  content: "▸";
+  color: var(--accent);
+  font-size: 10px;
+  transition: transform .15s ease;
+}
+.drama-upscale-advanced[open] > summary::before { transform: rotate(90deg); }
+.drama-upscale-advanced .drama-config-grid { margin-top: 8px; }
+.drama-upscale-chunk { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.drama-settings-body label.drama-upscale-check {
+  flex-direction: row;
+  align-items: center;
+  gap: 7px;
+  color: var(--faint);
+  font-size: 10.5px;
+}
+.drama-settings-body .drama-upscale-check input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  padding: 0;
+  accent-color: var(--accent-strong);
+}
+.drama-upscale-note { display: block; margin-top: 8px; color: var(--faint); font-size: 10px; }
+.drama-upscale-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 3px 8px;
+  border: 1px solid var(--accent-border);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 10px;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 
 .drama-tabs {
   display: flex;
@@ -1720,7 +1832,9 @@
   .drama-head { align-items: flex-start; flex-direction: column; }
   .drama-head-actions { max-width: none; justify-content: flex-start; }
   .drama-config-grid.model-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .drama-model-field { grid-column: auto; }
+  .drama-upscale-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .drama-model-field,
+  .drama-sampler-field { grid-column: auto; }
   .drama-render-panel { grid-template-columns: 1fr; }
   .drama-render-actions { flex-direction: row; flex-wrap: wrap; }
   .drama-shot-casting { grid-template-columns: 1fr; }
@@ -1770,6 +1884,36 @@
 .drama-shot-progress-meta .ok { color: var(--accent); }
 .drama-shot-progress-meta .busy { color: var(--warn); }
 .drama-shot-progress-meta .error { color: var(--error); }
+/* Ordered shot queue for a whole-episode render (all jobs are submitted at once). */
+.drama-render-queue {
+  display: flex; flex-direction: column; gap: 8px; margin-top: 12px;
+  padding: 10px 12px; border: 1px solid var(--border-soft); border-radius: 10px; background: #060a0d;
+}
+.drama-render-queue-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.drama-render-queue-head strong { color: var(--text); font-size: 12px; }
+.drama-render-queue-head span { color: var(--faint); font-size: 10.5px; }
+.drama-render-queue-list {
+  display: flex; flex-direction: column; gap: 5px; margin: 0; padding: 0; list-style: none;
+  max-height: 230px; overflow-y: auto;
+}
+.drama-render-queue-row {
+  display: grid; grid-template-columns: 26px minmax(0, 1.5fr) auto minmax(0, 1.1fr) auto;
+  align-items: center; gap: 9px; padding: 6px 8px;
+  border: 1px solid var(--border-soft); border-radius: 8px; background: var(--bg-soft);
+}
+.drama-render-queue-index { color: var(--accent); font-family: var(--mono); font-size: 11px; }
+.drama-render-queue-name { min-width: 0; color: var(--text-soft); font-size: 11.5px; overflow-wrap: anywhere; }
+.drama-render-queue-name small { color: var(--faint); font-size: 10px; }
+.drama-render-queue-job {
+  min-width: 0; color: var(--faint); font-family: var(--mono); font-size: 10px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.drama-render-queue-row .mini-button { padding: 3px 8px; font-size: 10.5px; }
+@media (max-width: 900px) {
+  .drama-render-queue-row { grid-template-columns: 26px minmax(0, 1fr) auto; }
+  .drama-render-queue-job, .drama-render-queue-row .mini-button { display: none; }
+}
+
 .drama-shot-toolbar {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
   flex-wrap: wrap; margin-top: 14px;

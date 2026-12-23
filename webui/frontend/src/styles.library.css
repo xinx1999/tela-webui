@@ -116,6 +116,9 @@
 .recent-task-duration[data-active="true"] { color: var(--warn); border-color: rgba(240,179,94,.45); }
 .recent-task-row .recent-dot { align-self: flex-start; margin-top: 3px; }
 .recent-tasks-empty { padding: 12px; border: 1px dashed var(--border-soft); border-radius: 8px; color: var(--faint); font-size: 11px; text-align: center; }
+.recent-tasks-footer { flex: none; display: flex; justify-content: center; padding: 8px 10px 10px; border-top: 1px solid var(--border-soft); }
+.recent-load-more { width: 100%; justify-content: center; }
+.recent-tasks-end { color: var(--faint); font-size: 10.5px; padding: 2px 0; }
 
 @media (max-width: 900px) {
   .topbar { flex-wrap: wrap; gap: 8px 10px; padding: 10px 12px; }

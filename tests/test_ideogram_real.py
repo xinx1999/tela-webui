@@ -22,8 +22,8 @@ class IdeogramSparkTests(unittest.TestCase):
         self.root = Path(self.temporary.name)
         self.executable = self.root / "tela.exe"
         self.executable.write_bytes(b"fake")
-        self.output_dir = self.root / "outputs"
-        self.output_dir.mkdir()
+        self.output_dir = self.root / "outputs" / "studio"
+        self.output_dir.mkdir(parents=True)
         self.ideogram = self.root / "ideogram_4.6_int8_convrot.safetensors"
         self.ideogram.write_bytes(b"checkpoint")
         self.h3 = self.root / "minimax-h3-image-int8.safetensors"
@@ -31,7 +31,7 @@ class IdeogramSparkTests(unittest.TestCase):
         self.settings = {
             "tela_path": str(self.executable),
             "models_dir": str(self.root / "models"),
-            "output_dir": str(self.output_dir),
+            "output_dir": str(self.output_dir.parent),
             "offline": True,
         }
         self.base_payload = {

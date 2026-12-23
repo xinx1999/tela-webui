@@ -42,13 +42,13 @@ class LatentDualPassTests(unittest.TestCase):
         self.lora.write_bytes(b"lora")
         self.lora2 = lora_dir / "extra.safetensors"
         self.lora2.write_bytes(b"lora2")
-        self.output_dir = self.root / "outputs"
-        self.output_dir.mkdir()
+        self.output_dir = self.root / "outputs" / "studio"
+        self.output_dir.mkdir(parents=True)
         self._write_checkpoint()
         self.settings = {
             "tela_path": str(self.executable),
             "models_dir": str(self.models_dir),
-            "output_dir": str(self.output_dir),
+            "output_dir": str(self.output_dir.parent),
             "offline": True,
         }
 
@@ -421,7 +421,7 @@ class LatentDualPassTests(unittest.TestCase):
             {
                 "tela_path": str(fake),
                 "models_dir": str(self.models_dir),
-                "output_dir": str(self.output_dir),
+                "output_dir": str(self.output_dir.parent),
                 "offline": True,
             }
         )
@@ -442,6 +442,10 @@ class LatentDualPassTests(unittest.TestCase):
             output_path = self.output_dir / f"{job['id']}.mp4"
             self.assertTrue(output_path.is_file())
             latent = Path(current["params"]["dual_pass_latent_path"])
+            # 清理在 worker 的 finally 中执行，可能略晚于状态落盘，等一小段时间避免竞态。
+            cleanup_deadline = time.monotonic() + 5
+            while latent.exists() and time.monotonic() < cleanup_deadline:
+                time.sleep(0.05)
             self.assertFalse(latent.exists(), "pass-1 latent should be cleaned up")
             logs = manager.read_logs(job["id"], tail=200)["text"]
             self.assertIn("双采阶段 1/2", logs)

@@ -49,8 +49,8 @@ class PlanCompilerTests(unittest.TestCase):
         self.executable.write_bytes(b"fake")
         self.models_dir = self.root / "models"
         self.models_dir.mkdir()
-        self.output_dir = self.root / "outputs"
-        self.output_dir.mkdir()
+        self.output_dir = self.root / "outputs" / "studio"
+        self.output_dir.mkdir(parents=True)
         self.checkpoint = self.root / "checkpoint.safetensors"
         header = json.dumps(
             {
@@ -64,7 +64,7 @@ class PlanCompilerTests(unittest.TestCase):
         self.settings = {
             "tela_path": str(self.executable),
             "models_dir": str(self.models_dir),
-            "output_dir": str(self.output_dir),
+            "output_dir": str(self.output_dir.parent),
             "offline": True,
         }
 

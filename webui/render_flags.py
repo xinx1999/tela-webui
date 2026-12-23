@@ -1010,6 +1010,21 @@ def _upscaler_modifier_value(modifier: str) -> tuple[str, str]:
     key, _, value = modifier.partition("=")
     return key.lower(), value
 
+_UPSCALER_FAMILY_KEYS: dict[str, set[str]] = {
+    "common": {"x", "quant", "seed", "vae"},
+    "relayvsr": {"detail", "interval"},
+    "seedvr2": {"color-fix", "batch", "overlap", "tile", "tile-overlap", "noise"},
+}
+
+
+def _upscaler_family_allowed_keys(upscaler_family: str) -> set[str]:
+    if upscaler_family in _UPSCALER_FAMILY_KEYS:
+        return _UPSCALER_FAMILY_KEYS["common"] | _UPSCALER_FAMILY_KEYS[upscaler_family]
+    if upscaler_family == "custom":
+        return set(UPSCALER_MODIFIER_KEYS) | {"x"}
+    return set(UPSCALER_MODIFIER_KEYS)
+
+
 def _validate_upscaler_modifiers(
     modifiers: list[str],
     *,
@@ -1017,14 +1032,7 @@ def _validate_upscaler_modifiers(
 ) -> list[str]:
     normalized: list[str] = []
     seen: dict[str, int] = {}
-    common_keys = {"x", "quant", "seed", "vae"}
-    family_keys = {
-        "custom": set(UPSCALER_MODIFIER_KEYS),
-        "relayvsr": common_keys | {"detail", "interval"},
-        "seedvr2": common_keys
-        | {"color-fix", "batch", "overlap", "tile", "tile-overlap", "noise"},
-    }
-    allowed_keys = family_keys.get(upscaler_family, set(UPSCALER_MODIFIER_KEYS))
+    allowed_keys = _upscaler_family_allowed_keys(upscaler_family)
     for modifier in modifiers:
         key, value = _upscaler_modifier_value(modifier)
         if key not in allowed_keys:
@@ -1048,8 +1056,8 @@ def _validate_upscaler_modifiers(
                 seed = int(text)
             except ValueError as error:
                 raise ApiError("超分种子必须为整数。") from error
-            if seed < -1 or seed > 4294967295:
-                raise ApiError("超分种子应为 -1 或 0 到 4294967295。")
+            if seed < 0 or seed > 4294967295:
+                raise ApiError("超分种子应为 0 到 4294967295 的非负整数；随机/默认请留空（不支持 -1）。")
             canonical = f"seed={seed}"
         elif key == "detail":
             try:
@@ -1128,8 +1136,12 @@ def _validate_upscaler_modifiers(
             normalized.append(canonical)
     return normalized
 
-def _structured_upscaler_modifiers(payload: dict[str, Any]) -> list[str]:
+def _structured_upscaler_modifiers(
+    payload: dict[str, Any],
+    upscaler_family: str = "custom",
+) -> list[str]:
     modifiers: list[str] = []
+    allowed_keys = _upscaler_family_allowed_keys(upscaler_family)
     for key, item in (
         ("x", payload.get("scale")),
         ("quant", payload.get("upscaler_quant")),
@@ -1144,10 +1156,14 @@ def _structured_upscaler_modifiers(payload: dict[str, Any]) -> list[str]:
         ("noise", payload.get("upscaler_noise")),
         ("vae", payload.get("upscaler_vae")),
     ):
+        if key not in allowed_keys:
+            continue
         if item in (None, ""):
             continue
         text = str(item).strip()
         if not text or text.lower() == "auto":
+            continue
+        if key == "seed" and text.lower() in {"-1", "random"}:
             continue
         if key == "x":
             modifiers.append(f"x{text}")

@@ -5,9 +5,9 @@ import { ComboField } from "./ComboField.jsx";
 import { DEFAULT_CHAINED_UPSCALE } from "./UpscalePanel.jsx";
 import { createCapabilityProbe } from "./capabilities.js";
 
-function Field({ label, value, onChange, placeholder, hint, type = "text", step, disabled = false, list }) {
+function Field({ label, value, onChange, placeholder, hint, type = "text", step, disabled = false, list, className = "" }) {
   return (
-    <div className="form-field compact">
+    <div className={`form-field compact${className ? ` ${className}` : ""}`}>
       <label>{label}</label>
       <input type={type} step={step} value={value} placeholder={placeholder} disabled={disabled} list={list}
         onChange={(e) => onChange(e.target.value)} />
@@ -16,16 +16,30 @@ function Field({ label, value, onChange, placeholder, hint, type = "text", step,
   );
 }
 
-function Choice({ label, value, onChange, options, disabled = false, emptyLabel = "自动" }) {
+function Choice({ label, value, onChange, options, disabled = false, emptyLabel = "自动", hint, className = "" }) {
   return (
-    <div className="form-field compact">
+    <div className={`form-field compact${className ? ` ${className}` : ""}`}>
       <label>{label}</label>
       <Select value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled}>
         {emptyLabel ? <option value="">{emptyLabel}</option> : null}
         {options.map(([val, label]) => <option key={val} value={val}>{label}</option>)}
       </Select>
+      {hint && <small>{disabled ? "当前 Tela 不支持此参数。" : hint}</small>}
     </div>
   );
+}
+
+function Group({ title, children, className = "", gridClassName = "" }) {
+  return (
+    <section className={`advanced-group${className ? ` ${className}` : ""}`}>
+      <h3>{title}</h3>
+      <div className={`advanced-grid${gridClassName ? ` ${gridClassName}` : ""}`}>{children}</div>
+    </section>
+  );
+}
+
+function FieldCode({ children }) {
+  return <code className="field-code">{children}</code>;
 }
 
 export function AdvancedPanel({ creative, set, system, workflow, models, loras = new Map(), setLoras }) {
@@ -96,13 +110,6 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
     }
   };
 
-  const Group = ({ title, children }) => (
-    <div className="advanced-group">
-      <h3>{title}</h3>
-      <div className="advanced-grid">{children}</div>
-    </div>
-  );
-
   return (
     <details className="advanced-block">
       <summary>
@@ -111,30 +118,123 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
       </summary>
       <div className="advanced-body">
         {flow.id !== "upscale" && (
-          <Group title="批量出片与附加 LoRA">
-            <Field label="批量数量 batch_count" value={creative.batchCount ?? "1"} onChange={(v) => set({ batchCount: v })} type="number" placeholder="1" hint="1–10；提交时按每张种子展开为多个独立任务。" />
-            <Choice
-              label="批量种子模式"
-              value={creative.batchSeedMode || "random"}
-              onChange={(v) => set({ batchSeedMode: v || "random" })}
-              options={enumOptions("batch_seed_modes", [["random", "random（每张独立随机）"], ["increment", "increment（起始种子递增）"], ["same", "same（全部同种子）"]])}
-              emptyLabel={false}
-            />
-            <Choice label="LoRA 挂载模式 lora_mode" value={creative.loraMode || ""} onChange={(v) => set({ loraMode: v })} emptyLabel="自动" options={enumOptions("lora_modes", [["fold", "fold"], ["branch", "branch"], ["ref", "ref"]])} disabled={!supports("--lora")} />
-            <Field label="附加 LoRA 2（lora2）" value={creative.lora2 || ""} onChange={(v) => set({ lora2: v })} placeholder="文件名或完整路径" hint="第二主 LoRA；留空关闭。" disabled={!supports("--lora")} />
-            <Field label="附加 LoRA 2 强度" value={creative.lora2Strength ?? ""} onChange={(v) => set({ lora2Strength: v })} type="number" step="0.05" placeholder="1.0" hint="0–5，默认 1.0。" disabled={!supports("--lora")} />
-            <div className="form-field compact" style={{ gridColumn: "1 / -1" }}>
-              <label>额外 LoRA（extra_loras，每行一个）</label>
-              <textarea
-                rows={3}
-                value={creative.extraLoras || ""}
-                placeholder={"detail.safetensors:0.8:branch\nstyle.safetensors:0.5"}
-                disabled={!supports("--lora")}
-                onChange={(event) => set({ extraLoras: event.target.value })}
+          <>
+            <Group title="批量出片">
+              <Field label={<>批量数量 <FieldCode>batch_count</FieldCode></>} value={creative.batchCount ?? "1"} onChange={(v) => set({ batchCount: v })} type="number" placeholder="1" hint="1–10；提交时按每张种子展开为多个独立任务。" />
+              <Choice
+                label={<>批量种子模式 <FieldCode>batch_seed_mode</FieldCode></>}
+                value={creative.batchSeedMode || "random"}
+                onChange={(v) => set({ batchSeedMode: v || "random" })}
+                options={enumOptions("batch_seed_modes", [["random", "random（每张独立随机）"], ["increment", "increment（起始种子递增）"], ["same", "same（全部同种子）"]])}
+                hint="random 每张独立随机；increment 从起始种子递增；same 全部同种子。"
+                emptyLabel={false}
               />
-              <small>{supports("--lora") ? "格式：文件名[:强度[:fold|branch|ref]]；重复文件会自动跳过。" : "当前 Tela 不支持此参数。"}</small>
-            </div>
-          </Group>
+            </Group>
+
+            <Group title="附加 LoRA" gridClassName="lora-grid">
+              <Choice
+                label={<>挂载模式 <FieldCode>lora_mode</FieldCode></>}
+                value={creative.loraMode || ""}
+                onChange={(v) => set({ loraMode: v })}
+                emptyLabel="自动"
+                options={enumOptions("lora_modes", [["fold", "fold"], ["branch", "branch"], ["ref", "ref"]])}
+                hint="fold 加载时合并；branch 运行时旁路；留空自动。"
+                disabled={!supports("--lora")}
+              />
+              <Field
+                label={<>附加 LoRA 2 <FieldCode>lora2</FieldCode></>}
+                value={creative.lora2 || ""}
+                onChange={(v) => set({ lora2: v })}
+                placeholder="文件名或完整路径"
+                hint="第二主 LoRA；留空关闭。"
+                disabled={!supports("--lora")}
+              />
+              <Field
+                label={<>强度 <FieldCode>lora2_strength</FieldCode></>}
+                value={creative.lora2Strength ?? ""}
+                onChange={(v) => set({ lora2Strength: v })}
+                type="number"
+                step="0.05"
+                placeholder="1.0"
+                hint="0–5，默认 1.0。"
+                className="lora-strength"
+                disabled={!supports("--lora")}
+              />
+              <div className="form-field compact span-full">
+                <label>额外 LoRA <FieldCode>extra_loras</FieldCode>（每行一个）</label>
+                <textarea
+                  className="advanced-textarea"
+                  rows={4}
+                  value={creative.extraLoras || ""}
+                  placeholder={"detail.safetensors:0.8:branch\nstyle.safetensors:0.5"}
+                  disabled={!supports("--lora")}
+                  onChange={(event) => set({ extraLoras: event.target.value })}
+                />
+                <small>{supports("--lora") ? "格式：文件名[:强度[:fold|branch|ref]]；重复文件会自动跳过。" : "当前 Tela 不支持此参数。"}</small>
+              </div>
+            </Group>
+
+            <Group title="两阶段超分（生成后自动超分）">
+              <label className="switch-row inline advanced-switch">
+                <span>
+                  <strong>启用第二阶段超分</strong>
+                  <small>阶段 1 正常生成；完成后自动用 --upscaler 对成片或图片做 AI 超分并输出最终结果。阶段 2 失败时会保留第一阶段成片（*_stage1_saved）。</small>
+                </span>
+                <input type="checkbox" checked={Boolean(chained.enabled)} disabled={!supports("--upscaler")}
+                  onChange={(event) => setChained({ enabled: event.target.checked })} />
+                <span className="switch-track" />
+              </label>
+              {chained.enabled ? (
+                <>
+                  <ComboField
+                    label="第二阶段超分模型"
+                    value={chained.upscaler || ""}
+                    onChange={(v) => setChained({ upscaler: v })}
+                    placeholder="relayvsr / seedvr2 / seedvr2-7b"
+                    options={[
+                      { value: "relayvsr", label: "RelayVSR（快速、低显存）" },
+                      { value: "seedvr2", label: "SeedVR2 3B" },
+                      { value: "seedvr2-7b", label: "SeedVR2 7B" },
+                      ...(models?.upscalers || []).map((item) => ({ value: item.path, label: item.name, title: item.path })),
+                    ]}
+                    hint="选择模型别名或本地超分文件。"
+                    disabled={!supports("--upscaler")}
+                  />
+                  <Choice label="超分倍数" value={String(chained.scale || "2")} onChange={(v) => setChained({ scale: v || "2" })} options={[["1", "x1"], ["2", "x2"], ["4", "x4"]]} disabled={!supports("--upscaler")} />
+                  <Choice label="超分量化" value={chained.upscaler_quant || "auto"} onChange={(v) => setChained({ upscaler_quant: v })} options={[["auto", "auto"], ["int8", "int8"], ["bf16", "bf16"]]} disabled={!supports("--upscaler")} />
+                  <Field label="超分种子" value={chained.upscaler_seed ?? ""} onChange={(v) => setChained({ upscaler_seed: v })} placeholder="留空自动" hint="留空自动/随机；支持 0 或正整数（不支持 −1）。" />
+                  {chainedRelay ? (
+                    <>
+                      <Field label="细节强度 detail" value={chained.upscaler_detail ?? "1"} onChange={(v) => setChained({ upscaler_detail: v })} hint="0–1，RelayVSR 专用。" />
+                      <Field label="关键帧间隔 interval" value={chained.upscaler_interval ?? "15"} onChange={(v) => setChained({ upscaler_interval: v })} hint="1–1000，RelayVSR 专用。" />
+                    </>
+                  ) : null}
+                  {chainedSeed ? (
+                    <>
+                      <Choice label="校色 color-fix" value={chained.upscaler_color_fix || "lab"} onChange={(v) => setChained({ upscaler_color_fix: v || "lab" })} options={[["lab", "lab"], ["wavelet", "wavelet"], ["adain", "adain"], ["off", "off"]]} />
+                      <Field label="空间分块 tile" value={chained.upscaler_tile ?? "0"} onChange={(v) => setChained({ upscaler_tile: v })} hint="0 自动；显存不足时尝试 512/768。" />
+                      <Field label="分块重叠 tile-overlap" value={chained.upscaler_tile_overlap ?? "64"} onChange={(v) => setChained({ upscaler_tile_overlap: v })} hint="默认 64。" />
+                    </>
+                  ) : null}
+                  {chainedRelay && isVideo ? (
+                    <>
+                      <label className="switch-row inline advanced-switch">
+                        <span>
+                          <strong>长视频自动分块</strong>
+                          <small>超过阈值时按分块时长无损拆分，逐段超分后无损拼接并保留原音轨。</small>
+                        </span>
+                        <input type="checkbox" checked={chained.chunk_enabled !== false}
+                          onChange={(event) => setChained({ chunk_enabled: event.target.checked })} />
+                        <span className="switch-track" />
+                      </label>
+                      <Field label="分块时长（秒）" value={chained.chunk_seconds ?? "30"} onChange={(v) => setChained({ chunk_seconds: v })} hint="5–600 秒，默认 30。" disabled={chained.chunk_enabled === false} />
+                      <Field label="分块阈值（秒）" value={chained.chunk_threshold ?? "45"} onChange={(v) => setChained({ chunk_threshold: v })} hint="超过该时长才分块，默认 45。" disabled={chained.chunk_enabled === false} />
+                    </>
+                  ) : null}
+                </>
+              ) : null}
+            </Group>
+          </>
         )}
 
         {showKeyframes && (
@@ -351,69 +451,6 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
                 onChange={(event) => set({ remake: event.target.checked ? "on" : "" })} />
               <span className="switch-track" />
             </label>
-          </Group>
-        )}
-
-        {flow.id !== "upscale" && (
-          <Group title="两阶段超分（生成后自动超分）">
-            <label className="switch-row inline advanced-switch">
-              <span>
-                <strong>启用第二阶段超分</strong>
-                <small>阶段 1 正常生成；完成后自动用 --upscaler 对成片或图片做 AI 超分并输出最终结果。阶段 2 失败时会保留第一阶段成片（*_stage1_saved）。</small>
-              </span>
-              <input type="checkbox" checked={Boolean(chained.enabled)} disabled={!supports("--upscaler")}
-                onChange={(event) => setChained({ enabled: event.target.checked })} />
-              <span className="switch-track" />
-            </label>
-            {chained.enabled ? (
-              <>
-                <ComboField
-                  label="第二阶段超分模型"
-                  value={chained.upscaler || ""}
-                  onChange={(v) => setChained({ upscaler: v })}
-                  placeholder="relayvsr / seedvr2 / seedvr2-7b"
-                  options={[
-                    { value: "relayvsr", label: "RelayVSR（快速、低显存）" },
-                    { value: "seedvr2", label: "SeedVR2 3B" },
-                    { value: "seedvr2-7b", label: "SeedVR2 7B" },
-                    ...(models?.upscalers || []).map((item) => ({ value: item.path, label: item.name, title: item.path })),
-                  ]}
-                  hint="选择模型别名或本地超分文件。"
-                  disabled={!supports("--upscaler")}
-                />
-                <Choice label="超分倍数" value={String(chained.scale || "2")} onChange={(v) => setChained({ scale: v || "2" })} options={[["1", "x1"], ["2", "x2"], ["4", "x4"]]} disabled={!supports("--upscaler")} />
-                <Choice label="超分量化" value={chained.upscaler_quant || "auto"} onChange={(v) => setChained({ upscaler_quant: v })} options={[["auto", "auto"], ["int8", "int8"], ["bf16", "bf16"]]} disabled={!supports("--upscaler")} />
-                <Field label="超分种子" value={chained.upscaler_seed ?? "-1"} onChange={(v) => setChained({ upscaler_seed: v })} hint="−1 表示随机。" />
-                {chainedRelay ? (
-                  <>
-                    <Field label="细节强度 detail" value={chained.upscaler_detail ?? "1"} onChange={(v) => setChained({ upscaler_detail: v })} hint="0–1，RelayVSR 专用。" />
-                    <Field label="关键帧间隔 interval" value={chained.upscaler_interval ?? "15"} onChange={(v) => setChained({ upscaler_interval: v })} hint="1–1000，RelayVSR 专用。" />
-                  </>
-                ) : null}
-                {chainedSeed ? (
-                  <>
-                    <Choice label="校色 color-fix" value={chained.upscaler_color_fix || "lab"} onChange={(v) => setChained({ upscaler_color_fix: v || "lab" })} options={[["lab", "lab"], ["wavelet", "wavelet"], ["adain", "adain"], ["off", "off"]]} />
-                    <Field label="空间分块 tile" value={chained.upscaler_tile ?? "0"} onChange={(v) => setChained({ upscaler_tile: v })} hint="0 自动；显存不足时尝试 512/768。" />
-                    <Field label="分块重叠 tile-overlap" value={chained.upscaler_tile_overlap ?? "64"} onChange={(v) => setChained({ upscaler_tile_overlap: v })} hint="默认 64。" />
-                  </>
-                ) : null}
-                {chainedRelay && isVideo ? (
-                  <>
-                    <label className="switch-row inline advanced-switch">
-                      <span>
-                        <strong>长视频自动分块</strong>
-                        <small>超过阈值时按分块时长无损拆分，逐段超分后无损拼接并保留原音轨。</small>
-                      </span>
-                      <input type="checkbox" checked={chained.chunk_enabled !== false}
-                        onChange={(event) => setChained({ chunk_enabled: event.target.checked })} />
-                      <span className="switch-track" />
-                    </label>
-                    <Field label="分块时长（秒）" value={chained.chunk_seconds ?? "30"} onChange={(v) => setChained({ chunk_seconds: v })} hint="5–600 秒，默认 30。" disabled={chained.chunk_enabled === false} />
-                    <Field label="分块阈值（秒）" value={chained.chunk_threshold ?? "45"} onChange={(v) => setChained({ chunk_threshold: v })} hint="超过该时长才分块，默认 45。" disabled={chained.chunk_enabled === false} />
-                  </>
-                ) : null}
-              </>
-            ) : null}
           </Group>
         )}
 

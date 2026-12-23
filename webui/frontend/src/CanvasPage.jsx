@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, basename, postJson, shortName, toast } from "./api.js";
+import { CanvasImageLightbox } from "./CanvasImageLightbox.jsx";
 import { ConfirmDialog } from "./ConfirmDialog.jsx";
 import { LibraryAssetPicker } from "./LibraryAssetPicker.jsx";
+import { PromptViewer } from "./PromptViewer.jsx";
 import { formatUpdatedAt } from "./dramaParts.jsx";
 import {
   CANVAS_ASPECTS,
@@ -39,7 +41,8 @@ import {
   zoomViewportAt,
 } from "./canvasModel.js";
 import {
-  CANVAS_STEP_OPTIONS,
+  CANVAS_DEFAULT_STEPS,
+  CANVAS_MEGAPIXELS,
   CANVAS_VIDEO_SECONDS,
   buildCanvasImagePayload,
   buildCanvasUpscalePayload,
@@ -47,6 +50,7 @@ import {
   canUpscaleAsset,
   filterCheckpointsForMode,
   isCheckpointAllowedForMode,
+  normalizeCanvasMegapixels,
   resolveCanvasImagePreset,
   resolveCanvasVideoPreset,
   resolveRememberedOptions,
@@ -236,6 +240,17 @@ const CanvasNodeCard = React.memo(function CanvasNodeCard({
               ▷
             </button>
           ) : null}
+          {String(node.prompt || "").trim() ? (
+            <button
+              type="button"
+              className="canvas-node-btn"
+              title="查看这张卡片使用的完整提示词"
+              aria-label="查看提示词"
+              onClick={(event) => { event.stopPropagation(); act().viewPrompt?.(node.id); }}
+            >
+              文
+            </button>
+          ) : null}
           {canUpscale ? (
             <button
               type="button"
@@ -303,12 +318,17 @@ const CanvasNodeCard = React.memo(function CanvasNodeCard({
             />
           ) : (
             <img
-              className="canvas-node-media"
+              className="canvas-node-media canvas-node-media-previewable"
               src={assetUrl}
               alt={displayTitle}
+              title="点击查看大图"
               draggable={false}
               loading="lazy"
               onError={() => act().mediaError?.(asset.url)}
+              onClick={(event) => {
+                event.stopPropagation();
+                act().previewImage?.({ url: assetUrl, title: displayTitle, prompt: node.prompt || "" });
+              }}
             />
           )
         ) : (
@@ -420,6 +440,8 @@ export function CanvasPage({
   const [selectedIds, setSelectedIds] = useState([]);
   const [selectedEdgeId, setSelectedEdgeId] = useState("");
   const [genNodeId, setGenNodeId] = useState("");
+  const [lightbox, setLightbox] = useState(null);
+  const [promptPreview, setPromptPreview] = useState("");
   const [busyNodeId, setBusyNodeId] = useState("");
   const [picker, setPicker] = useState(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -1294,6 +1316,7 @@ export function CanvasPage({
         checkpoint: options?.checkpoint || "",
         steps: options?.steps || "",
         aspect: options?.aspect || "",
+        megapixels: options?.megapixels || "",
         seconds: options?.seconds || 5,
       },
     };
@@ -1305,6 +1328,7 @@ export function CanvasPage({
     const remembered = resolveRememberedOptions(type, lastOptionsRef.current, models);
     return {
       aspect: remembered.aspect,
+      megapixels: remembered.megapixels,
       seconds: type === "video" ? remembered.seconds : 5,
       video_mode: "t2va",
       checkpoint: remembered.checkpoint,
@@ -1510,6 +1534,13 @@ export function CanvasPage({
     return { asset: next, nodeId, adopted: true };
   };
 
+  const updateGenPrompt = (nodeId, value) => {
+    mutateProject((previous) => (previous ? {
+      ...previous,
+      nodes: patchCanvasNode(previous.nodes, nodeId, { prompt: value }),
+    } : previous), { record: false });
+  };
+
   const updateGenOption = (nodeId, patch) => {
     const current = projectRef.current;
     const target = current?.nodes.find((node) => node.id === nodeId);
@@ -1583,9 +1614,9 @@ export function CanvasPage({
           prompt: promptText,
           refs,
           aspect: target.options?.aspect || "1:1",
-          megapixels: "4",
+          megapixels: normalizeCanvasMegapixels("image", target.options?.megapixels),
           checkpoint: target.options?.checkpoint || "",
-          steps: target.options?.steps || "",
+          steps: target.options?.steps || CANVAS_DEFAULT_STEPS,
         });
         mutateProject((previous) => (previous ? {
           ...previous,
@@ -1612,10 +1643,10 @@ export function CanvasPage({
           firstFrame,
           lastFrame,
           aspect: target.options?.aspect || "16:9",
-          megapixels: "1",
+          megapixels: normalizeCanvasMegapixels("video", target.options?.megapixels),
           seconds: target.options?.seconds || 5,
           checkpoint: target.options?.checkpoint || "",
-          steps: target.options?.steps || "",
+          steps: target.options?.steps || CANVAS_DEFAULT_STEPS,
         });
         mutateProject((previous) => (previous ? {
           ...previous,
@@ -2001,7 +2032,7 @@ export function CanvasPage({
       if (typing) return;
       // 列表模式（还没有进入某张画布）时，快捷键与选择操作都不生效。
       if (!projectRef.current) return;
-      if (picker || confirmDelete) return;
+      if (picker || confirmDelete || lightbox || promptPreview) return;
       const mod = event.ctrlKey || event.metaKey;
       const key = String(event.key || "").toLowerCase();
       if (mod && key === "z") {
@@ -2052,7 +2083,7 @@ export function CanvasPage({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [active, picker, confirmDelete, undo, redo, duplicateSelection, deleteSelection, groupSelection, dissolveSelection]);
+  }, [active, picker, confirmDelete, lightbox, promptPreview, undo, redo, duplicateSelection, deleteSelection, groupSelection, dissolveSelection]);
 
   // ---------- 派生数据 ----------
   const viewport = project?.viewport || { x: 0, y: 0, zoom: 1 };
@@ -2106,6 +2137,7 @@ export function CanvasPage({
         const preset = resolveCanvasImagePreset(models, { checkpoint, steps });
         return {
           label: shortName(preset.base.path || preset.base.name || "", 34),
+          fullLabel: preset.base.path || preset.base.name || "",
           precision: preset.precision,
           steps: preset.steps,
         };
@@ -2115,6 +2147,7 @@ export function CanvasPage({
       const preset = resolveCanvasVideoPreset(models, mode, { checkpoint, steps });
       return {
         label: shortName(preset.base.path || preset.base.name || "", 34),
+        fullLabel: preset.base.path || preset.base.name || "",
         modeLabel: imageCount >= 2 ? "首尾帧生视频" : imageCount === 1 ? "首帧生视频" : "文生视频",
         precision: preset.precision,
         steps: preset.steps,
@@ -2124,16 +2157,17 @@ export function CanvasPage({
     }
   }, [genNode, genUpstream, models]);
 
-  const genAutoModelLabel = useMemo(() => {
-    if (!genNode) return "自动预设";
+  const genAutoModel = useMemo(() => {
+    if (!genNode) return { label: "自动预设", fullPath: "" };
     try {
       const steps = genNode.options?.steps || "";
       const preset = genNode.type === "image"
         ? resolveCanvasImagePreset(models, { steps })
         : resolveCanvasVideoPreset(models, genVideoFrameMode, { steps });
-      return shortName(preset.base.path || preset.base.name || "自动预设", 28);
+      const fullPath = preset.base.path || preset.base.name || "自动预设";
+      return { label: shortName(fullPath, 28), fullPath };
     } catch {
-      return "自动预设";
+      return { label: "自动预设", fullPath: "" };
     }
   }, [genNode, genVideoFrameMode, models]);
 
@@ -2194,6 +2228,11 @@ export function CanvasPage({
     onResizePointerDown,
     onConnectPointerDown,
     openGeneration,
+    previewImage: (image) => setLightbox(image),
+    viewPrompt: (nodeId) => {
+      const node = projectRef.current?.nodes.find((item) => item.id === nodeId);
+      if (node?.prompt) setPromptPreview(node.prompt);
+    },
     runUpscale,
     reuseNodeJob,
     cancelNodeJob,
@@ -2400,12 +2439,44 @@ export function CanvasPage({
               </div>
             ) : (
               <div className="canvas-empty-state">
-                <span className="eyebrow">FREE-FORM WORKSPACE</span>
-                <strong>还没有画布项目</strong>
-                <p>把作品库里的图片和视频拖到一张无限画布上，用连线表达参考与派生关系，在卡片里直接生成、续写和超分。</p>
-                <button type="button" className="mini-button accent-button" onClick={createProject} disabled={creating}>
-                  {creating ? "新建中…" : "新建第一张画布"}
-                </button>
+                <div className="canvas-empty-card">
+                  <svg className="canvas-empty-art" viewBox="0 0 260 128" aria-hidden="true">
+                    <defs>
+                      <pattern id="canvas-empty-dots" width="14" height="14" patternUnits="userSpaceOnUse">
+                        <circle cx="2" cy="2" r="0.9" fill="rgba(148, 163, 184, 0.2)" />
+                      </pattern>
+                    </defs>
+                    <rect x="1" y="1" width="258" height="126" rx="10" fill="url(#canvas-empty-dots)" stroke="rgba(148, 163, 184, 0.12)" />
+                    <path d="M 96 46 C 122 46, 126 84, 156 84" fill="none" stroke="rgba(63, 224, 180, 0.55)" strokeWidth="1.6" strokeLinecap="round" />
+                    <path d="M 96 46 C 122 46, 126 84, 156 84" fill="none" stroke="rgba(63, 224, 180, 0.16)" strokeWidth="5" strokeLinecap="round" />
+                    <path d="M 138 36 C 152 36, 152 36, 166 36" fill="none" stroke="rgba(148, 163, 184, 0.28)" strokeWidth="1.2" strokeDasharray="3 3" />
+                    <g>
+                      <rect x="24" y="24" width="72" height="44" rx="7" fill="#0e171d" stroke="rgba(148, 163, 184, 0.3)" />
+                      <rect x="31" y="31" width="58" height="22" rx="4" fill="rgba(63, 224, 180, 0.14)" />
+                      <circle cx="46" cy="40" r="3.2" fill="rgba(63, 224, 180, 0.7)" />
+                      <path d="M 34 51 L 45 41 L 54 48 L 62 42 L 74 51 Z" fill="rgba(63, 224, 180, 0.32)" />
+                      <rect x="31" y="57" width="36" height="3" rx="1.5" fill="rgba(148, 163, 184, 0.35)" />
+                    </g>
+                    <g>
+                      <rect x="166" y="62" width="72" height="44" rx="7" fill="#0e171d" stroke="rgba(63, 224, 180, 0.42)" />
+                      <rect x="173" y="69" width="58" height="22" rx="4" fill="rgba(63, 224, 180, 0.1)" />
+                      <path d="M 197 75 L 197 85 L 207 80 Z" fill="rgba(63, 224, 180, 0.8)" />
+                      <rect x="173" y="95" width="42" height="3" rx="1.5" fill="rgba(148, 163, 184, 0.35)" />
+                    </g>
+                    <g>
+                      <rect x="172" y="16" width="58" height="28" rx="6" fill="#0e171d" stroke="rgba(148, 163, 184, 0.24)" />
+                      <rect x="179" y="23" width="30" height="3" rx="1.5" fill="rgba(148, 163, 184, 0.38)" />
+                      <rect x="179" y="31" width="42" height="3" rx="1.5" fill="rgba(148, 163, 184, 0.2)" />
+                    </g>
+                    <circle cx="156" cy="84" r="2.6" fill="#3fe0b4" />
+                  </svg>
+                  <span className="eyebrow">FREE-FORM WORKSPACE</span>
+                  <strong>从一张空白画布开始</strong>
+                  <p>把作品库里的图片和视频拖到画布上，用连线表达参考与派生关系，在卡片里直接生成、续写和超分。</p>
+                  <button type="button" className="canvas-empty-cta" onClick={createProject} disabled={creating}>
+                    {creating ? "新建中…" : "＋ 新建第一张画布"}
+                  </button>
+                </div>
               </div>
             )}
           </div>
@@ -2661,6 +2732,17 @@ export function CanvasPage({
                     ✕
                   </button>
                 </div>
+                <div className="canvas-gen-prompt-head">
+                  <span>提示词</span>
+                  <PromptViewer
+                    label="生成提示词"
+                    value={genNode.prompt || ""}
+                    placeholder={genNode.type === "image"
+                      ? "描述要生成的图片；也可以连接上游文本卡片自动带入。"
+                      : "描述镜头、动作、对白与环境声；连接上游 1 张图作首帧、2 张图作首尾帧。"}
+                    onChange={(value) => updateGenPrompt(genNode.id, value)}
+                  />
+                </div>
                 <textarea
                   className="canvas-gen-prompt"
                   value={genNode.prompt || ""}
@@ -2668,13 +2750,7 @@ export function CanvasPage({
                     ? "描述要生成的图片；也可以连接上游文本卡片自动带入。"
                     : "描述镜头、动作、对白与环境声；连接上游 1 张图作首帧、2 张图作首尾帧。"}
                   spellCheck="false"
-                  onChange={(event) => {
-                    const value = event.target.value;
-                    mutateProject((previous) => (previous ? {
-                      ...previous,
-                      nodes: patchCanvasNode(previous.nodes, genNode.id, { prompt: value }),
-                    } : previous), { record: false });
-                  }}
+                  onChange={(event) => updateGenPrompt(genNode.id, event.target.value)}
                   onFocus={beginTextEdit}
                   onBlur={endTextEdit}
                 />
@@ -2684,7 +2760,7 @@ export function CanvasPage({
                   ) : (
                     <>
                       <span>
-                        使用模型：<strong>{genMeta?.label || "…"}</strong>
+                        使用模型：<strong title={genMeta?.fullLabel || undefined}>{genMeta?.label || "…"}</strong>
                         {genMeta?.precision ? (
                           <em className="canvas-gen-tag">{String(genMeta.precision).toUpperCase()} · {genMeta.steps} 步</em>
                         ) : null}
@@ -2720,14 +2796,17 @@ export function CanvasPage({
                       onChange={(event) => updateGenOption(genNode.id, { checkpoint: event.target.value })}
                       aria-label="生成模型"
                     >
-                      <option value="">自动 · {genAutoModelLabel}</option>
+                      <option value="" title={genAutoModel.fullPath}>自动 · {genAutoModel.label}</option>
                       {genCheckpointOptions.map((item) => (
-                        <option key={item.path || item.name} value={item.path || ""}>
+                        <option key={item.path || item.name} value={item.path || ""} title={item.path || item.name}>
                           {shortName(item.name || item.path, 34)}
                         </option>
                       ))}
                       {genCheckpointMismatch ? (
-                        <option value={genNode.options?.checkpoint || ""}>
+                        <option
+                          value={genNode.options?.checkpoint || ""}
+                          title={genNode.options?.checkpoint || ""}
+                        >
                           {shortName(genNode.options?.checkpoint || "", 30)}（不适用于当前模式）
                         </option>
                       ) : null}
@@ -2735,15 +2814,16 @@ export function CanvasPage({
                   </label>
                   <label>
                     步数
-                    <select
-                      value={String(genNode.options?.steps || "")}
+                    <input
+                      type="number"
+                      min="1"
+                      max="50"
+                      step="1"
+                      value={String(genNode.options?.steps ?? CANVAS_DEFAULT_STEPS)}
                       onChange={(event) => updateGenOption(genNode.id, { steps: event.target.value })}
                       aria-label="生成步数"
-                    >
-                      {CANVAS_STEP_OPTIONS.map((option) => (
-                        <option key={option.value || "auto"} value={option.value}>{option.label}</option>
-                      ))}
-                    </select>
+                      title="可直接输入 1–50 步，默认 6 步"
+                    />
                   </label>
                   <span className="canvas-gen-spacer" />
                 </div>
@@ -2757,6 +2837,18 @@ export function CanvasPage({
                     >
                       {CANVAS_ASPECTS.map((aspect) => (
                         <option key={aspect} value={aspect}>{aspect}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    输出像素
+                    <select
+                      value={normalizeCanvasMegapixels(genNode.type, genNode.options?.megapixels)}
+                      onChange={(event) => updateGenOption(genNode.id, { megapixels: event.target.value })}
+                      aria-label="输出像素"
+                    >
+                      {CANVAS_MEGAPIXELS[genNode.type === "image" ? "image" : "video"].map((mp) => (
+                        <option key={mp} value={mp}>{mp} MP</option>
                       ))}
                     </select>
                   </label>
@@ -2831,6 +2923,20 @@ export function CanvasPage({
         multiple
         hidden
         onChange={handleFilesPicked}
+      />
+
+      <CanvasImageLightbox
+        image={lightbox}
+        onClose={() => setLightbox(null)}
+        onViewPrompt={(text) => setPromptPreview(text)}
+      />
+
+      <PromptViewer
+        label="卡片提示词"
+        open={Boolean(promptPreview)}
+        value={promptPreview}
+        readOnly
+        onClose={() => setPromptPreview("")}
       />
 
       <LibraryAssetPicker

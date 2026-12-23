@@ -3,6 +3,8 @@ import {
   normalizeMegapixels,
 } from "./api.js";
 import { resolveQuickPreset } from "./ModelPanel.jsx";
+import { buildChainedUpscalePayload } from "./appPayload.js";
+import { DEFAULT_CHAINED_UPSCALE } from "./UpscalePanel.jsx";
 
 export const DRAMA_TABS = [
   ["script", "剧本"],
@@ -25,16 +27,29 @@ export function dramaTotalFrames(shots = []) {
   );
 }
 
+export function dramaChainedUpscale(project) {
+  return { ...DEFAULT_CHAINED_UPSCALE, ...(project?.chained_upscale || {}) };
+}
+
+export function dramaUpscaleLabel(project) {
+  const chained = dramaChainedUpscale(project);
+  if (!chained.enabled) return "";
+  const name = basename(String(chained.upscaler || "")).replace(/\.[^.]+$/, "") || "超分";
+  return `${name} x${chained.scale || "2"}`;
+}
+
 export function dramaModelLabel(project) {
   const modelName = project?.model?.checkpoint
     ? basename(project.model.checkpoint).replace(/\.[^.]+$/, "")
     : "";
+  const upscaleLabel = dramaUpscaleLabel(project);
   return [
     modelName,
     project?.precision?.toUpperCase(),
     `${project?.model?.steps || 6} 步`,
     String(project?.model?.sampler || "lcm").toUpperCase(),
     (project?.model?.loras || []).length ? `${project.model.loras.length} LoRA` : "",
+    upscaleLabel ? `两阶段超分 ${upscaleLabel}` : "",
   ].filter(Boolean).join(" · ");
 }
 
@@ -128,6 +143,7 @@ export function createDramaProject({
     precision,
     audio: "generate",
     model: quickVideoModel(models, precision),
+    chained_upscale: { ...DEFAULT_CHAINED_UPSCALE },
     characters: [],
     scenes: [],
     shots: [],
@@ -163,6 +179,9 @@ export function createEpisodeFromProject(source, title = "新分集") {
     ),
     audio: String(source.audio || base.audio),
     model: source.model ? clone(source.model) : base.model,
+    chained_upscale: source.chained_upscale
+      ? clone(source.chained_upscale)
+      : { ...base.chained_upscale },
     script: "",
     characters: (Array.isArray(source.characters) ? source.characters : []).map((item) => ({
       ...clone(item),
@@ -388,6 +407,7 @@ export function projectFromJob(job, models, precision = "int4") {
     )
   );
   project.audio = params.audio || project.audio;
+  project.chained_upscale = { ...DEFAULT_CHAINED_UPSCALE, ...(params.chained_upscale || {}) };
   project.model = {
     ...project.model,
     checkpoint: params.checkpoint || project.model.checkpoint,
@@ -460,6 +480,10 @@ export function projectFromJob(job, models, precision = "int4") {
 function videoBasePayload(project) {
   const model = project.model || {};
   const { width, height } = alignedResolution(project.aspect, project.megapixels);
+  const chained_upscale = buildChainedUpscalePayload(project?.chained_upscale);
+  if (chained_upscale.enabled && !String(chained_upscale.upscaler || "").trim()) {
+    throw new Error("已开启两阶段超分，请先在「项目设定」中选择第二阶段超分模型。");
+  }
   return {
     mode: "t2va",
     origin: "drama",
@@ -497,6 +521,7 @@ function videoBasePayload(project) {
     watermark_text: "xin",
     watermark_image: true,
     watermark_video: true,
+    chained_upscale,
   };
 }
 
@@ -677,8 +702,156 @@ export function buildStoryboardPayload(project) {
   };
 }
 
-export function buildSingleShotPayload(project, shot) {
-  return buildStoryboardPayload({ ...project, shots: [shot] });
+export function buildSingleShotPayload(project, shot, {
+  firstFramePath = "",
+  dramaLabel = "",
+  shotIndex = 0,
+  shotTotal = 0,
+  firstFrameFromJob = "",
+} = {}) {
+  const payload = buildStoryboardPayload({ ...project, shots: [shot] });
+  if (firstFramePath && Array.isArray(payload.storyboard) && payload.storyboard.length) {
+    payload.storyboard = payload.storyboard.map((item, index) => (
+      index === 0 ? { ...item, first_frame: firstFramePath } : item
+    ));
+  }
+  // 整集一次性入队的排序标识：服务端据此生成「剧名·集 · 第 N/M 镜」标题，
+  // 并在任务真正执行前从依赖任务抽上一镜尾帧。
+  if (dramaLabel) {
+    payload.drama_label = dramaLabel;
+    payload.drama_shot_index = shotIndex;
+    payload.drama_shot_total = shotTotal;
+  }
+  if (firstFrameFromJob) payload.first_frame_from_job = firstFrameFromJob;
+  return payload;
+}
+
+/** Human-readable episode label used as the prefix of every queued shot job. */
+export function dramaJobLabel(project) {
+  const raw = String(project?.title || "").trim() || "未命名短剧";
+  const match = raw.match(/^(.*?)\s*[·•・]\s*(第.+集|EP.?\d+|第\d+集.*)$/i);
+  const series = match ? match[1].trim() : raw;
+  const episode = match ? match[2].trim() : "正片";
+  return { series, episode, label: `${series}·${episode}` };
+}
+
+/**
+ * Describe the whole batch in shot order, before any job id exists.
+ * ``chainFrom`` points at either a shot in this batch (resolved after its job
+ * is submitted) or an already-rendered upstream job; the server-side FIFO
+ * worker guarantees the upstream clip exists when the dependent shot runs.
+ */
+export function planDramaJobBatch(project, plan = planDramaRender(project)) {
+  const shots = Array.isArray(project?.shots) ? project.shots : [];
+  const { label } = dramaJobLabel(project);
+  const pendingSet = new Set(plan.pending);
+  return plan.pending.map((shotId) => {
+    const index = shots.findIndex((item) => item.id === shotId);
+    const shot = index >= 0 ? shots[index] : null;
+    const previous = index > 0 ? shots[index - 1] : null;
+    let chainFrom = null;
+    if (shot?.chain !== false && previous) {
+      chainFrom = pendingSet.has(previous.id)
+        ? { pendingShotId: previous.id }
+        : { jobId: String(previous.source_job_id || "") };
+    }
+    return {
+      shotId,
+      shot,
+      index,
+      shotIndex: index + 1,
+      shotTotal: shots.length,
+      label,
+      chainFrom,
+    };
+  });
+}
+
+/** Small stable hash so shot fingerprints can be stored without bloating project JSON. */
+function dramaHash(value) {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+/**
+ * A shot's fingerprint covers everything that changes its pixels.  When the
+ * shot chains from the previous one, the upstream fingerprint is folded in, so
+ * re-rendering an earlier shot automatically invalidates every chained shot
+ * after it without any extra bookkeeping.
+ */
+export function dramaShotFingerprint(project, shot, upstreamFingerprint = "") {
+  const model = project?.model || {};
+  const { width, height } = alignedResolution(project?.aspect, project?.megapixels);
+  const characters = (shot.character_ids || [])
+    .map((id) => (project?.characters || []).find((item) => item.id === id))
+    .filter(Boolean);
+  const scene = (project?.scenes || []).find((item) => item.id === shot.scene_id);
+  const refs = [...characters, scene]
+    .map((item) => item?.ref_path || "")
+    .filter(Boolean)
+    .filter((path, index, list) => list.indexOf(path) === index);
+  const refmods = characters
+    .map((item) => String(item.refmod || "").trim())
+    .filter(Boolean);
+  const chained = dramaChainedUpscale(project);
+  const parts = [
+    "drama-shot-v1",
+    composeShotPrompt(project, shot),
+    String(shot.negative_prompt || "").trim(),
+    String(alignFramesUp(Math.round((Number(shot.seconds) || 5) * 24))),
+    shot.seed ?? "", shot.steps ?? "", shot.cfg ?? "",
+    String(width), String(height),
+    project?.precision || "", project?.audio || "",
+    model.checkpoint || "", model.preset || "", model.text_encoder || "",
+    JSON.stringify(model.loras || []), model.knots || "", model.shift || "",
+    model.sampler || "", model.steps ?? "", model.cfg ?? "", model.spark !== false,
+    JSON.stringify(String(model.quant || "").split(/\s+/).filter(Boolean)),
+    JSON.stringify(refs), JSON.stringify(refmods),
+    chained.enabled ? JSON.stringify(chained) : "",
+    shot.chain === false ? "chain-off" : "chain-on",
+    upstreamFingerprint,
+  ];
+  return dramaHash(parts.join("\u0001"));
+}
+
+/**
+ * Plan a whole-episode render: shots with a valid, matching output are reused,
+ * the rest are queued as individual shot jobs.  This is the B-plan entry point.
+ */
+export function planDramaRender(project) {
+  const shots = Array.isArray(project?.shots) ? project.shots : [];
+  const entries = [];
+  let upstream = "";
+  for (const shot of shots) {
+    const chain = shot.chain !== false;
+    const fingerprint = dramaShotFingerprint(project, shot, chain ? upstream : "");
+    const reusable = Boolean(
+      shot.output_path
+      && shot.output_fingerprint
+      && shot.output_fingerprint === fingerprint
+      && !["failed", "canceled", "interrupted", "stale"].includes(shot.status)
+    );
+    entries.push({ shot, index: entries.length, fingerprint, reusable, chain });
+    upstream = fingerprint;
+  }
+  return {
+    entries,
+    pending: entries.filter((entry) => !entry.reusable).map((entry) => entry.shot.id),
+    reusableCount: entries.filter((entry) => entry.reusable).length,
+    total: entries.length,
+  };
+}
+
+export function dramaShotFingerprintMap(project) {
+  const map = new Map();
+  for (const entry of planDramaRender(project).entries) {
+    map.set(entry.shot.id, entry.fingerprint);
+  }
+  return map;
 }
 
 /** Build a low-cost still-frame job for a shot, used as a pre-render consistency check. */
@@ -764,6 +937,10 @@ function jobTargetStatus(job) {
 export function patchDramaProjectForJob(project, watch, job, adopted = null) {
   const status = jobTargetStatus(job);
   if (watch.type === "shot") {
+    // 每个镜头只保存自己的单镜片段与生成指纹，整集 URL 永远不写进镜头。
+    const fingerprint = status === "ready" && adopted
+      ? dramaShotFingerprintMap(project).get(watch.targetId) || ""
+      : "";
     return {
       ...project,
       shots: project.shots.map((item) => (
@@ -777,6 +954,7 @@ export function patchDramaProjectForJob(project, watch, job, adopted = null) {
                 output_path: adopted.path,
                 output_name: adopted.name,
                 source_job_id: job.id,
+                ...(fingerprint ? { output_fingerprint: fingerprint } : {}),
               } : {}),
             }
           : item
@@ -844,17 +1022,12 @@ export function patchDramaProjectForJob(project, watch, job, adopted = null) {
       updated_at: new Date().toISOString(),
     };
   }
+  // 历史整集 --shots 任务的 watcher 恢复路径：只更新项目级字段，不覆盖单镜片段。
   return {
     ...project,
     render_job_id: job.id,
     render_status: status === "ready" ? "completed" : status,
     ...(adopted ? { render_output_url: adopted.url } : {}),
-    shots: project.shots.map((shot) => ({
-      ...shot,
-      status: status === "ready" ? "rendered" : status,
-      job_id: job.id,
-      ...(adopted ? { output_url: adopted.url } : {}),
-    })),
     updated_at: new Date().toISOString(),
   };
 }

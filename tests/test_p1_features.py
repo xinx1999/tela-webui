@@ -43,8 +43,8 @@ class P1BackendTests(unittest.TestCase):
         self.lora2.write_bytes(b"lora2")
         self.controlnet = self.models_dir / "model_patches" / "controlnet_union.safetensors"
         self.controlnet.write_bytes(b"cn")
-        self.output_dir = self.root / "outputs"
-        self.output_dir.mkdir()
+        self.output_dir = self.root / "outputs" / "studio"
+        self.output_dir.mkdir(parents=True)
         self.checkpoint = self.root / "checkpoint.safetensors"
         header = json.dumps(
             {
@@ -64,7 +64,7 @@ class P1BackendTests(unittest.TestCase):
         self.settings = {
             "tela_path": str(self.executable),
             "models_dir": str(self.models_dir),
-            "output_dir": str(self.output_dir),
+            "output_dir": str(self.output_dir.parent),
             "offline": True,
         }
 
@@ -490,7 +490,7 @@ class P1BackendTests(unittest.TestCase):
             {
                 "tela_path": str(fake),
                 "models_dir": str(self.models_dir),
-                "output_dir": str(self.output_dir),
+                "output_dir": str(self.output_dir.parent),
                 "offline": True,
             }
         )
@@ -543,7 +543,7 @@ class P1BackendTests(unittest.TestCase):
             {
                 "tela_path": str(self.executable),
                 "models_dir": str(self.models_dir),
-                "output_dir": str(self.output_dir),
+                "output_dir": str(self.output_dir.parent),
                 "offline": True,
             }
         )

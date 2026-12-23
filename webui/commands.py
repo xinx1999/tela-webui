@@ -33,6 +33,9 @@ from .core import (
     UPSCALE_VIDEO_EXTENSIONS,
     _upscaler_family,
     is_ideogram_checkpoint,
+    JOB_ORIGIN_STUDIO,
+    origin_output_dir,
+    settings_output_root,
 )
 from .field_meta import (
     BATCH_COUNT_MAX,
@@ -226,7 +229,10 @@ def _parse_chained_upscale(raw: Any, settings: dict[str, Any]) -> dict[str, Any]
     upscaler = _normalize_upscaler_spec(
         upscaler_raw,
         models_dir,
-        extra_modifiers=_structured_upscaler_modifiers(raw),
+        extra_modifiers=_structured_upscaler_modifiers(
+            raw,
+            _upscaler_family(upscaler_raw),
+        ),
     )
     scale = str(raw.get("scale") or "2").strip() or "2"
     if scale not in {"1", "2", "4"} and not scale.isdigit():
@@ -462,7 +468,10 @@ def build_upscale_command(
     upscaler = _normalize_upscaler_spec(
         payload.get("upscaler"),
         Path(settings["models_dir"]),
-        extra_modifiers=_structured_upscaler_modifiers(payload),
+        extra_modifiers=_structured_upscaler_modifiers(
+            payload,
+            _upscaler_family(str(payload.get("upscaler") or "")),
+        ),
     )
     warnings: list[str] = []
     chunking = _parse_chunk_options(payload)
@@ -494,12 +503,6 @@ def build_upscale_command(
             critical=True,
         )
     vram_plan = vram_guard.resolve_vram_plan(settings.get("vram_budget"), device)
-    preload = str(payload.get("preload_codecs") or "").strip().lower()
-    if preload not in {"on", "off"}:
-        preload = "off" if vram_plan["low_vram"] else ""
-    qkv_chunk = str(payload.get("qkv_chunk") or "").strip()
-    if not qkv_chunk and vram_plan["low_vram"]:
-        qkv_chunk = "auto"
     for flag, setting_key in (
         ("--vram-budget", "vram_budget"),
         ("--ram-budget", "ram_budget"),
@@ -514,14 +517,6 @@ def build_upscale_command(
             value = memory_guard.resolve_spill_dir(settings, output_path)
         if value:
             _append_supported_flag(command, flag, (value,), capabilities, warnings)
-    if qkv_chunk:
-        _append_supported_flag(
-            command, "--qkv-chunk", (qkv_chunk,), capabilities, warnings
-        )
-    if preload:
-        _append_supported_flag(
-            command, "--preload-codecs", (preload,), capabilities, warnings
-        )
     if settings.get("offline"):
         _append_supported_flag(command, "--offline", (), capabilities, warnings)
     command.extend(["-o", str(output_path)])
@@ -573,10 +568,13 @@ def build_upscale_command(
         "watermark_text": watermark["text"],
         "watermark_image": watermark["image"],
         "watermark_video": watermark["video"],
-        "preload_codecs": preload,
-        "qkv_chunk": qkv_chunk if qkv_chunk != "auto" else "",
+        "preload_codecs": "",
+        "qkv_chunk": "",
+        "vram_budget_effective": vram_plan.get("budget") or "auto",
+        "vram_budget_source": vram_plan.get("source") or "auto",
+        "vram_safe_gb": vram_plan.get("safe_gb") or 0.0,
+        "vram_total_gb": vram_plan.get("total_gb") or 0.0,
     }
-    _apply_vram_auto_overrides(normalized, vram_plan)
     return command, normalized
 
 def preview_upscale_command(
@@ -590,7 +588,7 @@ def preview_upscale_command(
     if not source:
         raise ApiError(precheck["errors"][0]["message"] if precheck["errors"] else "请先选择要放大的图片或视频。")
     extension = _upscale_output_extension(Path(source))
-    output_path = Path(settings["output_dir"]) / f"tela-upscale-preview{extension}"
+    output_path = origin_output_dir(settings_output_root(settings), JOB_ORIGIN_STUDIO) / f"tela-upscale-preview{extension}"
     compiled = compile_upscale_plan(
         clean,
         settings,
@@ -2918,7 +2916,10 @@ def precheck_upscale_payload(
             _normalize_upscaler_spec(
                 upscaler_raw,
                 Path(settings["models_dir"]),
-                extra_modifiers=_structured_upscaler_modifiers(payload),
+                extra_modifiers=_structured_upscaler_modifiers(
+                    payload,
+                    _upscaler_family(upscaler_raw),
+                ),
             )
         except ApiError as error:
             add("error", "upscale_model_invalid", error.message)
@@ -2955,7 +2956,7 @@ def preview_render_command(
     if str(payload.get("kind") or "").strip().lower() == "upscale":
         return preview_upscale_command(payload, settings, capabilities)
     extension = ".png" if str(payload.get("mode") or "").lower() == "image" else ".mp4"
-    output_path = Path(settings["output_dir"]) / f"tela-preview{extension}"
+    output_path = origin_output_dir(settings_output_root(settings), JOB_ORIGIN_STUDIO) / f"tela-preview{extension}"
     compiled = compile_render_plan(
         payload,
         settings,

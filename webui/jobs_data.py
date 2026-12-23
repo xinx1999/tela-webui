@@ -12,21 +12,30 @@ from typing import Any
 from .core import (
     JOB_ORIGIN_DRAMA,
     JOB_ORIGIN_STUDIO,
+    JOB_ORIGINS,
+    JOB_ORIGIN_DIRS,
     UPLOADS_DIR,
     UPSCALE_IMAGE_EXTENSIONS,
 )
 from .render_flags import diagnose_job_error
 
 def upload_preview_url(value: Any) -> str:
-    """Return the WebUI media URL for a file stored in the uploads cache."""
+    """Return the WebUI media URL for uploads or per-origin output files."""
     try:
         path = Path(str(value or "").strip()).resolve()
-        path.relative_to(UPLOADS_DIR.resolve())
     except (OSError, RuntimeError, ValueError):
         return ""
     if not path.is_file():
         return ""
-    return "/api/uploads/" + urllib.parse.quote(path.name)
+    try:
+        path.relative_to(UPLOADS_DIR.resolve())
+        return "/api/uploads/" + urllib.parse.quote(path.name)
+    except ValueError:
+        pass
+    category = path.parent.name
+    if category in JOB_ORIGIN_DIRS.values():
+        return f"/api/output/{category}/" + urllib.parse.quote(path.name)
+    return ""
 
 def public_job_params(params: Any) -> Any:
     if not isinstance(params, dict):
@@ -156,16 +165,17 @@ def _job_lora_names(params: dict[str, Any]) -> list[str]:
 def _normalized_origin(payload: Any) -> str:
     value = payload.get("origin") if isinstance(payload, dict) else ""
     text = str(value or "").strip().lower()
-    return JOB_ORIGIN_DRAMA if text == JOB_ORIGIN_DRAMA else JOB_ORIGIN_STUDIO
+    return text if text in JOB_ORIGINS else JOB_ORIGIN_STUDIO
+
 
 def _job_origin(job: dict[str, Any], drama_job_ids: set[str] | None = None) -> str:
-    """Return which workspace created a job: ``studio`` (创作台) or ``drama`` (短剧)."""
+    """Return which workspace created a job: studio / drama / canvas."""
     explicit = str(job.get("origin") or "").strip().lower()
-    if explicit in {JOB_ORIGIN_STUDIO, JOB_ORIGIN_DRAMA}:
+    if explicit in JOB_ORIGINS:
         return explicit
     params = job.get("params") if isinstance(job.get("params"), dict) else {}
     params_origin = str(params.get("origin") or "").strip().lower()
-    if params_origin in {JOB_ORIGIN_STUDIO, JOB_ORIGIN_DRAMA}:
+    if params_origin in JOB_ORIGINS:
         return params_origin
     if drama_job_ids and str(job.get("id") or "") in drama_job_ids:
         return JOB_ORIGIN_DRAMA

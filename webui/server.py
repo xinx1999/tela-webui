@@ -124,6 +124,12 @@ from .core import (
     JOB_WORKFLOW_LABELS,
     JOB_ORIGIN_STUDIO,
     JOB_ORIGIN_DRAMA,
+    JOB_ORIGINS,
+    JOB_ORIGIN_DIRS,
+    JOB_ORIGIN_CANVAS,
+    origin_output_dir,
+    all_origin_output_dirs,
+    settings_output_root,
 )
 from .ai_prompts import (
     call_ai_chat,
@@ -186,6 +192,49 @@ from .field_meta import BATCH_COUNT_MAX, BATCH_COUNT_MIN, payload_meta
 from .payload_schema import normalize_payload, payload_kind
 from . import memory_guard
 from . import vram_guard
+
+
+# 「清理素材缓存」只在素材类文件里挑选候选，绝不触碰任务输出本体、
+# 日志、.meta.json 参数快照、storyboard.json 与 _stage1/_chunks 中间产物。
+_MEDIA_NAME_RE = re.compile(
+    r"[A-Za-z0-9._%\-]+\.(?:png|jpg|jpeg|webp|bmp|mp4|mov|webm|mkv|wav|mp3|flac|ogg|m4a)\b",
+    re.IGNORECASE,
+)
+
+
+def _referenced_media_names(value: Any) -> set[str]:
+    """Collect media filenames referenced anywhere in a JSON-like value.
+
+    Handles ``/api/uploads/x``, ``/api/output/<category>/x`` (URL encoded),
+    absolute Windows paths, plain filename fields and ``path:strength`` refs.
+    Over-collecting is harmless: it only makes the cleanup more conservative.
+    """
+    names: set[str] = set()
+
+    def visit(node: Any) -> None:
+        if isinstance(node, str):
+            normalized = node.replace("\\", "/")
+            for match in _MEDIA_NAME_RE.finditer(normalized):
+                name = urllib.parse.unquote(match.group(0))
+                name = Path(name).name
+                if name:
+                    names.add(name)
+        elif isinstance(node, dict):
+            for item in node.values():
+                visit(item)
+        elif isinstance(node, (list, tuple, set)):
+            for item in node:
+                visit(item)
+
+    visit(value)
+    return names
+
+
+def _is_material_file(category: str, name: str) -> bool:
+    """Whether a file in a media directory is an adoptable/uploaded material."""
+    if Path(name).suffix.lower() not in ALLOWED_EXTENSIONS:
+        return False
+    return category == "uploads" or name.startswith("asset-")
 
 
 # Wrappers preserve monkeypatching of ``webui.server._find_ffmpeg`` in tests
@@ -331,13 +380,16 @@ class JobManager:
                 for job in self.jobs.values()
                 if job.get("status") == "running" and _pid_alive(job.get("pid"))
             }
-        for path in output_dir.glob("*_chunks"):
-            if not path.is_dir():
+        for parent in [output_dir, *all_origin_output_dirs(output_dir)]:
+            if not parent.is_dir():
                 continue
-            job_id = path.name[: -len("_chunks")]
-            if job_id in active:
-                continue
-            shutil.rmtree(path, ignore_errors=True)
+            for path in parent.glob("*_chunks"):
+                if not path.is_dir():
+                    continue
+                job_id = path.name[: -len("_chunks")]
+                if job_id in active:
+                    continue
+                shutil.rmtree(path, ignore_errors=True)
 
     def _reconcile_orphans(self) -> None:
         """收尾服务重启后遗留的任务：进程已退出或输出文件已生成时更新状态。"""
@@ -496,10 +548,18 @@ class JobManager:
         for job in jobs:
             params = job.get("params")
             params = params if isinstance(params, dict) else {}
+            job_origin = _job_origin(job, drama_ids)
             records.append(
                 {
                     "job": job,
-                    "origin": _job_origin(job, drama_ids),
+                    "origin": job_origin,
+                    # 作品库只分「创作台/短剧」两类，画布作品归入创作台展示，
+                    # 但落盘仍用 canvas 分类目录。
+                    "display_origin": (
+                        job_origin
+                        if job_origin in {JOB_ORIGIN_STUDIO, JOB_ORIGIN_DRAMA}
+                        else JOB_ORIGIN_STUDIO
+                    ),
                     "image": _job_is_image(job),
                     "workflow": JOB_WORKFLOW_LABELS.get(_job_workflow_id(params), ""),
                     "checkpoint": _job_basename(params.get("checkpoint")),
@@ -518,7 +578,7 @@ class JobManager:
 
         def match(record: dict[str, Any], skip: tuple[str, ...] = ()) -> bool:
             if "origin" not in skip and origin in {JOB_ORIGIN_STUDIO, JOB_ORIGIN_DRAMA}:
-                if record["origin"] != origin:
+                if record["display_origin"] != origin:
                     return False
             if "category" not in skip:
                 if category == "image" and not record["image"]:
@@ -558,7 +618,7 @@ class JobManager:
                 counts["image" if record["image"] else "video"] += 1
             if match(record, skip=("origin",)):
                 origin_counts["all"] += 1
-                origin_counts[record["origin"]] += 1
+                origin_counts[record["display_origin"]] += 1
             if match(record, skip=("workflow",)):
                 if record["workflow"]:
                     workflows.add(record["workflow"])
@@ -604,7 +664,7 @@ class JobManager:
         page = filtered[offset : offset + limit]
         return {
             "jobs": [
-                public_job(record["job"], origin=record["origin"])
+                public_job(record["job"], origin=record["display_origin"])
                 for record in page
             ],
             "total": total,
@@ -722,7 +782,8 @@ class JobManager:
         write_sidecar: bool = True,
     ) -> dict[str, Any]:
         settings = self.settings_store.snapshot()
-        output_dir = Path(settings["output_dir"])
+        origin = str(normalized.get("origin") or JOB_ORIGIN_STUDIO)
+        output_dir = origin_output_dir(settings_output_root(settings), origin)
         output_dir.mkdir(parents=True, exist_ok=True)
         job_id = job_id or self._new_job_id()
         log_path = output_dir / f"{job_id}.log"
@@ -788,7 +849,8 @@ class JobManager:
             raise ApiError("请先选择要放大的图片或视频。")
         extension = _upscale_output_extension(Path(source))
         job_id = self._new_job_id()
-        output_dir = Path(settings["output_dir"])
+        origin = origin or _normalized_origin(payload)
+        output_dir = origin_output_dir(settings_output_root(settings), origin)
         output_dir.mkdir(parents=True, exist_ok=True)
         output_path = output_dir / f"{job_id}{extension}"
         clean_payload, _ignored = normalize_payload("upscale", payload)
@@ -803,7 +865,7 @@ class JobManager:
         command = compiled["command"]
         normalized = compiled["normalized"]
         assert command is not None and normalized is not None
-        normalized["origin"] = origin or _normalized_origin(payload)
+        normalized["origin"] = origin
         if extra_params:
             normalized.update(extra_params)
         job_title = title or f"超分 · {normalized.get('source_name') or Path(source).name}"
@@ -958,8 +1020,9 @@ class JobManager:
     ) -> dict[str, Any]:
         settings = self.settings_store.snapshot()
         job_id = self._new_job_id()
+        origin = _normalized_origin(payload)
         extension = ".png" if payload.get("mode") == "image" else ".mp4"
-        output_dir = Path(settings["output_dir"])
+        output_dir = origin_output_dir(settings_output_root(settings), origin)
         output_dir.mkdir(parents=True, exist_ok=True)
         output_path = output_dir / f"{job_id}{extension}"
         log_path = output_dir / f"{job_id}.log"
@@ -995,7 +1058,6 @@ class JobManager:
         ):
             if payload.get(batch_key) not in (None, ""):
                 normalized[batch_key] = payload[batch_key]
-        origin = _normalized_origin(payload)
         normalized["origin"] = origin
         drama_project_id = str(payload.get("drama_project_id") or "").strip()
         if origin == JOB_ORIGIN_DRAMA and drama_project_id:
@@ -1009,6 +1071,16 @@ class JobManager:
                 raise ApiError(message, 409)
             if message:
                 normalized["warnings"].append(message)
+        drama_label = str(payload.get("drama_label") or "").strip()[:120]
+        try:
+            drama_shot_index = max(0, int(payload.get("drama_shot_index") or 0))
+        except (TypeError, ValueError):
+            drama_shot_index = 0
+        try:
+            drama_shot_total = max(0, int(payload.get("drama_shot_total") or 0))
+        except (TypeError, ValueError):
+            drama_shot_total = 0
+        first_frame_from_job = str(payload.get("first_frame_from_job") or "").strip()[:120]
         base_title = normalized["prompt"].replace("\n", " ").strip()
         if len(base_title) > 72:
             base_title = base_title[:71] + "…"
@@ -1017,8 +1089,19 @@ class JobManager:
         seed_value = int(normalized.get("seed") if normalized.get("seed") is not None else -1)
         seed_tag = "随机" if seed_value < 0 else str(seed_value)
         title = base_title
+        # 短剧整集一次性入队：用「剧名·第几集 · 第 N/M 镜」当作品库标题，
+        # 排队时一眼能对上镜头顺序，而不是显示一长串提示词。
+        if drama_label:
+            title = (
+                f"{drama_label} · 第 {drama_shot_index}/{drama_shot_total} 镜"
+                if drama_shot_index > 0 and drama_shot_total > 0
+                else drama_label
+            )
+            batch_title = title
+        else:
+            batch_title = base_title
         if batch_total > 1:
-            title = f"{base_title} [{batch_index}/{batch_total} · seed={seed_tag}]"
+            title = f"{batch_title} [{batch_index}/{batch_total} · seed={seed_tag}]"
         dual_info = normalized.get("dual_pass") if isinstance(normalized.get("dual_pass"), dict) else {}
         job_display = dual_info.get("command_display") or command_display(command)
         job: dict[str, Any] = {
@@ -1048,11 +1131,20 @@ class JobManager:
             "watermark": normalized.get("watermark") or {},
             "watermark_applied": False,
             "watermark_error": "",
+            "drama_label": drama_label,
+            "drama_shot_index": drama_shot_index,
+            "drama_shot_total": drama_shot_total,
+            "drama_first_frame_job": first_frame_from_job,
         }
         log_lines = [
             f"[queued] {datetime.now().strftime('%H:%M:%S')} 任务已加入队列",
             f"[command] {job['command_display']}",
         ]
+        if drama_label:
+            log_lines.append(
+                f"[drama] {title}"
+                + (f" · 衔接上一镜任务 {first_frame_from_job}" if first_frame_from_job else " · 独立生成")
+            )
         log_lines.extend(f"[warning] {warning}" for warning in normalized["warnings"])
         if batch_total > 1:
             log_lines.append(
@@ -1212,7 +1304,27 @@ class JobManager:
             "hud_status": hud_status,
         }
 
+    _SHOT_POSITION_RE = re.compile(
+        r"(?:→\s*shot_(\d+)_(\d+)\b|\bshot\s+i=(\d+)/(\d+)\b)",
+        re.IGNORECASE,
+    )
+
+    def _track_shot_position(self, job: dict[str, Any], text: str) -> bool:
+        """Update the 1-based storyboard shot index parsed from Tela output."""
+        match = self._SHOT_POSITION_RE.search(str(text or ""))
+        if not match:
+            return False
+        index = int(match.group(1) or match.group(3))
+        total = int(match.group(2) or match.group(4))
+        if total <= 1 or index <= 0:
+            return False
+        job["_shot_index"] = min(index, total)
+        job["_shot_total"] = total
+        return True
+
     def _update_progress(self, job: dict[str, Any], line: str) -> None:
+        if self._track_shot_position(job, line):
+            self._apply_progress(job, 0.0)
         new_progress: float | None = None
         percent_match = re.search(r"(?<![\d.])(\d{1,3}(?:\.\d+)?)\s*%", line)
         if percent_match:
@@ -1234,25 +1346,38 @@ class JobManager:
     @staticmethod
     def _apply_progress(job: dict[str, Any], candidate: float) -> None:
         current_progress = float(job.get("progress") or 0)
+        candidate = max(0.0, min(100.0, float(candidate)))
+        shot_total = int(job.get("_shot_total") or 0)
+        if shot_total > 1:
+            shot_index = max(1, min(shot_total, int(job.get("_shot_index") or 1)))
+            candidate = ((shot_index - 1) + candidate / 100.0) / shot_total * 100.0
+            running_cap = 99.5
+        else:
+            running_cap = 96.0
         span = job.get("_stage_range")
         if isinstance(span, (list, tuple)) and len(span) == 2:
             start, end = float(span[0]), float(span[1])
-            ratio = max(0.0, min(100.0, float(candidate))) / 100.0
+            ratio = candidate / 100.0
             mapped = start + (end - start) * ratio
             ceiling = max(start, end - 0.05)
             job["progress"] = max(current_progress, min(ceiling, mapped))
             return
-        job["progress"] = max(current_progress, min(96.0, candidate))
+        job["progress"] = max(current_progress, min(running_cap, candidate))
 
     def _update_hud_progress(self, job: dict[str, Any], rows: list[str]) -> None:
         """Tela HUD reports `step N/M` plus a bar; it has no numeric percent.
 
         Spark percentages and VRAM numbers also appear in the same frame, so a
         generic `N%` scan would produce bogus values.  Only the stage label and
-        step counter are trustworthy here.
+        step counter are trustworthy here.  Storyboard runs report
+        `→ shot_i/N` markers, which spread progress across all shots instead of
+        jumping to ~96% after the first shot finishes.
         """
         for row in rows:
             plain = strip_ansi(row).replace("▀", "")
+            if self._track_shot_position(job, plain):
+                self._apply_progress(job, 0.0)
+                continue
             step_match = re.search(r"\bstep\s+(\d+)\s*/\s*(\d+)\b", plain, re.IGNORECASE)
             if step_match:
                 current = int(step_match.group(1))
@@ -1408,6 +1533,63 @@ class JobManager:
             }
         )
         return stages
+
+    def _resolve_drama_first_frame(
+        self, job: dict[str, Any], settings: dict[str, Any]
+    ) -> None:
+        """Resolve a chained drama shot's first frame right before it runs.
+
+        All shots of an episode are submitted at once into the single-worker FIFO
+        queue, so the upstream clip only exists by the time this job actually
+        starts.  Patch the pre-generated storyboard.json in place (the command
+        already points at it via ``@<path>``) instead of rebuilding the command.
+        """
+        dep_id = str(job.get("drama_first_frame_job") or "").strip()
+        if not dep_id:
+            return
+        label = str(job.get("drama_label") or "短剧镜头")
+        index = int(job.get("drama_shot_index") or 0)
+        total = int(job.get("drama_shot_total") or 0)
+        with self.lock:
+            upstream = self.jobs.get(dep_id)
+            upstream = dict(upstream) if upstream else None
+        if not upstream or upstream.get("status") != "completed":
+            self._append_log(job, f"[chain] 上一镜任务 {dep_id} 未完成，本镜改为独立生成。")
+            return
+        source = Path(str(upstream.get("output_path") or ""))
+        if not source.is_file() or source.stat().st_size <= 0:
+            self._append_log(job, f"[chain] 上一镜成片缺失，本镜改为独立生成。")
+            return
+        # 与 adopt_job_frame 共用同一个尾帧文件，避免重复抽帧。
+        target = source.parent / f"asset-{dep_id}-last.png"
+        try:
+            if not target.is_file() or target.stat().st_size <= 0:
+                extract_video_frame(source, target, "last", settings)
+            if not target.is_file() or target.stat().st_size <= 0:
+                raise ApiError("尾帧抽取未生成图片。")
+            params = job.get("params") or {}
+            raw_path = str(params.get("storyboard_path") or "")
+            board_path = (
+                Path(raw_path)
+                if raw_path
+                else Path(job["output_path"]).with_suffix(".storyboard.json")
+            )
+            data = read_json(board_path, None)
+            shots = data.get("shots") if isinstance(data, dict) else None
+            if not isinstance(shots, list) or not shots or not isinstance(shots[0], dict):
+                raise ApiError("找不到本镜的 storyboard.json。")
+            frame_path = str(target.resolve())
+            shots[0]["first_frame"] = frame_path
+            write_json_atomic(board_path, {"shots": shots})
+            memory_board = params.get("storyboard")
+            if isinstance(memory_board, list) and memory_board and isinstance(memory_board[0], dict):
+                memory_board[0]["first_frame"] = frame_path
+            self._append_log(
+                job,
+                f"[chain] {label} · 第 {index}/{total} 镜已衔接上一镜（{dep_id}）尾帧 {target.name}",
+            )
+        except Exception as error:  # noqa: BLE001 - degrade to an independent shot
+            self._append_log(job, f"[chain] 首帧衔接失败，本镜改为独立生成：{error}")
 
     def _plan_initial_stages(
         self,
@@ -1795,6 +1977,10 @@ class JobManager:
                 settings = self.settings_store.snapshot()
                 self._append_log(job, f"[start] {datetime.now().strftime('%H:%M:%S')} Tela 已启动")
                 self._persist()
+            # 「生成短剧成片」会把整集镜头一次性按序入队；依赖上一镜尾帧的镜头
+            # 在这一刻才解析首帧，单 worker FIFO 保证上一镜此时已真正生成完毕。
+            if job.get("drama_first_frame_job"):
+                self._resolve_drama_first_frame(job, settings)
             vram_stop = threading.Event()
             vram_thread: threading.Thread | None = None
             stages: list[dict[str, Any]] = []
@@ -2212,10 +2398,10 @@ def _run_ai_request(
 
 class App:
     def __init__(self) -> None:
-        for directory in (UPLOADS_DIR, DATA_DIR / "outputs"):
-            directory.mkdir(parents=True, exist_ok=True)
         self.settings = SettingsStore()
         self.settings.snapshot()
+        for directory in (UPLOADS_DIR, *all_origin_output_dirs(settings_output_root(self.settings.snapshot()))):
+            directory.mkdir(parents=True, exist_ok=True)
         self.inspector = ModelInspector(self.settings)
         self.jobs = JobManager(self.settings)
         self.drama = DramaProjectStore()
@@ -2240,6 +2426,11 @@ class App:
         ids = collect_drama_job_ids(self.drama.list(), self.drama_series.list())
         self._drama_ids_cache = (key, set(ids))
         return set(ids)
+
+    def _job_origin_for_output(self, job: dict[str, Any]) -> str:
+        """Origin lookup that also works on minimal App stand-ins used in tests."""
+        provider = self._drama_job_ids if hasattr(self, "drama") else None
+        return _job_origin(job, provider() if provider else None)
 
     def capabilities(self) -> dict[str, Any]:
         inspection = self.inspector.get()
@@ -2285,6 +2476,174 @@ class App:
     def create_job(self, payload: dict[str, Any]) -> dict[str, Any]:
         return self.jobs.create_job(payload, capabilities=self.capabilities())
 
+    def _origin_media_dirs(self) -> list[Path]:
+        """All directories that may hold generated media (classified outputs + uploads)."""
+        return [
+            *all_origin_output_dirs(settings_output_root(self.settings.snapshot())),
+            UPLOADS_DIR,
+        ]
+
+    def _unlink_job_derived_files(self, job_id: str) -> list[str]:
+        """Delete adopted clips/frames derived from a job (``asset-<job_id>*``)."""
+        removed: list[str] = []
+        marker = f"asset-{job_id}"
+        for directory in self._origin_media_dirs():
+            if not directory.is_dir():
+                continue
+            for path in directory.glob(f"{marker}*"):
+                if not path.is_file():
+                    continue
+                try:
+                    path.unlink()
+                    removed.append(str(path))
+                except OSError:
+                    pass
+        return removed
+
+    @staticmethod
+    def _detach_asset_refs(assets: Any, job_id: str, marker: str) -> tuple[list[dict[str, Any]], bool]:
+        """Clear generated reference images from character/scene assets derived from a job.
+
+        Keeps the creative definition (name, description, style, appearance, voice,
+        refmod) intact -- only the job-produced reference image and its status go away.
+        """
+        cleaned: list[dict[str, Any]] = []
+        changed = False
+        for raw in assets or []:
+            item = dict(raw) if isinstance(raw, dict) else {}
+            refs = " ".join(
+                str(item.get(key) or "")
+                for key in ("ref_path", "ref_url", "generation_job_id", "source_job_id")
+            )
+            if (
+                job_id == str(item.get("generation_job_id") or "")
+                or job_id == str(item.get("source_job_id") or "")
+                or marker in refs
+            ):
+                changed = True
+                for key in ("ref_path", "ref_url", "generation_job_id", "source_job_id"):
+                    if key in item:
+                        item[key] = ""
+                item["status"] = "draft"
+            cleaned.append(item)
+        return cleaned, changed
+
+    def _detach_job_references(self, job_id: str) -> list[str]:
+        """Clear drama/canvas project references to a deleted job and its final film."""
+        removed: list[str] = []
+        marker = f"asset-{job_id}"
+        # 系列共享资产库：角色/场景的参考图由作品库任务生成，任务删除后必须一并失效，
+        # 否则「角色库/场景/分镜」会继续显示已就绪的空图与 ready 状态。
+        for series in self.drama_series.list():
+            series_id = str(series.get("id") or "")
+            if not series_id:
+                continue
+            patch: dict[str, Any] = {}
+            for key in ("characters", "scenes"):
+                cleaned, changed = self._detach_asset_refs(series.get(key), job_id, marker)
+                if changed:
+                    patch[key] = cleaned
+            if patch:
+                self.drama_series.update(series_id, patch)
+        for project in self.drama.list():
+            project_id = str(project.get("id") or "")
+            if not project_id:
+                continue
+            render_affected = str(project.get("render_job_id") or "") == job_id
+            patch: dict[str, Any] = {}
+            for key in ("characters", "scenes"):
+                cleaned, changed = self._detach_asset_refs(project.get(key), job_id, marker)
+                if changed:
+                    patch[key] = cleaned
+            shots: list[dict[str, Any]] = []
+            for shot in project.get("shots") or []:
+                item = dict(shot)
+                refs = " ".join(
+                    str(item.get(key) or "")
+                    for key in (
+                        "job_id", "source_job_id", "keyframe_job_id",
+                        "output_url", "output_path", "keyframe_url", "keyframe_path",
+                    )
+                )
+                if job_id == str(item.get("job_id") or "") or marker in refs:
+                    render_affected = True
+                    for key in (
+                        "output_url", "output_path", "output_name", "output_fingerprint",
+                        "source_job_id", "keyframe_url", "keyframe_path",
+                        "keyframe_job_id", "keyframe_status", "job_id",
+                    ):
+                        if key in item:
+                            item[key] = ""
+                    item["status"] = "draft"
+                shots.append(item)
+            if not render_affected and not patch:
+                continue
+            update: dict[str, Any] = {**patch}
+            if render_affected:
+                update.update({
+                    "shots": shots,
+                    "render_output_url": "",
+                    "render_job_id": "",
+                    "render_status": "",
+                    "render_queue": [],
+                })
+                safe_id = re.sub(r"[^A-Za-z0-9_-]+", "_", project_id)[:80] or "project"
+                for directory in self._origin_media_dirs():
+                    final = directory / f"asset-drama-{safe_id}-final.mp4"
+                    if final.is_file():
+                        try:
+                            final.unlink()
+                            removed.append(str(final))
+                        except OSError:
+                            pass
+            self.drama.update(project_id, update)
+        for project in self.canvas.list():
+            canvas_id = str(project.get("id") or "")
+            if not canvas_id:
+                continue
+            changed = False
+            nodes: list[dict[str, Any]] = []
+            for node in project.get("nodes") or []:
+                item = dict(node)
+                asset = dict(item.get("asset") or {})
+                refs = " ".join(
+                    str(value or "")
+                    for value in (
+                        item.get("job_id"), asset.get("source_job_id"),
+                        asset.get("url"), asset.get("path"), asset.get("name"),
+                    )
+                )
+                if (
+                    job_id == str(item.get("job_id") or "")
+                    or job_id == str(asset.get("source_job_id") or "")
+                    or marker in refs
+                ):
+                    changed = True
+                    item["job_id"] = ""
+                    item["job_status"] = ""
+                    item["error"] = ""
+                    if item.get("type") in {"image", "video"}:
+                        item["asset"] = {}
+                nodes.append(item)
+            if changed:
+                self.canvas.update(canvas_id, {"nodes": nodes})
+        return removed
+
+    def delete_job_with_links(self, job_id: str) -> dict[str, Any]:
+        """Delete a library job together with every linked media file/reference."""
+        with self.jobs.lock:
+            job = dict(self.jobs.jobs.get(job_id) or {})
+        if not job:
+            raise ApiError("任务不存在。", 404)
+        result = self.jobs.delete_job(job_id)
+        base_count = len(result.get("removed") or [])
+        removed = list(result.get("removed") or [])
+        removed += self._unlink_job_derived_files(job_id)
+        removed += self._detach_job_references(job_id)
+        result["removed"] = removed
+        result["linked_removed"] = len(removed) - base_count
+        return result
+
     def retry_job(self, job_id: str) -> dict[str, Any]:
         return self.jobs.retry_job(job_id, capabilities=self.capabilities())
 
@@ -2297,43 +2656,53 @@ class App:
         except ValueError as error:
             raise ApiError(str(error)) from error
 
+    def _media_cache_dirs(self) -> list[tuple[str, Path]]:
+        """All directories holding adoptable material: uploads + per-origin output."""
+        dirs: list[tuple[str, Path]] = [("uploads", UPLOADS_DIR)]
+        settings = getattr(self, "settings", None)
+        if settings is None:
+            return dirs
+        root = settings_output_root(settings.snapshot())
+        dirs.extend(
+            (category, origin_output_dir(root, category)) for category in JOB_ORIGIN_DIRS.values()
+        )
+        return dirs
+
     def _referenced_uploads(self) -> set[str]:
         names: set[str] = set()
-
-        def visit(value: Any) -> None:
-            if isinstance(value, str):
-                normalized = value.replace("\\", "/")
-                if "/uploads/" in normalized:
-                    names.add(Path(value).name)
-            elif isinstance(value, dict):
-                for item in value.values():
-                    visit(item)
-            elif isinstance(value, (list, tuple, set)):
-                for item in value:
-                    visit(item)
-
         with self.jobs.lock:
-            visit(list(self.jobs.jobs.values()))
-        visit(self.drama.list())
-        visit(self.drama_series.list())
-        # 画布项目直接保存上传素材路径；不纳入扫描的话「清理素材缓存」会把画布在用的图删掉。
-        visit(self.canvas.list())
+            jobs = list(self.jobs.jobs.values())
+        for source in (jobs, self.drama.list(), self.drama_series.list(), self.canvas.list()):
+            names.update(_referenced_media_names(source))
         return names
 
-    def uploads_stats(self) -> dict[str, Any]:
+    def _upload_cache_candidates(self) -> list[dict[str, Any]]:
         used = self._referenced_uploads()
-        files = []
-        for path in sorted(UPLOADS_DIR.glob("*")):
-            if not path.is_file():
+        files: list[dict[str, Any]] = []
+        for category, directory in self._media_cache_dirs():
+            if not directory.is_dir():
                 continue
-            files.append(
-                {
-                    "name": path.name,
-                    "size": path.stat().st_size,
-                    "used": path.name in used,
-                }
-            )
+            for path in sorted(directory.glob("*")):
+                if not path.is_file() or not _is_material_file(category, path.name):
+                    continue
+                files.append(
+                    {
+                        "name": path.name,
+                        "category": category,
+                        "size": path.stat().st_size,
+                        "used": path.name in used,
+                    }
+                )
+        return files
+
+    def uploads_stats(self) -> dict[str, Any]:
+        files = self._upload_cache_candidates()
         unused = [item for item in files if not item["used"]]
+        categories: dict[str, dict[str, int]] = {}
+        for item in unused:
+            bucket = categories.setdefault(item["category"], {"count": 0, "bytes": 0})
+            bucket["count"] += 1
+            bucket["bytes"] += item["size"]
         return {
             "count": len(files),
             "bytes": sum(item["size"] for item in files),
@@ -2341,22 +2710,34 @@ class App:
             "unused_count": len(unused),
             "unused_bytes": sum(item["size"] for item in unused),
             "unused": unused[:200],
+            "categories": categories,
         }
 
     def cleanup_uploads(self, payload: dict[str, Any]) -> dict[str, Any]:
-        candidates = {item["name"] for item in self.uploads_stats()["unused"]}
+        candidates = self._upload_cache_candidates()
+        # 删除前重新算一次引用：确认弹窗打开期间新产生的引用不能被误删。
+        used = self._referenced_uploads()
+        allowed = {item["name"] for item in candidates if not item["used"]}
         requested = payload.get("names")
         if requested is None:
-            targets = candidates
+            targets = allowed
         elif isinstance(requested, list):
-            targets = candidates.intersection({str(name) for name in requested})
+            targets = allowed.intersection({str(name) for name in requested})
         else:
             raise ApiError("文件列表格式无效。")
+        dirs = dict(self._media_cache_dirs())
         removed: list[str] = []
         freed = 0
-        for name in sorted(targets):
-            path = (UPLOADS_DIR / name).resolve()
-            if UPLOADS_DIR not in path.parents or not path.is_file():
+        for item in candidates:
+            name = item["name"]
+            if name not in targets or name in used:
+                continue
+            directory = dirs.get(item["category"])
+            if directory is None or not _is_material_file(item["category"], name):
+                continue
+            path = (directory / name).resolve()
+            # 双重确认目录白名单，拒绝任何越界路径。
+            if directory.resolve() not in path.parents or not path.is_file():
                 continue
             size = path.stat().st_size
             try:
@@ -2449,7 +2830,7 @@ class App:
         kind = payload_kind(payload)
         settings = self.settings.snapshot()
         capabilities = self.capabilities()
-        output_dir = Path(settings.get("output_dir") or ".")
+        output_dir = origin_output_dir(settings_output_root(settings), JOB_ORIGIN_STUDIO)
         if kind == "upscale":
             clean, _ignored = normalize_payload("upscale", payload)
             source = str(clean.get("source") or clean.get("input") or "").strip()
@@ -2512,6 +2893,57 @@ class App:
         payload: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         return self.drama.preflight(project_id, payload)
+
+    def assemble_drama_video(self, project_id: str) -> dict[str, Any]:
+        """B 方案收尾：把所有已完成的单镜片段无损拼成整集成片。
+
+        单镜片段由 /api/jobs/<id>/adopt 收进 uploads 目录，编码参数一致，
+        因此可用 concat demuxer 直接 -c copy 拼接，不再二次编码损失画质。
+        """
+        project = self.drama.get(project_id)
+        if not project:
+            raise ApiError("短剧项目不存在。", 404)
+        shots = project.get("shots") or []
+        if not shots:
+            raise ApiError("项目没有可拼接的分镜。", 409)
+        drama_root = origin_output_dir(settings_output_root(self.settings.snapshot()), JOB_ORIGIN_DRAMA)
+        chunks: list[Path] = []
+        missing: list[str] = []
+        missing_ids: list[str] = []
+        for index, shot in enumerate(shots, 1):
+            raw = str(shot.get("output_path") or "").strip()
+            path = Path(raw).resolve() if raw else None
+            if not path or not path.is_file() or path.stat().st_size <= 0:
+                missing.append(f"第 {index} 镜")
+                missing_ids.append(str(shot.get("id") or ""))
+                continue
+            if drama_root.resolve() not in path.parents:
+                raise ApiError(f"第 {index} 镜成片不在短剧输出目录内，无法拼接。", 409)
+            if path.suffix.lower() not in {".mp4", ".mov", ".mkv", ".webm"}:
+                raise ApiError(f"第 {index} 镜不是可拼接的视频文件。", 409)
+            chunks.append(path)
+        if missing:
+            # 可恢复情况：返回缺失镜头 id，前端会自动把它们重新入队补跑。
+            return {
+                "status": "missing",
+                "missing": [item for item in missing_ids if item],
+                "detail": "以下镜头的单镜成片缺失，将自动补齐：" + "、".join(missing[:8]),
+            }
+        drama_root.mkdir(parents=True, exist_ok=True)
+        safe_id = re.sub(r"[^A-Za-z0-9_-]+", "_", project_id)[:80] or "project"
+        target = drama_root / f"asset-drama-{safe_id}-final.mp4"
+        concat_video_chunks(chunks, target, self.settings.snapshot(), label="短剧镜头")
+        if not target.is_file() or target.stat().st_size <= 0:
+            raise ApiError("短剧镜头拼接未生成输出文件。", 500)
+        return {
+            "status": "completed",
+            "name": target.name,
+            "path": str(target.resolve()),
+            "url": f"/api/output/{drama_root.name}/" + urllib.parse.quote(target.name),
+            "kind": "video",
+            "size": target.stat().st_size,
+            "shots": len(chunks),
+        }
 
     def update_ai_config(self, payload: dict[str, Any]) -> dict[str, Any]:
         return {"settings": self.settings.update_ai(payload)}
@@ -2862,9 +3294,13 @@ class App:
         return job, source, extension, kind
 
     def adopt_job_output(self, job_id: str) -> dict[str, Any]:
-        _job, source, extension, kind = self._adoptable_job_output(job_id)
-        UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
-        target = UPLOADS_DIR / f"asset-{job_id}{extension}"
+        job, source, extension, kind = self._adoptable_job_output(job_id)
+        output_dir = origin_output_dir(
+            settings_output_root(self.settings.snapshot()),
+            self._job_origin_for_output(job),
+        )
+        output_dir.mkdir(parents=True, exist_ok=True)
+        target = output_dir / f"asset-{job_id}{extension}"
         if not target.is_file() or target.stat().st_size <= 0:
             if target.is_file():
                 try:
@@ -2892,7 +3328,7 @@ class App:
         return {
             "name": target.name,
             "path": str(target.resolve()),
-            "url": "/api/uploads/" + urllib.parse.quote(target.name),
+            "url": f"/api/output/{output_dir.name}/" + urllib.parse.quote(target.name),
             "kind": kind,
             "size": target.stat().st_size,
             "source_job_id": job_id,
@@ -2902,7 +3338,7 @@ class App:
         normalized = str(position or "first").strip().lower()
         if normalized not in {"first", "last"}:
             raise ApiError("帧位置必须是 first 或 last。")
-        _job, source, _extension, kind = self._adoptable_job_output(job_id)
+        job, source, _extension, kind = self._adoptable_job_output(job_id)
         if kind == "image":
             value = self.adopt_job_output(job_id)
             value["source_kind"] = "image"
@@ -2910,8 +3346,12 @@ class App:
             return value
         if kind != "video":
             raise ApiError("只有图片或视频作品可以作为首尾帧。", 409)
-        UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
-        target = UPLOADS_DIR / f"asset-{job_id}-{normalized}.png"
+        output_dir = origin_output_dir(
+            settings_output_root(self.settings.snapshot()),
+            self._job_origin_for_output(job),
+        )
+        output_dir.mkdir(parents=True, exist_ok=True)
+        target = output_dir / f"asset-{job_id}-{normalized}.png"
         if not target.is_file() or target.stat().st_size <= 0:
             if target.is_file():
                 try:
@@ -2924,7 +3364,7 @@ class App:
         return {
             "name": target.name,
             "path": str(target.resolve()),
-            "url": "/api/uploads/" + urllib.parse.quote(target.name),
+            "url": f"/api/output/{output_dir.name}/" + urllib.parse.quote(target.name),
             "kind": "image",
             "size": target.stat().st_size,
             "source_job_id": job_id,
@@ -3139,6 +3579,7 @@ GET_PATTERNS: tuple[tuple[str, str], ...] = (
     (r"/api/jobs/([^/]+)/logs", "_get_job_logs"),
     (r"/api/jobs/([^/]+)/output", "_get_job_output"),
     (r"/api/jobs/([^/]+)", "_get_job"),
+    (r"/api/output/(studio|drama|canvas)/([^/]+)", "_get_output_file"),
     (r"/api/uploads/([^/]+)", "_get_upload"),
 )
 
@@ -3184,6 +3625,7 @@ POST_PATTERNS: tuple[tuple[str, str], ...] = (
     (r"/api/canvas/projects/([^/]+)", "_post_canvas_update"),
     (r"/api/drama/series/([^/]+)", "_post_drama_series_update"),
     (r"/api/drama/projects/([^/]+)/preflight", "_post_drama_preflight"),
+    (r"/api/drama/projects/([^/]+)/assemble", "_post_drama_assemble"),
     (r"/api/drama/projects/([^/]+)", "_post_drama_project_update"),
     (r"/api/jobs/([^/]+)/cancel", "_post_job_cancel"),
     (r"/api/jobs/([^/]+)/retry-stage2", "_post_job_retry_stage2"),
@@ -3682,10 +4124,30 @@ class WebUIHandler(BaseHTTPRequestHandler):
             output_path, cache_control="private, max-age=3600", head_only=ctx.head_only
         )
 
+    def _get_output_file(self, ctx: "_RequestContext") -> None:
+        category = ctx.match.group(1)
+        if category not in JOB_ORIGIN_DIRS.values():
+            raise ApiError("未知的输出分类。", 404)
+        name = Path(ctx.match.group(2)).name
+        directory = origin_output_dir(settings_output_root(self.app.settings.snapshot()), category)
+        self._serve_path(
+            directory / name,
+            cache_control="private, max-age=3600",
+            head_only=ctx.head_only,
+        )
+
     def _get_upload(self, ctx: "_RequestContext") -> None:
         name = Path(ctx.path[len("/api/uploads/") :]).name
+        target = UPLOADS_DIR / name
+        if not target.is_file():
+            # 兼容迁移前保存的 /api/uploads/asset-* 引用（素材已按来源分类存放）。
+            for directory in all_origin_output_dirs(settings_output_root(self.app.settings.snapshot())):
+                candidate = directory / name
+                if candidate.is_file():
+                    target = candidate
+                    break
         self._serve_path(
-            UPLOADS_DIR / name,
+            target,
             cache_control="private, max-age=3600",
             head_only=ctx.head_only,
         )
@@ -3948,7 +4410,7 @@ class WebUIHandler(BaseHTTPRequestHandler):
     def _post_job_delete(self, ctx: "_RequestContext") -> None:
         self._drain_body()
         job_id = urllib.parse.unquote(ctx.match.group(1))
-        self._send_json(200, self.app.jobs.delete_job(job_id))
+        self._send_json(200, self.app.delete_job_with_links(job_id))
 
     def _post_settings(self, ctx: "_RequestContext") -> None:
         incoming = self._read_json()
@@ -3962,6 +4424,11 @@ class WebUIHandler(BaseHTTPRequestHandler):
         project_id = urllib.parse.unquote(ctx.match.group(1))
         payload = incoming.get("project") if isinstance(incoming.get("project"), dict) else None
         self._send_json(200, self.app.drama_preflight(project_id, payload))
+
+    def _post_drama_assemble(self, ctx: "_RequestContext") -> None:
+        self._drain_body()
+        project_id = urllib.parse.unquote(ctx.match.group(1))
+        self._send_json(201, self.app.assemble_drama_video(project_id))
 
     def _post_browse_paths(self, ctx: "_RequestContext") -> None:
         incoming = self._read_json()
@@ -3987,7 +4454,7 @@ class WebUIHandler(BaseHTTPRequestHandler):
 
     def _post_open_output(self, ctx: "_RequestContext") -> None:
         self._drain_body()
-        directory = Path(self.app.settings.snapshot()["output_dir"])
+        directory = Path(settings_output_root(self.app.settings.snapshot()))
         self._open_directory(directory, "输出目录")
 
     def _post_open_spill(self, ctx: "_RequestContext") -> None:
@@ -4036,7 +4503,7 @@ class WebUIHandler(BaseHTTPRequestHandler):
                 raise ApiError("接口不存在。", 404)
             self._drain_body()
             job_id = urllib.parse.unquote(delete_match.group(1))
-            self._send_json(200, self.app.jobs.delete_job(job_id))
+            self._send_json(200, self.app.delete_job_with_links(job_id))
         except ApiError as error:
             self.close_connection = True
             self._send_json(error.status, {"error": error.message})
@@ -4175,6 +4642,15 @@ def main() -> int:
             print(f"已清理残留溢出目录：{name}")
     except Exception as error:
         print(f"清理残留溢出目录失败（不影响 WebUI 启动）：{error}")
+    try:
+        thumb_cleanup = thumbnails.cleanup_cache_on_startup()
+        if thumb_cleanup.get("removed"):
+            print(
+                f"已清理缩略图缓存 {thumb_cleanup['removed']} 个"
+                f"（过期 {thumb_cleanup['expired']}、孤儿 {thumb_cleanup['orphans']}）。"
+            )
+    except Exception as error:
+        print(f"清理缩略图缓存失败（不影响 WebUI 启动）：{error}")
     try:
         server = TelaHTTPServer((args.host, args.port), app)
     except OSError as error:

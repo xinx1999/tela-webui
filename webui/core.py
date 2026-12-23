@@ -459,6 +459,33 @@ JOB_ORIGIN_STUDIO = "studio"
 
 JOB_ORIGIN_DRAMA = "drama"
 
+JOB_ORIGIN_CANVAS = "canvas"
+
+# 三个工作区各自的输出子目录（位于 settings.output_dir 之下）。
+JOB_ORIGIN_DIRS = {
+    JOB_ORIGIN_STUDIO: "studio",
+    JOB_ORIGIN_DRAMA: "drama",
+    JOB_ORIGIN_CANVAS: "canvas",
+}
+
+JOB_ORIGINS = tuple(JOB_ORIGIN_DIRS)
+
+
+def origin_output_dir(output_root: Any, origin: Any) -> Path:
+    """Return the per-workspace output directory under ``settings.output_dir``."""
+    name = JOB_ORIGIN_DIRS.get(str(origin or "").strip().lower(), JOB_ORIGIN_DIRS[JOB_ORIGIN_STUDIO])
+    return Path(output_root) / name
+
+
+def all_origin_output_dirs(output_root: Any) -> list[Path]:
+    return [Path(output_root) / name for name in JOB_ORIGIN_DIRS.values()]
+
+
+def settings_output_root(settings: Any) -> Path:
+    """Resolve the configured output root; minimal settings stubs get a safe default."""
+    value = settings.get("output_dir") if isinstance(settings, dict) else ""
+    return Path(str(value).strip()) if str(value or "").strip() else DATA_DIR / "output"
+
 
 def is_ideogram_checkpoint(path: str) -> bool:
     """Whether a checkpoint filename belongs to the Ideogram 4.6 model family."""

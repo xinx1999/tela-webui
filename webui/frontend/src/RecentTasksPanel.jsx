@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { STATUS_LABELS } from "./api.js";
 import { workflowLabel, workflowForParams } from "./workflows.js";
 import { ThumbImage } from "./ThumbImage.jsx";
@@ -61,6 +61,9 @@ function MiniThumb({ job }) {
   );
 }
 
+const PAGE_STEP = 10;
+const SCROLL_LOAD_THRESHOLD = 80;
+
 function RecentTaskRow({ job, selected, onSelect }) {
   const elapsedSeconds = useLiveElapsed(job);
   const duration = formatElapsed(elapsedSeconds);
@@ -68,6 +71,7 @@ function RecentTaskRow({ job, selected, onSelect }) {
     <button
       type="button"
       className={`recent-task-row${selected ? " selected" : ""}`}
+      data-job-id={job.id}
       onClick={() => onSelect?.(job.id)}
     >
       <span className="recent-task-thumb"><MiniThumb job={job} /></span>
@@ -88,8 +92,65 @@ function RecentTaskRow({ job, selected, onSelect }) {
   );
 }
 
-export function RecentTasksPanel({ jobs = [], selectedJobId, onSelect, onNavigate, collapsed = false, onToggleCollapsed }) {
-  const recentJobs = jobs.slice(0, 10);
+export function RecentTasksPanel({
+  jobs = [], total = 0, selectedJobId, onSelect, onNavigate, collapsed = false, onToggleCollapsed,
+}) {
+  const jobCount = jobs.length;
+  const [visibleCount, setVisibleCount] = useState(PAGE_STEP);
+  const shownCount = Math.min(visibleCount, jobCount);
+  const hasMore = shownCount < jobCount;
+  // 服务端只返回最近 200 条，超出部分提示去作品库查看。
+  const remoteMore = Math.max(Number(total) || 0, jobCount) > jobCount;
+  const recentJobs = jobs.slice(0, shownCount);
+  const listRef = useRef(null);
+  const loadLockRef = useRef(0);
+  const pendingScrollRef = useRef("");
+
+  const loadMore = () => {
+    if (!hasMore) return;
+    const now = Date.now();
+    // 滚动事件一帧内会连续触发，短暂加锁避免一次滚到底跳过好几页。
+    if (now - loadLockRef.current < 120) return;
+    loadLockRef.current = now;
+    setVisibleCount((count) => Math.min(count + PAGE_STEP, jobCount));
+  };
+
+  // 从作品库等处选中了未显示的任务时，自动展开到它所在的位置。
+  useEffect(() => {
+    if (!selectedJobId) return;
+    const index = jobs.findIndex((job) => job.id === selectedJobId);
+    if (index < 0) return;
+    setVisibleCount((count) => {
+      const needed = Math.ceil((index + 1) / PAGE_STEP) * PAGE_STEP;
+      return needed > count ? needed : count;
+    });
+  }, [selectedJobId, jobs]);
+
+  // 选中任务变化后，如果它已渲染出来，滚动到可见区域（只滚一次）。
+  useEffect(() => {
+    pendingScrollRef.current = selectedJobId || "";
+  }, [selectedJobId]);
+
+  useEffect(() => {
+    const target = pendingScrollRef.current;
+    if (!target) return;
+    const list = listRef.current;
+    if (!list) return;
+    const row = [...list.querySelectorAll("[data-job-id]")]
+      .find((node) => node.dataset.jobId === target);
+    if (!row) return;
+    pendingScrollRef.current = "";
+    if (typeof row.scrollIntoView === "function") {
+      row.scrollIntoView({ block: "nearest" });
+    }
+  }, [selectedJobId, shownCount, jobs]);
+
+  const handleListScroll = (event) => {
+    const el = event.currentTarget;
+    if (!hasMore) return;
+    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (distance <= SCROLL_LOAD_THRESHOLD) loadMore();
+  };
 
   return (
     <aside className={`right-column recent-tasks-column${collapsed ? " is-collapsed" : ""}`}>
@@ -104,7 +165,7 @@ export function RecentTasksPanel({ jobs = [], selectedJobId, onSelect, onNavigat
             <button type="button" className="mini-button" onClick={onToggleCollapsed} title="收起最近任务" aria-label="收起最近任务">›</button>
           </div>
         </div>
-        <div className="recent-tasks-list">
+        <div className="recent-tasks-list" ref={listRef} onScroll={handleListScroll}>
           {recentJobs.length ? recentJobs.map((job) => (
             <RecentTaskRow
               key={job.id}
@@ -116,6 +177,21 @@ export function RecentTasksPanel({ jobs = [], selectedJobId, onSelect, onNavigat
             <div className="recent-tasks-empty">还没有任务记录，生成后会显示在这里。</div>
           )}
         </div>
+        {jobCount > PAGE_STEP || remoteMore ? (
+          <div className="recent-tasks-footer">
+            {hasMore ? (
+              <button type="button" className="mini-button recent-load-more" onClick={loadMore}>
+                加载更多（还有 {jobCount - shownCount} 条）
+              </button>
+            ) : remoteMore ? (
+              <button type="button" className="mini-button recent-load-more" onClick={() => onNavigate?.("library")}>
+                仅显示最近 {jobCount} 条，查看全部
+              </button>
+            ) : (
+              <span className="recent-tasks-end">已显示全部 {jobCount} 条</span>
+            )}
+          </div>
+        ) : null}
       </section>
     </aside>
   );

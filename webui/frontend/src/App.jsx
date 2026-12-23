@@ -137,7 +137,7 @@ export default function App() {
     extendClip: "", extendClipName: "", extendClipUrl: "",
     extendFrames: "", extendAt: "", extendNoAudio: false, extendSoft: false,
     upscaleSource: "", upscaleSourceName: "", upscaleSourceKind: "", upscaleSourceUrl: "",
-    upscaleSourceSize: 0, upscaleScale: "2", upscaleQuant: "auto", upscaleSeed: "123",
+    upscaleSourceSize: 0, upscaleScale: "2", upscaleQuant: "auto", upscaleSeed: "",
     upscaleVae: "", upscaleDetail: "1", upscaleInterval: "15", upscaleColorFix: "lab",
     upscaleBatch: "0", upscaleOverlap: "2", upscaleTile: "0", upscaleTileOverlap: "64",
     upscaleNoise: "1",
@@ -314,10 +314,15 @@ export default function App() {
         toast("没有可清理的未引用素材。", "success", 3200);
         return;
       }
+      const CATEGORY_LABELS = { studio: "创作台", drama: "短剧", canvas: "画布", uploads: "上传素材" };
+      const breakdown = Object.entries(stats?.categories || {})
+        .sort((a, b) => b[1].count - a[1].count)
+        .map(([key, value]) => `${CATEGORY_LABELS[key] || key} ${value.count} 个`)
+        .join("、");
       setConfirmDialog({
         title: "清理素材缓存",
         message: `确定清理 ${unused} 个未引用素材吗？`,
-        detail: `可释放约 ${formatCacheBytes(stats?.unused_bytes)}。历史任务仍在使用的素材会保留，此操作不可恢复。`,
+        detail: `可释放约 ${formatCacheBytes(stats?.unused_bytes)}${breakdown ? `（${breakdown}）` : ""}。仅清理采纳的片段/首尾帧/成片与手动上传素材，正在被作品或项目引用的文件、任务输出与日志都会保留。此操作不可恢复。`,
         confirmLabel: "确认清理",
         cancelLabel: "取消",
         tone: "danger",
@@ -325,7 +330,7 @@ export default function App() {
           try {
             const result = await postJson("/api/uploads/cleanup", {});
             setConfirmDialog(null);
-            toast(`已清理 ${result.removed.length} 个未引用文件，释放 ${formatCacheBytes(result.bytes)}。`, "success", 5000);
+            toast(`已清理 ${result.removed.length} 个未引用素材，释放 ${formatCacheBytes(result.bytes)}。`, "success", 5000);
           } catch (error) {
             toast(error.message, "error", 6000);
           }
@@ -1182,7 +1187,7 @@ export default function App() {
         upscaleSourceSize: 0,
         upscaleScale: scaleMatch ? scaleMatch[1] : "2",
         upscaleQuant: modifierValue("quant", "auto"),
-        upscaleSeed: modifierValue("seed", "-1"),
+        upscaleSeed: modifierValue("seed", ""),
         upscaleVae: modifierValue("vae", ""),
         upscaleDetail: modifierValue("detail", "1"),
         upscaleInterval: modifierValue("interval", "15"),
@@ -1617,7 +1622,7 @@ export default function App() {
               logs={logs} logRef={logRef} selectedJob={selectedJob}
               onCancel={onCancel} onReuse={reuseJob} onDelete={onDeleteJob} onRetry={onRetry}
               onRetryStage2={onRetryStage2} />
-            <RecentTasksPanel jobs={jobs} selectedJobId={selectedJobId} onSelect={selectJob} onNavigate={setView}
+            <RecentTasksPanel jobs={jobs} total={jobTotal} selectedJobId={selectedJobId} onSelect={selectJob} onNavigate={setView}
               collapsed={recentCollapsed} onToggleCollapsed={() => setRecentCollapsed((value) => !value)} />
           </div>
         </div>

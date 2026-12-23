@@ -34,8 +34,8 @@ class UpscalePipelineTests(unittest.TestCase):
         self.executable.write_bytes(b"fake")
         self.models_dir = self.root / "models"
         self.models_dir.mkdir()
-        self.output_dir = self.root / "outputs"
-        self.output_dir.mkdir()
+        self.output_dir = self.root / "outputs" / "studio"
+        self.output_dir.mkdir(parents=True)
         self.checkpoint = self.root / "checkpoint.safetensors"
         header = json.dumps({
             "__metadata__": {"format": "pt"},
@@ -49,7 +49,7 @@ class UpscalePipelineTests(unittest.TestCase):
         self.settings = {
             "tela_path": str(self.executable),
             "models_dir": str(self.models_dir),
-            "output_dir": str(self.output_dir),
+            "output_dir": str(self.output_dir.parent),
             "offline": True,
         }
 
@@ -118,6 +118,79 @@ class UpscalePipelineTests(unittest.TestCase):
         )
         codes = [c["code"] for c in long_video["conflicts"]]
         self.assertIn("chained_upscale_chunked", codes)
+
+    def test_upscale_seed_minus_one_is_omitted_and_explicit_negative_rejected(self) -> None:
+        payload = {
+            "source": str(self.source_image),
+            "upscaler": "relayvsr",
+            "scale": "2",
+            "upscaler_seed": "-1",
+            "watermark_enabled": False,
+        }
+        with patch(
+            "webui.commands.vram_guard.resolve_vram_plan",
+            return_value={
+                "budget": "5gb",
+                "source": "auto_safe",
+                "safe_gb": 4.3,
+                "total_gb": 8.0,
+                "low_vram": True,
+            },
+        ):
+            command, normalized = build_upscale_command(
+                payload, self.settings, self.output_dir / "out.png"
+            )
+        self.assertNotIn("seed=", normalized["upscaler"])
+        self.assertNotIn("--qkv-chunk", command)
+        self.assertNotIn("--preload-codecs", command)
+        self.assertIn("--vram-budget", command)
+
+        with self.assertRaises(ApiError):
+            build_upscale_command(
+                {**payload, "upscaler": "relayvsr:seed=-1"},
+                self.settings,
+                self.output_dir / "out2.png",
+            )
+
+    def test_chained_upscale_filters_modifiers_by_family(self) -> None:
+        defaults = {
+            "enabled": True,
+            "scale": "2",
+            "upscaler_quant": "auto",
+            "upscaler_seed": "-1",
+            "upscaler_detail": "1",
+            "upscaler_interval": "15",
+            "upscaler_color_fix": "lab",
+            "upscaler_batch": "0",
+            "upscaler_overlap": "2",
+            "upscaler_tile": "0",
+            "upscaler_tile_overlap": "64",
+            "upscaler_noise": "1",
+        }
+        relay = dict(defaults, upscaler="relayvsr")
+        _, normalized = build_render_command(
+            self._render_payload(chained_upscale=relay),
+            self.settings,
+            self.output_dir / "relay_stage1.mp4",
+        )
+        relay_spec = normalized["chained_upscale"]["upscaler"]
+        self.assertIn("detail=1", relay_spec)
+        self.assertIn("interval=15", relay_spec)
+        self.assertNotIn("color-fix", relay_spec)
+        self.assertNotIn("batch=", relay_spec)
+        self.assertNotIn("tile=", relay_spec)
+        self.assertNotIn("noise=", relay_spec)
+
+        seedvr = dict(defaults, upscaler="seedvr2")
+        _, normalized = build_render_command(
+            self._render_payload(chained_upscale=seedvr),
+            self.settings,
+            self.output_dir / "seedvr_stage1.mp4",
+        )
+        seed_spec = normalized["chained_upscale"]["upscaler"]
+        self.assertIn("color-fix=lab", seed_spec)
+        self.assertNotIn("detail=", seed_spec)
+        self.assertNotIn("interval=", seed_spec)
 
     def test_upscale_chunk_options_validation_and_warnings(self) -> None:
         command, normalized = build_upscale_command(

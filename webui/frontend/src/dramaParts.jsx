@@ -17,6 +17,7 @@ export const STATUS_TEXT = {
   queued: "排队中",
   running: "生成中",
   generating: "生成中",
+  assembling: "拼接中",
   completed: "已完成",
   rendered: "已成片",
   failed: "失败",
@@ -240,8 +241,25 @@ export function statusText(status) {
 export function statusTone(status) {
   if (["ready", "completed", "rendered"].includes(status)) return "ok";
   if (["failed", "canceled", "interrupted"].includes(status)) return "error";
-  if (["queued", "running", "generating", "submitting"].includes(status)) return "busy";
+  if (["queued", "running", "generating", "submitting", "assembling"].includes(status)) return "busy";
   return "idle";
+}
+
+/**
+ * 展示用的状态以「是否已有可用视频」为准：统计与筛选早已按 shotStage 计算，
+ * 卡片标签若继续用原始 status，就会出现已有片段却仍标「已中断/失败」的矛盾。
+ */
+export function effectiveShotStatus(shot) {
+  if (shotStage(shot) === "done") return { text: "已成片", tone: "ok" };
+  const status = shot?.status || "";
+  return { text: statusText(status), tone: statusTone(status) };
+}
+
+/** 项目级成片同理：有稳定成片 URL 时不再显示历史任务的失败/中断状态。 */
+export function effectiveRenderStatus(project) {
+  if (project?.render_output_url) return { text: "已成片", tone: "ok" };
+  const status = project?.render_status || "";
+  return { text: statusText(status), tone: statusTone(status) };
 }
 
 export function assetName(kind) {
@@ -398,7 +416,12 @@ export function projectWatchers(project) {
       });
     }
   }
-  if (project.render_job_id && ["submitting", "queued", "running"].includes(project.render_status)) {
+  // 逐镜渲染（B 方案）由 render_queue 驱动，历史整集 --shots 任务才恢复 render watcher。
+  if (
+    !(project.render_queue || []).length
+    && project.render_job_id
+    && ["submitting", "queued", "running"].includes(project.render_status)
+  ) {
     result.push({
       key: `${project.render_job_id}:render:${project.id}`,
       jobId: project.render_job_id,
@@ -1189,9 +1212,10 @@ export function AssetPreviewModal({ preview, onClose }) {
 }
 
 export function ShotCard({
-  index, total, shot, characters, scenes, onChange, onMove, onDelete, onRender, busy,
+  index, total, shot, characters, scenes, onChange, onMove, onDelete, onRender, onClearOutput, busy,
   selectable = false, checked = false, onToggleSelect,
 }) {
+  const shotStatus = effectiveShotStatus(shot);
   const [expanded, setExpanded] = useState(() => !String(shot.prompt || "").trim());
   const selectedAssets = [
     ...characters.filter((item) => (shot.character_ids || []).includes(item.id)),
@@ -1246,8 +1270,8 @@ export function ShotCard({
           ) : null}
           <strong>镜头 {index + 1}</strong>
           <span className="drama-shot-seconds">{Number(shot.seconds || 5).toFixed(1)} 秒</span>
-          {shot.status !== "draft" ? (
-            <span className={`drama-status ${statusTone(shot.status)}`}>{statusText(shot.status)}</span>
+          {shotStatus.text !== "草稿" ? (
+            <span className={`drama-status ${shotStatus.tone}`}>{shotStatus.text}</span>
           ) : null}
           {!expanded ? (
             <span className="drama-shot-summary" title={shot.prompt || ""}>
@@ -1297,9 +1321,20 @@ export function ShotCard({
           {busy ? "试拍中…" : "试拍本镜"}
         </button>
         {shot.output_url ? (
-          <a className="mini-button" href={shot.output_url} download target="_blank" rel="noreferrer">
-            下载本镜
-          </a>
+          <>
+            <a className="mini-button" href={shot.output_url} download target="_blank" rel="noreferrer">
+              下载本镜
+            </a>
+            <button
+              type="button"
+              className="mini-button danger-text"
+              disabled={busy}
+              onClick={onClearOutput}
+              title="只清除本镜在项目里的成片引用（磁盘文件保留），下次生成短剧成片会重新生成这一镜"
+            >
+              移除本镜成片
+            </button>
+          </>
         ) : null}
         <button
           type="button"

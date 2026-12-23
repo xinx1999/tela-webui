@@ -3,10 +3,41 @@ import { Pagination } from "./Pagination.jsx";
 import { Select } from "./Select.jsx";
 import { ASPECTS, SAMPLERS, VIDEO_MEGAPIXELS, basename } from "./api.js";
 import { PreflightPanel } from "./creatorParts.jsx";
-import { DRAMA_TABS, alignDramaModelForCheckpoint, createCharacter, createExtension, createScene, quantForCheckpoint } from "./dramaHelpers.js";
-import { AssetCard, DramaHeadMoreMenu, ExtensionCard, FilterChips, ScriptPanel, ShotCard, assetProgressKey, episodeNumber, parseDramaTitle, rememberSettingsOpen, statusText, statusTone } from "./dramaParts.jsx";
+import { DRAMA_TABS, alignDramaModelForCheckpoint, createCharacter, createExtension, createScene, dramaChainedUpscale, dramaJobLabel, dramaUpscaleLabel, quantForCheckpoint } from "./dramaHelpers.js";
+import { AssetCard, DramaHeadMoreMenu, ExtensionCard, FilterChips, ScriptPanel, ShotCard, assetProgressKey, effectiveRenderStatus, effectiveShotStatus, episodeNumber, parseDramaTitle, rememberSettingsOpen } from "./dramaParts.jsx";
 
-export function DramaDetailPage({ activeSeries, activeTab, addShot, aiSplitScript, aiSplitting, applyBatchShotSeconds, applyVideoPreset, assetProgress, backToEpisodes, batchShotSeconds, busy, changePrecision, characterPager, continueExtension, deleteAsset, deleteProject, deleteShot, dirty, extensionPager, generateAssetImage, jumpToShot, keyframing, modelLabel, models, moveShot, onOpenJob, openNewEpisodeDialog, preflight, previewKeyframes, project, projectRef, projects, readiness, refmods, renderCheck, renderShot, requestBatchDeleteShots, runBusy, runPreflight, saveError, saveProjectNow, saving, scenePager, selectedShotIds, seriesSyncError, setActiveTab, setAssetLibraryTarget, setAssetPreview, setBatchShotSeconds, setCurrentProject, setSelectedShotIds, setSettingsOpen, setShotFilter, setShotJumpValue, setShotSelectMode, settingsOpen, shotEntries, shotFilter, shotJumpValue, shotPager, shotSelectMode, shotStats, splitCount, splitScript, submitExtension, submitStoryboard, switchProject, toggleSelectCurrentPage, toggleSelectShot, totalFrames, updateAsset, updateExtension, updateScript, updateShot, updateSplitCount, updateStateCarry, uploadAssetImage, uploadExtensionSource }) {
+export function DramaDetailPage({ activeSeries, activeTab, addShot, aiSplitScript, aiSplitting, applyBatchShotSeconds, applyVideoPreset, assetProgress, backToEpisodes, batchShotSeconds, busy, changePrecision, characterPager, clearRenderOutput, clearShotOutput, continueExtension, deleteAsset, deleteProject, deleteShot, dirty, extensionPager, generateAssetImage, jumpToShot, keyframing, modelLabel, models, moveShot, onOpenJob, openNewEpisodeDialog, preflight, previewKeyframes, project, projectRef, projects, readiness, redrawAllShots, refmods, renderCheck, renderShot, requestBatchDeleteShots, runBusy, runPreflight, saveError, saveProjectNow, saving, scenePager, selectedShotIds, seriesSyncError, setActiveTab, setAssetLibraryTarget, setAssetPreview, setBatchShotSeconds, setCurrentProject, setSelectedShotIds, setSettingsOpen, setShotFilter, setShotJumpValue, setShotSelectMode, settingsOpen, shotEntries, shotFilter, shotJumpValue, shotPager, shotSelectMode, shotStats, splitCount, splitScript, submitExtension, submitStoryboard, switchProject, toggleSelectCurrentPage, toggleSelectShot, totalFrames, updateAsset, updateExtension, updateScript, updateShot, updateSplitCount, updateStateCarry, uploadAssetImage, uploadExtensionSource }) {
+  const chainedUpscale = dramaChainedUpscale(project);
+  const upscaleLabel = dramaUpscaleLabel(project);
+  const renderStatus = effectiveRenderStatus(project);
+  const jobMap = project.render_job_ids || {};
+  const renderQueue = Array.isArray(project.render_queue) ? project.render_queue : [];
+  const queueActive = Boolean(
+    renderQueue.length
+    || ["queued", "running", "assembling", "submitting"].includes(project.render_status || "")
+  );
+  const queueRows = (project.shots || [])
+    .map((shot, index) => ({ shot, index }))
+    .filter(({ shot }) => jobMap[shot.id] || renderQueue.includes(shot.id))
+    .map(({ shot, index }) => ({
+      key: shot.id,
+      index: index + 1,
+      jobId: jobMap[shot.id] || String(shot.job_id || ""),
+      ...effectiveShotStatus(shot),
+      chained: shot.chain !== false && index > 0,
+    }));
+  const queueLabel = dramaJobLabel(project).label;
+  const upscaleModels = models?.upscalers || [];
+  const upscalerText = String(chainedUpscale.upscaler || "").toLowerCase();
+  const upscalerFamily = upscalerText.includes("seedvr2")
+    ? "seedvr2"
+    : upscalerText.includes("relayvsr")
+      ? "relayvsr"
+      : "";
+  const setChainedUpscale = (patch) => setCurrentProject({
+    ...project,
+    chained_upscale: { ...chainedUpscale, ...patch },
+  });
   return (
     <>
       <section className="drama-head">
@@ -135,16 +166,18 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiSplitScrip
             </div>
             <div className="drama-preset-row">
               <span>快速预设</span>
-              {[4, 6, 8].map((steps) => (
-                <button
-                  type="button"
-                  key={steps}
-                  className={`mini-button${String(project.model?.steps) === String(steps) ? " accent-outline" : ""}`}
-                  onClick={() => applyVideoPreset(steps)}
-                >
-                  {steps} 步 · {steps === 6 ? "LCM" : steps === 8 ? "画质" : "极速"}
-                </button>
-              ))}
+              <div className="drama-preset-segment" role="group" aria-label="快速预设">
+                {[4, 6, 8].map((steps) => (
+                  <button
+                    type="button"
+                    key={steps}
+                    className={`mini-button${String(project.model?.steps) === String(steps) ? " accent-outline" : ""}`}
+                    onClick={() => applyVideoPreset(steps)}
+                  >
+                    {steps} 步 · {steps === 6 ? "LCM" : steps === 8 ? "画质" : "极速"}
+                  </button>
+                ))}
+              </div>
               <small>会同步匹配主模型、文本编码器、采样器和 LoRA。</small>
             </div>
             <div className="drama-config-grid model-grid">
@@ -165,7 +198,26 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiSplitScrip
                   {models.checkpoints.map((item) => <option key={item.path} value={item.path}>{item.name}</option>)}
                 </Select>
               </label>
-              <label><span>采样器</span>
+              <label className="drama-model-field"><span>文本编码器</span>
+                <Select
+                  value={project.model?.text_encoder || ""}
+                  onChange={(event) => {
+                    const textEncoder = event.target.value;
+                    setCurrentProject({
+                      ...project,
+                      model: {
+                        ...project.model,
+                        text_encoder: textEncoder,
+                        quant: quantForCheckpoint(project.model?.checkpoint || "", textEncoder),
+                      },
+                    });
+                  }}
+                >
+                  <option value="">自动 / 不使用</option>
+                  {models.text_encoders.map((item) => <option key={item.path} value={item.path}>{item.name}</option>)}
+                </Select>
+              </label>
+              <label className="drama-sampler-field"><span>采样器</span>
                 <Select
                   size="sm"
                   value={project.model?.sampler || "lcm"}
@@ -202,29 +254,182 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiSplitScrip
                   })}
                 />
               </label>
-              <label className="drama-model-field"><span>文本编码器</span>
-                <Select
-                  value={project.model?.text_encoder || ""}
+            </div>
+            <div className="drama-model-hint">
+              <span title={project.model?.checkpoint || undefined}>
+                {project.model?.checkpoint ? basename(project.model.checkpoint) : "尚未选择主模型"}
+              </span>
+              <small>图片生成会独立选择 H3-Image 模型，不受这里影响。</small>
+            </div>
+            <div className="drama-upscale-card">
+              <label className="switch-row inline drama-upscale-toggle">
+                <span>
+                  <strong>两阶段超分（生成后自动超分）</strong>
+                  <small>阶段 1 正常生成；完成后自动对成片或分镜做 AI 超分并输出最终结果。生成短剧成片和单镜试拍都会生效；阶段 2 失败时会保留第一阶段成片。</small>
+                </span>
+                <input
+                  type="checkbox"
+                  checked={Boolean(chainedUpscale.enabled)}
                   onChange={(event) => {
-                    const textEncoder = event.target.value;
-                    setCurrentProject({
-                      ...project,
-                      model: {
-                        ...project.model,
-                        text_encoder: textEncoder,
-                        quant: quantForCheckpoint(project.model?.checkpoint || "", textEncoder),
-                      },
+                    const enabled = event.target.checked;
+                    setChainedUpscale({
+                      enabled,
+                      ...(enabled && !String(chainedUpscale.upscaler || "").trim()
+                        ? { upscaler: "relayvsr" }
+                        : {}),
                     });
                   }}
-                >
-                  <option value="">自动 / 不使用</option>
-                  {models.text_encoders.map((item) => <option key={item.path} value={item.path}>{item.name}</option>)}
-                </Select>
+                />
+                <span className="switch-track" aria-hidden="true" />
               </label>
-              <div className="drama-model-hint">
-                <span>{project.model?.checkpoint ? basename(project.model.checkpoint) : "尚未选择主模型"}</span>
-                <small>图片生成会独立选择 H3-Image 模型，不受这里影响。</small>
-              </div>
+              {chainedUpscale.enabled ? (
+                <>
+                  <div className="drama-upscale-grid">
+                    <label className="drama-upscale-model"><span>超分模型</span>
+                      <Select
+                        value={chainedUpscale.upscaler || ""}
+                        onChange={(event) => setChainedUpscale({ upscaler: event.target.value })}
+                      >
+                        <option value="">请选择超分模型</option>
+                        <option value="relayvsr">relayvsr · RelayVSR（快速、低显存）</option>
+                        <option value="seedvr2">seedvr2 · SeedVR2 3B</option>
+                        <option value="seedvr2-7b">seedvr2-7b · SeedVR2 7B</option>
+                        {upscaleModels.map((item) => (
+                          <option key={item.path} value={item.path} title={item.path}>{item.name}</option>
+                        ))}
+                      </Select>
+                    </label>
+                    <label><span>超分倍数</span>
+                      <Select
+                        value={String(chainedUpscale.scale || "2")}
+                        onChange={(event) => setChainedUpscale({ scale: event.target.value })}
+                      >
+                        <option value="1">x1</option>
+                        <option value="2">x2</option>
+                        <option value="4">x4</option>
+                      </Select>
+                    </label>
+                    <label><span>超分量化</span>
+                      <Select
+                        value={chainedUpscale.upscaler_quant || "auto"}
+                        onChange={(event) => setChainedUpscale({ upscaler_quant: event.target.value })}
+                      >
+                        <option value="auto">auto</option>
+                        <option value="int8">int8</option>
+                        <option value="bf16">bf16</option>
+                      </Select>
+                    </label>
+                    <label><span>超分种子</span>
+                      <input
+                        type="number"
+                        min="0"
+                        step="1"
+                        value={chainedUpscale.upscaler_seed ?? ""}
+                        placeholder="留空自动"
+                        onChange={(event) => setChainedUpscale({ upscaler_seed: event.target.value })}
+                      />
+                    </label>
+                  </div>
+                  <details className="drama-upscale-advanced">
+                    <summary>高级超分参数{upscalerFamily === "relayvsr" ? " · RelayVSR" : upscalerFamily === "seedvr2" ? " · SeedVR2" : ""}</summary>
+                    {(upscalerFamily === "relayvsr" || upscalerFamily === "seedvr2") ? (
+                      <div className="drama-config-grid">
+                        {upscalerFamily === "relayvsr" ? (
+                          <>
+                            <label><span>细节强度 detail</span>
+                              <input
+                                type="number"
+                                min="0"
+                                max="1"
+                                step="0.05"
+                                value={chainedUpscale.upscaler_detail ?? "1"}
+                                onChange={(event) => setChainedUpscale({ upscaler_detail: event.target.value })}
+                              />
+                            </label>
+                            <label><span>关键帧间隔 interval</span>
+                              <input
+                                type="number"
+                                min="1"
+                                max="1000"
+                                step="1"
+                                value={chainedUpscale.upscaler_interval ?? "15"}
+                                onChange={(event) => setChainedUpscale({ upscaler_interval: event.target.value })}
+                              />
+                            </label>
+                          </>
+                        ) : null}
+                        {upscalerFamily === "seedvr2" ? (
+                          <>
+                            <label><span>校色 color-fix</span>
+                              <Select
+                                value={chainedUpscale.upscaler_color_fix || "lab"}
+                                onChange={(event) => setChainedUpscale({ upscaler_color_fix: event.target.value })}
+                              >
+                                <option value="lab">lab</option>
+                                <option value="wavelet">wavelet</option>
+                                <option value="adain">adain</option>
+                                <option value="off">off</option>
+                              </Select>
+                            </label>
+                            <label><span>空间分块 tile</span>
+                              <input
+                                type="number"
+                                min="0"
+                                value={chainedUpscale.upscaler_tile ?? "0"}
+                                onChange={(event) => setChainedUpscale({ upscaler_tile: event.target.value })}
+                              />
+                            </label>
+                            <label><span>分块重叠 tile-overlap</span>
+                              <input
+                                type="number"
+                                min="0"
+                                value={chainedUpscale.upscaler_tile_overlap ?? "64"}
+                                onChange={(event) => setChainedUpscale({ upscaler_tile_overlap: event.target.value })}
+                              />
+                            </label>
+                          </>
+                        ) : null}
+                      </div>
+                    ) : (
+                      <small className="drama-upscale-note">自定义超分模型的参数由模型本身决定。</small>
+                    )}
+                    {upscalerFamily === "relayvsr" ? (
+                      <div className="drama-upscale-chunk">
+                        <label className="drama-upscale-check">
+                          <input
+                            type="checkbox"
+                            checked={chainedUpscale.chunk_enabled !== false}
+                            onChange={(event) => setChainedUpscale({ chunk_enabled: event.target.checked })}
+                          />
+                          <span>长视频自动分块（超过阈值时逐段超分、无损拼接并保留原音轨）</span>
+                        </label>
+                        <div className="drama-config-grid">
+                          <label><span>分块时长（秒）</span>
+                            <input
+                              type="number"
+                              min="5"
+                              max="600"
+                              value={chainedUpscale.chunk_seconds ?? "30"}
+                              disabled={chainedUpscale.chunk_enabled === false}
+                              onChange={(event) => setChainedUpscale({ chunk_seconds: event.target.value })}
+                            />
+                          </label>
+                          <label><span>分块阈值（秒）</span>
+                            <input
+                              type="number"
+                              min="10"
+                              max="3600"
+                              value={chainedUpscale.chunk_threshold ?? "45"}
+                              disabled={chainedUpscale.chunk_enabled === false}
+                              onChange={(event) => setChainedUpscale({ chunk_threshold: event.target.value })}
+                            />
+                          </label>
+                        </div>
+                      </div>
+                    ) : null}
+                  </details>
+                </>
+              ) : null}
             </div>
           </div>
         </details>
@@ -394,7 +599,23 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiSplitScrip
                 <p>{project.shots.length} 镜 · 约 {(totalFrames / 24).toFixed(1)} 秒 · {totalFrames} 帧。勾选角色和场景后，每镜会自动带上对应参考图。</p>
               </div>
               <div className="drama-section-actions">
+                {upscaleLabel ? (
+                  <span className="drama-upscale-chip" title="启用两阶段超分：生成短剧成片与单镜试拍完成后会自动超分">
+                    生成后自动超分 · {upscaleLabel}
+                  </span>
+                ) : null}
                 <button type="button" className="mini-button" onClick={addShot}>＋ 添加镜头</button>
+                {redrawAllShots ? (
+                  <button
+                    type="button"
+                    className="mini-button"
+                    title="清空所有镜头成片并全部重新生成（自动复用改为强制重抽）"
+                    disabled={Boolean(busy["storyboard-redraw"] || busy["storyboard-render"])}
+                    onClick={redrawAllShots}
+                  >
+                    {busy["storyboard-redraw"] ? "清理中…" : "全部重绘"}
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   className="button model-path-button"
@@ -428,16 +649,42 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiSplitScrip
               </div>
             ) : null}
 
+            {queueActive && queueRows.length ? (
+              <div className="drama-render-queue">
+                <div className="drama-render-queue-head">
+                  <strong>生成队列 · {queueLabel}</strong>
+                  <span>共 {queueRows.length} 镜，已按镜头顺序一次性排好，服务端逐个执行</span>
+                </div>
+                <ol className="drama-render-queue-list">
+                  {queueRows.map((row) => (
+                    <li key={row.key} className="drama-render-queue-row">
+                      <span className="drama-render-queue-index">{String(row.index).padStart(2, "0")}</span>
+                      <span className="drama-render-queue-name" title={row.jobId}>
+                        第 {row.index}/{project.shots.length} 镜
+                        {row.chained ? <small> · 衔接上一镜尾帧</small> : null}
+                      </span>
+                      <span className={`drama-status ${row.tone}`}>{row.text}</span>
+                      <small className="drama-render-queue-job">{row.jobId || "等待提交"}</small>
+                      {row.jobId && onOpenJob ? (
+                        <button type="button" className="mini-button" onClick={() => onOpenJob(row.jobId)}>查看任务</button>
+                      ) : null}
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            ) : null}
+
             {project.render_job_id || project.render_output_url ? (
               <div className="drama-render-panel">
                 <div>
-                  <span className={`drama-status ${statusTone(project.render_status)}`}>{statusText(project.render_status)}</span>
+                  <span className={`drama-status ${renderStatus.tone}`}>{renderStatus.text}</span>
                   <strong>项目成片</strong>
                   <small>{project.render_job_id ? `任务 ${project.render_job_id}` : "已生成稳定成片"}</small>
+                  {upscaleLabel ? <span className="drama-upscale-chip">两阶段超分 · {upscaleLabel}</span> : null}
                 </div>
                 {project.render_output_url ? (
                   <video src={project.render_output_url} controls preload="metadata" />
-                ) : ["submitting", "queued", "running", ""].includes(project.render_status || "") ? (
+                ) : ["submitting", "queued", "running", "assembling", ""].includes(project.render_status || "") ? (
                   <div className="drama-render-wait">
                     <span className="drama-spinner small" />
                     <p>正在逐镜渲染并拼接，完成后会自动收进项目。</p>
@@ -446,8 +693,8 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiSplitScrip
                   <div className="drama-render-wait failed">
                     <p>
                       {project.render_status === "failed"
-                        ? "成片渲染失败，没有生成成片；可查看任务日志后重新提交。"
-                        : "成片任务已停止，没有生成成片；可查看任务日志后重新提交。"}
+                        ? "成片渲染失败；已完成的镜头会保留，重新点「生成短剧成片」只补缺失镜头。"
+                        : "成片任务已停止；已完成的镜头会保留，重新点「生成短剧成片」只补缺失镜头。"}
                     </p>
                   </div>
                 )}
@@ -456,6 +703,16 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiSplitScrip
                     <button type="button" className="mini-button" onClick={() => onOpenJob(project.render_job_id)}>查看任务与日志</button>
                   ) : null}
                   {project.render_output_url ? <a className="mini-button" href={project.render_output_url} download>下载成片</a> : null}
+                  {project.render_output_url ? (
+                    <button
+                      type="button"
+                      className="mini-button danger-text"
+                      onClick={clearRenderOutput}
+                      title="只清除项目里的成片引用（磁盘文件保留），各镜头片段不受影响，可重新拼接或重新生成"
+                    >
+                      移除成片
+                    </button>
+                  ) : null}
                 </div>
               </div>
             ) : null}
@@ -580,6 +837,7 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiSplitScrip
                             }}
                             onDelete={() => deleteShot(shot.id)}
                             onRender={() => renderShot(shot.id)}
+                            onClearOutput={() => clearShotOutput(shot.id)}
                             busy={Boolean(busy[`shot-render-${shot.id}`])}
                             selectable={shotSelectMode}
                             checked={selectedShotIds.includes(shot.id)}

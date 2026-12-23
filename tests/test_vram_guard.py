@@ -65,8 +65,8 @@ class VramCommandIntegrationTests(unittest.TestCase):
         self.executable.write_bytes(b"fake")
         self.models_dir = self.root / "models"
         self.models_dir.mkdir()
-        self.output_dir = self.root / "outputs"
-        self.output_dir.mkdir()
+        self.output_dir = self.root / "outputs" / "studio"
+        self.output_dir.mkdir(parents=True)
         self.checkpoint = self.root / "checkpoint.safetensors"
         self.checkpoint.write_bytes(b"checkpoint")
         self.source = self.root / "source.mp4"
@@ -74,7 +74,7 @@ class VramCommandIntegrationTests(unittest.TestCase):
         self.settings = {
             "tela_path": str(self.executable),
             "models_dir": str(self.models_dir),
-            "output_dir": str(self.output_dir),
+            "output_dir": str(self.output_dir.parent),
             "offline": True,
             "device": "0",
         }
@@ -151,8 +151,11 @@ class VramCommandIntegrationTests(unittest.TestCase):
                 payload, self.settings, self.output_dir / "up.mp4"
             )
         self.assertEqual(argument_after(command, "--vram-budget"), "6gb")
-        self.assertEqual(arguments_after(command, "--preload-codecs"), ["off"])
-        self.assertEqual(arguments_after(command, "--qkv-chunk"), ["auto"])
+        # 超分阶段不加载 DiT，低显存渲染专用的 qkv/preload 参数会被 RelayVSR 拒绝。
+        self.assertNotIn("--preload-codecs", command)
+        self.assertNotIn("--qkv-chunk", command)
+        self.assertEqual(normalized["preload_codecs"], "")
+        self.assertEqual(normalized["qkv_chunk"], "")
         self.assertEqual(normalized["vram_budget_source"], "auto_safe")
 
 

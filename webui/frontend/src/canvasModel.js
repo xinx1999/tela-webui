@@ -59,6 +59,8 @@ export function createCanvasNode(type, x, y, extras = {}) {
     error: "",
     options: {
       aspect: normalizedType === "image" ? "1:1" : "16:9",
+      megapixels: normalizedType === "image" ? "4" : "1",
+      steps: "6",
       seconds: 5,
       video_mode: "t2va",
     },

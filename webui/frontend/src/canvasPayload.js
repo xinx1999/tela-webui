@@ -20,10 +20,28 @@ export const CANVAS_STEP_OPTIONS = [
   { value: "6", label: "6 步 · 均衡" },
   { value: "8", label: "8 步 · 画质" },
 ];
+export const CANVAS_DEFAULT_STEPS = "6";
+export const CANVAS_MEGAPIXELS = {
+  image: ["2", "4", "8", "16"],
+  video: ["1", "1.5", "2", "4", "8", "16"],
+};
+export const CANVAS_DEFAULT_MEGAPIXELS = { image: "4", video: "1" };
 export const CANVAS_VIDEO_SECONDS = [3, 5, 8, 10];
-const CANVAS_STEP_VALUES = new Set(["4", "6", "8"]);
+const CANVAS_STEP_MIN = 1;
+const CANVAS_STEP_MAX = 50;
 const IDEOGRAM_RECIPE = { label: "Ideogram 12步", sampler: "euler", cfg: 1, shift: "", knots: "" };
 const IDEOGRAM_STEPS = 12;
+
+export function normalizeCanvasMegapixels(type, value) {
+  const mode = type === "video" ? "video" : "image";
+  const options = CANVAS_MEGAPIXELS[mode];
+  const text = String(value ?? "").trim();
+  const numeric = Number(text);
+  const matched = options.find((option) => (
+    option === text || (text !== "" && Number.isFinite(numeric) && Number(option) === numeric)
+  ));
+  return matched || CANVAS_DEFAULT_MEGAPIXELS[mode];
+}
 
 function cleanRefs(refs) {
   return (Array.isArray(refs) ? refs : [])
@@ -31,9 +49,12 @@ function cleanRefs(refs) {
     .slice(0, 8);
 }
 
-function normalizeSteps(value) {
+export function normalizeSteps(value) {
   const text = String(value ?? "").trim();
-  return CANVAS_STEP_VALUES.has(text) ? text : "";
+  if (!text) return "";
+  const numeric = Number(text);
+  if (!Number.isInteger(numeric) || numeric < CANVAS_STEP_MIN || numeric > CANVAS_STEP_MAX) return "";
+  return String(numeric);
 }
 
 function checkpointName(models, checkpointPath) {
@@ -98,12 +119,13 @@ export function resolveRememberedOptions(type, stored, models) {
   const checkpoint = isCheckpointAllowedForMode(raw.checkpoint, models, mode)
     ? String(raw.checkpoint || "")
     : "";
-  const steps = normalizeSteps(raw.steps);
+  const steps = normalizeSteps(raw.steps) || CANVAS_DEFAULT_STEPS;
   const defaultAspect = mode === "image" ? "1:1" : "16:9";
   const aspect = CANVAS_ASPECTS.includes(raw.aspect) ? raw.aspect : defaultAspect;
+  const megapixels = normalizeCanvasMegapixels(type, raw.megapixels);
   const secondsValue = Number(raw.seconds);
   const seconds = CANVAS_VIDEO_SECONDS.includes(secondsValue) ? secondsValue : 5;
-  return { checkpoint, steps, aspect, seconds };
+  return { checkpoint, steps, aspect, megapixels, seconds };
 }
 
 function buildIdeogramPreset(models, checkpointPath, explicitSteps) {
@@ -225,6 +247,7 @@ export function buildCanvasImagePayload({
   const { width, height } = alignedResolution(aspect, megapixels);
   return {
     mode: "image",
+    origin: "canvas",
     precision: preset.precision,
     prompt: text,
     negative_prompt: "",
@@ -272,6 +295,7 @@ export function buildCanvasVideoPayload({
   const frames = alignFramesUp(Math.round(Math.max(1, Number(seconds) || 5) * 24));
   return {
     mode,
+    origin: "canvas",
     precision: preset.precision,
     prompt: text,
     negative_prompt: "",
@@ -320,6 +344,7 @@ export function buildCanvasUpscalePayload({ source, sourceName = "", sourceUrl =
   if (!path) throw new Error("缺少可超分的源文件，请先采用这张作品/素材。");
   return {
     kind: "upscale",
+    origin: "canvas",
     source: path,
     source_name: String(sourceName || "").trim(),
     source_url: String(sourceUrl || "").trim(),

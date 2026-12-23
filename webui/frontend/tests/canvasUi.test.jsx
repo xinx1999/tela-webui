@@ -7,7 +7,7 @@ vi.mock("../src/api.js", async (importOriginal) => {
   return { ...actual, api: vi.fn(), postJson: vi.fn(), toast: vi.fn() };
 });
 
-import { api, postJson } from "../src/api.js";
+import { alignedResolution, api, postJson } from "../src/api.js";
 import { CanvasPage } from "../src/CanvasPage.jsx";
 import { createCanvasNode, createCanvasProject, genPanelPosition } from "../src/canvasModel.js";
 
@@ -125,17 +125,21 @@ describe("canvas input interactions (regression: pointerdown must not block typi
     });
   });
 
-  it("浮层控件（选择框/按钮）pointerdown 不被画布拦截，改选项会写入参数记忆", async () => {
+  it("浮层控件（步数输入/像素选择）pointerdown 不被画布拦截，改选项会写入参数记忆", async () => {
     const { container } = await renderCanvasDetail();
     const panel = openImageGeneration(container);
-    const selects = panel.querySelectorAll("select");
-    expect(selects.length).toBeGreaterThanOrEqual(3);
-    const stepsSelect = selects[1];
-    expect(fireEvent.pointerDown(stepsSelect, { button: 0 })).toBe(true);
-    fireEvent.change(stepsSelect, { target: { value: "8" } });
+    const stepsInput = panel.querySelector("input[aria-label='生成步数']");
+    expect(stepsInput.value).toBe("6");
+    expect(fireEvent.pointerDown(stepsInput, { button: 0 })).toBe(true);
+    fireEvent.change(stepsInput, { target: { value: "7" } });
+    const mpSelect = panel.querySelector("select[aria-label='输出像素']");
+    expect(Array.from(mpSelect.options).map((item) => item.value)).toEqual(["2", "4", "8", "16"]);
+    expect(mpSelect.value).toBe("4");
+    fireEvent.change(mpSelect, { target: { value: "8" } });
     await waitFor(() => {
       const remembered = JSON.parse(localStorage.getItem("tela.canvas.lastOptions") || "{}");
-      expect(remembered.image?.steps).toBe("8");
+      expect(remembered.image?.steps).toBe("7");
+      expect(remembered.image?.megapixels).toBe("8");
     });
   });
 
@@ -292,10 +296,142 @@ describe("canvas entry: project list with last-visit memory", () => {
     });
     expect(container.querySelector(".canvas-project-item")).toBeNull();
     expect(container.querySelector(".canvas-empty-state")).toBeTruthy();
-    const createButton = container.querySelector(".canvas-empty-state .accent-button");
+    const createButton = container.querySelector(".canvas-empty-state .canvas-empty-cta");
     fireEvent.click(createButton);
     await waitFor(() => {
       expect(postJson).toHaveBeenCalledWith("/api/canvas/projects", expect.objectContaining({ title: "未命名画布" }));
+    });
+  });
+});
+
+describe("canvas prompt viewer and image lightbox", () => {
+  it("提示词「查看全部」弹框显示完整提示词并支持编辑保存", async () => {
+    const { container } = await renderCanvasDetail();
+    const panel = openImageGeneration(container);
+    const viewAll = panel.querySelector(".canvas-gen-prompt-head .prompt-expand-button");
+    expect(viewAll).toBeTruthy();
+    expect(viewAll.textContent).toContain("查看全部");
+
+    fireEvent.click(viewAll);
+    const modal = await waitFor(() => {
+      const el = document.body.querySelector(".prompt-viewer-card");
+      expect(el).toBeTruthy();
+      return el;
+    });
+    // 弹框必须渲染在 body 下，不能被生成面板的毛玻璃/滚动容器裁切
+    expect(modal.closest(".canvas-gen-panel")).toBeNull();
+    expect(document.body.querySelector(".prompt-viewer-backdrop").parentNode).toBe(document.body);
+    const textarea = modal.querySelector(".prompt-viewer-textarea");
+    expect(textarea.value).toBe("旧提示词");
+
+    fireEvent.change(textarea, { target: { value: "雨夜霓虹街道，电影感镜头" } });
+    fireEvent.click(modal.querySelector(".prompt-viewer-actions .accent-outline"));
+    await waitFor(() => {
+      expect(document.body.querySelector(".prompt-viewer-card")).toBeNull();
+      expect(panel.querySelector(".canvas-gen-prompt").value).toBe("雨夜霓虹街道，电影感镜头");
+    });
+  });
+
+  it("已生成图片的卡片可直接查看完整提示词（只读）", async () => {
+    const longPrompt = "脸，脸型圆润，圆框眼镜，下巴小巧，湿发梳开，妆容是 70s makeup。\n"
+      + "可见细节：perfume dot on wrist, tired eyes, lotion residue between fingers。\n"
+      + "整体画面质感为 high-gloss Japanese anime illustration, refined 2D cel shading。";
+    const withImage = {
+      ...PROJECT_A,
+      nodes: PROJECT_A.nodes.map((node) => node.id === "canvas-test-img"
+        ? {
+          ...node,
+          prompt: longPrompt,
+          asset: { url: "/api/outputs/test.png", media: "image", name: "测试图片" },
+        }
+        : node),
+    };
+    api.mockImplementation(async (url) => {
+      if (url === "/api/canvas/projects") return { projects: [withImage] };
+      return {};
+    });
+    const { container } = await renderCanvasDetail();
+    const viewPromptBtn = container.querySelector(".canvas-node-image button[aria-label='查看提示词']");
+    expect(viewPromptBtn).toBeTruthy();
+
+    fireEvent.click(viewPromptBtn);
+    const modal = await waitFor(() => {
+      const el = document.body.querySelector(".prompt-viewer-card");
+      expect(el).toBeTruthy();
+      return el;
+    });
+    expect(modal.querySelector(".prompt-viewer-textarea").value).toBe(longPrompt);
+    expect(modal.querySelector(".prompt-viewer-textarea").readOnly).toBe(true);
+    expect(modal.querySelector(".prompt-viewer-actions .accent-outline")).toBeNull();
+    expect(modal.closest(".canvas-gen-panel")).toBeNull();
+
+    fireEvent.click(modal.querySelector(".prompt-viewer-head .mini-button"));
+    expect(document.body.querySelector(".prompt-viewer-card")).toBeNull();
+  });
+
+  it("提交生成时把自定义步数与输出像素带入任务载荷", async () => {
+    const { container } = await renderCanvasDetail();
+    const panel = openImageGeneration(container);
+    fireEvent.change(panel.querySelector("input[aria-label='生成步数']"), { target: { value: "7" } });
+    fireEvent.change(panel.querySelector("select[aria-label='输出像素']"), { target: { value: "8" } });
+    fireEvent.click(panel.querySelector(".accent-button"));
+    await waitFor(() => {
+      expect(postJson).toHaveBeenCalledWith("/api/jobs", expect.objectContaining({
+        mode: "image",
+        steps: 7,
+        ...alignedResolution("1:1", "8"),
+      }));
+    });
+  });
+
+  it("悬停「使用模型」提示可看到完整模型路径", async () => {
+    const { container } = await renderCanvasDetail();
+    const panel = openImageGeneration(container);
+    const strong = panel.querySelector(".canvas-gen-hint strong");
+    expect(strong.getAttribute("title")).toBeTruthy();
+    expect(strong.getAttribute("title")).toContain("minimax-h3-image_pruned_int8_convrot.safetensors");
+  });
+
+  it("点击卡片图片弹出大图，滚轮可缩放", async () => {
+    const withImage = {
+      ...PROJECT_A,
+      nodes: PROJECT_A.nodes.map((node) => node.id === "canvas-test-img"
+        ? { ...node, prompt: "大图对应的完整提示词", asset: { url: "/api/outputs/test.png", media: "image", name: "测试图片" } }
+        : node),
+    };
+    api.mockImplementation(async (url) => {
+      if (url === "/api/canvas/projects") return { projects: [withImage] };
+      return {};
+    });
+    const { container } = await renderCanvasDetail();
+    const img = container.querySelector(".canvas-node-media-previewable");
+    expect(img).toBeTruthy();
+
+    fireEvent.click(img);
+    const lightbox = await waitFor(() => {
+      const el = container.querySelector(".canvas-image-lightbox");
+      expect(el).toBeTruthy();
+      return el;
+    });
+    const stage = lightbox.querySelector(".canvas-image-lightbox-stage");
+    expect(lightbox.querySelector(".canvas-image-lightbox-scale").textContent).toBe("100%");
+
+    const wheel = new WheelEvent("wheel", { deltaY: -240, clientX: 100, clientY: 100, bubbles: true, cancelable: true });
+    stage.dispatchEvent(wheel);
+    expect(wheel.defaultPrevented).toBe(true);
+    await waitFor(() => {
+      expect(Number.parseInt(lightbox.querySelector(".canvas-image-lightbox-scale").textContent, 10)).toBeGreaterThan(100);
+    });
+
+    fireEvent.click(lightbox.querySelector(".canvas-image-lightbox-head .icon-button"));
+    expect(container.querySelector(".canvas-image-lightbox")).toBeNull();
+
+    fireEvent.click(img);
+    const viewPromptBtn = container.querySelector(".canvas-image-lightbox-head .mini-button");
+    expect(viewPromptBtn.textContent).toBe("查看提示词");
+    fireEvent.click(viewPromptBtn);
+    await waitFor(() => {
+      expect(document.body.querySelector(".prompt-viewer-textarea").value).toBe("大图对应的完整提示词");
     });
   });
 });

@@ -24,14 +24,14 @@ class PrecheckTests(unittest.TestCase):
         self.executable.write_bytes(b"fake")
         self.models_dir = self.root / "models"
         self.models_dir.mkdir()
-        self.output_dir = self.root / "outputs"
-        self.output_dir.mkdir()
+        self.output_dir = self.root / "outputs" / "studio"
+        self.output_dir.mkdir(parents=True)
         self.checkpoint = self.root / "checkpoint.safetensors"
         self.checkpoint.write_bytes(b"checkpoint")
         self.settings = {
             "tela_path": str(self.executable),
             "models_dir": str(self.models_dir),
-            "output_dir": str(self.output_dir),
+            "output_dir": str(self.output_dir.parent),
             "offline": True,
         }
 
@@ -260,8 +260,8 @@ class IdeogramSupportTests(unittest.TestCase):
         self.executable.write_bytes(b"fake")
         self.models_dir = self.root / "models"
         self.models_dir.mkdir()
-        self.output_dir = self.root / "outputs"
-        self.output_dir.mkdir()
+        self.output_dir = self.root / "outputs" / "studio"
+        self.output_dir.mkdir(parents=True)
         self.checkpoint = self.root / "ideogram_4.6_int8_convrot.safetensors"
         self.checkpoint.write_bytes(b"checkpoint")
         self.reference = self.root / "portrait.png"
@@ -275,7 +275,7 @@ class IdeogramSupportTests(unittest.TestCase):
         self.settings = {
             "tela_path": str(self.executable),
             "models_dir": str(self.models_dir),
-            "output_dir": str(self.output_dir),
+            "output_dir": str(self.output_dir.parent),
             "offline": True,
         }
         self.base_payload = {
