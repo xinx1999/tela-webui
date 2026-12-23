@@ -451,6 +451,7 @@ export function CanvasPage({
   const nodeActionsRef = useRef({});
   const genPanelRef = useRef(null);
   const skipRenameCommitRef = useRef(false);
+  const renameDraftRef = useRef("");
   const lastOptionsRef = useRef(null);
   const initializedRef = useRef(false);
 
@@ -653,6 +654,7 @@ export function CanvasPage({
     setBusyNodeId("");
     setFailedMedia({});
     setRenamingNodeId("");
+    renameDraftRef.current = "";
     setRenameDraft("");
     textBaselineRef.current = null;
     wheelBaselineRef.current = null;
@@ -931,7 +933,10 @@ export function CanvasPage({
     if (!el) return undefined;
     const onWheel = (event) => {
       if (!projectRef.current) return;
-      if (event.target instanceof Element && event.target.closest("[data-canvas-no-zoom]")) return;
+      // 输入框 / 浮层上滚轮交给浏览器自己处理（滚动文本、滚面板），不抢来缩放画布。
+      if (event.target instanceof Element && event.target.closest(
+        "input, textarea, select, option, [contenteditable='true'], [data-canvas-no-zoom]"
+      )) return;
       event.preventDefault();
       const rect = el.getBoundingClientRect();
       const viewport = projectRef.current.viewport || { x: 0, y: 0, zoom: 1 };
@@ -1186,16 +1191,20 @@ export function CanvasPage({
   // ---------- 卡片改名 ----------
   const beginRename = (node, currentTitle) => {
     skipRenameCommitRef.current = false;
+    const initial = currentTitle || "";
+    renameDraftRef.current = initial;
     setRenamingNodeId(node.id);
-    setRenameDraft(currentTitle || "");
+    setRenameDraft(initial);
   };
 
   const changeRename = (value) => {
+    renameDraftRef.current = value;
     setRenameDraft(value);
   };
 
   const cancelRename = () => {
     skipRenameCommitRef.current = true;
+    renameDraftRef.current = "";
     setRenamingNodeId("");
     setRenameDraft("");
   };
@@ -1203,6 +1212,7 @@ export function CanvasPage({
   const commitRename = (node) => {
     if (skipRenameCommitRef.current) {
       skipRenameCommitRef.current = false;
+      renameDraftRef.current = "";
       setRenamingNodeId("");
       return;
     }
@@ -1211,11 +1221,14 @@ export function CanvasPage({
     if (!current) return;
     const target = current.nodes.find((item) => item.id === node.id);
     if (!target) {
+      renameDraftRef.current = "";
       setRenameDraft("");
       return;
     }
-    const value = renameDraft.trim();
+    // 用 ref 读取最新输入，避免失焦与最后一次输入同批次时的旧闭包问题。
+    const value = renameDraftRef.current.trim();
     const nextTitle = value || CANVAS_NODE_DEFAULTS[target.type]?.title || "";
+    renameDraftRef.current = "";
     setRenameDraft("");
     if (nextTitle !== (target.title || "")) {
       mutateProject((previous) => (previous ? {
