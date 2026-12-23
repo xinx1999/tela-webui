@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
+import secrets
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +34,14 @@ from .core import (
     _upscaler_family,
     is_ideogram_checkpoint,
 )
+from .field_meta import (
+    BATCH_COUNT_MAX,
+    BATCH_COUNT_MIN,
+    BATCH_SEED_MODES,
+    LORA_MODES,
+    MASK_PIXEL_MAX,
+    MASK_PIXEL_MIN,
+)
 from .payload_schema import normalize_payload
 from .render_flags import (
     _align_h3_dit_quant,
@@ -41,6 +51,10 @@ from .render_flags import (
     _audit_extra_args,
     command_display,
     _find_codecopsd_lora,
+    _find_in_models,
+    build_latent_upscaler_spec,
+    has_latent_upscaler_options,
+    _latent_upscaler_split,
     _is_character_swap_checkpoint,
     _is_h3_ref2va_swap_checkpoint,
     _normalize_choice,
@@ -48,6 +62,8 @@ from .render_flags import (
     _normalize_refmod_specs,
     _normalize_storyboard,
     _normalize_upscaler_spec,
+    _parse_audio_file,
+    _parse_color_match,
     _parse_controlnet,
     _parse_crf,
     _parse_denoise,
@@ -81,6 +97,12 @@ from .render_flags import (
     _parse_decode,
     _parse_save_dtype,
     _parse_reuse_schedule,
+    _parse_spark_min_rows,
+    _parse_spark_tau,
+    _parse_spark_topk,
+    _parse_spark_warmup,
+    build_controlnet_spec,
+    build_mask_spec,
     _parse_vae_path,
     _parse_video_codec,
     _parse_video_preset,
@@ -105,6 +127,90 @@ from .render_flags import (
     strip_prompt_placeholder_labels,
 )
 from .tela_caps import supports_flag
+
+DUAL_PASS_LATENT_SUFFIX = "_p1_latent.safetensors"
+
+_COMPLETE_PROMPT_RE = re.compile(
+    r"<Video\s+\d+>|<Audio\s+\d+>|^\s*(subject_definitions:|integrated_multimodal_description:|"
+    r"For the target video|How the reference pictures align|#\s*H3|##\s*【)",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def expand_batch_seeds(
+    base_seed: Any, count: Any = 1, seed_mode: Any = "random"
+) -> list[int]:
+    """Expand a base seed into 1..10 seeds according to ``seed_mode``."""
+    try:
+        n = int(count)
+    except (TypeError, ValueError):
+        n = 1
+    n = max(1, min(10, n))
+    try:
+        seed_val = int(base_seed)
+    except (TypeError, ValueError):
+        seed_val = -1
+    if seed_val < -1:
+        seed_val = -1
+    mode = str(seed_mode or "random").strip().lower()
+    if mode not in BATCH_SEED_MODES:
+        mode = "random"
+    if n == 1:
+        return [seed_val]
+    if mode == "same":
+        shared = seed_val if seed_val >= 0 else (secrets.randbelow(2_000_000_000) + 1)
+        return [shared] * n
+    if mode == "increment":
+        start = seed_val if seed_val >= 0 else (secrets.randbelow(2_000_000_000) + 1)
+        return [start + idx for idx in range(n)]
+    return [-1] * n
+
+
+def _maybe_augment_prompt(
+    prompt: str,
+    *,
+    mode: str,
+    references: list[dict[str, Any]],
+    keep_raw_prompt: bool,
+) -> tuple[str, bool]:
+    """Prefix reference tags for multimodal prompts unless ``keep_raw_prompt``."""
+    if keep_raw_prompt or not prompt or not references or mode != "ref2va":
+        return prompt, False
+    if re.search(r"<(?:picture|video|audio|subject)\s*\d+>", prompt, re.IGNORECASE):
+        return prompt, False
+    if _COMPLETE_PROMPT_RE.search(prompt):
+        return prompt, False
+    images = sum(1 for item in references if item.get("kind") == "image")
+    videos = sum(1 for item in references if item.get("kind") == "video")
+    audios = sum(1 for item in references if item.get("kind") == "audio")
+    tags = [f"<Picture {idx}>" for idx in range(1, images + 1)]
+    tags += [f"<Video {idx}>" for idx in range(1, videos + 1)]
+    tags += [f"<Audio {idx}>" for idx in range(1, audios + 1)]
+    if not tags:
+        return prompt, False
+    return f"Using multimodal references ({', '.join(tags)}): {prompt}", True
+
+
+def _color_match_source(params: dict[str, Any]) -> str:
+    """Source image used by ``color_match`` (image mode only)."""
+    if str(params.get("mode") or "").strip().lower() != "image":
+        return ""
+    canvas = str(params.get("canvas") or "").strip()
+    if canvas and Path(canvas).is_file() and Path(canvas).suffix.lower() in UPSCALE_IMAGE_EXTENSIONS:
+        return canvas
+    raw_refs = params.get("refs")
+    if isinstance(raw_refs, list):
+        for item in raw_refs:
+            if not isinstance(item, dict):
+                continue
+            path = str(item.get("path") or "")
+            if not path:
+                continue
+            if str(item.get("kind") or "") == "image" or Path(path).suffix.lower() in UPSCALE_IMAGE_EXTENSIONS:
+                if Path(path).is_file():
+                    return path
+    return ""
+
 
 def _upscale_source_kind(path: Path) -> str:
     suffix = path.suffix.lower()
@@ -586,6 +692,7 @@ def _effective_summary(normalized: dict[str, Any] | None) -> dict[str, Any]:
         )
     checkpoint = str(normalized.get("checkpoint") or "")
     chained = normalized.get("chained_upscale") if isinstance(normalized.get("chained_upscale"), dict) else None
+    dual = normalized.get("dual_pass") if isinstance(normalized.get("dual_pass"), dict) else None
     return {
         "mode": normalized.get("mode") or "",
         "workflow": normalized.get("workflow") or "",
@@ -600,10 +707,34 @@ def _effective_summary(normalized: dict[str, Any] | None) -> dict[str, Any]:
         "sampler": normalized.get("sampler") or "",
         "spark": normalized.get("spark"),
         "audio": normalized.get("audio") or "",
+        "audio_mode": normalized.get("audio_mode") or "",
+        "audio_file": normalized.get("audio_file") or "",
+        "keep_raw_prompt": bool(normalized.get("keep_raw_prompt", True)),
+        "color_match": normalized.get("color_match") or "",
+        "spark_tau": normalized.get("spark_tau") or "",
+        "spark_warmup": normalized.get("spark_warmup") or "",
+        "spark_min_rows": normalized.get("spark_min_rows") or "",
+        "spark_topk": normalized.get("spark_topk") or "",
         "quant": list(normalized.get("quant") or []),
         "loras": loras,
         "upscaler": normalized.get("upscaler") or "",
         "latent_upscaler": normalized.get("latent_upscaler") or "",
+        "latent_upscaler_meta": normalized.get("latent_upscaler_meta") or {},
+        "dual_pass": (
+            {
+                "enabled": bool(dual.get("enabled")),
+                "active": bool(dual.get("active")),
+                "split_step": dual.get("split_step") or 0,
+                "total_steps": dual.get("total_steps") or 0,
+                "split_sigma": dual.get("split_sigma"),
+                "sampler": dual.get("sampler") or "",
+                "spark_mode": dual.get("spark_mode") or "",
+                "lora": dual.get("lora") or "",
+                "lora_strength": dual.get("lora_strength", 1.0),
+            }
+            if dual
+            else None
+        ),
         "window_frames": normalized.get("window_frames") or 0,
         "window_overlap": normalized.get("window_overlap") or 0,
         "window_count": normalized.get("window_count"),
@@ -862,6 +993,89 @@ def _resolve_render_references(
     return references, snapback, refmods
 
 
+def _parse_lora_mode(value: Any) -> str:
+    text = str(value or "").strip().lower()
+    if not text or text == "auto":
+        return ""
+    if text not in {"fold", "branch", "ref"}:
+        raise ApiError("LoRA 挂载模式仅支持 auto、fold、branch 或 ref。")
+    return text
+
+
+def _normalize_lora_strength(value: Any, label: str, default: float = 1.0) -> float:
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return float(default)
+    try:
+        number = float(str(value).strip())
+    except (TypeError, ValueError) as error:
+        raise ApiError(f"{label}无效。") from error
+    if not math.isfinite(number) or number < 0 or number > 5:
+        raise ApiError(f"{label}应在 0 到 5 之间。")
+    return number
+
+
+def _extra_lora_entries(
+    payload: dict[str, Any], default_mode: str = ""
+) -> list[dict[str, Any]]:
+    """Normalize legacy ``lora2`` + ``extra_loras`` into file/strength/mode entries."""
+    entries: list[dict[str, Any]] = []
+
+    def push(raw: Any, fallback_strength: float = 1.0) -> None:
+        mode_raw = default_mode or "auto"
+        if isinstance(raw, dict):
+            file_text = str(
+                raw.get("file")
+                or raw.get("lora")
+                or raw.get("name")
+                or raw.get("path")
+                or ""
+            ).strip()
+            strength_raw = raw.get("strength", fallback_strength)
+            mode_raw = str(
+                raw.get("mode") or raw.get("modifier") or mode_raw
+            ).strip().lower()
+        elif isinstance(raw, str):
+            text = raw.strip()
+            if not text:
+                return
+            parts = text.split(":")
+            if len(parts) >= 2 and parts[-1].strip().lower() in {
+                "auto",
+                "fold",
+                "branch",
+                "ref",
+            }:
+                mode_raw = parts.pop().strip().lower()
+            if len(parts) >= 2 and re.fullmatch(r"\d+(?:\.\d+)?", parts[-1].strip()):
+                strength_raw = parts.pop().strip()
+            else:
+                strength_raw = fallback_strength
+            file_text = ":".join(parts).strip()
+        else:
+            return
+        low = file_text.lower()
+        if not file_text or low in {"none", "off", "auto"}:
+            return
+        if mode_raw not in {"auto", "fold", "branch", "ref"}:
+            raise ApiError("LoRA 修饰符仅支持 fold、branch 或 ref。")
+        strength = _normalize_lora_strength(strength_raw, "额外 LoRA 强度", fallback_strength)
+        entries.append({"file": file_text, "strength": strength, "mode": mode_raw})
+
+    lora2 = str(payload.get("lora2") or "").strip()
+    if lora2 and lora2.lower() not in {"none", "off", "auto"}:
+        lora2_strength = _normalize_lora_strength(
+            payload.get("lora2_strength"), "附加 LoRA 2 强度", 1.0
+        )
+        push(lora2, lora2_strength)
+    extra = payload.get("extra_loras")
+    if extra not in (None, ""):
+        if not isinstance(extra, list):
+            raise ApiError("额外 LoRA 必须是列表。")
+        for item in extra:
+            push(item, 1.0)
+    return entries
+
+
 def _resolve_render_loras(
     payload: dict[str, Any],
     settings: dict[str, Any],
@@ -872,6 +1086,8 @@ def _resolve_render_loras(
     """Normalize LoRA entries and auto-attach the H3 Ref2VA swap LoRA when missing."""
     loras: list[dict[str, Any]] = []
     prequantized_checkpoint = _is_prequantized_checkpoint(checkpoint)
+    lora_mode = _parse_lora_mode(payload.get("lora_mode"))
+    seen_paths: set[str] = set()
     for raw in payload.get("loras") or []:
         if not isinstance(raw, dict):
             continue
@@ -885,14 +1101,34 @@ def _resolve_render_loras(
         if strength < 0 or strength > 5:
             raise ApiError("LoRA 强度应在 0 到 5 之间。")
         modifier = str(raw.get("modifier") or "").strip().lower()
+        if not modifier:
+            modifier = lora_mode
         if modifier and modifier not in {"fold", "branch", "ref"}:
             raise ApiError("LoRA 修饰符仅支持 fold、branch 或 ref。")
         if prequantized_checkpoint and modifier in {"", "fold"}:
             modifier = "branch"
+        resolved = str(path.resolve())
+        seen_paths.add(resolved.lower())
         loras.append(
             {
-                "path": str(path.resolve()),
+                "path": resolved,
                 "strength": strength,
+                "modifier": modifier,
+            }
+        )
+    for entry in _extra_lora_entries(payload, lora_mode):
+        resolved = _resolve_lora_payload_path(entry["file"], Path(settings["models_dir"]), "附加 LoRA")
+        key = resolved.lower()
+        if key in seen_paths:
+            continue
+        modifier = "" if entry["mode"] in {"", "auto"} else entry["mode"]
+        if prequantized_checkpoint and modifier in {"", "fold"}:
+            modifier = "branch"
+        seen_paths.add(key)
+        loras.append(
+            {
+                "path": resolved,
+                "strength": entry["strength"],
                 "modifier": modifier,
             }
         )
@@ -930,6 +1166,334 @@ def _resolve_repro_flags(payload: dict[str, Any]) -> tuple[Any, ...]:
         _parse_onoff(payload.get("strict_fastpath")),
         _parse_required_path(payload.get("guides"), "提示词列表文件"),
     )
+
+
+def _resolve_dual_pass(
+    payload: dict[str, Any],
+    *,
+    mode: str,
+    storyboard_active: bool,
+    frames: int,
+    canvas: str,
+    mask: str,
+    denoise: float | None,
+    facefix: bool,
+    dub: str,
+    remake: str,
+    dwd_adapter: str,
+    latent_upscaler: str,
+    spectral: str,
+    steps: int,
+    knots: str,
+    window_frames: str,
+    window_overlap: str,
+    decode: str,
+    stop_after_step: Any,
+    stop_preview: str,
+    resume_step: Any,
+    from_path: str = "",
+    request_path: str = "",
+    save_request: str = "",
+    capabilities: dict[str, Any] | None = None,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Validate same-resolution dual-pass handoff (two-pass at identical size).
+
+    Returns ``(info, conflicts)``. ``info["active"]`` is True only when the
+    wrapper can compile into paired ``--stop-after-step`` / ``--resume-step``
+    commands. Shared by precheck and command building so both agree.
+    """
+    enabled = _payload_bool(payload.get("dual_pass_enabled"), default=False)
+    info: dict[str, Any] = {
+        "enabled": enabled,
+        "active": False,
+        "split_step": 0,
+        "total_steps": 0,
+        "split_sigma": None,
+        "sampler": "",
+        "spark_mode": "",
+        "lora": "",
+        "lora_strength": 1.0,
+        "extra_loras": [],
+    }
+    if not enabled:
+        return info, []
+    conflicts: list[dict[str, Any]] = []
+
+    def add(code: str, message: str, fix_label: str = "", fix_patch: dict[str, Any] | None = None) -> None:
+        conflicts.append(_precheck_conflict(code, "error", message, fix_label, fix_patch))
+
+    if isinstance(capabilities, dict) and capabilities.get("probed"):
+        missing = [
+            flag
+            for flag in ("--stop-after-step", "--resume-step")
+            if not supports_flag(capabilities, flag)
+        ]
+        if missing:
+            add(
+                "dual_pass_requires_selflift",
+                f"当前 Tela 不支持 {' / '.join(missing)}，无法启用同分辨率双采接力（请升级 Tela 或关闭双采）。",
+                "关闭双采接力",
+                {"dual_pass_enabled": False},
+            )
+            return info, conflicts
+
+    unsupported: list[str] = []
+    if mode == "image":
+        unsupported.append("图片创作")
+    if storyboard_active:
+        unsupported.append("故事板分镜")
+    if canvas or mask or facefix or (denoise is not None and denoise < 1.0):
+        unsupported.append("局部重绘/画布/遮罩/人脸修复")
+    if dub:
+        unsupported.append("配音视频")
+    if remake == "on":
+        unsupported.append("Viggle Remake")
+    if dwd_adapter:
+        unsupported.append("DWD 适配器")
+    if unsupported:
+        add(
+            "dual_pass_unsupported_submode",
+            f"同分辨率双采接力不支持{'、'.join(unsupported)}；请关闭双采或切换回常规工作流。",
+            "关闭双采接力",
+            {"dual_pass_enabled": False},
+        )
+    if latent_upscaler:
+        add(
+            "dual_pass_latent_upscaler_mutex",
+            "同分辨率双采接力与潜空间超分（--latent-upscaler）互斥（二采依赖 --resume-step）。请关闭其一。",
+            "关闭潜空间超分",
+            {"latent_upscaler": ""},
+        )
+    if spectral:
+        add(
+            "dual_pass_spectral_mutex",
+            "同分辨率双采接力与 Spectral 互斥（--resume-step 不接受 --spectral）。请关闭其一。",
+            "关闭 Spectral",
+            {"spectral": ""},
+        )
+    if from_path or request_path or save_request:
+        add(
+            "dual_pass_replay_mutex",
+            "双采接力无法与 --from / --request / --save-request 同时使用。",
+            "关闭双采接力",
+            {"dual_pass_enabled": False},
+        )
+    if stop_after_step or stop_preview or resume_step:
+        add(
+            "dual_pass_manual_handoff_mutex",
+            "双采接力会自动生成 --stop-after-step / --resume-step；请先清空手动填写的早停/续跑参数。",
+            "清空手动早停/续跑",
+            {"stop_after_step": "", "stop_preview": "", "resume_step": ""},
+        )
+    if decode == "off":
+        add(
+            "dual_pass_decode_off_mutex",
+            "双采接力最终阶段需要解码成片，不支持 --decode off。",
+            "清除解码开关",
+            {"decode": ""},
+        )
+    if str(window_frames or "").strip() not in {"", "0"} or str(window_overlap or "").strip() not in {"", "0"}:
+        add(
+            "dual_pass_window_mutex",
+            "同分辨率双采接力为单次直出，不支持长视频分窗（--window-frames）。",
+            "清空窗口参数",
+            {"window_frames": "", "window_overlap": ""},
+        )
+    elif mode != "image" and not storyboard_active and frames > H3_MAX_SINGLE_PASS_FRAMES:
+        add(
+            "dual_pass_long_video_mutex",
+            f"同分辨率双采接力仅支持单次直出（不超过约 {H3_MAX_SINGLE_PASS_FRAMES} 帧 / 约 22 秒）；"
+            f"当前 {frames} 帧，请缩短时长或关闭双采。",
+            "关闭双采接力",
+            {"dual_pass_enabled": False},
+        )
+    if conflicts:
+        return info, conflicts
+
+    knot_list = [item.strip() for item in str(knots or "").split(",") if item.strip()]
+    total_steps = (len(knot_list) - 1) if len(knot_list) >= 2 else int(steps or 0)
+    info["total_steps"] = total_steps
+    if total_steps < 2:
+        add(
+            "dual_pass_steps_too_few",
+            "启用同分辨率双采需先设置至少 2 步采样（--steps 或 --knots）。",
+            "关闭双采接力",
+            {"dual_pass_enabled": False},
+        )
+        return info, conflicts
+
+    recommended = max(1, total_steps - 3)
+    raw_split = payload.get("dual_pass_split_step")
+    if raw_split in (None, "") or (isinstance(raw_split, str) and not raw_split.strip()):
+        split_step = recommended
+    else:
+        try:
+            split_step = int(str(raw_split).strip())
+        except (TypeError, ValueError):
+            add(
+                "dual_pass_invalid_split_step",
+                f"双采切分步数 ({raw_split}) 无效：需满足 1 ≤ 切分步数 < 总步数 ({total_steps})。",
+                f"设为 {recommended} 步切分",
+                {"dual_pass_split_step": recommended},
+            )
+            return info, conflicts
+        if not (1 <= split_step < total_steps):
+            add(
+                "dual_pass_invalid_split_step",
+                f"双采切分步数 ({split_step}) 无效：需满足 1 ≤ 切分步数 < 总步数 ({total_steps})。",
+                f"设为 {recommended} 步切分",
+                {"dual_pass_split_step": recommended},
+            )
+            return info, conflicts
+
+    split_sigma: float | None = None
+    if len(knot_list) >= 2 and split_step < len(knot_list):
+        try:
+            split_sigma = float(knot_list[split_step])
+        except ValueError:
+            split_sigma = None
+
+    sampler_raw = str(payload.get("dual_pass_sampler") or "").strip().lower()
+    p2_sampler = ""
+    if sampler_raw and sampler_raw not in {"auto", "inherit"}:
+        if sampler_raw not in SAMPLERS:
+            add(
+                "dual_pass_invalid_sampler",
+                f"二采采样器 {sampler_raw} 无效，仅支持：{'、'.join(SAMPLERS)}。",
+                "继承一采采样器",
+                {"dual_pass_sampler": ""},
+            )
+            return info, conflicts
+        p2_sampler = sampler_raw
+
+    spark_raw = str(payload.get("dual_pass_spark_mode") or "").strip().lower()
+    if spark_raw in {"", "auto", "inherit"}:
+        p2_spark = ""
+    elif spark_raw in {"on", "off"}:
+        p2_spark = spark_raw
+    else:
+        add(
+            "dual_pass_invalid_spark_mode",
+            "二采 Spark 模式仅支持继承、on 或 off。",
+            "继承一采 Spark",
+            {"dual_pass_spark_mode": ""},
+        )
+        return info, conflicts
+
+    raw_lora_strength = payload.get("dual_pass_lora_strength")
+    lora_strength = 1.0
+    if raw_lora_strength not in (None, "") and not (
+        isinstance(raw_lora_strength, str) and not raw_lora_strength.strip()
+    ):
+        try:
+            lora_strength = float(str(raw_lora_strength).strip())
+        except (TypeError, ValueError):
+            lora_strength = -1.0
+        if not (0.0 <= lora_strength <= 5.0):
+            add(
+                "dual_pass_invalid_lora_strength",
+                "二采 LoRA 强度应是 0 到 5 之间的数字。",
+                "设为 1.0",
+                {"dual_pass_lora_strength": 1.0},
+            )
+            return info, conflicts
+    extra_raw = payload.get("dual_pass_extra_loras")
+    if extra_raw in (None, ""):
+        extra_loras: list[Any] = []
+    elif not isinstance(extra_raw, list):
+        add(
+            "dual_pass_invalid_extra_loras",
+            "二采额外 LoRA 必须是列表。",
+            "清空额外 LoRA",
+            {"dual_pass_extra_loras": []},
+        )
+        return info, conflicts
+    else:
+        extra_loras = extra_raw
+
+    info.update(
+        {
+            "active": True,
+            "split_step": split_step,
+            "split_sigma": split_sigma,
+            "sampler": p2_sampler,
+            "spark_mode": p2_spark,
+            "lora": str(payload.get("dual_pass_lora") or "").strip(),
+            "lora_strength": lora_strength,
+            "extra_loras": extra_loras,
+        }
+    )
+    return info, conflicts
+
+
+def _resolve_lora_payload_path(raw: Any, models_dir: Path, label: str = "LoRA") -> str:
+    """Resolve a LoRA name/path against the models ``loras/`` directory."""
+    text = str(raw or "").strip()
+    if not text:
+        raise ApiError(f"{label}不能为空。")
+    candidate = Path(text)
+    if candidate.is_file():
+        return str(candidate.resolve())
+    lowered = text.lower()
+    if not lowered.endswith(".safetensors"):
+        match = _find_in_models(f"{Path(text).name}.safetensors", models_dir, ("loras",))
+        if match:
+            return match
+    match = _find_in_models(Path(text).name, models_dir, ("loras",))
+    if match:
+        return match
+    if any(token in text for token in ("/", "\\")) or (
+        len(text) >= 2 and text[1] == ":"
+    ):
+        raise ApiError(f"找不到{label}文件：{text}")
+    raise ApiError(f"找不到{label}：{text}（请填写 loras 目录中的文件名或完整路径）。")
+
+
+def _resolve_dual_pass_loras(
+    info: dict[str, Any],
+    base_loras: list[dict[str, Any]],
+    settings: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Build the pass-2 LoRA list from the dual-pass wrapper fields."""
+    raw = str(info.get("lora") or "").strip()
+    low = raw.lower()
+    if not raw or low in {"auto", "inherit"}:
+        result = [dict(item) for item in base_loras]
+    elif low in {"none", "off"}:
+        result = []
+    else:
+        path = _resolve_lora_payload_path(raw, Path(settings["models_dir"]), "二采 LoRA")
+        result = [
+            {
+                "path": path,
+                "strength": float(info.get("lora_strength") or 1.0),
+                "modifier": "",
+            }
+        ]
+    for entry in info.get("extra_loras") or []:
+        strength = 1.0
+        modifier = ""
+        if isinstance(entry, dict):
+            raw_path = entry.get("path") or entry.get("file") or entry.get("name") or ""
+            try:
+                strength = float(entry.get("strength", 1.0))
+            except (TypeError, ValueError) as error:
+                raise ApiError("二采额外 LoRA 强度无效。") from error
+            modifier = str(entry.get("modifier") or "").strip().lower()
+        else:
+            raw_path = entry
+        if strength < 0 or strength > 5:
+            raise ApiError("二采额外 LoRA 强度应在 0 到 5 之间。")
+        if modifier and modifier not in {"fold", "branch", "ref"}:
+            raise ApiError("二采额外 LoRA 修饰符仅支持 fold、branch 或 ref。")
+        result.append(
+            {
+                "path": _resolve_lora_payload_path(raw_path, Path(settings["models_dir"]), "二采 LoRA"),
+                "strength": strength,
+                "modifier": modifier,
+            }
+        )
+    return result
 
 
 def _plan_long_video_windows(
@@ -1635,13 +2199,38 @@ def build_render_command(
                 "H3 预设（default / anyflow2-* / viggle-remake）不适用，请清空或改用 ideogram4.6。"
             )
     spark = bool(payload.get("spark", True))
-    audio = str(payload.get("audio") or "generate")
-    if audio not in {"generate", "forced", "none"}:
+    spark_tau = _parse_spark_tau(payload.get("spark_tau"))
+    spark_warmup = _parse_spark_warmup(payload.get("spark_warmup"))
+    spark_min_rows = _parse_spark_min_rows(payload.get("spark_min_rows"))
+    spark_topk = _parse_spark_topk(payload.get("spark_topk"))
+    color_match = _parse_color_match(payload.get("color_match"))
+    if color_match and mode != "image":
+        raise ApiError("色彩匹配仅支持图片创作（image）模式。")
+    audio_mode = str(payload.get("audio") or "generate")
+    if audio_mode not in {"generate", "forced", "none"}:
         raise ApiError("音频模式无效。")
+    audio_file = _parse_audio_file(payload.get("audio_file"))
+    if audio_file and audio_mode == "none":
+        raise ApiError("音频模式为 none 时不能同时指定自定义音频文件。")
+    audio = audio_file or audio_mode
 
     references, snapback, refmods = _resolve_render_references(
         payload, mode, video_swap, is_ideogram
     )
+    keep_raw_prompt_raw = payload.get("keep_raw_prompt")
+    keep_raw_prompt = (
+        True
+        if keep_raw_prompt_raw is None
+        else _payload_bool(keep_raw_prompt_raw, default=False)
+    )
+    prompt_augmented = False
+    if not storyboard:
+        prompt, prompt_augmented = _maybe_augment_prompt(
+            prompt,
+            mode=mode,
+            references=references,
+            keep_raw_prompt=keep_raw_prompt,
+        )
 
     first_frame = ""
     last_frame = ""
@@ -1696,12 +2285,15 @@ def build_render_command(
             Path(settings["models_dir"]),
             allow_off=True,
         )
-    latent_upscaler = _normalize_latent_upscaler_spec(
-        payload.get("latent_upscaler"), Path(settings["models_dir"])
+    latent_upscaler, latent_upscaler_meta = build_latent_upscaler_spec(
+        payload,
+        Path(settings["models_dir"]),
+        steps=steps,
+        knots=knots,
     )
 
     canvas = _resolve_file_payload(payload.get("canvas"), "画布素材")
-    mask = _parse_mask(payload.get("mask"))
+    mask = build_mask_spec(payload)
     denoise = _parse_denoise(payload.get("denoise"))
     diff_diffusion = _normalize_choice(payload.get("diff_diffusion"), {"auto", "on", "off"})
     facefix = bool(payload.get("facefix"))
@@ -1711,8 +2303,10 @@ def build_render_command(
     if denoise is not None and denoise < 1 and not canvas:
         raise ApiError("局部重绘需要在画布上进行，请先提供画布素材。")
 
-    controlnet = _parse_controlnet(payload.get("controlnet"))
-    control = _resolve_file_payload(payload.get("control"), "控制素材")
+    controlnet = build_controlnet_spec(payload, Path(settings["models_dir"]))
+    control = _resolve_file_payload(
+        payload.get("control") or payload.get("control_media"), "控制素材"
+    )
 
     guidance = _parse_guidance(payload.get("guidance"))
     slg = _parse_slg(payload.get("slg"))
@@ -1820,6 +2414,41 @@ def build_render_command(
         strict_fastpath,
         guides,
     ) = _resolve_repro_flags(payload)
+
+    dual_info, dual_conflicts = _resolve_dual_pass(
+        payload,
+        mode=mode,
+        storyboard_active=bool(storyboard),
+        frames=frames,
+        canvas=canvas,
+        mask=mask,
+        denoise=denoise,
+        facefix=facefix,
+        dub=dub,
+        remake=remake,
+        dwd_adapter=dwd_adapter,
+        latent_upscaler=latent_upscaler,
+        spectral=spectral,
+        steps=steps,
+        knots=knots,
+        window_frames=window_frames,
+        window_overlap=window_overlap,
+        decode=decode,
+        stop_after_step=stop_after_step,
+        stop_preview=stop_preview,
+        resume_step=resume_step,
+        from_path=from_path,
+        request_path=request_path,
+        save_request=save_request,
+        capabilities=capabilities,
+    )
+    dual_errors = [item for item in dual_conflicts if item.get("severity") == "error"]
+    if dual_errors:
+        raise ApiError(str(dual_errors[0].get("message") or "双采接力参数无效。"))
+    dual_active = bool(dual_info.get("active"))
+    dual_pass_loras: list[dict[str, Any]] = []
+    if dual_active:
+        dual_pass_loras = _resolve_dual_pass_loras(dual_info, loras, settings)
 
     # cli.md Incompatible Flags Matrix — upfront fail-fast guards.
     if from_path and request_path:
@@ -1937,6 +2566,10 @@ def build_render_command(
         "seed": seed,
         "spark": spark,
         "audio": audio if mode != "image" else "none",
+        "audio_mode": audio_mode,
+        "audio_file": audio_file,
+        "keep_raw_prompt": keep_raw_prompt,
+        "color_match": color_match,
         "refs": references,
         "first_frame": first_frame,
         "last_frame": last_frame,
@@ -1955,6 +2588,8 @@ def build_render_command(
         "shift": shift,
         "upscaler": upscaler,
         "latent_upscaler": latent_upscaler,
+        "latent_upscaler_meta": latent_upscaler_meta,
+        "dual_pass": dual_info,
         "canvas": canvas,
         "mask": mask,
         "denoise": denoise,
@@ -1988,6 +2623,10 @@ def build_render_command(
         "cuda_graph": cuda_graph,
         "swiglu_quant": swiglu,
         "spark_reblock_reuse": spark_reblock,
+        "spark_tau": spark_tau,
+        "spark_warmup": spark_warmup,
+        "spark_min_rows": spark_min_rows,
+        "spark_topk": spark_topk,
         "gpu_limit": gpu_limit,
         "qkv_chunk": qkv_chunk,
         "preload_codecs": preload_codecs,
@@ -2051,6 +2690,13 @@ def build_render_command(
     )
 
     warnings: list[str] = [*structural_warnings, *long_video_warnings, *prompt_warnings]
+    if prompt_augmented:
+        warnings.append(
+            "提示词未包含参考标签，已自动补充 <Picture/Video/Audio n> 开头；"
+            "如需保持原文请在高级选项勾选“保留原始提示词”。"
+        )
+    if color_match and mode == "image" and not _color_match_source(normalized):
+        warnings.append("未找到可用于色彩匹配的参考图，色彩匹配不会生效。")
     if metadata_warning:
         warnings.append(metadata_warning)
     if chained_upscale:
@@ -2073,10 +2719,86 @@ def build_render_command(
         warnings.append(
             f"水印将在 Tela 完成后由 ffmpeg 叠加到右下角：{watermark['text']}"
         )
-    command = _assemble_render_command(
-        tela, normalized, capabilities, warnings, settings, h3_ref2va_swap, output_path
-    )
-    command.extend(["-o", str(output_path)])
+    if dual_active:
+        latent_path = output_path.with_name(
+            f"{output_path.stem}{DUAL_PASS_LATENT_SUFFIX}"
+        )
+        split_step = int(dual_info["split_step"])
+        p1_norm = dict(normalized)
+        p1_norm.update(
+            {
+                "sampler": sampler,
+                "spark": spark,
+                "loras": loras,
+                "upscaler": "",
+                "canvas": "",
+                "stop_after_step": str(split_step),
+                "stop_preview": "",
+                "resume_step": "",
+                "denoise": None,
+            }
+        )
+        p2_spark = spark
+        if dual_info.get("spark_mode") == "on":
+            p2_spark = True
+        elif dual_info.get("spark_mode") == "off":
+            p2_spark = False
+        p2_norm = dict(normalized)
+        p2_norm.update(
+            {
+                "sampler": dual_info.get("sampler") or sampler,
+                "spark": p2_spark,
+                "loras": dual_pass_loras,
+                "upscaler": upscaler,
+                "canvas": str(latent_path),
+                "stop_after_step": "",
+                "stop_preview": "",
+                "resume_step": str(split_step),
+                "denoise": 1.0,
+            }
+        )
+        # Pass 1 dumps the step-k latent; pass 2 resumes from it at full size.
+        command = _assemble_render_command(
+            tela, p1_norm, capabilities, warnings, settings, h3_ref2va_swap, latent_path
+        )
+        command.extend(["-o", str(latent_path)])
+        dual_command = _assemble_render_command(
+            tela, p2_norm, capabilities, warnings, settings, h3_ref2va_swap, output_path
+        )
+        dual_command.extend(["-o", str(output_path)])
+        for key in (
+            "vram_budget_effective",
+            "vram_budget_source",
+            "vram_safe_gb",
+            "vram_total_gb",
+            "qkv_chunk",
+            "preload_codecs",
+        ):
+            if key in p1_norm:
+                normalized[key] = p1_norm[key]
+        sigma = dual_info.get("split_sigma")
+        sigma_text = f" · σ={float(sigma):g}" if sigma is not None else ""
+        sampler_text = dual_info.get("sampler") or sampler
+        dual_display = (
+            f"# [阶段 1/2 · 同分辨率一采 (0→{split_step}/{dual_info['total_steps']} 步{sigma_text})]\n"
+            f"{command_display(command)}\n"
+            f"# [阶段 2/2 · 同分辨率二采 ({split_step}→{dual_info['total_steps']}/{dual_info['total_steps']} 步 · "
+            f"{sampler_text} · Spark={'on' if p2_spark else 'off'})]\n"
+            f"{command_display(dual_command)}"
+        )
+        normalized["dual_pass_command"] = dual_command
+        normalized["dual_pass_latent_path"] = str(latent_path)
+        dual_info["latent_path"] = str(latent_path)
+        dual_info["command_display"] = dual_display
+        warnings.append(
+            f"同分辨率双采接力：阶段 1 采样 0→{split_step} 步转储潜变量，"
+            f"阶段 2 从第 {split_step} 步续采到 {dual_info['total_steps']} 步。"
+        )
+    else:
+        command = _assemble_render_command(
+            tela, normalized, capabilities, warnings, settings, h3_ref2va_swap, output_path
+        )
+        command.extend(["-o", str(output_path)])
     normalized["warnings"] = list(dict.fromkeys(warnings))
     metrics = estimate_render_metrics(normalized)
     normalized["estimate"] = metrics
@@ -2406,6 +3128,12 @@ def precheck_render_payload(
         ("shift", _parse_shift, "偏移校正"),
         ("video_preset", _parse_video_preset, "视频编码预设"),
         ("preview", _parse_preview_mode, "采样预览"),
+        ("spark_tau", _parse_spark_tau, "Spark tau"),
+        ("spark_warmup", _parse_spark_warmup, "Spark 预热比例"),
+        ("spark_min_rows", _parse_spark_min_rows, "Spark 最小稀疏行数"),
+        ("spark_topk", _parse_spark_topk, "Spark topk"),
+        ("color_match", _parse_color_match, "色彩匹配"),
+        ("audio_file", lambda value: _parse_audio_file(value, check_files=False), "自定义音频"),
     ):
         raw = payload.get(field)
         if raw in (None, ""):
@@ -2414,6 +3142,75 @@ def precheck_render_payload(
             parser(raw)
         except ApiError as error:
             add("error", f"{field}_invalid", error.message, f"清除{label}", {field: ""})
+
+    # --- P1 structured options / batch output ---
+    if str(payload.get("mask") or "").strip():
+        try:
+            build_mask_spec(payload, check_files=False)
+        except ApiError as error:
+            add("error", "mask_invalid", error.message,
+                "清除遮罩修饰符", {"mask_invert": False, "mask_grow": "", "mask_feather": ""})
+    if controlnet:
+        try:
+            build_controlnet_spec(payload, Path(settings["models_dir"]), check_files=False)
+        except ApiError as error:
+            add("error", "controlnet_invalid", error.message,
+                "关闭 ControlNet",
+                {"controlnet": "", "controlnet_strength": "", "controlnet_start": "", "controlnet_end": ""})
+    if str(payload.get("audio_file") or "").strip() and audio == "none":
+        add("error", "audio_file_mode_conflict",
+            "音频模式为 none 时不能同时指定自定义音频文件。",
+            "清除自定义音频", {"audio_file": ""})
+    color_match_pre = _precheck_clean(payload.get("color_match")).lower()
+    if color_match_pre in {"reinhard", "mean"} and mode != "image":
+        add("error", "color_match_image_only",
+            "色彩匹配仅支持图片创作（image）模式。",
+            "关闭色彩匹配", {"color_match": ""})
+    batch_count_raw = payload.get("batch_count")
+    if batch_count_raw not in (None, ""):
+        try:
+            batch_count_num = int(str(batch_count_raw).strip())
+        except (TypeError, ValueError):
+            batch_count_num = 0
+        if batch_count_num < BATCH_COUNT_MIN or batch_count_num > BATCH_COUNT_MAX:
+            add("error", "batch_count_invalid",
+                f"批量出片数量应在 {BATCH_COUNT_MIN} 到 {BATCH_COUNT_MAX} 之间。",
+                "设为 1 张", {"batch_count": BATCH_COUNT_MIN})
+    batch_mode_pre = str(payload.get("batch_seed_mode") or "random").strip().lower()
+    if batch_mode_pre not in BATCH_SEED_MODES:
+        add("error", "batch_seed_mode_invalid",
+            "批量种子模式仅支持 random、increment 或 same。",
+            "恢复随机种子", {"batch_seed_mode": "random"})
+    elif batch_mode_pre == "increment":
+        try:
+            batch_base_seed = int(
+                payload.get("seed") if payload.get("seed") is not None else -1
+            )
+        except (TypeError, ValueError):
+            batch_base_seed = -1
+        try:
+            batch_count_pre = int(str(payload.get("batch_count") or 1).strip())
+        except (TypeError, ValueError):
+            batch_count_pre = 1
+        if (
+            batch_base_seed >= 0
+            and batch_count_pre > 1
+            and batch_base_seed + batch_count_pre - 1 > 4294967295
+        ):
+            add("error", "batch_seed_overflow",
+                "批量递增种子超出上限（最大 4294967295），请降低起始种子或批量数量。",
+                "恢复随机种子", {"batch_seed_mode": "random"})
+    try:
+        lora_mode_pre = _parse_lora_mode(payload.get("lora_mode"))
+    except ApiError as error:
+        add("error", "lora_mode_invalid", error.message,
+            "恢复自动", {"lora_mode": ""})
+        lora_mode_pre = ""
+    try:
+        _extra_lora_entries(payload, lora_mode_pre)
+    except ApiError as error:
+        add("error", "extra_loras_invalid", error.message,
+            "清空附加 LoRA", {"lora2": "", "lora2_strength": "", "extra_loras": []})
 
     # --- Reproducibility / latent handoff / fine sampling guards ---
     from_pre = _precheck_clean(payload.get("from_path"))
@@ -2494,31 +3291,82 @@ def precheck_render_payload(
         except ApiError as error:
             add("error", f"{field}_invalid", error.message, f"清除{label}", {field: ""})
 
-    # --- Latent upscaler mutex (mirrors tela guards) ---
-    if latent_upscaler_raw.lower() not in {"", "off", "none"}:
+    # --- Latent upscaler (structured wrapper + legacy spec) ---
+    latent_spec = ""
+    if latent_upscaler_raw.lower() not in {"", "off"}:
         try:
-            latent_spec = _normalize_latent_upscaler_spec(
-                payload.get("latent_upscaler"), Path(settings["models_dir"])
-            )
-            _validate_latent_upscaler(
-                latent_spec,
-                mode=mode,
-                upscaler=_precheck_clean(upscaler_raw),
-                facefix=facefix,
-                spectral=_precheck_clean(spectral),
-                dub=dub,
-                extend_clip=extend_clip,
-                extend_soft=extend_soft,
-                window_frames=str(payload.get("window_frames") or ""),
-                controlnet=_precheck_clean(controlnet),
-                denoise=denoise,
-                dwd_adapter=dwd_adapter,
+            latent_spec, _latent_meta = build_latent_upscaler_spec(
+                payload,
+                Path(settings["models_dir"]),
                 steps=steps_value,
                 knots=str(payload.get("knots") or ""),
             )
         except ApiError as error:
-            add("error", "latent_upscaler_conflict", error.message,
+            add("error", "latent_upscaler_invalid", error.message,
                 "关闭潜空间超分", {"latent_upscaler": ""})
+        if latent_spec:
+            try:
+                _validate_latent_upscaler(
+                    latent_spec,
+                    mode=mode,
+                    upscaler=_precheck_clean(upscaler_raw),
+                    facefix=facefix,
+                    spectral=_precheck_clean(spectral),
+                    dub=dub,
+                    extend_clip=extend_clip,
+                    extend_soft=extend_soft,
+                    window_frames=str(payload.get("window_frames") or ""),
+                    controlnet=_precheck_clean(controlnet),
+                    denoise=denoise,
+                    dwd_adapter=dwd_adapter,
+                    steps=steps_value,
+                    knots=str(payload.get("knots") or ""),
+                )
+            except ApiError as error:
+                split_pair = _latent_upscaler_split(latent_spec)
+                if (
+                    split_pair
+                    and "请把步数设为" in error.message
+                    and not str(payload.get("knots") or "").strip()
+                ):
+                    total_split = split_pair[0] + split_pair[1]
+                    add("error", "latent_upscaler_conflict", error.message,
+                        f"步数设为 {total_split}", {"steps": total_split})
+                else:
+                    add("error", "latent_upscaler_conflict", error.message,
+                        "关闭潜空间超分", {"latent_upscaler": ""})
+
+    # --- Same-resolution dual-pass handoff (structured wrapper) ---
+    remake_pre = str(payload.get("remake") or "").strip().lower()
+    _dual_info, dual_conflicts = _resolve_dual_pass(
+        payload,
+        mode=mode,
+        storyboard_active=storyboard_active,
+        frames=frames_value,
+        canvas=canvas,
+        mask=mask,
+        denoise=denoise,
+        facefix=facefix,
+        dub=dub,
+        remake=remake_pre,
+        dwd_adapter=dwd_adapter,
+        latent_upscaler=latent_spec,
+        spectral=_precheck_clean(spectral),
+        steps=steps_value,
+        knots=str(payload.get("knots") or ""),
+        window_frames=str(payload.get("window_frames") or ""),
+        window_overlap=str(payload.get("window_overlap") or ""),
+        decode=decode_raw,
+        stop_after_step=stop_after_pre,
+        stop_preview=stop_preview_pre,
+        resume_step=resume_pre,
+        from_path=from_pre,
+        request_path=request_pre,
+        save_request=save_request_pre,
+        capabilities=capabilities,
+    )
+    for item in dual_conflicts:
+        (errors if item.get("severity") == "error" else warnings).append(item)
 
     # --- Pre-quantized checkpoint vs preset LoRA ---
     if (
@@ -2712,13 +3560,30 @@ def preview_render_command(
         except ApiError as error:
             chained_stage = {"error": error.message}
     warnings = list(normalized.get("warnings") or [])
+    dual_info = normalized.get("dual_pass") if isinstance(normalized.get("dual_pass"), dict) else {}
+    dual_command = (
+        normalized.get("dual_pass_command")
+        if isinstance(normalized.get("dual_pass_command"), list)
+        else []
+    )
     return {
-        "command": command_display(command),
+        "command": dual_info.get("command_display") or command_display(command),
         "arguments": command[1:],
         "warnings": warnings,
         "output_path": str(output_path),
         "estimate": normalized.get("estimate") or {},
         "chained_stage": chained_stage,
+        "dual_pass": (
+            {
+                "command": command_display(dual_command),
+                "arguments": dual_command[1:],
+                "latent_path": str(dual_info.get("latent_path") or ""),
+                "split_step": dual_info.get("split_step"),
+                "total_steps": dual_info.get("total_steps"),
+            }
+            if dual_command
+            else None
+        ),
         "effective": compiled["effective"],
         "readiness": compiled["readiness"],
         "conflicts": compiled["conflicts"],

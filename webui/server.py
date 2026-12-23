@@ -98,6 +98,7 @@ from .jobs_data import (
 from .media import (
     _find_ffmpeg,
     _find_ffprobe,
+    color_match_image,
     probe_media_duration,
     split_video_chunks,
     concat_video_chunks,
@@ -166,6 +167,9 @@ from .refmods import (
     build_refmod_command,
 )
 from .commands import (
+    BATCH_SEED_MODES,
+    expand_batch_seeds,
+    _color_match_source,
     _effective_ram_budget,
     resolve_ram_budget,
     _upscale_output_extension,
@@ -178,6 +182,7 @@ from .commands import (
     preview_render_command,
     _upscale_payload_from_params,
 )
+from .field_meta import BATCH_COUNT_MAX, BATCH_COUNT_MIN, payload_meta
 from .payload_schema import normalize_payload, payload_kind
 from . import memory_guard
 from . import vram_guard
@@ -894,6 +899,63 @@ class JobManager:
             return self.create_upscale_job(payload, capabilities=capabilities)
         if kind == "refmod":
             return self.create_refmod_job(payload)
+        batch_count_raw = payload.get("batch_count")
+        try:
+            batch_count = (
+                int(str(batch_count_raw).strip())
+                if batch_count_raw not in (None, "")
+                else 1
+            )
+        except (TypeError, ValueError) as error:
+            raise ApiError("批量出片数量必须是 1 到 10 的整数。") from error
+        if batch_count < BATCH_COUNT_MIN or batch_count > BATCH_COUNT_MAX:
+            raise ApiError(f"批量出片数量应在 {BATCH_COUNT_MIN} 到 {BATCH_COUNT_MAX} 之间。")
+        seed_mode = str(payload.get("batch_seed_mode") or "random").strip().lower()
+        if seed_mode not in BATCH_SEED_MODES:
+            raise ApiError("批量种子模式仅支持 random、increment 或 same。")
+        if batch_count <= 1:
+            return self._create_render_job(
+                {**payload, "batch_count": 1, "batch_seed_mode": seed_mode},
+                capabilities,
+            )
+        if seed_mode == "increment":
+            try:
+                base_seed_value = int(
+                    payload.get("seed") if payload.get("seed") is not None else -1
+                )
+            except (TypeError, ValueError):
+                base_seed_value = -1
+            if base_seed_value >= 0 and base_seed_value + batch_count - 1 > 4294967295:
+                raise ApiError(
+                    "批量递增种子超出上限（最大 4294967295），请降低起始种子或批量数量。"
+                )
+        seeds = expand_batch_seeds(payload.get("seed"), batch_count, seed_mode)
+        group = secrets.token_hex(4)
+        jobs: list[dict[str, Any]] = []
+        for index, seed_value in enumerate(seeds, 1):
+            item = {
+                **payload,
+                "seed": seed_value,
+                "batch_count": 1,
+                "batch_seed_mode": seed_mode,
+                "batch_group": group,
+                "batch_index": index,
+                "batch_total": len(seeds),
+            }
+            jobs.append(self._create_render_job(item, capabilities))
+        first = dict(jobs[0])
+        first["batch_group"] = group
+        first["batch_index"] = 1
+        first["batch_total"] = len(seeds)
+        first["batch_job_ids"] = [job["id"] for job in jobs]
+        first["queued"] = len(jobs)
+        return first
+
+    def _create_render_job(
+        self,
+        payload: dict[str, Any],
+        capabilities: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         settings = self.settings_store.snapshot()
         job_id = self._new_job_id()
         extension = ".png" if payload.get("mode") == "image" else ".mp4"
@@ -924,6 +986,15 @@ class JobManager:
         assert command is not None and normalized is not None
         if normalized.get("chained_upscale") and stage1_output is not None:
             normalized["stage1_output"] = str(stage1_output)
+        for batch_key in (
+            "batch_count",
+            "batch_seed_mode",
+            "batch_group",
+            "batch_index",
+            "batch_total",
+        ):
+            if payload.get(batch_key) not in (None, ""):
+                normalized[batch_key] = payload[batch_key]
         origin = _normalized_origin(payload)
         normalized["origin"] = origin
         drama_project_id = str(payload.get("drama_project_id") or "").strip()
@@ -938,9 +1009,18 @@ class JobManager:
                 raise ApiError(message, 409)
             if message:
                 normalized["warnings"].append(message)
-        title = normalized["prompt"].replace("\n", " ").strip()
-        if len(title) > 72:
-            title = title[:71] + "…"
+        base_title = normalized["prompt"].replace("\n", " ").strip()
+        if len(base_title) > 72:
+            base_title = base_title[:71] + "…"
+        batch_index = int(normalized.get("batch_index") or 1)
+        batch_total = int(normalized.get("batch_total") or 1)
+        seed_value = int(normalized.get("seed") if normalized.get("seed") is not None else -1)
+        seed_tag = "随机" if seed_value < 0 else str(seed_value)
+        title = base_title
+        if batch_total > 1:
+            title = f"{base_title} [{batch_index}/{batch_total} · seed={seed_tag}]"
+        dual_info = normalized.get("dual_pass") if isinstance(normalized.get("dual_pass"), dict) else {}
+        job_display = dual_info.get("command_display") or command_display(command)
         job: dict[str, Any] = {
             "id": job_id,
             "kind": "render",
@@ -955,7 +1035,11 @@ class JobManager:
             "elapsed_s": 0.0,
             "params": normalized,
             "command": command[1:],
-            "command_display": command_display(command),
+            "command_display": job_display,
+            "seed": seed_value,
+            "batch_group": str(normalized.get("batch_group") or ""),
+            "batch_index": batch_index,
+            "batch_total": batch_total,
             "output_path": str(output_path),
             "output_extension": extension,
             "log_path": str(log_path),
@@ -970,6 +1054,16 @@ class JobManager:
             f"[command] {job['command_display']}",
         ]
         log_lines.extend(f"[warning] {warning}" for warning in normalized["warnings"])
+        if batch_total > 1:
+            log_lines.append(
+                f"[batch] 批量任务 {batch_index}/{batch_total} · seed={seed_tag} · 组 {normalized.get('batch_group')}"
+            )
+        if dual_info.get("active"):
+            log_lines.append(
+                "[stage] 同分辨率双采接力：一采 0→"
+                f"{dual_info.get('split_step')}/{dual_info.get('total_steps')} 步 → 二采 "
+                f"{dual_info.get('split_step')}→{dual_info.get('total_steps')} 步"
+            )
         if normalized.get("chained_upscale"):
             log_lines.append(
                 "[stage] 两阶段超分：阶段 1 生成 → 阶段 2 超分 "
@@ -1329,6 +1423,54 @@ class JobManager:
             return self._plan_upscale_stages(
                 job, settings, params, final_output, source, use_job_command=True
             )
+        dual = params.get("dual_pass")
+        dual_command = params.get("dual_pass_command")
+        if (
+            isinstance(dual, dict)
+            and dual.get("active")
+            and isinstance(dual_command, list)
+            and dual_command
+        ):
+            latent_path = Path(
+                str(params.get("dual_pass_latent_path") or "")
+                or str(
+                    final_output.with_name(f"{final_output.stem}_p1_latent.safetensors")
+                )
+            )
+            chained = params.get("chained_upscale")
+            chained_enabled = isinstance(chained, dict) and bool(
+                _payload_bool(chained.get("enabled"), default=False)
+            )
+            generation_output = (
+                Path(str(params.get("stage1_output")))
+                if chained_enabled and params.get("stage1_output")
+                else final_output
+            )
+            split_step = dual.get("split_step")
+            total_steps = dual.get("total_steps")
+            p2_stage: dict[str, Any] = {
+                "kind": "tela",
+                "role": "generate",
+                "label": f"双采阶段 2/2 · 二采（{split_step}→{total_steps} 步）",
+                "command": list(dual_command),
+                "output": generation_output,
+                "weight": 1.0,
+            }
+            if chained_enabled:
+                p2_stage["stage1"] = True
+            return [
+                {
+                    "kind": "tela",
+                    "role": "dual_pass_p1",
+                    "label": f"双采阶段 1/2 · 一采（0→{split_step}/{total_steps} 步）",
+                    "command": [tela, *job["command"]],
+                    "output": latent_path,
+                    "weight": 1.0,
+                    "dual_pass_p1": True,
+                    "missing_message": f"双采阶段 1/2 未生成潜空间文件：{latent_path.name}",
+                },
+                p2_stage,
+            ]
         chained = params.get("chained_upscale")
         if isinstance(chained, dict) and chained.get("enabled"):
             raw_stage1 = str(params.get("stage1_output") or "")
@@ -1369,6 +1511,16 @@ class JobManager:
             span = (99.0 - cursor) * max(0.05, float(stage.get("weight") or 1.0)) / total
             stage["span"] = (current, current + span)
             current += span
+
+    def _cleanup_dual_pass_latent(self, job: dict[str, Any]) -> None:
+        """Remove the intermediate pass-1 latent after a dual-pass job ends."""
+        raw = str((job.get("params") or {}).get("dual_pass_latent_path") or "")
+        if not raw:
+            return
+        try:
+            Path(raw).unlink(missing_ok=True)
+        except OSError:
+            pass
 
     def _preserve_stage1(self, job: dict[str, Any]) -> None:
         params = job.setdefault("params", {})
@@ -1714,7 +1866,10 @@ class JobManager:
                             stage_error_detail = self._recent_log_tail(job)
                             break
                         if not Path(stage["output"]).is_file():
-                            stage_failure = f"{stage.get('label')}结束，但未找到输出文件。"
+                            stage_failure = (
+                                stage.get("missing_message")
+                                or f"{stage.get('label')}结束，但未找到输出文件。"
+                            )
                             stage_error_detail = self._recent_log_tail(job)
                             break
                         if stage.get("stage1"):
@@ -1796,6 +1951,33 @@ class JobManager:
                             break
                     index += 1
 
+                color_match_applied = False
+                color_match_error = ""
+                if not stage_failure and not canceled:
+                    params = job.get("params") or {}
+                    cm_mode = str(params.get("color_match") or "").strip().lower()
+                    if cm_mode in {"reinhard", "mean"} and Path(job["output_path"]).is_file():
+                        cm_source = _color_match_source(params)
+                        if cm_source:
+                            with self.lock:
+                                self._append_log(job, f"[color] 正在按参考图做色彩匹配 ({cm_mode})…")
+                            color_match_applied, color_match_error = color_match_image(
+                                Path(job["output_path"]), Path(cm_source), cm_mode
+                            )
+                            with self.lock:
+                                if color_match_applied:
+                                    self._append_log(
+                                        job, f"[color] 已应用色彩匹配：{Path(cm_source).name}"
+                                    )
+                                else:
+                                    self._append_log(
+                                        job, f"[warning] 色彩匹配已跳过：{color_match_error}"
+                                    )
+                        else:
+                            with self.lock:
+                                self._append_log(
+                                    job, "[warning] 色彩匹配：未找到可用的参考图片，已跳过。"
+                                )
                 watermark_applied = False
                 watermark_error = ""
                 if not stage_failure and not canceled:
@@ -1818,6 +2000,8 @@ class JobManager:
                 self._cleanup_chunk_dir(job_id, job)
                 with self.lock:
                     output_exists = Path(job["output_path"]).is_file()
+                    job["color_match_applied"] = color_match_applied
+                    job["color_match_error"] = color_match_error
                     job["watermark_applied"] = watermark_applied
                     job["watermark_error"] = watermark_error
                     job["elapsed_s"] = round(
@@ -1883,6 +2067,7 @@ class JobManager:
                         self.current_id = None
                     self.queue.task_done()
                 self._cleanup_chunk_dir(job_id, job)
+                self._cleanup_dual_pass_latent(job)
 
     def _maybe_schedule_shutdown(self, job: dict[str, Any]) -> None:
         """Schedule an OS shutdown after the queue drains, when enabled in settings."""
@@ -2842,6 +3027,7 @@ class App:
             "model_readiness": inspection.get("model_readiness", {}),
             "checked_at": inspection["checked_at"],
             "presets": self.presets,
+            "field_meta": payload_meta(),
             "jobs": self.jobs.list_jobs(),
             "model_downloads": self.downloads.list(),
             # bootstrap 是首屏关键路径：不在这里同步探测 serve /health 与 /metrics，
@@ -3159,6 +3345,18 @@ class WebUIHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/bootstrap":
             self._send_json(200, self.app.bootstrap(bool(query.get("refresh"))))
+            return
+        if path == "/api/capabilities":
+            capabilities = self.app.capabilities()
+            self._send_json(
+                200,
+                {
+                    "version": 1,
+                    "capabilities": capabilities,
+                    "features": capabilities.get("features") or {},
+                    "field_meta": payload_meta(),
+                },
+            )
             return
         if path == "/api/doctor":
             self._send_json(200, self.app.bootstrap(True))

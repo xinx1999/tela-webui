@@ -5,6 +5,10 @@ import { AUDIO_LABELS, PreflightPanel } from "./creatorParts.jsx";
 import { storyboardSeconds } from "./storyboard.js";
 
 export function CreatorStepReview({ activeWorkflow, alignedFrames, creative, effectiveStepCount, firstFrame, invalidModels, lastFrame, loading, loras, modelReadiness, models, onApplyFix, onApplyRecipe, onDeleteRecipe, onImportRecipes, onOpenSettings, onRamAutoCleanChange, onSaveRecipe, precheck, preview, previewMeta, recipes, refmods, refs, resolution, selectedLoraList, settings, showCharacter, showDub, showUpscale, system }) {
+  const precheckCodes = new Set((precheck?.conflicts || []).map((item) => item.code));
+  const previewActionable = (previewMeta?.conflicts || []).filter((item) => (
+    item.fix_label && item.fix_patch && !precheckCodes.has(item.code)
+  ));
   return (
     <>
           <div className="wizard-pane">
@@ -161,6 +165,41 @@ export function CreatorStepReview({ activeWorkflow, alignedFrames, creative, eff
                       <div><span>音频 / Spark</span><strong>{previewMeta.effective.audio || "—"} · {previewMeta.effective.spark ? "开" : "关"}</strong></div>
                       <div><span>LoRA</span><strong>{previewMeta.effective.loras?.length ? previewMeta.effective.loras.map((item) => `${item.name}${item.modifier ? `（${item.modifier}）` : ""} ×${item.strength}`).join("、") : "未启用"}</strong></div>
                       <div><span>超分</span><strong>{previewMeta.effective.upscaler || previewMeta.effective.latent_upscaler || "关闭"}</strong></div>
+                      {previewMeta.effective.color_match ? (
+                        <div><span>色彩匹配</span><strong>{previewMeta.effective.color_match}</strong></div>
+                      ) : null}
+                      {previewMeta.effective.audio_file ? (
+                        <div><span>自定义音频</span><strong title={previewMeta.effective.audio_file}>{String(previewMeta.effective.audio_file).split(/[\\/]/).pop()}</strong></div>
+                      ) : null}
+                      {previewMeta.effective.latent_upscaler_meta?.enabled ? (
+                        <div>
+                          <span>潜空间超分配置</span>
+                          <strong>
+                            {previewMeta.effective.latent_upscaler_meta.mode}
+                            {previewMeta.effective.latent_upscaler_meta.mode === "split"
+                              ? ` · ${previewMeta.effective.latent_upscaler_meta.s1}+${previewMeta.effective.latent_upscaler_meta.s2} 步`
+                              : previewMeta.effective.latent_upscaler_meta.mode === "refine"
+                                ? ` · denoise ${previewMeta.effective.latent_upscaler_meta.denoise}`
+                                : ` · x${previewMeta.effective.latent_upscaler_meta.scale}`}
+                            {previewMeta.effective.latent_upscaler_meta.size
+                              ? ` · ${previewMeta.effective.latent_upscaler_meta.size}`
+                              : ""}
+                          </strong>
+                        </div>
+                      ) : null}
+                      {previewMeta.effective.dual_pass?.active ? (
+                        <div>
+                          <span>双采接力</span>
+                          <strong>
+                            切分 {previewMeta.effective.dual_pass.split_step}/{previewMeta.effective.dual_pass.total_steps} 步
+                            {" · "}{previewMeta.effective.dual_pass.sampler || "继承一采采样器"}
+                            {" · Spark "}{previewMeta.effective.dual_pass.spark_mode || "继承"}
+                            {previewMeta.effective.dual_pass.lora
+                              ? ` · LoRA ${previewMeta.effective.dual_pass.lora}`
+                              : ""}
+                          </strong>
+                        </div>
+                      ) : null}
                       {previewMeta.effective.window_count > 1 ? (
                         <div><span>分窗</span><strong>{previewMeta.effective.window_count} 窗 · {previewMeta.effective.window_frames} 帧 / 重叠 {previewMeta.effective.window_overlap}</strong></div>
                       ) : null}
@@ -175,6 +214,27 @@ export function CreatorStepReview({ activeWorkflow, alignedFrames, creative, eff
                 ))}
                 {(previewMeta.ignoredFields || []).length ? (
                   <div className="command-state warning">已忽略未知字段：{previewMeta.ignoredFields.join("、")}</div>
+                ) : null}
+                {previewActionable.length ? (
+                  <div className="preflight-list">
+                    {previewActionable
+                      .map((conflict, index) => (
+                        <div
+                          key={`preview-fix-${index}-${conflict.code}`}
+                          className={`preflight-item ${conflict.severity === "error" ? "error" : "warning"}`}
+                        >
+                          <span className="preflight-icon">{conflict.severity === "error" ? "×" : "!"}</span>
+                          <span className="preflight-text">{conflict.message}</span>
+                          <button
+                            type="button"
+                            className="mini-button"
+                            onClick={() => onApplyFix?.(conflict)}
+                          >
+                            {conflict.fix_label}
+                          </button>
+                        </div>
+                      ))}
+                  </div>
                 ) : null}
               </div>
             ) : null}

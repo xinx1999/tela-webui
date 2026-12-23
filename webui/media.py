@@ -617,3 +617,56 @@ def concat_video_chunks(
                     path.unlink()
             except OSError:
                 pass
+
+
+def color_match_image(out_path: Path, src_path: Path, mode: str = "reinhard") -> tuple[bool, str]:
+    """Match an output image's per-channel mean/std to a reference image (Reinhard)."""
+    mode = str(mode or "off").strip().lower()
+    if mode not in {"reinhard", "mean"}:
+        return False, "色彩匹配模式无效"
+    if not out_path.is_file():
+        return False, "输出图片不存在"
+    if not src_path.is_file():
+        return False, f"找不到参考图片：{src_path}"
+    try:
+        from PIL import Image, ImageStat
+    except ImportError:
+        return False, "缺少 Pillow 依赖，已跳过色彩匹配"
+    temporary = out_path.with_name(f"{out_path.stem}.color{out_path.suffix}")
+    try:
+        resampling = getattr(Image, "Resampling", Image).LANCZOS
+        with Image.open(out_path) as image:
+            alpha = image.getchannel("A") if image.mode == "RGBA" else None
+            out_rgb = image.convert("RGB")
+            width, height = out_rgb.size
+        with Image.open(src_path) as source:
+            ref_rgb = source.convert("RGB").resize((width, height), resampling)
+        out_stat = ImageStat.Stat(out_rgb)
+        ref_stat = ImageStat.Stat(ref_rgb)
+        bands = out_rgb.split()
+        matched_bands = []
+        for index, band in enumerate(bands):
+            out_mean = float(out_stat.mean[index])
+            out_std = max(1e-6, float(out_stat.stddev[index]))
+            ref_mean = float(ref_stat.mean[index])
+            ref_std = max(1e-6, float(ref_stat.stddev[index]))
+            scale = ref_std / out_std
+            lut = [
+                max(0, min(255, int(round((value - out_mean) * scale + ref_mean))))
+                for value in range(256)
+            ]
+            matched_bands.append(band.point(lut))
+        matched = Image.merge("RGB", matched_bands)
+        if alpha is not None:
+            matched = matched.convert("RGBA")
+            matched.putalpha(alpha)
+        save_format = "PNG" if out_path.suffix.lower() == ".png" else None
+        matched.save(temporary, format=save_format)
+        os.replace(temporary, out_path)
+        return True, ""
+    except Exception as error:  # noqa: BLE001
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return False, str(error)

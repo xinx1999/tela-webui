@@ -5,6 +5,7 @@ import json
 import re
 import shutil
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -68,6 +69,74 @@ class FrontendBackendConstantTests(unittest.TestCase):
         # 第一项固定是空字符串（自动），其余与后端白名单一致。
         self.assertEqual(values[0], "")
         self.assertEqual(set(values[1:]), canvas_module.CANVAS_STEP_VALUES)
+
+    @unittest.skipUnless(shutil.which("node"), "node is required for JS parity check")
+    def test_frontend_capability_probe_matches_backend(self) -> None:
+        from webui.tela_caps import derive_capabilities, supports_capability, supports_flag
+
+        flag_list = [
+            "--canvas", "--metadata", "--spark-tau", "--quant", "--snapback", "--vae",
+            "--latent-upscaler", "--video-codec", "--stop-after-step", "--unknown-flag",
+        ]
+        feature_list = [
+            "canvas", "metadata", "snapback", "vae", "latent_upscaler",
+            "video_codec_nvenc", "spark_tau", "stop_after_step", "controlnet",
+        ]
+        raw_cases: list[tuple[dict | None, dict]] = [
+            (None, {}),
+            ({"probed": False, "flags": [], "version": ""}, {}),
+            (
+                {"probed": True, "flags": ["--canvas", "--spark-tau", "--quant"], "version": ""},
+                {"version": "0.5.20"},
+            ),
+            (
+                {
+                    "probed": True,
+                    "flags": ["--canvas", "--metadata", "--snapback", "--vae", "--latent-upscaler"],
+                    "version": "0.5.26",
+                },
+                {},
+            ),
+            ({"probed": False, "flags": [], "version": ""}, {"version": "0.5.20"}),
+            ({"probed": False, "flags": [], "version": ""}, {"version": "0.5.26"}),
+            ({"probed": True, "flags": [], "version": "0.5.24"}, {}),
+        ]
+        cases = []
+        expected = []
+        for probe, doctor in raw_cases:
+            caps = None if probe is None else derive_capabilities(probe, doctor)
+            cases.append({"caps": caps, "flags": flag_list, "features": feature_list})
+            expected.append({
+                "flags": {flag: supports_flag(caps, flag) for flag in flag_list},
+                "features": {name: supports_capability(caps, name) for name in feature_list},
+            })
+        module_url = (FRONTEND_SRC / "capabilities.js").as_uri()
+        script = (
+            "import fs from 'node:fs';"
+            f"import({json.dumps(module_url)}).then((m) => {{"
+            "const cases = JSON.parse(fs.readFileSync(process.argv[1], 'utf8'));"
+            "const out = cases.map((item) => {"
+            "const probe = m.createCapabilityProbe(item.caps);"
+            "return {"
+            "flags: Object.fromEntries(item.flags.map((flag) => [flag, probe.supportsFlag(flag)])),"
+            "features: Object.fromEntries(item.features.map((name) => [name, probe.supportsFeature(name)])),"
+            "};"
+            "});"
+            "console.log(JSON.stringify(out));"
+            "});"
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            cases_file = Path(temporary) / "cases.json"
+            cases_file.write_text(json.dumps(cases), encoding="utf-8")
+            completed = subprocess.run(
+                ["node", "--input-type=module", "-e", script, str(cases_file)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=30,
+            )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(json.loads(completed.stdout), expected)
 
     @unittest.skipUnless(shutil.which("node"), "node is required for JS parity check")
     def test_workflow_for_params_matches_backend(self) -> None:

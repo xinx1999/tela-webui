@@ -44,6 +44,10 @@ SEMANTIC_CAPABILITY_RULES: dict[str, tuple[str | None, tuple[str, ...]]] = {
     "remake": (None, ("--remake",)),
     "preview": (None, ("--preview",)),
     "spark_reblock_reuse": (None, ("--spark-reblock-reuse",)),
+    "spark_tau": (None, ("--spark-tau",)),
+    "spark_warmup": (None, ("--spark-warmup",)),
+    "spark_min_rows": (None, ("--spark-min-rows",)),
+    "spark_topk": (None, ("--spark-topk",)),
     "latent_upscaler": (None, ("--latent-upscaler",)),
     "shots": (None, ("--shots",)),
     "cuda_graph": (None, ("--cuda-graph",)),
@@ -254,6 +258,30 @@ def probe_tela_capabilities(
     return result
 
 
+def capability_manifest(capabilities: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
+    """Serialize semantic capabilities into a frontend-friendly feature manifest.
+
+    The frontend uses this manifest instead of re-implementing version rules
+    or hard-coding flag lists, keeping capability gating in one place.
+    """
+    caps = capabilities if isinstance(capabilities, dict) else {}
+    semantic = caps.get("semantic") if isinstance(caps.get("semantic"), dict) else {}
+    evidence = caps.get("evidence") if isinstance(caps.get("evidence"), dict) else {}
+    manifest: dict[str, dict[str, Any]] = {}
+    for name, (min_version, required_flags) in SEMANTIC_CAPABILITY_RULES.items():
+        if name in semantic:
+            supported = bool(semantic[name])
+        else:
+            supported = all(supports_flag(caps, flag) for flag in required_flags)
+        manifest[name] = {
+            "supported": supported,
+            "evidence": str(evidence.get(name) or ("cli" if caps.get("probed") else "none")),
+            "min_version": str(min_version or ""),
+            "flags": [str(flag).lower() for flag in required_flags],
+        }
+    return manifest
+
+
 def derive_capabilities(
     probe: dict[str, Any] | None,
     doctor: dict[str, Any] | None = None,
@@ -301,9 +329,11 @@ def derive_capabilities(
 
     result["semantic"] = semantic
     result["evidence"] = evidence
+    result["family_option_flags"] = sorted(FAMILY_OPTION_FLAGS)
     if version_text:
         result["version"] = version_text
     result["version_tuple"] = list(version_tuple) if version_tuple else []
+    result["features"] = capability_manifest(result)
     return result
 
 

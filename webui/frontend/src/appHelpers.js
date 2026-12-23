@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, ASPECTS, alignedResolution, nearestAlignedFrames, toast, withDefaultVideoDecodeQuant } from "./api.js";
 import { resolveQuickPreset, loraModifierForPrecision } from "./ModelPanel.jsx";
 import { getWorkflow } from "./workflows.js";
+import { formatExtraLoras } from "./paramParsers.js";
 
 export function workflowPatch(workflowId) {
   const flow = getWorkflow(workflowId);
@@ -21,9 +22,16 @@ export function workflowPatch(workflowId) {
     ...(flow.edit ? {} : {
       canvas: "",
       mask: "",
+      maskInvert: false,
+      maskGrow: "",
+      maskFeather: "",
       denoise: "",
       diffDiffusion: "",
+      colorMatch: "",
       controlnet: "",
+      controlnetStrength: "",
+      controlnetStart: "",
+      controlnetEnd: "",
       control: "",
       facefix: false,
     }),
@@ -159,6 +167,40 @@ export const EXAMPLE_MEDIA_RESET = {
   upscaleSourceUrl: "",
   upscaleSourceSize: 0,
   latentUpscaler: "",
+  latentUpscalerMode: "split",
+  latentUpscalerS1: "",
+  latentUpscalerS2: "",
+  latentUpscalerSplitSigma: "",
+  latentUpscalerDenoise: "",
+  latentUpscalerScale: "",
+  latentUpscalerSize: "",
+  latentUpscalerSteps: "",
+  dualPassEnabled: false,
+  dualPassSplitStep: "",
+  dualPassSampler: "",
+  dualPassSparkMode: "",
+  dualPassLora: "",
+  dualPassLoraStrength: "",
+  dualPassExtraLoras: [],
+  controlnetStrength: "",
+  controlnetStart: "",
+  controlnetEnd: "",
+  maskInvert: false,
+  maskGrow: "",
+  maskFeather: "",
+  lora2: "",
+  lora2Strength: "",
+  loraMode: "",
+  extraLoras: "",
+  batchCount: "1",
+  batchSeedMode: "random",
+  sparkTau: "",
+  sparkWarmup: "",
+  sparkMinRows: "",
+  sparkTopk: "",
+  audioFile: "",
+  keepRawPrompt: false,
+  colorMatch: "",
   storyboardEnabled: false,
   storyboard: [],
   name: "",
@@ -216,6 +258,39 @@ export const FIX_PATCH_FIELD_MAP = {
   sampler: "sampler", audio: "audio", spark: "spark", frames: "frames",
   guidance: "guidance", slg: "slg", spectral: "spectral",
   latent_upscaler: "latentUpscaler", upscaler: "upscaler",
+  latent_upscaler_mode: "latentUpscalerMode",
+  latent_upscaler_s1: "latentUpscalerS1", latent_upscaler_s2: "latentUpscalerS2",
+  latent_upscaler_split_sigma: "latentUpscalerSplitSigma",
+  latent_upscaler_denoise: "latentUpscalerDenoise",
+  latent_upscaler_scale: "latentUpscalerScale",
+  latent_upscaler_size: "latentUpscalerSize",
+  latent_upscaler_steps: "latentUpscalerSteps",
+  dual_pass_enabled: "dualPassEnabled",
+  dual_pass_split_step: "dualPassSplitStep",
+  dual_pass_sampler: "dualPassSampler",
+  dual_pass_spark_mode: "dualPassSparkMode",
+  dual_pass_lora: "dualPassLora",
+  dual_pass_lora_strength: "dualPassLoraStrength",
+  dual_pass_extra_loras: "dualPassExtraLoras",
+  controlnet_strength: "controlnetStrength",
+  controlnet_start: "controlnetStart",
+  controlnet_end: "controlnetEnd",
+  mask_invert: "maskInvert",
+  mask_grow: "maskGrow",
+  mask_feather: "maskFeather",
+  lora2: "lora2",
+  lora2_strength: "lora2Strength",
+  lora_mode: "loraMode",
+  extra_loras: "extraLoras",
+  batch_count: "batchCount",
+  batch_seed_mode: "batchSeedMode",
+  spark_tau: "sparkTau",
+  spark_warmup: "sparkWarmup",
+  spark_min_rows: "sparkMinRows",
+  spark_topk: "sparkTopk",
+  audio_file: "audioFile",
+  keep_raw_prompt: "keepRawPrompt",
+  color_match: "colorMatch",
   canvas: "canvas", mask: "mask", denoise: "denoise",
   facefix: "facefix", controlnet: "controlnet", control: "control",
   pins: "pins", keyframe_until: "keyframeUntil", knots: "knots", shift: "shift",
@@ -256,6 +331,10 @@ export function payloadFixToCreative(patch) {
     }
     if (key === "extend_at") {
       next.extendAt = value === null || value === undefined ? "" : value;
+      continue;
+    }
+    if (key === "extra_loras") {
+      next.extraLoras = formatExtraLoras(value);
       continue;
     }
     if (["dials", "refmods", "quant"].includes(key) && Array.isArray(value)) {

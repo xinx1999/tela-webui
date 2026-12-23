@@ -16,6 +16,12 @@ import {
 } from "../src/api.js";
 import { comparePairForJob } from "../src/comparePair.js";
 import {
+  formatExtraLoras,
+  parseControlnetSpec,
+  parseExtraLoras,
+  parseMaskSpec,
+} from "../src/paramParsers.js";
+import {
   addEdge,
   applyGroupExit,
   buildGroup,
@@ -512,5 +518,43 @@ test("default video decode quant applies to video modes only and keeps explicit 
   assert.equal(
     withDefaultVideoDecodeQuant("vae-video-dec=int8:bf16", "t2va"),
     "vae-video-dec=int8:bf16"
+  );
+});
+
+test("paramParsers split composite P1 strings without breaking drive colons", () => {
+  assert.deepEqual(parseControlnetSpec("C:////models////cn.safetensors:1.5:0.1:0.8"), {
+    model: "C:////models////cn.safetensors",
+    strength: "1.5",
+    start: "0.1",
+    end: "0.8",
+  });
+  assert.deepEqual(parseControlnetSpec("cn.safetensors"), {
+    model: "cn.safetensors",
+    strength: "",
+    start: "",
+    end: "",
+  });
+  assert.deepEqual(parseMaskSpec("C:////m////mask.png:invert:grow=5:feather=2"), {
+    model: "C:////m////mask.png",
+    invert: true,
+    grow: "5",
+    feather: "2",
+  });
+  assert.deepEqual(parseMaskSpec("mask.png:invert|grow=5"), {
+    model: "mask.png",
+    invert: true,
+    grow: "5",
+    feather: "",
+  });
+  assert.deepEqual(parseExtraLoras("detail.safetensors:0.8:branch\nstyle.safetensors"), [
+    { file: "detail.safetensors", strength: 0.8, mode: "branch" },
+    { file: "style.safetensors", strength: 1, mode: "" },
+  ]);
+  assert.equal(
+    formatExtraLoras([
+      { file: "a.safetensors", strength: 1, mode: "" },
+      { file: "b.safetensors", strength: 0.5, mode: "fold" },
+    ]),
+    "a.safetensors\nb.safetensors:0.5:fold"
   );
 });

@@ -3,6 +3,7 @@ import { toast } from "./api.js";
 import { Select } from "./Select.jsx";
 import { ComboField } from "./ComboField.jsx";
 import { DEFAULT_CHAINED_UPSCALE } from "./UpscalePanel.jsx";
+import { createCapabilityProbe } from "./capabilities.js";
 
 function Field({ label, value, onChange, placeholder, hint, type = "text", step, disabled = false, list }) {
   return (
@@ -15,12 +16,12 @@ function Field({ label, value, onChange, placeholder, hint, type = "text", step,
   );
 }
 
-function Choice({ label, value, onChange, options, disabled = false }) {
+function Choice({ label, value, onChange, options, disabled = false, emptyLabel = "自动" }) {
   return (
     <div className="form-field compact">
       <label>{label}</label>
       <Select value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled}>
-        <option value="">自动</option>
+        {emptyLabel ? <option value="">{emptyLabel}</option> : null}
         {options.map(([val, label]) => <option key={val} value={val}>{label}</option>)}
       </Select>
     </div>
@@ -29,8 +30,17 @@ function Choice({ label, value, onChange, options, disabled = false }) {
 
 export function AdvancedPanel({ creative, set, system, workflow, models, loras = new Map(), setLoras }) {
   const capabilities = system?.capabilities;
-  const flags = new Set(capabilities?.probed ? capabilities.flags || [] : []);
-  const supports = (flag) => !capabilities?.probed || flags.has(flag);
+  const fieldMeta = system?.fieldMeta || null;
+  const capabilityProbe = createCapabilityProbe(capabilities);
+  const supports = capabilityProbe.supportsFlag;
+  const supportsFeature = capabilityProbe.supportsFeature;
+  const metaEnums = fieldMeta?.enums || {};
+  const enumOptions = (key, fallback) => {
+    const items = Array.isArray(metaEnums[key]) && metaEnums[key].length ? metaEnums[key] : fallback;
+    return items.map((item) => (
+      Array.isArray(item) ? item : [item.value, item.label ?? item.value]
+    ));
+  };
   const flow = workflow || { id: "text", title: "文生视频" };
   const chained = { ...DEFAULT_CHAINED_UPSCALE, ...(creative.chainedUpscale || {}) };
   const setChained = (patch) => set({ chainedUpscale: { ...chained, ...patch } });
@@ -100,6 +110,33 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
         <small>只显示当前工作流相关的参数</small>
       </summary>
       <div className="advanced-body">
+        {flow.id !== "upscale" && (
+          <Group title="批量出片与附加 LoRA">
+            <Field label="批量数量 batch_count" value={creative.batchCount ?? "1"} onChange={(v) => set({ batchCount: v })} type="number" placeholder="1" hint="1–10；提交时按每张种子展开为多个独立任务。" />
+            <Choice
+              label="批量种子模式"
+              value={creative.batchSeedMode || "random"}
+              onChange={(v) => set({ batchSeedMode: v || "random" })}
+              options={enumOptions("batch_seed_modes", [["random", "random（每张独立随机）"], ["increment", "increment（起始种子递增）"], ["same", "same（全部同种子）"]])}
+              emptyLabel={false}
+            />
+            <Choice label="LoRA 挂载模式 lora_mode" value={creative.loraMode || ""} onChange={(v) => set({ loraMode: v })} emptyLabel="自动" options={enumOptions("lora_modes", [["fold", "fold"], ["branch", "branch"], ["ref", "ref"]])} disabled={!supports("--lora")} />
+            <Field label="附加 LoRA 2（lora2）" value={creative.lora2 || ""} onChange={(v) => set({ lora2: v })} placeholder="文件名或完整路径" hint="第二主 LoRA；留空关闭。" disabled={!supports("--lora")} />
+            <Field label="附加 LoRA 2 强度" value={creative.lora2Strength ?? ""} onChange={(v) => set({ lora2Strength: v })} type="number" step="0.05" placeholder="1.0" hint="0–5，默认 1.0。" disabled={!supports("--lora")} />
+            <div className="form-field compact" style={{ gridColumn: "1 / -1" }}>
+              <label>额外 LoRA（extra_loras，每行一个）</label>
+              <textarea
+                rows={3}
+                value={creative.extraLoras || ""}
+                placeholder={"detail.safetensors:0.8:branch\nstyle.safetensors:0.5"}
+                disabled={!supports("--lora")}
+                onChange={(event) => set({ extraLoras: event.target.value })}
+              />
+              <small>{supports("--lora") ? "格式：文件名[:强度[:fold|branch|ref]]；重复文件会自动跳过。" : "当前 Tela 不支持此参数。"}</small>
+            </div>
+          </Group>
+        )}
+
         {showKeyframes && (
           <Group title="关键帧与采样">
             <label className="switch-row inline advanced-switch">
@@ -131,35 +168,103 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
         {isVideo && (
           <Group title="潜空间超分">
             <ComboField
-              label="latent-upscaler"
+              label="latent-upscaler 模型"
               value={creative.latentUpscaler || ""}
               onChange={(v) => set({ latentUpscaler: v })}
-              placeholder="模型名:6+2:size=1920x1088"
+              placeholder="选择或填写模型名；none = 同尺寸精修"
               options={(models?.latent_upscalers || []).map((item) => ({
                 value: item.name,
                 label: item.name,
                 title: item.path,
               }))}
-              hint="渲染内两阶段潜空间超分（:6+2 / :denoise= / :x2）。与像素超分、换人、Spectral、配音互斥；续写需开启 :soft；split 模式不能分窗。"
-              disabled={!supports("--latent-upscaler")}
+              hint="渲染内两阶段潜空间超分；留空关闭。下方模式会编译成 :6+2 / :denoise= / :x2 等修饰符。与像素超分、换人、Spectral、配音互斥；续写需开启 :soft；split 模式不能分窗。"
+              disabled={!supportsFeature("latent_upscaler")}
             />
+            <Choice
+              label="潜空间超分模式"
+              value={creative.latentUpscalerMode || "split"}
+              onChange={(v) => set({ latentUpscalerMode: v || "split" })}
+              options={enumOptions("latent_upscaler_modes", [["split", "split（换模型二采）"], ["refine", "refine（同模型精修）"], ["upscale_only", "upscale_only（纯潜空间放大）"]])}
+              disabled={!supportsFeature("latent_upscaler")}
+              emptyLabel={false}
+            />
+            {(creative.latentUpscalerMode || "split") === "split" ? (
+              <>
+                <Field label="一段步数 S1" value={creative.latentUpscalerS1 ?? ""} onChange={(v) => set({ latentUpscalerS1: v })} type="number" placeholder="自动" hint="留空自动按总步数分配；与 S2 之和须等于总步数/knots 步数。" disabled={!supportsFeature("latent_upscaler")} />
+                <Field label="二段步数 S2" value={creative.latentUpscalerS2 ?? ""} onChange={(v) => set({ latentUpscalerS2: v })} type="number" placeholder="自动" hint="留空自动分配。" disabled={!supportsFeature("latent_upscaler")} />
+                <Field label="分界噪声 split_sigma" value={creative.latentUpscalerSplitSigma ?? ""} onChange={(v) => set({ latentUpscalerSplitSigma: v })} type="number" step="0.05" placeholder="自动" hint="0–1 之间，选择步骤迟的可选覆盖。" disabled={!supportsFeature("latent_upscaler")} />
+              </>
+            ) : null}
+            {(creative.latentUpscalerMode || "split") === "refine" ? (
+              <>
+                <Field label="精修强度 denoise" value={creative.latentUpscalerDenoise ?? ""} onChange={(v) => set({ latentUpscalerDenoise: v })} type="number" step="0.05" placeholder="0.45" hint="0–1；默认 0.45。" disabled={!supportsFeature("latent_upscaler")} />
+                <Field label="精修步数 steps" value={creative.latentUpscalerSteps ?? ""} onChange={(v) => set({ latentUpscalerSteps: v })} type="number" placeholder="自动" hint="仅支持 1 或 2。" disabled={!supportsFeature("latent_upscaler")} />
+              </>
+            ) : null}
+            {creative.latentUpscalerMode === "upscale_only" ? (
+              <Field label="放大倍率 x" value={creative.latentUpscalerScale ?? ""} onChange={(v) => set({ latentUpscalerScale: v })} type="number" step="0.5" placeholder="2" hint="1–4，默认 2×。" disabled={!supportsFeature("latent_upscaler")} />
+            ) : null}
+            <Field label="目标分辨率 size" value={creative.latentUpscalerSize ?? ""} onChange={(v) => set({ latentUpscalerSize: v })} placeholder="1920x1088" hint="宽高均为 32 的倍数时启用；留空用倍率。" disabled={!supportsFeature("latent_upscaler")} />
+          </Group>
+        )}
+
+        {isVideo && !isStoryboard && flow.id !== "edit" && (
+          <Group title="同分辨率双采接力（dual-pass）">
+            <div className="form-field compact">
+              <label>双采接力</label>
+              <label className="switch-row inline">
+                <span>
+                  <strong>启用 dual_pass</strong>
+                  <small>自动生成两段命令：一采 --stop-after-step 转储潜变量 → 二采 --canvas + --resume-step 续采到成片。</small>
+                </span>
+                <input
+                  type="checkbox"
+                  checked={Boolean(creative.dualPassEnabled)}
+                  disabled={!supportsFeature("stop_after_step") || !supportsFeature("resume_step")}
+                  onChange={(e) => set({ dualPassEnabled: e.target.checked })}
+                />
+                <span className="switch-track" />
+              </label>
+            </div>
+            <Field label="切分步数 split_step" value={creative.dualPassSplitStep ?? ""} onChange={(v) => set({ dualPassSplitStep: v })} type="number" placeholder="自动 = 总步数-3" hint="1 ≤ 切分步数 < 总步数；留空自动推荐。" disabled={!creative.dualPassEnabled} />
+            <Choice label="二采采样器" value={creative.dualPassSampler || ""} onChange={(v) => set({ dualPassSampler: v })} emptyLabel="继承一采" options={enumOptions("samplers", [["euler", "euler"], ["lcm", "lcm"], ["piflow", "piflow"], ["res_multistep", "res_multistep"], ["dpmpp_2m", "dpmpp_2m"]])} disabled={!creative.dualPassEnabled} />
+            <Choice label="二采 Spark" value={creative.dualPassSparkMode || ""} onChange={(v) => set({ dualPassSparkMode: v })} emptyLabel="继承一采" options={enumOptions("dual_pass_spark_modes", [["on", "on"], ["off", "off"]])} disabled={!creative.dualPassEnabled} />
+            <Field label="二采 LoRA" value={creative.dualPassLora || ""} onChange={(v) => set({ dualPassLora: v })} placeholder="留空继承一采；none 不挂 LoRA" hint="填模型文件名或完整路径；留空沿用一采 LoRA。" disabled={!creative.dualPassEnabled} />
+            <Field label="二采 LoRA 强度" value={creative.dualPassLoraStrength ?? ""} onChange={(v) => set({ dualPassLoraStrength: v })} type="number" step="0.05" placeholder="1.0" hint="仅当填写了二采 LoRA 时生效。" disabled={!creative.dualPassEnabled} />
+            <div className="form-field compact" style={{ gridColumn: "1 / -1" }}>
+              <small>双采接力为单次直出，不支持图片、故事板、局部重绘/遮罩、配音、Spectral、潜空间超分、分窗或长视频（超过约 22 秒），也不能与手动早停/续跑参数同时使用。</small>
+            </div>
           </Group>
         )}
 
         {isLocalEdit && (
           <Group title={isCharacter ? "替换范围（可选，局部换人/换装）" : "局部编辑"}>
-            <Field label="画布素材" value={creative.canvas} onChange={(v) => set({ canvas: v })} hint="重绘/修复源画布。" disabled={!supports("--canvas")} />
-            <Field label="遮罩" value={creative.mask} onChange={(v) => set({ mask: v })} placeholder="path:invert" hint=":invert / :grow= / :feather=。" disabled={!supports("--mask")} />
+            <Field label="画布素材" value={creative.canvas} onChange={(v) => set({ canvas: v })} hint="重绘/修复源画布。" disabled={!supportsFeature("canvas")} />
+            <Field label="遮罩" value={creative.mask} onChange={(v) => set({ mask: v })} placeholder="path 或 path:invert:grow=10:feather=12" hint="可手写修饰符，或用右侧结构化字段。" disabled={!supportsFeature("mask")} />
+            <div className="form-field compact">
+              <label>反选遮罩 mask_invert</label>
+              <label className="switch-row inline">
+                <span><strong>invert</strong><small>反转黑白编辑区域。</small></span>
+                <input type="checkbox" checked={Boolean(creative.maskInvert)} disabled={!supportsFeature("mask")}
+                  onChange={(e) => set({ maskInvert: e.target.checked })} />
+                <span className="switch-track" />
+              </label>
+            </div>
+            <Field label="遮罩扩展 mask_grow" value={creative.maskGrow ?? ""} onChange={(v) => set({ maskGrow: v })} type="number" placeholder="0" hint="向外膨胀像素，0–4096。" disabled={!supportsFeature("mask")} />
+            <Field label="遮罩羽化 mask_feather" value={creative.maskFeather ?? ""} onChange={(v) => set({ maskFeather: v })} type="number" placeholder="0" hint="边缘羽化像素，0–4096。" disabled={!supportsFeature("mask")} />
             <Field label="重绘强度" value={creative.denoise} onChange={(v) => set({ denoise: v })} type="number" step="0.05" hint="0–1，越高越自由。" disabled={!supports("--denoise")} />
             <ComboField
               label="ControlNet"
               value={creative.controlnet || ""}
               onChange={(v) => set({ controlnet: v })}
-              placeholder="file:1.0:0:1"
+              placeholder="文件名或完整路径（可手写 :强度:起始:结束）"
               options={(models?.controlnet || []).map((item) => ({ value: item.path, label: item.name, title: item.path }))}
-              hint={models?.controlnet?.length ? "选模型或手动写 文件:强度:起始:结束；点 ⤢ 弹框编辑。" : "未发现 model_patches 模型；可手填路径，或先安装 ControlNet Union。"}
-              disabled={!supports("--controlnet")}
+              hint={models?.controlnet?.length ? "选模型；强度/起始/结束可填下方结构化字段。" : "未发现 model_patches 模型；可手填路径，或先安装 ControlNet Union。"}
+              disabled={!supportsFeature("controlnet")}
             />
+            <Field label="ControlNet 强度" value={creative.controlnetStrength ?? ""} onChange={(v) => set({ controlnetStrength: v })} type="number" step="0.05" placeholder="1.0" hint="0–5，默认 1.0。" disabled={!supportsFeature("controlnet")} />
+            <Field label="ControlNet 起始" value={creative.controlnetStart ?? ""} onChange={(v) => set({ controlnetStart: v })} type="number" step="0.05" placeholder="0.0" hint="0–1，默认 0.0。" disabled={!supportsFeature("controlnet")} />
+            <Field label="ControlNet 结束" value={creative.controlnetEnd ?? ""} onChange={(v) => set({ controlnetEnd: v })} type="number" step="0.05" placeholder="1.0" hint="0–1，默认 1.0。" disabled={!supportsFeature("controlnet")} />
             <Field label="控制素材" value={creative.control} onChange={(v) => set({ control: v })} hint="ControlNet 参考图/视频。" disabled={!supports("--control")} />
             <div className="form-field compact">
               <label>人脸修复</label>
@@ -221,7 +326,7 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
         <Group title="性能与显存调优">
             <label className="switch-row inline">
               <span><strong>Spark 稀疏注意力</strong><small>推荐开启。可加速长序列生成，但会增加初始化时间。</small></span>
-              <input type="checkbox" checked={creative.spark} disabled={!supports("--spark")}
+              <input type="checkbox" checked={creative.spark} disabled={!supportsFeature("spark")}
                 onChange={(e) => set({ spark: e.target.checked })} />
               <span className="switch-track" />
             </label>
@@ -333,6 +438,29 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
             <Field label="前缀噪声增强" value={creative.prefixNoiseAug || ""} onChange={(v) => set({ prefixNoiseAug: v })} placeholder="0.05" hint="固定视频前缀的噪声增强，范围 0 到 0.5；与画布/遮罩冲突。" disabled={!supports("--prefix-noise-aug")} />
             <Choice label="严格快速路径" value={creative.strictFastpath || ""} onChange={(v) => set({ strictFastpath: v })} options={[["on", "on（无法激活则报错）"], ["off", "off"]]} disabled={!supports("--strict-fastpath")} />
             <Field label="批量提示词 --guides" value={creative.guides || ""} onChange={(v) => set({ guides: v })} placeholder="guides.txt" hint="每行一条提示词，逐条渲染；不支持参考视频与分镜。" disabled={!supports("--guides")} />
+        </Group>
+
+        <Group title="Spark 细调">
+            <Field label="Spark tau" value={creative.sparkTau ?? ""} onChange={(v) => set({ sparkTau: v })} type="number" step="0.05" placeholder="1.0" hint="保留参数，须为正数。" disabled={!supports("--spark-tau")} />
+            <Field label="Spark 预热 warmup" value={creative.sparkWarmup ?? ""} onChange={(v) => set({ sparkWarmup: v })} type="number" step="0.05" placeholder="0.2" hint="致密预热比例，0–1；0 关闭预热。" disabled={!supports("--spark-warmup")} />
+            <Field label="Spark 最小行数 min-rows" value={creative.sparkMinRows ?? ""} onChange={(v) => set({ sparkMinRows: v })} type="number" placeholder="12288" hint="总行数低于该值走稠密；0 移除阈值。" disabled={!supports("--spark-min-rows")} />
+            <Field label="Spark topk" value={creative.sparkTopk ?? ""} onChange={(v) => set({ sparkTopk: v })} type="number" step="0.01" placeholder="0.2" hint="(0, 1) 之间，路由视频块比例。" disabled={!supports("--spark-topk")} />
+        </Group>
+
+        <Group title="音频与后处理">
+            <Field label="自定义音频 audio_file" value={creative.audioFile || ""} onChange={(v) => set({ audioFile: v })} placeholder="voice.wav 或 voice.wav:0.0-5.0" hint="覆盖 --audio：指定音频文件（可选起止切片）。" disabled={!supports("--audio")} />
+            <div className="form-field compact">
+              <label>保留原始提示词 keep_raw_prompt</label>
+              <label className="switch-row inline">
+                <span><strong>不自动补充参考标签</strong><small>关闭时，Ref2VA 提示词缺少 &lt;Picture n&gt; 标签会自动加前缀。</small></span>
+                <input type="checkbox" checked={Boolean(creative.keepRawPrompt)}
+                  onChange={(e) => set({ keepRawPrompt: e.target.checked })} />
+                <span className="switch-track" />
+              </label>
+            </div>
+            {creative.mode === "image" ? (
+              <Choice label="色彩匹配 color_match" value={creative.colorMatch || ""} onChange={(v) => set({ colorMatch: v })} emptyLabel="关闭" options={enumOptions("color_match_modes", [["reinhard", "reinhard（按参考图均色/方差还原）"]])} />
+            ) : null}
         </Group>
 
         <Group title="额外参数（高级）">

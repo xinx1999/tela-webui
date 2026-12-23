@@ -256,6 +256,66 @@ describe("CreatorStepReview", () => {
     expect(onApplyFix).toHaveBeenCalledTimes(1);
     expect(onApplyFix).toHaveBeenCalledWith(conflict);
   });
+
+  it("renders actionable preview conflicts inside the effective panel", () => {
+    const conflict = {
+      code: "dual_pass_invalid_split_step",
+      severity: "error",
+      message: "双采切分步数无效",
+      fix_label: "设为 5 步切分",
+      fix_patch: { dual_pass_split_step: 5 },
+    };
+    const onApplyFix = vi.fn();
+    render(
+      <CreatorStepReview
+        activeWorkflow={{ title: "文生视频" }}
+        alignedFrames={209}
+        creative={CREATIVE}
+        effectiveStepCount={6}
+        firstFrame={null}
+        invalidModels={[]}
+        lastFrame={null}
+        loading={false}
+        loras={new Map()}
+        modelReadiness={{}}
+        models={{ checkpoints: [], loras: [], text_encoders: [], vaes: [] }}
+        onApplyFix={onApplyFix}
+        onApplyRecipe={vi.fn()}
+        onDeleteRecipe={vi.fn()}
+        onImportRecipes={vi.fn()}
+        onOpenSettings={vi.fn()}
+        onSaveRecipe={vi.fn()}
+        precheck={{ ok: true, conflicts: [], errors: [], warnings: [] }}
+        preview="tela render ..."
+        previewMeta={{
+          effective: {
+            mode: "t2va", checkpoint: "model.safetensors", width: 736, height: 1312,
+            frames: 209, steps: 6, sampler: "lcm", cfg: 1, seed: -1, quant: [], loras: [],
+            audio: "generate", spark: true,
+          },
+          readiness: { ready: false, reasons: ["双采切分步数无效"] },
+          conflicts: [conflict],
+          ignoredFields: [],
+          warnings: [],
+          loading: false,
+          error: "",
+        }}
+        recipes={[]}
+        refmods={[]}
+        refs={[]}
+        resolution={RESOLUTION}
+        selectedLoraList={[]}
+        settings={{ tela_exists: true }}
+        showCharacter={false}
+        showDub={false}
+        showUpscale={false}
+        system={{ version: "0.5.26", gpu: { ok: true, support: "supported", kernel_image_ok: true } }}
+      />
+    );
+    const button = screen.getByRole("button", { name: "设为 5 步切分" });
+    fireEvent.click(button);
+    expect(onApplyFix).toHaveBeenCalledWith(conflict);
+  });
 });
 
 const SERIES = { id: "s1", name: "系列A", characters: [], scenes: [] };
@@ -407,6 +467,94 @@ describe("appPayload", () => {
     expect(payload.mode).toBe("t2va");
     expect(payload.frames).toBe(209);
     expect(payload.watermark_enabled).toBe(true);
+    const featurePayload = buildRenderPayload({
+      creative: {
+        ...CREATIVE,
+        latentUpscaler: "upsampler.safetensors",
+        latentUpscalerMode: "refine",
+        latentUpscalerDenoise: "0.5",
+        latentUpscalerSize: "1920x1088",
+        dualPassEnabled: true,
+        dualPassSplitStep: "4",
+        dualPassSampler: "lcm",
+        dualPassSparkMode: "off",
+        dualPassLora: "none",
+        dualPassLoraStrength: "0.7",
+        dualPassExtraLoras: [{ path: "extra.safetensors", strength: 0.5 }],
+      },
+      resolution: RESOLUTION,
+      effectiveFrames: 209,
+      refs: [],
+      firstFrame: null,
+      lastFrame: null,
+      selectedLoras: [],
+    });
+    expect(featurePayload.latent_upscaler).toBe("upsampler.safetensors");
+    expect(featurePayload.latent_upscaler_mode).toBe("refine");
+    expect(featurePayload.latent_upscaler_denoise).toBe("0.5");
+    expect(featurePayload.latent_upscaler_size).toBe("1920x1088");
+    expect(featurePayload.dual_pass_enabled).toBe(true);
+    expect(featurePayload.dual_pass_split_step).toBe("4");
+    expect(featurePayload.dual_pass_sampler).toBe("lcm");
+    expect(featurePayload.dual_pass_spark_mode).toBe("off");
+    expect(featurePayload.dual_pass_lora).toBe("none");
+    expect(featurePayload.dual_pass_lora_strength).toBe("0.7");
+    expect(featurePayload.dual_pass_extra_loras).toEqual([{ path: "extra.safetensors", strength: 0.5 }]);
+
+    const p1Payload = buildRenderPayload({
+      creative: {
+        ...CREATIVE,
+        controlnet: "cn.safetensors",
+        controlnetStrength: "1.5",
+        controlnetStart: "0.1",
+        controlnetEnd: "0.8",
+        mask: "mask.png",
+        maskInvert: true,
+        maskGrow: "10",
+        maskFeather: "4",
+        lora2: "style.safetensors",
+        lora2Strength: "0.7",
+        loraMode: "branch",
+        extraLoras: "detail.safetensors:0.8:branch\nstyle.safetensors",
+        batchCount: "3",
+        batchSeedMode: "increment",
+        sparkTau: "1.2",
+        sparkWarmup: "0.1",
+        sparkMinRows: "0",
+        sparkTopk: "0.15",
+        audioFile: "voice.wav",
+        keepRawPrompt: false,
+        colorMatch: "reinhard",
+      },
+      resolution: RESOLUTION,
+      effectiveFrames: 209,
+      refs: [],
+      firstFrame: null,
+      lastFrame: null,
+      selectedLoras: [],
+    });
+    expect(p1Payload.controlnet_strength).toBe("1.5");
+    expect(p1Payload.controlnet_start).toBe("0.1");
+    expect(p1Payload.controlnet_end).toBe("0.8");
+    expect(p1Payload.mask_invert).toBe(true);
+    expect(p1Payload.mask_grow).toBe("10");
+    expect(p1Payload.mask_feather).toBe("4");
+    expect(p1Payload.lora2).toBe("style.safetensors");
+    expect(p1Payload.lora2_strength).toBe("0.7");
+    expect(p1Payload.lora_mode).toBe("branch");
+    expect(p1Payload.extra_loras).toEqual([
+      { file: "detail.safetensors", strength: 0.8, mode: "branch" },
+      { file: "style.safetensors", strength: 1, mode: "" },
+    ]);
+    expect(p1Payload.batch_count).toBe("3");
+    expect(p1Payload.batch_seed_mode).toBe("increment");
+    expect(p1Payload.spark_tau).toBe("1.2");
+    expect(p1Payload.spark_warmup).toBe("0.1");
+    expect(p1Payload.spark_min_rows).toBe("0");
+    expect(p1Payload.spark_topk).toBe("0.15");
+    expect(p1Payload.audio_file).toBe("voice.wav");
+    expect(p1Payload.keep_raw_prompt).toBe(false);
+    expect(p1Payload.color_match).toBe("reinhard");
     expect(() => validateCreative({
       settings: { tela_exists: true },
       creative: { ...CREATIVE, prompt: "  " },

@@ -63,6 +63,7 @@ import {
   payloadFixToCreative,
 } from "./appHelpers.js";
 import { buildRenderPayload, validateCreative } from "./appPayload.js";
+import { formatExtraLoras, parseControlnetSpec, parseMaskSpec } from "./paramParsers.js";
 
 const DEFAULTS = {
   mode: "t2va",
@@ -87,7 +88,10 @@ const DEFAULTS = {
 export default function App() {
   const { data, loading, refresh, setData } = useBootstrap();
   const settings = data?.settings || null;
-  const system = data?.system || {};
+  const system = useMemo(
+    () => ({ ...(data?.system || {}), fieldMeta: data?.field_meta || null }),
+    [data]
+  );
   const models = useMemo(() => data?.models || { checkpoints: [], loras: [], text_encoders: [], vaes: [], upscalers: [], latent_upscalers: [], controlnet: [] }, [data]);
   const invalidModels = data?.invalid_models || [];
   const modelReadiness = data?.model_readiness || {};
@@ -105,6 +109,16 @@ export default function App() {
     watermarkImage: DEFAULTS.watermarkImage,
     watermarkVideo: DEFAULTS.watermarkVideo,
     checkpoint: "", preset: "", textEncoder: "", imageVae: "", snapback: "", upscaler: "", latentUpscaler: "",
+    latentUpscalerMode: "split", latentUpscalerS1: "", latentUpscalerS2: "", latentUpscalerSplitSigma: "",
+    latentUpscalerDenoise: "", latentUpscalerScale: "", latentUpscalerSize: "", latentUpscalerSteps: "",
+    dualPassEnabled: false, dualPassSplitStep: "", dualPassSampler: "", dualPassSparkMode: "",
+    dualPassLora: "", dualPassLoraStrength: "", dualPassExtraLoras: [],
+    controlnetStrength: "", controlnetStart: "", controlnetEnd: "",
+    maskInvert: false, maskGrow: "", maskFeather: "",
+    lora2: "", lora2Strength: "", loraMode: "", extraLoras: "",
+    batchCount: "1", batchSeedMode: "random",
+    sparkTau: "", sparkWarmup: "", sparkMinRows: "", sparkTopk: "",
+    audioFile: "", keepRawPrompt: false, colorMatch: "",
     videoVae: "", videoVaeDecode: "", audioVae: "", videoPreset: "", previewMode: "", remake: "",
     customRes: false, customWidth: 1312, customHeight: 736,
     pins: "", keyframeUntil: "", knots: "", shift: "",
@@ -1075,7 +1089,11 @@ export default function App() {
       const job = await postJson("/api/jobs", payload);
       setSelectedJobId(job.id);
       selectedJobRef.current = job.id;
-      toast(`任务 ${job.id} 已加入队列。`, "success");
+      if (Number(job.batch_total) > 1) {
+        toast(`已创建 ${job.batch_total} 个批量任务（组 ${job.batch_group}），首个任务 ${job.id} 已入队。`, "success");
+      } else {
+        toast(`任务 ${job.id} 已加入队列。`, "success");
+      }
       // 提交成功后立即释放页面；刷新列表与日志放到后台，避免阻塞按钮和遮罩。
       refreshJobs().catch(() => {});
       loadLogs(job.id).catch(() => {});
@@ -1212,6 +1230,15 @@ export default function App() {
     const characterPatch = workflow === "character" && mode === "ref2va"
       ? characterPipelinePatch(models, "auto", reusedRefs)
       : null;
+    const parsedControlnet = parseControlnetSpec(params.controlnet || "");
+    const parsedMask = parseMaskSpec(params.mask || "");
+    const rawAudio = String(params.audio || "");
+    const savedAudioMode = ["generate", "forced", "none"].includes(rawAudio)
+      ? rawAudio
+      : (params.audio_mode || "generate");
+    const savedAudioFile = params.audio_file || (
+      ["generate", "forced", "none"].includes(rawAudio) ? "" : rawAudio
+    );
     setCreative((prev) => ({
       ...prev,
       mode,
@@ -1241,17 +1268,26 @@ export default function App() {
       cfg: params.cfg ?? 1,
       seed: params.seed ?? -1,
       spark: Boolean(params.spark),
-      audio: params.audio || "generate",
+      audio: savedAudioMode,
+      audioFile: savedAudioFile,
+      keepRawPrompt: params.keep_raw_prompt ?? true,
+      colorMatch: params.color_match || "",
       pins: params.pins || "",
       keyframeUntil: params.keyframe_until ?? "",
       knots: params.knots || "",
       shift: params.shift || "",
       canvas: params.canvas || "",
-      mask: params.mask || "",
+      mask: parsedMask.model,
+      maskInvert: parsedMask.invert,
+      maskGrow: parsedMask.grow,
+      maskFeather: parsedMask.feather,
       denoise: params.denoise ?? "",
       diffDiffusion: params.diff_diffusion || "",
       facefix: Boolean(params.facefix),
-      controlnet: params.controlnet || "",
+      controlnet: parsedControlnet.model,
+      controlnetStrength: parsedControlnet.strength,
+      controlnetStart: parsedControlnet.start,
+      controlnetEnd: parsedControlnet.end,
       control: params.control || "",
       guidance: params.guidance || "",
       slg: params.slg || "",
@@ -1292,6 +1328,32 @@ export default function App() {
       stopAfterStep: params.stop_after_step ?? "",
       stopPreview: params.stop_preview || "",
       resumeStep: params.resume_step ?? "",
+      latentUpscaler: params.latent_upscaler || "",
+      latentUpscalerMode: params.latent_upscaler_mode || "split",
+      latentUpscalerS1: params.latent_upscaler_s1 ?? "",
+      latentUpscalerS2: params.latent_upscaler_s2 ?? "",
+      latentUpscalerSplitSigma: params.latent_upscaler_split_sigma ?? "",
+      latentUpscalerDenoise: params.latent_upscaler_denoise ?? "",
+      latentUpscalerScale: params.latent_upscaler_scale ?? "",
+      latentUpscalerSize: params.latent_upscaler_size || "",
+      latentUpscalerSteps: params.latent_upscaler_steps ?? "",
+      dualPassEnabled: Boolean(params.dual_pass_enabled),
+      dualPassSplitStep: params.dual_pass_split_step ?? "",
+      dualPassSampler: params.dual_pass_sampler || "",
+      dualPassSparkMode: params.dual_pass_spark_mode || "",
+      dualPassLora: params.dual_pass_lora || "",
+      dualPassLoraStrength: params.dual_pass_lora_strength ?? "",
+      dualPassExtraLoras: Array.isArray(params.dual_pass_extra_loras) ? params.dual_pass_extra_loras : [],
+      batchCount: String(params.batch_count ?? "1"),
+      batchSeedMode: params.batch_seed_mode || "random",
+      lora2: params.lora2 || "",
+      lora2Strength: params.lora2_strength ?? "",
+      loraMode: params.lora_mode || "",
+      extraLoras: formatExtraLoras(params.extra_loras),
+      sparkTau: params.spark_tau ?? "",
+      sparkWarmup: params.spark_warmup ?? "",
+      sparkMinRows: params.spark_min_rows ?? "",
+      sparkTopk: params.spark_topk ?? "",
       saveDtype: params.save_dtype || "",
       stepCacheThresh: params.step_cache_thresh ?? "",
       stepCacheAlpha: params.step_cache_alpha ?? "",
