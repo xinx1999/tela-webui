@@ -17,6 +17,7 @@ import {
   edgeMidpoint,
   edgePath,
   fitViewport,
+  genPanelPosition,
   groupBounds,
   groupMembersOf,
   isEffectiveEdge,
@@ -428,6 +429,7 @@ export function CanvasPage({
   const [stageSize, setStageSize] = useState({ width: 0, height: 0 });
   const [renamingNodeId, setRenamingNodeId] = useState("");
   const [renameDraft, setRenameDraft] = useState("");
+  const [genPanelHeight, setGenPanelHeight] = useState(330);
   const [, setHistoryTick] = useState(0);
   const [failedMedia, setFailedMedia] = useState({});
 
@@ -447,6 +449,7 @@ export function CanvasPage({
   const selectedIdsRef = useRef([]);
   const selectedEdgeIdRef = useRef("");
   const nodeActionsRef = useRef({});
+  const genPanelRef = useRef(null);
   const skipRenameCommitRef = useRef(false);
   const lastOptionsRef = useRef(null);
   const initializedRef = useRef(false);
@@ -970,9 +973,29 @@ export function CanvasPage({
     return () => observer.disconnect();
   }, [hasViewport]);
 
+  // 生成面板高度会随提示/报错变化，量出来再决定放卡片上方还是下方。
+  useEffect(() => {
+    const el = genPanelRef.current;
+    if (!genNodeId || !el) return undefined;
+    const measure = () => {
+      const nextHeight = el.offsetHeight || 330;
+      setGenPanelHeight((previous) => (Math.abs(previous - nextHeight) > 1 ? nextHeight : previous));
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return undefined;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [genNodeId]);
+
   const onCanvasPointerDown = (event) => {
     if (!projectRef.current) return;
     if (event.button !== 0 && event.button !== 1) return;
+    // 浮层（生成面板/工具栏/选择栏等）与输入控件不接管：否则 preventDefault 会阻止
+    // textarea / input 聚焦（表现为「点进去打不了字」），也会误触发画布平移。
+    if (event.target instanceof Element && event.target.closest(
+      "button, input, textarea, select, a, label, [data-canvas-no-zoom]"
+    )) return;
     const el = canvasRef.current;
     if (!el) return;
     const wantMarquee = event.button === 0 && (event.ctrlKey || event.metaKey);
@@ -2064,6 +2087,13 @@ export function CanvasPage({
     };
   }, [showMinimap, project, cardNodes, viewport, stageSize]);
 
+  // 生成面板跟随选中卡片：放在卡片上方/下方或侧边，缩放、平移、拖动卡片时实时跟随。
+  const genPanelPos = useMemo(() => {
+    if (!genNode) return null;
+    const stage = stageSize.width > 0 && stageSize.height > 0 ? stageSize : { width: 900, height: 600 };
+    return genPanelPosition(genNode, viewport, stage, { height: genPanelHeight });
+  }, [genNode, viewport, stageSize, genPanelHeight]);
+
   const renderNodeJobState = (node) => {
     if (!node.job_id) return null;
     const job = jobById.get(node.job_id);
@@ -2421,7 +2451,14 @@ export function CanvasPage({
             ) : null}
 
             {genNode ? (
-              <div className="canvas-gen-panel" data-canvas-no-zoom role="dialog" aria-label="卡片生成面板">
+              <div
+                className="canvas-gen-panel"
+                data-canvas-no-zoom
+                role="dialog"
+                aria-label="卡片生成面板"
+                ref={genPanelRef}
+                style={genPanelPos ? { left: genPanelPos.left, top: genPanelPos.top, width: genPanelPos.width } : undefined}
+              >
                 <div className="canvas-gen-head">
                   <div>
                     <span className="eyebrow">
@@ -2593,9 +2630,11 @@ export function CanvasPage({
               <button type="button" className="canvas-tool-btn" onClick={resetView}>重置视图</button>
             </div>
 
-            <div className="canvas-hint" data-canvas-no-zoom>
-              拖动空白平移 · 滚轮缩放 · Ctrl/⌘+拖动框选 · 拖动右侧圆点连线 · Ctrl+G 打组 · Delete 删除 · Ctrl+Z 撤销
-            </div>
+            {!genNode ? (
+              <div className="canvas-hint" data-canvas-no-zoom>
+                拖动空白平移 · 滚轮缩放 · Ctrl/⌘+拖动框选 · 拖动右侧圆点连线 · Ctrl+G 打组 · Delete 删除 · Ctrl+Z 撤销
+              </div>
+            ) : null}
           </div>
         )}
       </div>

@@ -465,13 +465,13 @@
   cursor: default;
 }
 
+/* 生成面板由 JS 锚定到选中卡片（genPanelPosition），不再固定在底部居中。 */
 .canvas-gen-panel {
   position: absolute;
-  left: 50%;
-  bottom: 76px;
-  transform: translateX(-50%);
   z-index: 25;
-  width: min(640px, calc(100% - 32px));
+  width: min(460px, calc(100% - 24px));
+  max-height: calc(100% - 96px);
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -647,6 +647,5 @@
 @media (max-width: 760px) {
   .canvas-topbar { padding: 10px 12px; }
   .canvas-title-input { min-width: 120px; }
-  .canvas-gen-panel { bottom: 70px; }
   .canvas-minimap { width: 140px; height: 96px; right: 12px; bottom: 66px; }
 }

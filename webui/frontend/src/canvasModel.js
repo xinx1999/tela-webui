@@ -524,3 +524,55 @@ export function minimapToWorld(mx, my, layout) {
     y: (my - layout.offsetY) / layout.scale,
   };
 }
+
+// ---------- 生成面板定位 ----------
+export const CANVAS_GEN_PANEL_WIDTH = 460;
+export const CANVAS_GEN_PANEL_HEIGHT = 330;
+
+/**
+ * 把生成面板锚定到选中卡片的屏幕位置：优先放在卡片下方，下方放不下放上方，
+ * 上下都放不下时贴到卡片右侧 / 左侧，最后夹在视口内（底部给工具栏留出空间）。
+ * 返回相对画布视口的 left/top/width 及 placement。
+ */
+export function genPanelPosition(node, viewport, stageSize, options = {}) {
+  if (!node) return null;
+  const {
+    width = CANVAS_GEN_PANEL_WIDTH,
+    height = CANVAS_GEN_PANEL_HEIGHT,
+    gap = 12,
+    padding = 12,
+    bottomReserve = 78,
+  } = options;
+  const viewW = Math.max(1, Number(stageSize?.width) || 0);
+  const viewH = Math.max(1, Number(stageSize?.height) || 0);
+  const panelW = Math.min(width, Math.max(240, viewW - padding * 2));
+  const zoom = clampZoom(viewport?.zoom);
+  const nodeLeft = node.x * zoom + (Number(viewport?.x) || 0);
+  const nodeTop = node.y * zoom + (Number(viewport?.y) || 0);
+  const nodeW = (Number(node.width) || 0) * zoom;
+  const nodeH = (Number(node.height) || 0) * zoom;
+  const minLeft = padding;
+  const maxLeft = Math.max(minLeft, viewW - padding - panelW);
+  const clampLeft = (value) => Math.min(Math.max(Math.round(value), minLeft), maxLeft);
+  const maxTop = Math.max(padding, viewH - bottomReserve - height);
+  const clampTop = (value) => Math.min(Math.max(Math.round(value), padding), maxTop);
+  const centeredLeft = () => clampLeft(nodeLeft + nodeW / 2 - panelW / 2);
+
+  const belowTop = nodeTop + nodeH + gap;
+  if (belowTop <= maxTop) {
+    return { left: centeredLeft(), top: clampTop(belowTop), width: panelW, placement: "below" };
+  }
+  const aboveTop = nodeTop - gap - height;
+  if (aboveTop >= padding) {
+    return { left: centeredLeft(), top: clampTop(aboveTop), width: panelW, placement: "above" };
+  }
+  const rightLeft = nodeLeft + nodeW + gap;
+  if (rightLeft + panelW <= viewW - padding) {
+    return { left: Math.round(rightLeft), top: clampTop(nodeTop), width: panelW, placement: "right" };
+  }
+  const leftSide = nodeLeft - gap - panelW;
+  if (leftSide >= padding) {
+    return { left: Math.round(leftSide), top: clampTop(nodeTop), width: panelW, placement: "left" };
+  }
+  return { left: centeredLeft(), top: clampTop(belowTop), width: panelW, placement: "overlay" };
+}

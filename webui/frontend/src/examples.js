@@ -53,6 +53,84 @@ const PRODUCT_STORYBOARD_SHOTS = [
   },
 ];
 
+const DIALOGUE_STORYBOARD_SHOTS = [
+  {
+    prompt: "Two-shot establishing a warm cafe table by a rain-streaked window. The woman sits on the left and the man on the right, at a natural distance with clear eyelines; keep their left/right screen positions consistent. Soft tungsten practical light, shallow depth of field, calm room tone.",
+    promptZh: "双人镜头建立雨窗边温暖的咖啡馆桌面。女人坐在左侧，男人坐在右侧，两人距离自然、视线清晰；保持左右画面位置一致。柔和钨丝灯光，浅景深，安静室内底噪。",
+    seconds: 3,
+    chain: false,
+  },
+  {
+    prompt: "Medium close-up on the woman on the left. She exhales, looks up at the man across the table and (S1) says in a tired, relieved voice: <d>[English] You finally came. I waited so long.</d> Keep the camera steady, focus on her eyes and let lip movement match the line.",
+    promptZh: "左侧女人的中近景。她呼出一口气，抬头看向桌子对面的男人，（S1）用疲惫又释然的语气说：<d>[Chinese]你终于来了，我等了你很久。</d> 镜头保持稳定，焦点落在她的眼睛上，口型贴合台词。",
+    seconds: 3,
+    chain: true,
+  },
+  {
+    prompt: "Listener reaction shot on the man across the table. He listens without interrupting, gives a small nod, lowers his gaze for a beat and breathes out as he prepares to answer. Same lens character, warm practical light and rain window background.",
+    promptZh: "倾听反应镜头，对准桌子对面的男人。他没有打断，安静听完，轻轻点头，垂眼停顿一拍后呼气，准备回答。保持相同镜头质感、暖色实用光和雨窗背景。",
+    seconds: 2,
+    chain: true,
+  },
+  {
+    prompt: "Reverse-angle medium close-up on the man on the right with matched lens and light direction. He looks across the table and (S2) says in a quiet, steady voice: <d>[English] I know. Let's fix it together.</d> Natural breathing and a small hand gesture on the table; screen direction stays matched.",
+    promptZh: "反打中近景，对准右侧男人，镜头焦段与光线方向与前一镜匹配。他看向桌子对面，（S2）用平静而坚定的声音说：<d>[Chinese]我知道。我们一起把它解决。</d> 自然呼吸，桌面上一个简短手势，画面方向保持一致。",
+    seconds: 3,
+    chain: true,
+  },
+  {
+    prompt: "Return to a two-shot over-the-shoulder framing as both characters share a small relieved smile. The woman rests her hands around her cup; the man leans back slightly. Keep eyelines, positions and warm window light continuous; no new characters enter.",
+    promptZh: "回到双人过肩构图，两人都露出轻微的释然笑意。女人双手拢着杯子，男人略微靠回椅背。保持视线、位置与温暖窗光连续，不出现新人物。",
+    seconds: 2,
+    chain: true,
+  },
+  {
+    prompt: "Hold on the quiet two-shot. Rain trails down the window, cups settle on the table and room tone lingers for a beat before the cut. Camera stops moving; exposure, eyelines and character positions remain unchanged.",
+    promptZh: "停留在安静的双人构图上。雨水沿窗玻璃滑落，杯子在桌面上静止，室内底噪停留一拍再切出。镜头停止运动，曝光、视线与人物位置保持不变。",
+    seconds: 2,
+    chain: true,
+  },
+];
+
+const ACTION_STORYBOARD_SHOTS = [
+  {
+    prompt: "Wide establishing shot at the mouth of a rain-slick alley at night. The runner crouches at the left side of frame with clear space to move left-to-right; neon signage and wet pavement establish the path and practical lighting. Hold the wide framing for one beat.",
+    promptZh: "雨夜湿滑巷口的全景建立镜头。奔跑者在画面左侧压低重心，给出清晰的从左到右移动空间；霓虹招牌与湿路面交代路线和实际光源。全景停留一拍。",
+    seconds: 2,
+    chain: false,
+  },
+  {
+    prompt: "Side tracking shot following the runner at speed. Keep subject size steady, screen direction strictly left-to-right and motion path continuous; neon reflections slide across wet walls, rain streaks cut through backlight.",
+    promptZh: "侧面跟拍镜头，以相近速度跟随奔跑者。保持人物大小稳定，画面方向严格从左到右，运动路径连续；霓虹倒影在湿墙面上滑动，雨丝穿过逆光。",
+    seconds: 2,
+    chain: true,
+  },
+  {
+    prompt: "Closer impact shot as the runner plants a foot and pushes off through a shallow puddle beside a metal stall. Show force, weight transfer and water displacement; camera moves in with a short handheld push, no cut or teleport.",
+    promptZh: "更近的冲击镜头：奔跑者踩实一脚，从金属摊位旁的浅水洼蹬地发力。呈现力量、重心转移与积水飞溅；镜头手持短促推近，不剪切、不跳变。",
+    seconds: 2,
+    chain: true,
+  },
+  {
+    prompt: "Low detail insert on the shoe striking the puddle: water arcs outward, droplets catch neon light, asphalt texture and soaked fabric hem are sharp and readable. Shallow depth of field, short shutter feel.",
+    promptZh: "低机位细节特写：鞋底踏进浅水洼，水花向外弧线飞溅，水滴被霓虹照亮，沥青纹理与湿透的衣角清晰可辨。浅景深，短快门观感。",
+    seconds: 2,
+    chain: true,
+  },
+  {
+    prompt: "Medium close-up reaction on the runner's face while still moving: breath quickens, rain beads on skin, eyes fixed on the alley exit ahead. Keep forward momentum and frame-to-frame lighting continuous.",
+    promptZh: "奔跑中的人物面部中近景反应镜头：呼吸变急，雨珠挂在皮肤上，目光锁定前方巷口出口。保持前进惯性与帧间光线连续。",
+    seconds: 2,
+    chain: true,
+  },
+  {
+    prompt: "Recovery shot at the end of the alley: the runner slows, lands the final step and settles into a stable crouched-ready pose. Camera decelerates and stops; clean final composition with room for a continuation cut.",
+    promptZh: "巷尾收束镜头：奔跑者减速、落脚并稳定在蓄势姿态。镜头减速停稳，最终构图干净，为下一段留出衔接空间。",
+    seconds: 2,
+    chain: true,
+  },
+];
+
 const STORYBOARD_SHOTS = [
   {
     prompt: "Wide establishing shot at night. A young woman in a dark green raincoat pushes open the glass door of a small cafe. Warm tungsten light spills onto the wet pavement, rain streaks through the frame, and the camera slowly follows her from the street into the doorway. Natural rain, door hinge, and distant traffic sounds.",
@@ -1206,6 +1284,474 @@ non_diegetic_music: N/A`,
       upscaleInterval: "15",
     },
     note: "SeedVR2 3B 对纹理提升明显但更吃显存；长视频和批量任务优先 RelayVSR，8 GB 显卡不要选 SeedVR2 7B。",
+  },
+  {
+    id: "four-beat-rain-story",
+    index: "23",
+    categories: ["cinematic", "story"],
+    workflow: "text",
+    icon: "✦",
+    tone: "teal",
+    eyebrow: "文生视频 · 长视频分段",
+    title: "四段雨夜长镜头",
+    summary: "约 23 秒长视频用 || 分成 4 段，每段写全基础三段式；Tela 自动分窗并保持雨夜动作与光线连续。",
+    tags: ["无素材", "4 段 ||", "约 23.2 秒"],
+    difficulty: "进阶",
+    vram: "8 GB 可自动分窗",
+    duration: "约 23.2 秒",
+    ratio: "1280×736 · 16:9",
+    recommended: ["4 段 ||", "557 帧", "窗口自动 175/39", "CFG 1.0"],
+    assets: ["无需上传素材"],
+    params: [
+      ["画幅", "1280×736"],
+      ["帧数", "557"],
+      ["分段", "4 段，用 || 分隔"],
+      ["分窗", "自动 175 帧/窗 · 重叠 39"],
+    ],
+    steps: [
+      "选择「文生视频」，套用后得到 16:9、557 帧和 4 段 || 长视频提示词。",
+      "超过约 22 秒必须用 || 分段，每段都保留完整三段式字段，不要只写一个字段。",
+      "把每段 [Shot 1] 保持独立，段内不要出现裸 || 或第二个 [Shot N]。",
+      "长视频分窗要求 CFG 1.0；先确认 4 段节奏和衔接，再按需要调整每段内容。",
+    ],
+    prompt: `integrated_multimodal_description: [Shot 1] Live-action 35mm night shot at the mouth of a rain-soaked alley. A courier in a dark teal rain shell steps out from a lit doorway carrying a small insulated delivery bag, pauses at the threshold and scans the street. The camera waits at chest height, then begins a slow backward track as neon signs and headlights reflect in shallow puddles.
+overall_soundscape: Steady rain on pavement and metal awnings, a door hinge closing behind him, water dripping from the bag strap and distant traffic.
+non_diegetic_music: N/A || integrated_multimodal_description: [Shot 1] The camera continues tracking backward at walking pace while the courier moves toward screen right along the wet alley. Keep his teal rain shell, delivery bag, hairstyle and the neon shop signs continuous; headlights sweep across wet brick walls as he steps around a puddle without breaking stride.
+overall_soundscape: Close footsteps splashing through shallow water, rain pattering on awnings, the soft swing of the bag and a low electrical hum from the signs.
+non_diegetic_music: N/A || integrated_multimodal_description: [Shot 1] Cut to a closer side-angle follow as the courier slows at a street crossing and looks up at a glowing billboard. Rain catches the light above his shoulders, the bag strap slips slightly and he steadies it with one hand. Keep light direction, wet coat texture and screen direction consistent with the previous shot.
+overall_soundscape: Rain easing slightly, passing tires hissing on wet asphalt, a distant crossing signal beep and the rustle of his rain shell.
+non_diegetic_music: N/A || integrated_multimodal_description: [Shot 1] The courier turns into a narrow stairwell beside the billboard; the camera follows to the doorway and decelerates as he starts up the steps. Warm stairwell light mixes with cool neon from outside, shadows stretch across wet concrete and the final frame settles on a stable composition ready for another continuation.
+overall_soundscape: Footsteps on metal stairs, rain muffled behind the doorway, a quiet stairwell echo and fading street traffic.
+non_diegetic_music: N/A`,
+    promptZh: `integrated_multimodal_description: [Shot 1] 实拍 35mm 雨夜镜头，湿滑小巷入口。一位穿深青色防水外套的快递员提着小型保温配送包从亮灯门口走出，在门槛处停顿并扫视街道。镜头以胸口高度等待，随后开始缓慢向后跟拍，霓虹招牌与车灯在浅水洼中反射。
+overall_soundscape: 雨点持续打在路面与金属雨棚上，身后门轴合拢声，配送包肩带滴水声与远处车流。
+non_diegetic_music: N/A || integrated_multimodal_description: [Shot 1] 镜头以步行速度继续向后跟拍，快递员沿湿滑小巷向画面右侧移动。保持他的深青色防水外套、配送包、发型与霓虹店招连续；车灯扫过湿砖墙，他绕开水洼时不打乱步伐。
+overall_soundscape: 近距离脚步踩水声，雨点打在雨棚上，配送包轻微晃动与招牌电流低鸣。
+non_diegetic_music: N/A || integrated_multimodal_description: [Shot 1] 切到更近的侧向跟拍，快递员在路口放慢脚步，抬头看向发光广告牌。雨丝在肩头逆光中清晰可见，包带微微滑落，他用一只手扶稳。保持与上一段一致的光线方向、湿外套质感与画面方向。
+overall_soundscape: 雨势略缓，经过的轮胎碾过湿沥青发出嘶声，远处人行信号滴答声与防水外套摩擦声。
+non_diegetic_music: N/A || integrated_multimodal_description: [Shot 1] 快递员拐进广告牌旁的狭窄楼梯间，镜头跟到门口并减速，他迈上台阶。楼梯间暖光与门外冷色霓虹混合，阴影拉长在湿混凝土上，最后一帧停在稳定构图上，便于继续下一段。
+overall_soundscape: 金属楼梯脚步声，门后变闷的雨声，楼梯间轻微回响与渐远的街道车流。
+non_diegetic_music: N/A`,
+    creative: {
+      aspect: "16:9",
+      megapixels: "1",
+      customRes: true,
+      customWidth: 1280,
+      customHeight: 736,
+      frames: "557",
+      audio: "generate",
+      cfg: "1",
+    },
+    note: "超过约 22 秒（532 帧）时必须用 || 拆段，并保持 CFG 1.0；4 段 557 帧会自动按 175 帧/窗、重叠 39 帧分窗。",
+  },
+  {
+    id: "arrive-at-last-frame",
+    index: "24",
+    categories: ["cinematic", "character"],
+    workflow: "frames",
+    icon: "⇥",
+    tone: "amber",
+    eyebrow: "首尾帧 · 尾帧抵达",
+    title: "推门抵达尾帧",
+    summary: "只锁定最终画面：人物从合理前态走向房门，在 5.17 秒精准停在尾帧的姿态、构图与光线。",
+    tags: ["一张图", "尾帧", "精准抵达"],
+    difficulty: "入门",
+    vram: "8 GB 可跑",
+    duration: "5.2 秒",
+    ratio: "736×1280 · 9:16",
+    recommended: ["仅尾帧", "124 帧", "5.17 秒抵达"],
+    assets: ["尾帧：人物站在门内或走廊尽头"],
+    params: [
+      ["画幅", "736×1280"],
+      ["帧数", "124"],
+      ["关键帧", "仅尾帧"],
+      ["声音", "自动生成"],
+    ],
+    steps: [
+      "选择「首尾帧」，只上传一张尾帧图，不需要首帧。",
+      "提示词从合理前态写起，重点描述人物如何走进画面并停到尾帧姿态。",
+      "不要写 <Picture 1> 或 <Subject 1>，首尾帧没有图片编号。",
+      "如果起始状态也需要固定，改用「首尾转场」并补上首帧图。",
+    ],
+    prompt: `Keyframe alignment: the provided closing frame is the exact final frame at 5.17 seconds.
+
+integrated_multimodal_description: [Shot 1] Begin from a plausible earlier state before the provided closing frame: a young woman in a light knit cardigan walks into the dim hallway from the left, right hand reaching for the wooden doorframe. She slows gradually, shifts her weight onto the front foot and settles into the exact posture, framing and lighting of the provided closing frame at the end. The camera makes a slow, steady push-in and stops as she stops. Keep her face, hairstyle, cardigan, trousers and the hallway layout consistent; no cut, no ghosting.
+overall_soundscape: Quiet hallway room tone, soft footsteps on the floor slowing to a stop, light clothing rustle and one calm exhale.
+non_diegetic_music: N/A`,
+    promptZh: `关键帧对齐：提供的尾帧就是第 5.17 秒的精确最后一帧。
+
+integrated_multimodal_description: [Shot 1] 从提供的尾帧之前的合理前态开始：一位穿浅色针织开衫的年轻女性从画面左侧走进昏暗走廊，右手伸向木门框。她逐渐减速，重心移到前脚，最终停在提供尾帧的准确姿态、构图与光线上。镜头缓慢平稳推近，并在她停稳时停下。保持她的脸、发型、开衫、长裤与走廊布局一致；不剪切、不重影。
+overall_soundscape: 安静的走廊室内底噪，木地板上逐渐放慢到停下的脚步声，轻微衣物摩擦与一次平静呼气。
+non_diegetic_music: N/A`,
+    creative: {
+      aspect: "9:16",
+      megapixels: "1",
+      customRes: true,
+      customWidth: 736,
+      customHeight: 1280,
+      frames: "124",
+      audio: "generate",
+      cfg: "1",
+    },
+    note: "只传尾帧时，开场状态由模型合理补全；前态不要设计得太夸张，否则 5 秒内很难自然抵达尾帧。",
+  },
+  {
+    id: "two-person-cafe-dialogue",
+    index: "25",
+    categories: ["character", "story"],
+    workflow: "reference",
+    icon: "▣",
+    tone: "violet",
+    eyebrow: "参考生视频 · 双人对白",
+    title: "咖啡馆双人对话",
+    summary: "两张人物图锁定两人的脸和服装，两段音色参考锁定声音，按 S1/S2 生成一段连续双人对白。",
+    tags: ["2 人物图", "2 音频", "S1/S2 对白"],
+    difficulty: "进阶",
+    vram: "8 GB 建议 INT4",
+    duration: "5.2 秒",
+    ratio: "1280×736 · 16:9",
+    recommended: ["两张人物图", "两段音色参考", "S1/S2 台词"],
+    assets: ["人物图 A 1 张", "人物图 B 1 张", "音色参考 A 1 段", "音色参考 B 1 段"],
+    params: [
+      ["参考", "Picture 1 + Picture 2 + Audio 1 + Audio 2"],
+      ["画幅", "1280×736"],
+      ["帧数", "124"],
+      ["音频", "自动生成"],
+    ],
+    steps: [
+      "选择「参考生视频」，按顺序上传人物图 A、人物图 B、音色参考 A、音色参考 B。",
+      "提示词里分别写清 <Subject 1>（S1）与 <Subject 2>（S2）各说什么台词。",
+      "两句台词都控制在 5 秒内，中间留一次自然停顿；不要只给一个角色写台词。",
+      "如果画面里两人的脸互相串了，检查 <Picture 1> 和 <Picture 2> 的上传顺序是否颠倒。",
+    ],
+    prompt: `subject_definitions:
+<Subject 1>: the first person from <Picture 1>, with face, hairstyle and wardrobe defined by <Picture 1> and the voice referenced from <Audio 1>.
+<Subject 2>: the second person from <Picture 2>, with face, hairstyle and wardrobe defined by <Picture 2> and the voice referenced from <Audio 2>.
+
+summary:
+[reference generation + audio reference] A single continuous two-person dialogue inside a warm cafe, with <Subject 1> on screen left and <Subject 2> on screen right.
+
+retention_analysis:
+<Subject 1> (throughout [Shot 1]): face, hair, wardrobe and body proportions partially_preserved from <Picture 1>; voice timbre weak_reference from <Audio 1>.
+<Subject 2> (throughout [Shot 1]): face, hair, wardrobe and body proportions partially_preserved from <Picture 2>; voice timbre weak_reference from <Audio 2>.
+Keep eyelines, screen direction and distance between the two people consistent.
+
+detailed_description:
+[Shot 1] Live-action 16:9 two-shot at a cafe table by a rain-streaked window, warm tungsten practical light, shallow depth of field. <Subject 1> (S1), speaking in a tired but relieved voice, says: <d>[English] You finally came. I waited so long.</d> <Subject 2> (S2) listens, nods subtly, then replies in a quiet steady voice: <d>[English] I know. Let's fix it together.</d> Keep the exchange within the shot, with natural pauses, breathing and small hand gestures.
+
+overall_soundscape: Warm room tone, light cup and saucer clinks, clothing rustle, rain softly tapping the window and both close voices.
+non_diegetic_music: N/A`,
+    promptZh: `subject_definitions:
+<Subject 1>: 来自 <Picture 1> 的第一位人物，面部、发型与服装以 <Picture 1> 为准，对白音色参考 <Audio 1>。
+<Subject 2>: 来自 <Picture 2> 的第二位人物，面部、发型与服装以 <Picture 2> 为准，对白音色参考 <Audio 2>。
+
+summary:
+[reference generation + audio reference] 温暖咖啡馆室内的一段连续双人对话，<Subject 1> 位于画面左侧，<Subject 2> 位于画面右侧。
+
+retention_analysis:
+<Subject 1>（贯穿 [Shot 1]）：面部、头发、服装与身体比例 partially_preserved from <Picture 1>；音色 weak_reference from <Audio 1>。
+<Subject 2>（贯穿 [Shot 1]）：面部、头发、服装与身体比例 partially_preserved from <Picture 2>；音色 weak_reference from <Audio 2>。
+两人的视线方向、画面左右关系与距离全程保持连贯。
+
+detailed_description:
+[Shot 1] 实拍 16:9 双人镜头，咖啡馆雨窗边的桌子，温暖钨丝实用光，浅景深。<Subject 1>（S1）用疲惫又释然的语气说：<d>[Chinese]你终于来了，我等了你很久。</d> <Subject 2>（S2）安静倾听、轻轻点头，随后用平静的声音回答：<d>[Chinese]我知道。我们一起把它解决。</d> 对白控制在本镜时长内，保留自然停顿、呼吸与小幅手势。
+
+overall_soundscape: 温暖的室内底噪，杯子与碟子的轻碰声，衣物摩擦，雨点轻敲玻璃与两人的近场人声。
+non_diegetic_music: N/A`,
+    creative: {
+      aspect: "16:9",
+      megapixels: "1",
+      customRes: true,
+      customWidth: 1280,
+      customHeight: 736,
+      frames: "124",
+      audio: "generate",
+      cfg: "1",
+    },
+    note: "双人对白需要 2 张人物图 + 2 段音频；只上传一组时，模板会提示缺少至少 2 张图片或 2 段音频。",
+  },
+  {
+    id: "character-consistency-shot",
+    index: "26",
+    categories: ["character"],
+    workflow: "reference",
+    icon: "▣",
+    tone: "violet",
+    eyebrow: "参考生视频 · 人物一致性镜头",
+    title: "单人物图的霓虹雨街镜头",
+    summary: "只用一张人物图锁定身份和服装，场景、动作、机位和光线全部重新设计，不复制原图背景。",
+    tags: ["单人物图", "新场景", "身份一致"],
+    difficulty: "进阶",
+    vram: "8 GB 建议 INT4",
+    duration: "5.2 秒",
+    ratio: "736×1280 · 9:16",
+    recommended: ["单张人物图", "不复制背景", "新场景新动作"],
+    assets: ["人物正脸或半身照 1 张（也可用已烘焙 RefMod）"],
+    params: [
+      ["参考", "Picture 1"],
+      ["画幅", "736×1280"],
+      ["帧数", "124"],
+      ["音频", "自动生成"],
+    ],
+    steps: [
+      "选择「参考生视频」，只上传一张人物图，对应 <Picture 1>。",
+      "提示词写清只保留脸、发型和服装，背景、姿态与光线重新设计。",
+      "不要照搬人物图的背景；新场景要主动描述环境、光源与镜头运动。",
+      "如果只想更稳地保持身份，可同时在角色一致性里使用同一角色的 RefMod。",
+    ],
+    prompt: `subject_definitions:
+<Subject 1>: the person defined by <Picture 1>, keeping the exact face, eyes, eyebrows, nose, lips, skin tone, hairstyle, body proportions and signature outfit.
+
+summary:
+[reference generation] One continuous cinematic vertical shot of <Subject 1> walking under a transparent umbrella through a neon-lit rainy street at night, with a newly designed background, camera move and light source.
+
+retention_analysis:
+<Subject 1> (throughout [Shot 1]): identity, face geometry, hairstyle, skin tone, body proportions and signature clothing fully_preserved from <Picture 1>.
+Pose, expression, hand gestures, camera angle, background, weather and lighting may change naturally for this shot.
+
+detailed_description:
+[Shot 1] Live-action 9:16 night shot, medium framing at chest height. <Subject 1> walks toward camera along a rain-soaked city street, holding a transparent umbrella with one hand; neon signs in magenta and cyan reflect in puddles and wet asphalt. The camera slowly tracks backward and drifts slightly to the right, keeping <Subject 1> centered. Raindrops bead on the umbrella canopy and her shoulders; a warm street lamp rims her cheek. Do not copy the background of <Picture 1>. Start from a calm walking pose and settle on a steady final step.
+
+overall_soundscape: Steady rain on the umbrella and pavement, close footsteps in shallow water, distant traffic and a faint shop sign hum.
+non_diegetic_music: N/A`,
+    promptZh: `subject_definitions:
+<Subject 1>: <Picture 1> 中定义的人物，保持准确的脸、眼睛、眉毛、鼻子、嘴唇、肤色、发型、身体比例与标志性服装。
+
+summary:
+[reference generation] <Subject 1> 在霓虹雨夜街道撑透明雨伞行走的一段竖屏电影感连续镜头，背景、镜头运动与光源全部重新设计。
+
+retention_analysis:
+<Subject 1>（贯穿 [Shot 1]）：身份、面部结构、发型、肤色、身体比例与标志性服装 fully_preserved from <Picture 1>。
+姿态、表情、手势、机位、背景、天气与光线可为本镜自然变化。
+
+detailed_description:
+[Shot 1] 实拍 9:16 夜景镜头，胸口高度中景。<Subject 1> 撑着一把透明雨伞沿雨夜城市街道朝镜头走来；洋红与青色霓虹倒映在水洼和湿沥青上。镜头缓慢向后跟拍并轻微向右偏移，让 <Subject 1> 保持在画面中央。雨珠挂在伞面和肩头，暖色路灯勾亮她的侧脸。不要复制 <Picture 1> 的背景。从平静行走姿态开始，最后一步稳定收束。
+
+overall_soundscape: 雨点持续打在雨伞与路面上，浅水中近距离脚步声，远处车流与微弱招牌电流声。
+non_diegetic_music: N/A`,
+    creative: {
+      aspect: "9:16",
+      megapixels: "1",
+      customRes: true,
+      customWidth: 736,
+      customHeight: 1280,
+      frames: "124",
+      audio: "generate",
+      cfg: "1",
+    },
+    note: "人物一致性镜头只保身份与服装；场景和背景是重新生成的，不会沿用人物参考图的背景。",
+  },
+  {
+    id: "dialogue-storyboard",
+    index: "27",
+    categories: ["cinematic", "story"],
+    workflow: "storyboard",
+    icon: "▤",
+    tone: "blue",
+    eyebrow: "短剧分镜 · 双人对白",
+    title: "咖啡馆双人对话 · 六镜",
+    summary: "双人建立、正反打、倾听反应和共同收束六镜，镜头 2 与镜头 4 分别用 (S1)/(S2) 与 <d> 台词。",
+    tags: ["六镜", "S1/S2 对白", "正反打"],
+    difficulty: "进阶",
+    vram: "8 GB 可分段跑",
+    duration: "约 16.1 秒",
+    ratio: "1280×736 · 16:9",
+    recommended: ["分镜逐镜渲染", "两个角色 RefMod", "轴线稳定"],
+    assets: ["可选：两个角色的 RefMod", "可选：咖啡馆场景参考"],
+    params: [
+      ["镜头", "6 镜"],
+      ["时长", "3 + 3 + 2 + 3 + 2 + 2 秒"],
+      ["总帧数", "387"],
+      ["承接", "后五镜链式衔接"],
+    ],
+    steps: [
+      "套用示例后进入第 3 步，可看到六镜文字、时长与承接开关。",
+      "给两位说话人分别填上角色 RefMod，保持左右站位和视线轴稳定。",
+      "第 2 镜 (S1) 和第 4 镜 (S2) 的 <d> 台词按每秒 2–3 个字修改，其他镜不要加对白标签。",
+      "先用低分辨率看正反打是否跳轴，再统一放大成片。",
+    ],
+    prompt: "Continuity-focused dialogue scene, matched lens and eyelines, stable screen direction, warm practical light, natural room tone, restrained performances.",
+    promptZh: "注重连贯性的对话场景，镜头与视线匹配，画面方向稳定，温暖的实际光源，自然室内底噪，表演克制。",
+    storyboard: DIALOGUE_STORYBOARD_SHOTS,
+    creative: {
+      aspect: "16:9",
+      megapixels: "1",
+      customRes: true,
+      customWidth: 1280,
+      customHeight: 736,
+      frames: "124",
+      audio: "generate",
+      cfg: "1",
+      storyboardEnabled: true,
+      storyboard: DIALOGUE_STORYBOARD_SHOTS,
+    },
+    note: "双人对白分镜只有说话镜头需要 (S1)/(S2) + <d> 标签；倾听镜头不要带对白标签。",
+  },
+  {
+    id: "action-storyboard",
+    index: "28",
+    categories: ["cinematic", "story"],
+    workflow: "storyboard",
+    icon: "▤",
+    tone: "blue",
+    eyebrow: "短剧分镜 · 动作段落",
+    title: "雨夜巷口追逐 · 六镜",
+    summary: "全景、跟拍、冲击、细节、反应、收束六镜拆解跑动动作，画面方向与运动路径始终保持一致。",
+    tags: ["六镜", "动作段落", "方向一致"],
+    difficulty: "进阶",
+    vram: "8 GB 可分段跑",
+    duration: "约 14.0 秒",
+    ratio: "1280×736 · 16:9",
+    recommended: ["分镜逐镜渲染", "固定角色 RefMod", "方向清晰"],
+    assets: ["可选：角色 RefMod", "可选：巷口场景参考"],
+    params: [
+      ["镜头", "6 镜"],
+      ["时长", "6 × 2 秒"],
+      ["总帧数", "336"],
+      ["承接", "后五镜链式衔接"],
+    ],
+    steps: [
+      "套用示例后进入第 3 步，可看到六镜动作拆解与时长。",
+      "给主角填同一个 RefMod，保证六镜里脸、发型和服装连续。",
+      "每镜只安排一个动作阶段：建立、跟拍、冲击、细节、反应、收束。",
+      "不要中途改变奔跑方向；需要折返时另开一组镜头。",
+    ],
+    prompt: "Live-action action sequence, clear screen direction and movement path, physical weight, short shutter feel, practical light, natural impacts and environmental sound.",
+    promptZh: "写实动作段落，画面方向与运动路径清晰，有真实重量感，短快门观感，实际光线，自然的冲击与环境声。",
+    storyboard: ACTION_STORYBOARD_SHOTS,
+    creative: {
+      aspect: "16:9",
+      megapixels: "1",
+      customRes: true,
+      customWidth: 1280,
+      customHeight: 736,
+      frames: "124",
+      audio: "generate",
+      cfg: "1",
+      storyboardEnabled: true,
+      storyboard: ACTION_STORYBOARD_SHOTS,
+    },
+    note: "动作段落最怕方向乱跳；让奔跑者始终从左向右，冲击与细节镜也沿用同一方向。",
+  },
+  {
+    id: "ambient-rain-extend",
+    index: "29",
+    categories: ["cinematic", "story"],
+    workflow: "extend",
+    icon: "↠",
+    tone: "lime",
+    eyebrow: "视频续写 · 环境空镜续写",
+    title: "雨停前的空镜续写",
+    summary: "人物不动或已出画时，承接上一段潮湿街景，让雨势、霓虹、积水和风继续变化。",
+    tags: ["已有视频", "环境续写", "空镜"],
+    difficulty: "入门",
+    vram: "8 GB 建议 124 帧一段",
+    duration: "新增约 5.2 秒",
+    ratio: "跟源视频或 1280×736",
+    recommended: ["锚定 39 帧", "输出 124 帧", "固定机位"],
+    assets: ["前续视频 1 段（MP4 / MOV / WEBM / MKV）"],
+    params: [
+      ["新增帧数", "124"],
+      ["锚定长度", "39 帧"],
+      ["音频", "自动生成"],
+      ["软引导", "默认关闭"],
+    ],
+    steps: [
+      "选择「视频续写」，上传要承接的视频；套用示例只预填参数，不会伪造源文件。",
+      "提示词只延续环境变化，不要写新人物入画或切到别的地点。",
+      "想保留原来的环境声，保持默认自动音频即可；需要静音可勾选「不沿用音频」。",
+      "结尾停在稳定画面上，方便再续写下一段。",
+    ],
+    prompt: `integrated_multimodal_description: [Shot 1] Continue seamlessly from the final frame of the source clip. Keep the camera framing, light direction and scene geometry unchanged. The rain eases into a fine drizzle while water keeps dripping from the awning; puddles ripple in slow rings, neon reflections shiver across the wet pavement and a thin breath of steam drifts past the storefront. Do not introduce a new subject, an extra vehicle or a cut to another location. Finish on a stable frame suitable for another continuation.
+overall_soundscape: Continue the existing rain ambience without a reset, gradually softening from steady rain to lighter drizzle, with occasional droplets from the awning and distant traffic.
+non_diegetic_music: N/A`,
+    promptZh: `integrated_multimodal_description: [Shot 1] 从源视频最后一帧无缝继续。保持镜头构图、光线方向与场景几何不变。雨势从持续降雨转为细密小雨，但雨棚仍不断滴水；水洼泛起缓慢的同心涟漪，霓虹倒影在湿路面上轻轻晃动，一缕薄蒸汽飘过店面。不引入新人物、额外车辆，也不切到其他地点。结尾停在稳定画面，便于继续下一段。
+overall_soundscape: 不重置地延续原有雨声，从密集雨势逐渐过渡为细雨，伴随雨棚偶尔滴水与远处车流。
+non_diegetic_music: N/A`,
+    creative: {
+      aspect: "16:9",
+      megapixels: "1",
+      customRes: true,
+      customWidth: 1280,
+      customHeight: 736,
+      frames: "124",
+      audio: "generate",
+      cfg: "1",
+      extendFrames: "39",
+      extendAt: "",
+      extendNoAudio: false,
+      extendSoft: false,
+    },
+    note: "环境续写适合人物静止或已出画的镜头；有新动作或新台词时改用动作续写或对白续写模板。",
+  },
+  {
+    id: "subject-style-reference",
+    index: "30",
+    categories: ["cinematic", "character"],
+    workflow: "reference",
+    icon: "▣",
+    tone: "violet",
+    eyebrow: "参考生视频 · 主体/风格参考",
+    title: "单图主体风格参考",
+    summary: "只上传一张参考图固定主体外观或整体风格，生成全新的场景、动作和镜头，不照抄原图背景。",
+    tags: ["单图参考", "新场景", "风格锁定"],
+    difficulty: "入门",
+    vram: "8 GB 建议 INT4",
+    duration: "5.2 秒",
+    ratio: "736×1280 · 9:16",
+    recommended: ["单图参考", "重新设计场景", "保留外观特征"],
+    assets: ["主体或风格参考图 1 张"],
+    params: [
+      ["参考", "Picture 1"],
+      ["画幅", "736×1280"],
+      ["帧数", "124"],
+      ["音频", "自动生成"],
+    ],
+    steps: [
+      "选择「参考生视频」，上传一张人物、产品或风格参考图，对应 <Picture 1>。",
+      "提示词写清保留哪些特征（外观、材质、配色或风格），以及新场景和动作。",
+      "不要复制原图背景；需要新背景时主动描述地点、天气和光源。",
+      "要同时迁移动作或音色，改用动作迁移、声音参考或多素材融合模板。",
+    ],
+    prompt: `subject_definitions:
+<Subject 1>: the main subject and visual style shown in <Picture 1>, keeping the defining appearance, material, color palette and style features.
+
+summary:
+[reference generation] A 5-second cinematic vertical shot of <Subject 1> placed in a newly designed quiet bookshop at late afternoon, using <Picture 1> only as subject and style reference, not as background.
+
+retention_analysis:
+<Subject 1> (throughout [Shot 1]): partially_preserved from <Picture 1>; keep the defining appearance, material and style features, while pose, background and lighting may change naturally.
+
+detailed_description:
+[Shot 1] Live-action 9:16 shot, medium framing at eye level. <Subject 1> sits on a wooden stool beside a tall window in a quiet old bookshop, afternoon sunlight falling through dusty glass and lighting the paper and fabric textures. The subject turns the head slowly toward the window, then lifts a hand to touch the shelf edge. The camera slowly pushes in from a slight side angle, keeping <Subject 1> centered with shallow depth of field. Do not copy the background of <Picture 1>.
+
+overall_soundscape: Quiet bookshop room tone, faint street sound through the window, soft cloth movement and page rustle.
+non_diegetic_music: N/A`,
+    promptZh: `subject_definitions:
+<Subject 1>: <Picture 1> 中呈现的主体与视觉风格，保留其可辨识的外观、材质、配色与风格特征。
+
+summary:
+[reference generation] <Subject 1> 被放入一间全新设计的安静旧书店中的 5 秒电影感竖屏镜头；<Picture 1> 仅作为主体与风格参考，不作为背景。
+
+retention_analysis:
+<Subject 1>（贯穿 [Shot 1]）：partially_preserved from <Picture 1>；保留标志性外观、材质与风格特征，姿态、背景与光线可自然变化。
+
+detailed_description:
+[Shot 1] 实拍 9:16 镜头，平视中景。<Subject 1> 坐在安静旧书店高窗旁的木凳上，午后阳光穿过带尘玻璃，照亮纸张与织物质感。主体缓慢转头看向窗外，随后抬手轻触书架边缘。镜头从略偏侧的角度缓慢推近，让 <Subject 1> 保持居中，浅景深。不要复制 <Picture 1> 的背景。
+
+overall_soundscape: 安静的旧书店底噪，窗外隐约街道声，轻微衣物摩擦与纸页翻动声。
+non_diegetic_music: N/A`,
+    creative: {
+      aspect: "9:16",
+      megapixels: "1",
+      customRes: true,
+      customWidth: 736,
+      customHeight: 1280,
+      frames: "124",
+      audio: "generate",
+      cfg: "1",
+    },
+    note: "只上传一张参考图时容易直接复制原图构图；提示词要明确写出新场景、新动作和镜头运动。",
   },
 ];
 

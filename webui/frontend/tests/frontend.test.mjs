@@ -25,6 +25,7 @@ import {
   edgeMidpoint,
   edgePath,
   fitViewport,
+  genPanelPosition,
   groupBounds,
   groupMembersOf,
   isEffectiveEdge,
@@ -419,6 +420,51 @@ test("canvas dragging a member out of a group removes it and drops empty groups"
   };
   const bothOut = applyGroupExit(bothFar, new Set(["a", "b"]), project);
   assert.equal(bothOut.nodes.filter(isGroupNode).length, 0);
+});
+
+test("canvas gen panel anchors to the node and flips/clamps inside the viewport", () => {
+  const stage = { width: 1200, height: 800 };
+  const viewport = { x: 0, y: 0, zoom: 1 };
+  const node = { x: 100, y: 120, width: 300, height: 240 };
+
+  const below = genPanelPosition(node, viewport, stage, { height: 300 });
+  assert.equal(below.placement, "below");
+  assert.equal(below.top, 120 + 240 + 12);
+  assert.equal(below.width, 460);
+  assert.equal(below.left, 100 + 150 - 230);
+
+  // 节点靠左：水平夹到 padding
+  const leftClamped = genPanelPosition({ ...node, x: -200 }, viewport, stage, { height: 300 });
+  assert.equal(leftClamped.left, 12);
+
+  // 节点靠下：翻到卡片上方
+  const above = genPanelPosition({ x: 500, y: 600, width: 300, height: 240 }, viewport, stage, { height: 300 });
+  assert.equal(above.placement, "above");
+  assert.equal(above.top, 600 - 12 - 300);
+
+  // 卡片几乎占满高度：上下都放不下，贴右侧；右侧不够则贴左侧
+  const right = genPanelPosition({ x: 100, y: 80, width: 300, height: 680 }, viewport, stage, { height: 360 });
+  assert.equal(right.placement, "right");
+  assert.equal(right.left, 100 + 300 + 12);
+  const left = genPanelPosition({ x: 700, y: 80, width: 300, height: 680 }, viewport, stage, { height: 360 });
+  assert.equal(left.placement, "left");
+  assert.equal(left.left, 700 - 12 - 460);
+
+  // 缩放与平移：按屏幕位置计算
+  const zoomed = genPanelPosition(node, { x: 50, y: -30, zoom: 0.5 }, stage, { height: 200 });
+  assert.equal(zoomed.placement, "below");
+  assert.equal(zoomed.top, 120 * 0.5 - 30 + 240 * 0.5 + 12);
+
+  // 窄视口：面板宽度收缩并保留左右边距
+  const narrow = genPanelPosition(node, viewport, { width: 420, height: 800 }, { height: 300 });
+  assert.equal(narrow.width, 420 - 24);
+  assert.ok(narrow.left >= 12);
+  assert.ok(narrow.left + narrow.width <= 420 - 12);
+
+  // 底部始终给工具栏留出空间
+  const lowest = genPanelPosition(node, viewport, stage, { height: 300 });
+  assert.ok(lowest.top + 300 <= 800 - 78);
+  assert.equal(genPanelPosition(null, viewport, stage), null);
 });
 
 test("megapixel, shortName and upload url helpers", () => {
