@@ -58,6 +58,7 @@ export function DramaStudio({
   refmods = EMPTY_LIST,
   jobs = EMPTY_LIST,
   settings = {},
+  promptLanguage = "zh",
   initialImport = null,
   onImportHandled,
   onOpenJob,
@@ -957,7 +958,7 @@ export function DramaStudio({
       try {
         const imported = initialImport.kind === "job"
           ? projectFromJob(initialImport.job, models, projectRef.current?.precision || "int4")
-          : projectFromExample(initialImport.example, models, projectRef.current?.precision || "int4");
+          : projectFromExample(initialImport.example, models, projectRef.current?.precision || "int4", promptLanguage);
         const saved = await postJson("/api/drama/projects", imported.project);
         setProjects((previous) => [saved, ...previous]);
         projectRef.current = saved;
@@ -973,7 +974,7 @@ export function DramaStudio({
       }
     };
     importProject();
-  }, [initialImport, loading, models, onImportHandled]);
+  }, [initialImport, loading, models, onImportHandled, promptLanguage]);
 
   const openSeries = useCallback((series) => {
     setActiveSeries(series);

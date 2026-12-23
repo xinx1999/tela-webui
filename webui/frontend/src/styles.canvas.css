@@ -141,6 +141,38 @@
   stroke-linecap: round;
   pointer-events: none;
 }
+/* 连线 hover / 选中时在中点显示删除按钮 */
+.canvas-edge-delete {
+  opacity: 0;
+  pointer-events: none;
+  cursor: pointer;
+  transition: opacity 0.12s ease;
+}
+.canvas-edge:hover .canvas-edge-delete,
+.canvas-edge.selected .canvas-edge-delete,
+.canvas-edge-delete:hover {
+  opacity: 1;
+  pointer-events: auto;
+}
+.canvas-edge-delete-bg {
+  fill: rgba(9, 13, 17, 0.94);
+  stroke: var(--border);
+  stroke-width: 1.2;
+  transition: stroke 0.12s ease;
+}
+.canvas-edge:hover .canvas-edge-delete-bg,
+.canvas-edge.selected .canvas-edge-delete-bg {
+  stroke: rgba(239, 111, 111, 0.65);
+}
+.canvas-edge-delete-icon {
+  fill: none;
+  stroke: var(--text-soft);
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+.canvas-edge-delete:hover .canvas-edge-delete-bg { stroke: var(--error); }
+.canvas-edge-delete:hover .canvas-edge-delete-icon { stroke: var(--error); }
 
 .canvas-marquee {
   position: absolute;
@@ -201,6 +233,20 @@
   white-space: nowrap;
   font-size: 12px;
   color: var(--text-soft);
+  cursor: default;
+}
+.canvas-node-title-input {
+  flex: 1;
+  min-width: 0;
+  padding: 1px 5px;
+  border: 1px solid var(--accent-border);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12px;
+  outline: none;
+  user-select: text;
+  cursor: text;
 }
 .canvas-node-actions { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
 .canvas-node-btn {

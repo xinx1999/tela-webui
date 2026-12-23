@@ -674,7 +674,7 @@ class PromptTemplateTests(unittest.TestCase):
         cls.root = Path(__file__).resolve().parents[1]
         cls.script = r"""
 import fs from "node:fs";
-import { promptFromTemplate } from "./webui/frontend/src/storyboard.js";
+import { buildStoryboardFromTemplate, promptFromTemplate } from "./webui/frontend/src/storyboard.js";
 import { WORKFLOW_PROMPT_TEMPLATES } from "./webui/frontend/src/storyboardData.js";
 
 const errors = [];
@@ -722,6 +722,21 @@ for (const template of WORKFLOW_PROMPT_TEMPLATES) {
     }
     if (language === "en" && /[\u3400-\u9fff\u3000-\u303f\uff00-\uffef]/.test(output)) {
       errors.push(`${template.id} en contains CJK`);
+    }
+  }
+  if (template.workflow === "storyboard") {
+    for (const language of ["zh", "en"]) {
+      const built = buildStoryboardFromTemplate({ templateId: template.id, totalSeconds: 15, language });
+      for (const shot of built.shots) {
+        const prompt = String(shot.prompt || "");
+        if (/【[^】]*】/.test(prompt)) errors.push(`${template.id} ${language} storyboard literal placeholder`);
+        if (/<d>/i.test(prompt) && !/[（(]\s*S\d+\s*[)）]/.test(prompt)) {
+          errors.push(`${template.id} ${language} storyboard <d> missing (S1)`);
+        }
+        if (/[（(]\s*S\d+\s*[)）]/.test(prompt) && !/<d>\s*\[[^\]]+\]/i.test(prompt)) {
+          errors.push(`${template.id} ${language} storyboard speaker missing <d>[lang]`);
+        }
+      }
     }
   }
 }

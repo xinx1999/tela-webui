@@ -363,16 +363,16 @@ const STORYBOARD_DIALOGUE_BEATS = [
   "Shot 1 — Two-shot: establish both characters, their distance, eyelines and the room layout. Keep speaker positions consistent.",
   "Shot 2 — Speaker A: medium close-up on the first character. Use a stable angle, natural breathing and one short spoken line with (S1) and <d>[English] Replace with a short spoken line.</d>.",
   "Shot 3 — Listener reaction: show the second character listening, reacting and preparing to answer; no rushed cutaway.",
-  "Shot 4 — Speaker B: reverse angle on the second character with a matched lens and light direction. Use (S2) and a short spoken reply.",
+  "Shot 4 — Speaker B: reverse angle on the second character with a matched lens and light direction. Use (S2) and a short spoken reply: <d>[English] 【逐字台词】</d>.",
   "Shot 5 — Shared reaction: return to a two-shot or over-the-shoulder framing as the emotional consequence lands.",
   "Shot 6 — Hold: let the silence and room tone settle before the cut.",
 ];
 
 const STORYBOARD_DIALOGUE_BEATS_ZH = [
   "Shot 1 — 双人镜头：建立两个人物、距离、视线关系与房间布局，保持说话人的位置一致。",
-  "Shot 2 — 说话人 A：第一位人物的中近景。使用稳定机位、自然呼吸，并用 (S1) 与 <d>[Chinese]...</d> 说出一句短台词。",
+  "Shot 2 — 说话人 A：第一位人物的中近景。使用稳定机位、自然呼吸，并用 (S1) 与 <d>[Chinese]【逐字台词】</d> 说出一句短台词。",
   "Shot 3 — 倾听反应：表现第二位人物倾听、反应并准备回答，不要仓促切走。",
-  "Shot 4 — 说话人 B：用匹配的镜头与光线方向拍第二位人物的反打，并使用 (S2) 说一句简短回答。",
+  "Shot 4 — 说话人 B：用匹配的镜头与光线方向拍第二位人物的反打，并使用 (S2) 说一句简短回答：<d>[Chinese]【逐字台词】</d>。",
   "Shot 5 — 共同反应：回到双人镜头或过肩构图，让情绪后果落在两人之间。",
   "Shot 6 — 停留：让沉默与室内底噪停留片刻，再切出。",
 ];
@@ -464,8 +464,8 @@ export const WORKFLOW_PROMPT_TEMPLATES = [
     workflow: "text",
     label: "长视频分段",
     labelEn: "Long video segments",
-    hint: "10 秒以上使用，按 || 自动拆分连续动作阶段，避免一个镜头塞满剧情。",
-    hintEn: "For clips over 10 seconds, split continuous action beats with || so one shot does not carry the whole story.",
+    hint: "适合 10 秒以上的长镜头；超过约 22 秒（532 帧）会自动按 || 拆分连续动作阶段，避免一个镜头塞满剧情。",
+    hintEn: "For long shots over 10 seconds; above ~22 seconds (532 frames) it auto-splits continuous action beats with || so one shot does not carry the whole story.",
     assetHint: "无素材",
     assetHintEn: "No assets",
     split: true,

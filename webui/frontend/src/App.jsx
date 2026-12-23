@@ -485,12 +485,15 @@ export default function App() {
     }
     applyWorkflow(example.workflow || "text");
     const exampleMode = getWorkflow(example.workflow || "text").mode;
+    const examplePrompt = promptLanguage === "en"
+      ? (example.prompt || example.promptZh || "")
+      : (example.promptZh || example.prompt || "");
     setCreative((previous) => ({
       ...previous,
       ...EXAMPLE_MEDIA_RESET,
       ...(example.creative || {}),
       megapixels: normalizeMegapixels(exampleMode, example.creative?.megapixels),
-      prompt: example.prompt || "",
+      prompt: examplePrompt,
       negativePrompt: "",
     }));
     setRefs([]);
@@ -506,7 +509,7 @@ export default function App() {
     window.setTimeout(() => {
       document.querySelector(".creator-panel")?.scrollTo({ top: 0, behavior: "smooth" });
     }, 0);
-  }, [applyWorkflow]);
+  }, [applyWorkflow, promptLanguage]);
 
   const modeInitialized = useRef(false);
   useEffect(() => {
@@ -1425,6 +1428,7 @@ export default function App() {
             refmods={refmods}
             jobs={jobs}
             settings={settings}
+            promptLanguage={promptLanguage}
             initialImport={dramaImport}
             onImportHandled={() => setDramaImport(null)}
             onOpenJob={(jobId) => {

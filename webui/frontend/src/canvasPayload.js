@@ -1,6 +1,9 @@
 // 画布节点的任务载荷构建：复用创作台同一套模型预设选择，输出可直接提交 /api/jobs 的载荷。
 import { alignedResolution, alignFramesUp } from "./api.js";
+import { CANVAS_ASPECTS } from "./canvasModel.js";
 import {
+  findIdeogramModel,
+  isIdeogramModel,
   loraModifierForPrecision,
   quantForPrecision,
   resolveInt4BranchPreset,
@@ -17,6 +20,10 @@ export const CANVAS_STEP_OPTIONS = [
   { value: "6", label: "6 步 · 均衡" },
   { value: "8", label: "8 步 · 画质" },
 ];
+export const CANVAS_VIDEO_SECONDS = [3, 5, 8, 10];
+const CANVAS_STEP_VALUES = new Set(["4", "6", "8"]);
+const IDEOGRAM_RECIPE = { label: "Ideogram 12步", sampler: "euler", cfg: 1, shift: "", knots: "" };
+const IDEOGRAM_STEPS = 12;
 
 function cleanRefs(refs) {
   return (Array.isArray(refs) ? refs : [])
@@ -25,8 +32,8 @@ function cleanRefs(refs) {
 }
 
 function normalizeSteps(value) {
-  const numeric = Number(value);
-  return [4, 6, 8].includes(numeric) ? String(numeric) : "";
+  const text = String(value ?? "").trim();
+  return CANVAS_STEP_VALUES.has(text) ? text : "";
 }
 
 function checkpointName(models, checkpointPath) {
@@ -46,43 +53,120 @@ function pickTextEncoder(models, precision) {
   return (models?.text_encoders || []).find((item) => pattern.test(item.name || "")) || null;
 }
 
+// ---------- 模型按生成模式过滤 ----------
 /**
- * 图片预设：默认走 H3-Image 自动预设；手选 checkpoint 时按模型文件名推断精度并换对应文本编码器，
- * steps 可选 4/6/8（空字符串表示沿用默认）。
+ * 判断一个 checkpoint 属于图片还是视频模型：
+ * - Ideogram 与 h3-image 归为 image；
+ * - fl2va / t2va / ref2va / h3-video 归为 video；
+ * - 无法从文件名判断的返回 ""（两边都保留，避免误隐藏用户自定义模型）。
  */
-export function resolveCanvasImagePreset(models, { checkpoint = "", steps = "" } = {}) {
-  const stepValue = normalizeSteps(steps) || "6";
-  const base = resolveQuickPreset("image", Number(stepValue), models || {}, "int4");
-  const override = String(checkpoint || "").trim();
-  const checkpointPath = override
-    || base.base?.path
-    || (models?.checkpoints || []).find((item) => /image/i.test(item.name))?.path
-    || "";
-  if (!checkpointPath) {
-    throw new Error("没有找到可用的 H3-Image 主模型，请先在模型路径中配置。");
-  }
-  if (!override) {
-    return {
-      ...base,
-      base: base.base || { path: checkpointPath },
-      steps: Number(stepValue),
-    };
-  }
+export function checkpointModeFor(item) {
+  const name = String(item?.name || item?.path || "");
+  if (!name) return "";
+  if (isIdeogramModel(item)) return "image";
+  if (/h3[-_]image|minimax_h3_image/i.test(name)) return "image";
+  if (/fl2v|t2v|ref2v|h3[-_]?video|ref2va|fl2va|t2va/i.test(name)) return "video";
+  if (/h3|minimax/i.test(name)) return "video";
+  return "";
+}
+
+export function filterCheckpointsForMode(checkpoints, mode) {
+  const wanted = mode === "image" ? "image" : "video";
+  return (checkpoints || []).filter((item) => {
+    const kind = checkpointModeFor(item);
+    return !kind || kind === wanted;
+  });
+}
+
+export function isCheckpointAllowedForMode(checkpoint, models, mode) {
+  const path = String(checkpoint || "").trim();
+  if (!path) return true;
+  const item = (models?.checkpoints || []).find((entry) => entry.path === path);
+  if (!item) return false;
+  const kind = checkpointModeFor(item);
+  return !kind || kind === (mode === "image" ? "image" : "video");
+}
+
+/**
+ * 校验并返回「上次使用的生成参数」：模型必须仍存在且适用于该模式，
+ * 步数 / 画幅 / 时长不在合法集合时回退为默认值。
+ */
+export function resolveRememberedOptions(type, stored, models) {
+  const source = stored && typeof stored === "object" ? stored[type] : null;
+  const raw = source && typeof source === "object" ? source : {};
+  const mode = type === "video" ? "video" : "image";
+  const checkpoint = isCheckpointAllowedForMode(raw.checkpoint, models, mode)
+    ? String(raw.checkpoint || "")
+    : "";
+  const steps = normalizeSteps(raw.steps);
+  const defaultAspect = mode === "image" ? "1:1" : "16:9";
+  const aspect = CANVAS_ASPECTS.includes(raw.aspect) ? raw.aspect : defaultAspect;
+  const secondsValue = Number(raw.seconds);
+  const seconds = CANVAS_VIDEO_SECONDS.includes(secondsValue) ? secondsValue : 5;
+  return { checkpoint, steps, aspect, seconds };
+}
+
+function buildIdeogramPreset(models, checkpointPath, explicitSteps) {
   const name = checkpointName(models, checkpointPath);
-  const precision = precisionForCheckpoint(name, base.precision || "int8");
+  const encoder = (models?.text_encoders || []).find((item) => /qwen3vl.*8b/i.test(item.name || ""))
+    || pickTextEncoder(models, "int8");
   return {
-    ...base,
-    base: { ...(base.base || {}), path: checkpointPath, name },
-    precision,
-    textEncoder: pickTextEncoder(models, precision) || base.textEncoder,
-    quant: quantForPrecision(precision),
-    steps: Number(stepValue),
+    kind: "ideogram",
+    base: { path: checkpointPath, name },
+    precision: "int8",
+    recipe: IDEOGRAM_RECIPE,
+    textEncoder: encoder,
+    quant: "",
+    preset: "",
+    steps: Number(explicitSteps) || IDEOGRAM_STEPS,
   };
 }
 
 /**
+ * 图片预设：默认走 H3-Image 自动预设（没有 H3-Image 但有 Ideogram 时回退 Ideogram 12 步）；
+ * 手选 checkpoint 时按模型角色与文件名推断精度，视频模型会被拒绝；steps 可选 4/6/8。
+ */
+export function resolveCanvasImagePreset(models, { checkpoint = "", steps = "" } = {}) {
+  const explicitSteps = normalizeSteps(steps);
+  const stepValue = explicitSteps || "6";
+  const base = resolveQuickPreset("image", Number(stepValue), models || {}, "int4");
+  const override = String(checkpoint || "").trim();
+  if (override) {
+    const item = (models?.checkpoints || []).find((entry) => entry.path === override);
+    if (!item) throw new Error("所选图片模型已不在模型列表中，请重新选择或改回自动。");
+    const kind = checkpointModeFor(item);
+    if (kind && kind !== "image") throw new Error("所选模型仅支持视频生成，不能用于图片。");
+    if (isIdeogramModel(item)) return buildIdeogramPreset(models, override, explicitSteps);
+    const name = item.name || override;
+    const precision = precisionForCheckpoint(name, base.precision || "int8");
+    return {
+      ...base,
+      base: { ...(base.base || {}), path: override, name },
+      precision,
+      textEncoder: pickTextEncoder(models, precision) || base.textEncoder,
+      quant: quantForPrecision(precision),
+      steps: Number(stepValue),
+    };
+  }
+  const h3Path = base.base?.path
+    || (models?.checkpoints || []).find((item) => /image/i.test(item.name || ""))?.path
+    || "";
+  if (h3Path) {
+    return {
+      ...base,
+      base: base.base || { path: h3Path },
+      steps: Number(stepValue),
+    };
+  }
+  const ideogram = findIdeogramModel(models);
+  if (ideogram?.path) return buildIdeogramPreset(models, ideogram.path, explicitSteps);
+  throw new Error("没有找到可用的图片主模型，请先在模型路径中配置。");
+}
+
+/**
  * 视频预设：自动模式优先 INT4 branch 4 步（有配套 LoRA 时），否则 6 步预设；
- * 指定 steps 时按 4/6/8 步预设选择；手选 checkpoint 时不再自动挂 preset/LoRA，避免配方错配。
+ * 指定 steps 时按 4/6/8 步预设选择；手选 checkpoint 时不再自动挂 preset/LoRA，避免配方错配，
+ * 且图片模型（Ideogram / h3-image）会被拒绝。
  */
 export function resolveCanvasVideoPreset(models, mode = "t2va", { checkpoint = "", steps = "" } = {}) {
   const videoMode = mode === "fl2va" || mode === "ref2va" ? mode : "t2va";
@@ -101,25 +185,29 @@ export function resolveCanvasVideoPreset(models, mode = "t2va", { checkpoint = "
   } else {
     preset = resolveQuickPreset(videoMode, Number(requestedSteps), models || {}, "int4");
   }
-  const checkpointPath = override || preset.base?.path || "";
+  if (override) {
+    const item = (models?.checkpoints || []).find((entry) => entry.path === override);
+    if (!item) throw new Error("所选视频模型已不在模型列表中，请重新选择或改回自动。");
+    const kind = checkpointModeFor(item);
+    if (kind && kind !== "video") throw new Error("所选模型仅支持图片生成，不能用于视频。");
+    const name = item.name || override;
+    const precision = precisionForCheckpoint(name, preset.precision || "int4");
+    return {
+      ...preset,
+      base: { ...(preset.base || {}), path: override, name },
+      precision,
+      textEncoder: pickTextEncoder(models, precision) || preset.textEncoder,
+      quant: quantForPrecision(precision),
+      lora: null,
+      preset: "",
+      steps: Number(requestedSteps || preset.steps || 6),
+    };
+  }
+  const checkpointPath = preset.base?.path || "";
   if (!checkpointPath) {
     throw new Error("没有找到可用的视频主模型，请先在模型路径中配置。");
   }
-  if (!override) {
-    return { ...preset, steps: Number(requestedSteps || preset.steps || 6) };
-  }
-  const name = checkpointName(models, checkpointPath);
-  const precision = precisionForCheckpoint(name, preset.precision || "int4");
-  return {
-    ...preset,
-    base: { ...(preset.base || {}), path: checkpointPath, name },
-    precision,
-    textEncoder: pickTextEncoder(models, precision) || preset.textEncoder,
-    quant: quantForPrecision(precision),
-    lora: null,
-    preset: "",
-    steps: Number(requestedSteps || preset.steps || 6),
-  };
+  return { ...preset, steps: Number(requestedSteps || preset.steps || 6) };
 }
 
 export function buildCanvasImagePayload({

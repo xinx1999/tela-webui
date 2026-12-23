@@ -15,12 +15,14 @@ import {
 import { comparePairForJob } from "../src/comparePair.js";
 import {
   addEdge,
+  applyGroupExit,
   buildGroup,
   canConnect,
   createCanvasNode,
   createCanvasProject,
   dissolveGroups,
   duplicateCanvasNode,
+  edgeMidpoint,
   edgePath,
   fitViewport,
   groupBounds,
@@ -34,6 +36,7 @@ import {
   normalizeRect,
   removeNodes,
   screenToWorld,
+  syncGroupGeometry,
   upstreamImageAssets,
   upstreamNodeIds,
   upstreamPrompt,
@@ -343,6 +346,79 @@ test("canvas edges only count as effective for text/image → image/video", () =
   assert.equal(check("i", "g"), false);
   assert.equal(check("missing", "i"), false);
   assert.equal(isEffectiveEdge(null, map), false);
+});
+
+test("canvas edge midpoint sits at bezier t=0.5 between anchors", () => {
+  const from = createCanvasNode("text", 0, 0, { id: "f", width: 200, height: 100 });
+  const to = createCanvasNode("image", 500, 200, { id: "t", width: 300, height: 300 });
+  const mid = edgeMidpoint(from, to);
+  // 起点 (200,50)，终点 (500,350)，控制点水平偏移 max(60, 150)=150
+  assert.equal(mid.x, (200 + 3 * 350 + 3 * 350 + 500) / 8);
+  assert.equal(mid.y, (50 + 3 * 50 + 3 * 350 + 350) / 8);
+  assert.ok(mid.x > 200 && mid.x < 500);
+  assert.ok(mid.y > 50 && mid.y < 350);
+});
+
+test("canvas group stored geometry stays in sync with member bounds", () => {
+  const a = createCanvasNode("text", 0, 0, { id: "a", width: 200, height: 100 });
+  const b = createCanvasNode("image", 300, 40, { id: "b", width: 200, height: 200 });
+  const built = buildGroup([a, b], ["a", "b"], "分组");
+  const group = built.group;
+  const stale = built.nodes.map((node) => (
+    node.id === group.id ? { ...node, x: -999, y: -999, width: 10, height: 10 } : node
+  ));
+  const synced = syncGroupGeometry(stale);
+  const syncedGroup = synced.find(isGroupNode);
+  const bounds = groupBounds([a, b]);
+  assert.equal(syncedGroup.x, bounds.x);
+  assert.equal(syncedGroup.y, bounds.y);
+  assert.equal(syncedGroup.width, bounds.width);
+  assert.equal(syncedGroup.height, bounds.height);
+  // 已同步时返回原数组引用，避免无意义重渲染
+  assert.equal(syncGroupGeometry(synced), synced);
+  // 成员移动后分组坐标自动跟随
+  const moved = synced.map((node) => (node.id === "b" ? { ...node, x: 900 } : node));
+  const after = syncGroupGeometry(moved).find(isGroupNode);
+  assert.equal(after.x, bounds.x);
+  assert.ok(after.width > bounds.width);
+  // 没有分组时原样返回
+  const cards = [a, b];
+  assert.equal(syncGroupGeometry(cards), cards);
+});
+
+test("canvas dragging a member out of a group removes it and drops empty groups", () => {
+  const a = createCanvasNode("text", 0, 0, { id: "a", width: 200, height: 100 });
+  const b = createCanvasNode("image", 300, 40, { id: "b", width: 200, height: 200 });
+  const built = buildGroup([a, b], ["a", "b"], "分组");
+  const project = { ...createCanvasProject("t"), nodes: built.nodes, edges: [] };
+
+  // 小幅移动仍在原分组框内 → 不退出
+  const slight = { ...project, nodes: project.nodes.map((node) => (node.id === "b" ? { ...node, x: 320, y: 50 } : node)) };
+  assert.equal(applyGroupExit(slight, new Set(["b"]), project), slight);
+  // 没移动的成员即使位置在框外也不处理
+  const far = { ...project, nodes: project.nodes.map((node) => (node.id === "b" ? { ...node, x: 1200, y: 700 } : node)) };
+  assert.equal(applyGroupExit(far, new Set(["a"]), project), far);
+  assert.equal(applyGroupExit(far, new Set(), project), far);
+
+  // 拖远：移出分组，分组只剩 a
+  const after = applyGroupExit(far, new Set(["b"]), project);
+  const group = after.nodes.find(isGroupNode);
+  assert.deepEqual(group.group_members, ["a"]);
+  // 再拖走最后一个成员（基线是上一步的项目状态）：空分组被移除
+  const farA = { ...after, nodes: after.nodes.map((node) => (node.id === "a" ? { ...node, x: -900, y: -900 } : node)) };
+  const emptied = applyGroupExit(farA, new Set(["a"]), after);
+  assert.equal(emptied.nodes.filter(isGroupNode).length, 0);
+  assert.deepEqual(emptied.nodes.filter((node) => !isGroupNode(node)).map((node) => node.id), ["a", "b"]);
+
+  // 整组成员一起拖远：两个成员都退出，空分组被移除
+  const bothFar = {
+    ...project,
+    nodes: project.nodes.map((node) => (
+      node.id === "a" ? { ...node, x: 1200, y: 700 } : node.id === "b" ? { ...node, x: 1500, y: 700 } : node
+    )),
+  };
+  const bothOut = applyGroupExit(bothFar, new Set(["a", "b"]), project);
+  assert.equal(bothOut.nodes.filter(isGroupNode).length, 0);
 });
 
 test("megapixel, shortName and upload url helpers", () => {

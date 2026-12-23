@@ -229,6 +229,19 @@ export function edgePath(fromNode, toNode) {
   return `M ${start.x} ${start.y} C ${start.x + distance} ${start.y}, ${end.x - distance} ${end.y}, ${end.x} ${end.y}`;
 }
 
+/** 连线贝塞尔曲线 t=0.5 的中点，用于放置 hover 删除按钮。 */
+export function edgeMidpoint(fromNode, toNode) {
+  const start = nodeAnchor(fromNode, "output");
+  const end = nodeAnchor(toNode, "input");
+  const distance = Math.max(60, Math.abs(end.x - start.x) * 0.5);
+  const control1 = { x: start.x + distance, y: start.y };
+  const control2 = { x: end.x - distance, y: end.y };
+  return {
+    x: (start.x + 3 * control1.x + 3 * control2.x + end.x) / 8,
+    y: (start.y + 3 * control1.y + 3 * control2.y + end.y) / 8,
+  };
+}
+
 /** 从 nodeId 出发沿连线反查所有上游节点 id（由近到远）。 */
 export function upstreamNodeIds(edges, nodeId) {
   const incoming = new Map();
@@ -365,6 +378,79 @@ export function buildGroup(nodes, selectedIds, title = "分组") {
 export function dissolveGroups(nodes, groupIds) {
   const ids = new Set(groupIds || []);
   return (nodes || []).filter((node) => !(isGroupNode(node) && ids.has(node.id)));
+}
+
+function round2(value) {
+  return Math.round(value * 100) / 100;
+}
+
+/**
+ * 把分组节点的存档坐标同步为成员卡片的实时包围盒。
+ * 只在分组坐标确实变化时返回新数组，避免无意义的引用变化影响 React.memo。
+ */
+export function syncGroupGeometry(nodes) {
+  if (!Array.isArray(nodes) || !nodes.length) return nodes;
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  let changed = false;
+  const next = nodes.map((node) => {
+    if (!isGroupNode(node)) return node;
+    const members = (node.group_members || [])
+      .map((id) => byId.get(id))
+      .filter((member) => member && !isGroupNode(member));
+    const bounds = groupBounds(members);
+    if (!bounds) return node;
+    const x = round2(bounds.x);
+    const y = round2(bounds.y);
+    const width = round2(bounds.width);
+    const height = round2(bounds.height);
+    if (node.x === x && node.y === y && node.width === width && node.height === height) return node;
+    changed = true;
+    return { ...node, x, y, width, height };
+  });
+  return changed ? next : nodes;
+}
+
+/**
+ * 拖动成员卡片后检查是否被拖出分组：用「拖动前的分组包围盒」（含内边距与容差）判断，
+ * 成员中心落在旧组框外即视为拖出并从分组移除；分组被清空时连同分组框一起删除。
+ * 组内只有自己时，拖离原位置同样会退出并解散空组。整体拖动分组不走这里（fromGroup）。
+ */
+export function applyGroupExit(project, movedCardIds, baseline = project, margin = 24) {
+  if (!project || !Array.isArray(project.nodes) || !movedCardIds || !movedCardIds.size) return project;
+  const byId = new Map(project.nodes.map((node) => [node.id, node]));
+  const baselineById = new Map(((baseline || project).nodes || []).map((node) => [node.id, node]));
+  let changed = false;
+  const nodes = project.nodes.map((node) => {
+    if (!isGroupNode(node)) return node;
+    const memberIds = (node.group_members || [])
+      .filter((id) => byId.has(id) && !isGroupNode(byId.get(id)));
+    const baseGroup = baselineById.get(node.id);
+    const baseMembers = ((baseGroup?.group_members || node.group_members || []))
+      .map((id) => baselineById.get(id))
+      .filter((member) => member && !isGroupNode(member));
+    const bounds = groupBounds(baseMembers);
+    if (!bounds) return node;
+    const exiting = new Set();
+    for (const memberId of memberIds) {
+      if (!movedCardIds.has(memberId)) continue;
+      const member = byId.get(memberId);
+      const centerX = member.x + member.width / 2;
+      const centerY = member.y + member.height / 2;
+      const inside = centerX >= bounds.x - margin
+        && centerX <= bounds.x + bounds.width + margin
+        && centerY >= bounds.y - margin
+        && centerY <= bounds.y + bounds.height + margin;
+      if (!inside) exiting.add(memberId);
+    }
+    if (!exiting.size) return node;
+    changed = true;
+    return { ...node, group_members: memberIds.filter((id) => !exiting.has(id)) };
+  });
+  if (!changed) return project;
+  return {
+    ...project,
+    nodes: nodes.filter((node) => !(isGroupNode(node) && (!node.group_members || !node.group_members.length))),
+  };
 }
 
 // ---------- 小地图 ----------

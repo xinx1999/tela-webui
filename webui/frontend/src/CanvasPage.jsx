@@ -8,11 +8,13 @@ import {
   CANVAS_MINIMAP_WIDTH,
   CANVAS_NODE_DEFAULTS,
   addEdge,
+  applyGroupExit,
   buildGroup,
   clampNumber,
   createCanvasNode,
   dissolveGroups,
   duplicateCanvasNode,
+  edgeMidpoint,
   edgePath,
   fitViewport,
   groupBounds,
@@ -27,6 +29,7 @@ import {
   patchCanvasNode,
   removeNodes,
   screenToWorld,
+  syncGroupGeometry,
   upstreamPrompt,
   viewportForCenter,
   viewportWorldRect,
@@ -35,12 +38,16 @@ import {
 } from "./canvasModel.js";
 import {
   CANVAS_STEP_OPTIONS,
+  CANVAS_VIDEO_SECONDS,
   buildCanvasImagePayload,
   buildCanvasUpscalePayload,
   buildCanvasVideoPayload,
   canUpscaleAsset,
+  filterCheckpointsForMode,
+  isCheckpointAllowedForMode,
   resolveCanvasImagePreset,
   resolveCanvasVideoPreset,
+  resolveRememberedOptions,
 } from "./canvasPayload.js";
 
 const CANVAS_SAVE_DELAY_MS = 700;
@@ -49,7 +56,7 @@ const CANVAS_RESIZE_MIN = 140;
 const CANVAS_RESIZE_MAX = 4000;
 const LAST_PROJECT_KEY = "tela.canvas.lastProject";
 const MINIMAP_KEY = "tela.canvas.minimap";
-const VIDEO_SECONDS = [3, 5, 8, 10];
+const LAST_OPTIONS_KEY = "tela.canvas.lastOptions";
 const FINAL_JOB_STATUSES = new Set(["completed", "failed", "canceled", "interrupted"]);
 const JOB_STATUS_LABELS = {
   queued: "排队中",
@@ -71,6 +78,31 @@ function writeMinimapPref(visible) {
   } catch {
     // 只记住小地图开关，浏览器存储不可用时忽略。
   }
+}
+
+function readLastOptions() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(LAST_OPTIONS_KEY) || "{}");
+    return raw && typeof raw === "object" ? raw : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeLastOptions(options) {
+  try {
+    localStorage.setItem(LAST_OPTIONS_KEY, JSON.stringify(options || {}));
+  } catch {
+    // 只用于记住上次生成参数，浏览器存储不可用时忽略。
+  }
+}
+
+function groupMembershipSignature(nodes) {
+  return (nodes || [])
+    .filter(isGroupNode)
+    .map((group) => `${group.id}:${(group.group_members || []).join(",")}`)
+    .sort()
+    .join("|");
 }
 
 function readLastProjectId() {
@@ -131,6 +163,8 @@ const CanvasNodeCard = React.memo(function CanvasNodeCard({
   jobLabel,
   jobPercent,
   failedUrl,
+  renaming,
+  renameDraft,
   actionsRef,
 }) {
   const act = () => actionsRef.current || {};
@@ -154,7 +188,40 @@ const CanvasNodeCard = React.memo(function CanvasNodeCard({
     >
       <header className="canvas-node-head">
         <span className={`canvas-node-badge badge-${node.type}`}>{preset.label}</span>
-        <span className="canvas-node-title" title={displayTitle}>{displayTitle}</span>
+        {renaming ? (
+          <input
+            className="canvas-node-title-input"
+            value={renameDraft}
+            maxLength={120}
+            aria-label="卡片名称"
+            autoFocus
+            onFocus={(event) => event.currentTarget.select()}
+            onChange={(event) => act().changeRename?.(event.target.value)}
+            onBlur={() => act().commitRename?.(node)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                event.currentTarget.blur();
+              } else if (event.key === "Escape") {
+                event.preventDefault();
+                act().cancelRename?.();
+              }
+            }}
+            onClick={(event) => event.stopPropagation()}
+            onPointerDown={(event) => event.stopPropagation()}
+          />
+        ) : (
+          <span
+            className="canvas-node-title"
+            title={`${displayTitle}（双击重命名）`}
+            onDoubleClick={(event) => {
+              event.stopPropagation();
+              act().beginRename?.(node, displayTitle);
+            }}
+          >
+            {displayTitle}
+          </span>
+        )}
         <div className="canvas-node-actions">
           {node.type !== "text" ? (
             <button
@@ -316,13 +383,11 @@ const CanvasNodeCard = React.memo(function CanvasNodeCard({
         title="拖动连线到另一张卡片"
         onPointerDown={(event) => act().onConnectPointerDown?.(event, node)}
       />
-      {!editableText ? (
-        <span
-          className="canvas-resize"
-          title="拖动调整卡片大小"
-          onPointerDown={(event) => act().onResizePointerDown?.(event, node)}
-        />
-      ) : null}
+      <span
+        className="canvas-resize"
+        title="拖动调整卡片大小"
+        onPointerDown={(event) => act().onResizePointerDown?.(event, node)}
+      />
     </section>
   );
 }, (previous, next) => (
@@ -332,6 +397,8 @@ const CanvasNodeCard = React.memo(function CanvasNodeCard({
   && previous.jobLabel === next.jobLabel
   && previous.jobPercent === next.jobPercent
   && previous.failedUrl === next.failedUrl
+  && previous.renaming === next.renaming
+  && previous.renameDraft === next.renameDraft
   && previous.actionsRef === next.actionsRef
 ));
 
@@ -359,6 +426,8 @@ export function CanvasPage({
   const [isPanning, setIsPanning] = useState(false);
   const [showMinimap, setShowMinimap] = useState(() => readMinimapPref());
   const [stageSize, setStageSize] = useState({ width: 0, height: 0 });
+  const [renamingNodeId, setRenamingNodeId] = useState("");
+  const [renameDraft, setRenameDraft] = useState("");
   const [, setHistoryTick] = useState(0);
   const [failedMedia, setFailedMedia] = useState({});
 
@@ -378,10 +447,13 @@ export function CanvasPage({
   const selectedIdsRef = useRef([]);
   const selectedEdgeIdRef = useRef("");
   const nodeActionsRef = useRef({});
+  const skipRenameCommitRef = useRef(false);
+  const lastOptionsRef = useRef(null);
   const initializedRef = useRef(false);
 
   selectedIdsRef.current = selectedIds;
   selectedEdgeIdRef.current = selectedEdgeId;
+  if (lastOptionsRef.current === null) lastOptionsRef.current = readLastOptions();
 
   const jobById = useMemo(() => {
     const map = new Map();
@@ -419,9 +491,12 @@ export function CanvasPage({
       history.future = [];
       setHistoryTick((value) => value + 1);
     }
-    projectRef.current = next;
-    setProject(next);
-    return next;
+    // 分组框坐标始终跟随成员包围盒，保证框选、适应视图与落盘数据一致。
+    const syncedNodes = next.nodes ? syncGroupGeometry(next.nodes) : next.nodes;
+    const finalNext = syncedNodes === next.nodes ? next : { ...next, nodes: syncedNodes };
+    projectRef.current = finalNext;
+    setProject(finalNext);
+    return finalNext;
   }, []);
 
   const pushHistorySnapshot = useCallback((snapshot) => {
@@ -574,6 +649,8 @@ export function CanvasPage({
     setPicker(null);
     setBusyNodeId("");
     setFailedMedia({});
+    setRenamingNodeId("");
+    setRenameDraft("");
     textBaselineRef.current = null;
     wheelBaselineRef.current = null;
     skipSaveRef.current = true;
@@ -587,9 +664,10 @@ export function CanvasPage({
       writeLastProjectId("");
       return;
     }
-    projectRef.current = target;
-    savedSnapshotRef.current = target;
-    setProject(target);
+    const normalized = target.nodes ? { ...target, nodes: syncGroupGeometry(target.nodes) } : target;
+    projectRef.current = normalized;
+    savedSnapshotRef.current = normalized;
+    setProject(normalized);
     setProjectId(target.id);
     setTitleDraft(target.title || "未命名画布");
     setSaveState({ status: "saved", error: "" });
@@ -781,7 +859,24 @@ export function CanvasPage({
       selectedIdsRef.current = next;
       setSelectedEdgeId("");
       selectedEdgeIdRef.current = "";
-    } else if (drag.kind === "nodes" || drag.kind === "resize") {
+    } else if (drag.kind === "nodes") {
+      if (drag.moved) {
+        pushHistorySnapshot(drag.baseline);
+        // 拖的是单张/多张卡片（不是分组整体）时，检查是否被拖出了所属分组。
+        if (!drag.fromGroup) {
+          const movedCardIds = new Set(drag.positions.keys());
+          const before = projectRef.current;
+          if (before) {
+            const next = applyGroupExit(before, movedCardIds, drag.baseline);
+            if (next !== before) {
+              const membershipChanged = groupMembershipSignature(before.nodes) !== groupMembershipSignature(next.nodes);
+              mutateProject(next, { record: false });
+              if (membershipChanged) toast("卡片已移出分组。", "success", 2600);
+            }
+          }
+        }
+      }
+    } else if (drag.kind === "resize") {
       if (drag.moved) pushHistorySnapshot(drag.baseline);
     } else if (drag.kind === "minimap") {
       if (drag.moved) pushHistorySnapshot(drag.baseline);
@@ -945,6 +1040,7 @@ export function CanvasPage({
       positions,
       baseline: current,
       moved: false,
+      fromGroup: false,
     };
   };
 
@@ -1021,6 +1117,7 @@ export function CanvasPage({
       positions,
       baseline: current,
       moved: false,
+      fromGroup: true,
     };
   };
 
@@ -1063,6 +1160,48 @@ export function CanvasPage({
     if (baseline && baseline !== projectRef.current) pushHistorySnapshot(baseline);
   };
 
+  // ---------- 卡片改名 ----------
+  const beginRename = (node, currentTitle) => {
+    skipRenameCommitRef.current = false;
+    setRenamingNodeId(node.id);
+    setRenameDraft(currentTitle || "");
+  };
+
+  const changeRename = (value) => {
+    setRenameDraft(value);
+  };
+
+  const cancelRename = () => {
+    skipRenameCommitRef.current = true;
+    setRenamingNodeId("");
+    setRenameDraft("");
+  };
+
+  const commitRename = (node) => {
+    if (skipRenameCommitRef.current) {
+      skipRenameCommitRef.current = false;
+      setRenamingNodeId("");
+      return;
+    }
+    const current = projectRef.current;
+    setRenamingNodeId("");
+    if (!current) return;
+    const target = current.nodes.find((item) => item.id === node.id);
+    if (!target) {
+      setRenameDraft("");
+      return;
+    }
+    const value = renameDraft.trim();
+    const nextTitle = value || CANVAS_NODE_DEFAULTS[target.type]?.title || "";
+    setRenameDraft("");
+    if (nextTitle !== (target.title || "")) {
+      mutateProject((previous) => (previous ? {
+        ...previous,
+        nodes: patchCanvasNode(previous.nodes, target.id, { title: nextTitle }),
+      } : previous));
+    }
+  };
+
   // ---------- 节点与项目操作 ----------
   const viewportCenter = () => {
     const current = projectRef.current;
@@ -1092,6 +1231,34 @@ export function CanvasPage({
     }
   };
 
+  // 记住上次使用的生成参数（模型/步数/画幅/时长），新建图片、视频卡片时沿用。
+  const rememberOptions = (type, options) => {
+    if (type !== "image" && type !== "video") return;
+    const stored = lastOptionsRef.current || {};
+    const next = {
+      ...stored,
+      [type]: {
+        checkpoint: options?.checkpoint || "",
+        steps: options?.steps || "",
+        aspect: options?.aspect || "",
+        seconds: options?.seconds || 5,
+      },
+    };
+    lastOptionsRef.current = next;
+    writeLastOptions(next);
+  };
+
+  const defaultNodeOptions = (type) => {
+    const remembered = resolveRememberedOptions(type, lastOptionsRef.current, models);
+    return {
+      aspect: remembered.aspect,
+      seconds: type === "video" ? remembered.seconds : 5,
+      video_mode: "t2va",
+      checkpoint: remembered.checkpoint,
+      steps: remembered.steps,
+    };
+  };
+
   // 新卡片优先放在当前选中卡片右侧，形成从左到右的流程；没有选中时放到视口中心。
   const nextNodePosition = (preset) => {
     const current = projectRef.current;
@@ -1112,7 +1279,8 @@ export function CanvasPage({
   const addBlankNode = (type) => {
     const preset = CANVAS_NODE_DEFAULTS[type] || CANVAS_NODE_DEFAULTS.text;
     const position = nextNodePosition(preset);
-    const node = createCanvasNode(type, position.x, position.y);
+    const extras = type === "image" || type === "video" ? { options: defaultNodeOptions(type) } : {};
+    const node = createCanvasNode(type, position.x, position.y, extras);
     spawnNodes([node]);
     if (type === "image" || type === "video") {
       setGenNodeId(node.id);
@@ -1168,6 +1336,7 @@ export function CanvasPage({
         title: item.name || "",
         asset: adoptedToAsset(item, media),
         job_status: "completed",
+        options: defaultNodeOptions(media),
       }
     ));
     spawnNodes(created);
@@ -1229,7 +1398,7 @@ export function CanvasPage({
           media,
           origin.x + (index % 4) * (preset.width + 24),
           origin.y + Math.floor(index / 4) * (preset.height + 24),
-          { title: asset.name, asset, job_status: "completed" }
+          { title: asset.name, asset, job_status: "completed", options: defaultNodeOptions(media) }
         ));
       } catch (error) {
         toast(`${file.name}：${error.message}`, "error", 6500);
@@ -1289,6 +1458,11 @@ export function CanvasPage({
   };
 
   const updateGenOption = (nodeId, patch) => {
+    const current = projectRef.current;
+    const target = current?.nodes.find((node) => node.id === nodeId);
+    if (target && (target.type === "image" || target.type === "video")) {
+      rememberOptions(target.type, { ...(target.options || {}), ...patch });
+    }
     mutateProject((previous) => (previous ? {
       ...previous,
       nodes: patchCanvasNode(previous.nodes, nodeId, (node) => ({
@@ -1454,6 +1628,7 @@ export function CanvasPage({
           job_id: job.id,
           job_status: job.status || "queued",
           options: {
+            ...defaultNodeOptions(media),
             aspect: source.options?.aspect || (media === "image" ? "1:1" : "16:9"),
             seconds: source.options?.seconds || 5,
             video_mode: "t2va",
@@ -1606,6 +1781,17 @@ export function CanvasPage({
     selectedIdsRef.current = [];
     toast("已解散分组，卡片保留。", "success", 3200);
   }, [mutateProject]);
+
+  const deleteEdge = (edgeId) => {
+    mutateProject((previous) => (previous ? {
+      ...previous,
+      edges: previous.edges.filter((edge) => edge.id !== edgeId),
+    } : previous));
+    if (selectedEdgeIdRef.current === edgeId) {
+      setSelectedEdgeId("");
+      selectedEdgeIdRef.current = "";
+    }
+  };
 
   const deleteSelectedEdge = useCallback(() => {
     const edgeId = selectedEdgeIdRef.current;
@@ -1849,6 +2035,15 @@ export function CanvasPage({
     }
   }, [genNode, genVideoFrameMode, models]);
 
+  const genCheckpointOptions = useMemo(
+    () => filterCheckpointsForMode(models?.checkpoints || [], genNode?.type === "image" ? "image" : "video"),
+    [models, genNode?.type]
+  );
+  const genCheckpointMismatch = Boolean(
+    genNode?.options?.checkpoint
+    && !isCheckpointAllowedForMode(genNode.options.checkpoint, models, genNode.type === "image" ? "image" : "video")
+  );
+
   const canUndo = historyRef.current.past.length > 0;
   const canRedo = historyRef.current.future.length > 0;
   const zoom = viewport.zoom || 1;
@@ -1908,6 +2103,10 @@ export function CanvasPage({
     },
     beginTextEdit,
     endTextEdit,
+    beginRename,
+    changeRename,
+    commitRename,
+    cancelRename,
     mediaError: (url) => setFailedMedia((previous) => ({ ...previous, [url]: true })),
   };
 
@@ -2045,6 +2244,7 @@ export function CanvasPage({
                   const to = nodeMap.get(edge.to);
                   if (!from || !to) return null;
                   const d = edgePath(from, to);
+                  const mid = edgeMidpoint(from, to);
                   const active = selectedEdgeId === edge.id;
                   const related = selectedSet.has(edge.from) || selectedSet.has(edge.to);
                   const inert = !isEffectiveEdge(edge, nodeMap);
@@ -2071,6 +2271,19 @@ export function CanvasPage({
                         }}
                       />
                       <path className="canvas-edge-line" d={d} />
+                      <g
+                        className="canvas-edge-delete"
+                        transform={`translate(${mid.x} ${mid.y})`}
+                        onPointerDown={(event) => event.stopPropagation()}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          deleteEdge(edge.id);
+                        }}
+                      >
+                        <title>删除连线</title>
+                        <circle r="11" className="canvas-edge-delete-bg" />
+                        <path d="M -4 -4 L 4 4 M 4 -4 L -4 4" className="canvas-edge-delete-icon" />
+                      </g>
                     </g>
                   );
                 })}
@@ -2092,6 +2305,8 @@ export function CanvasPage({
                     jobLabel={jobState?.label || ""}
                     jobPercent={jobState?.percent != null ? String(jobState.percent) : ""}
                     failedUrl={Boolean(node.asset?.url && failedMedia[node.asset.url])}
+                    renaming={renamingNodeId === node.id}
+                    renameDraft={renamingNodeId === node.id ? renameDraft : ""}
                     actionsRef={nodeActionsRef}
                   />
                 );
@@ -2284,11 +2499,16 @@ export function CanvasPage({
                       aria-label="生成模型"
                     >
                       <option value="">自动 · {genAutoModelLabel}</option>
-                      {(models?.checkpoints || []).map((item) => (
+                      {genCheckpointOptions.map((item) => (
                         <option key={item.path || item.name} value={item.path || ""}>
                           {shortName(item.name || item.path, 34)}
                         </option>
                       ))}
+                      {genCheckpointMismatch ? (
+                        <option value={genNode.options?.checkpoint || ""}>
+                          {shortName(genNode.options?.checkpoint || "", 30)}（不适用于当前模式）
+                        </option>
+                      ) : null}
                     </select>
                   </label>
                   <label>
@@ -2326,7 +2546,7 @@ export function CanvasPage({
                         onChange={(event) => updateGenOption(genNode.id, { seconds: Number(event.target.value) || 5 })}
                         aria-label="时长"
                       >
-                        {VIDEO_SECONDS.map((seconds) => (
+                        {CANVAS_VIDEO_SECONDS.map((seconds) => (
                           <option key={seconds} value={seconds}>{seconds} 秒</option>
                         ))}
                       </select>

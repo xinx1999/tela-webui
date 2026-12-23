@@ -286,10 +286,16 @@ function ratioText(width, height) {
   return `${w / divisor}:${h / divisor}`;
 }
 
-function legacyShot(shot) {
+function localizedExampleText(english, chinese, language = "en") {
+  const en = String(english || "").trim();
+  const zh = String(chinese || "").trim();
+  return language === "zh" ? (zh || en) : (en || zh);
+}
+
+function legacyShot(shot, language = "en") {
   return {
     id: dramaId("shot"),
-    prompt: text(shot?.prompt, 4000),
+    prompt: text(localizedExampleText(shot?.prompt, shot?.promptZh, language), 4000),
     seconds: Math.max(
       0.2,
       Number(shot?.seconds) || (Number(shot?.frames) || 120) / 24 || 5
@@ -310,16 +316,17 @@ function legacyShot(shot) {
   };
 }
 
-export function projectFromExample(example, models, precision = "int4") {
+export function projectFromExample(example, models, precision = "int4", language = "en") {
   const creative = example?.creative || {};
   const project = createDramaProject({
     title: example?.title || "示例短剧",
     models,
     precision: creative.precision || precision,
   });
+  const examplePrompt = localizedExampleText(example?.prompt, example?.promptZh, language);
   project.style = example?.workflow === "extend"
     ? ""
-    : text(example?.prompt || project.style);
+    : text(examplePrompt || project.style);
   project.aspect = creative.aspect || project.aspect;
   project.megapixels = normalizeMegapixels(
     "t2va",
@@ -333,13 +340,13 @@ export function projectFromExample(example, models, precision = "int4") {
   const sourceShots = Array.isArray(example?.storyboard)
     ? example.storyboard
     : Array.isArray(creative.storyboard) ? creative.storyboard : [];
-  project.shots = sourceShots.map(legacyShot);
+  project.shots = sourceShots.map((shot) => legacyShot(shot, language));
 
   if (example?.workflow === "extend" || creative.extendClip || creative.extendFrames) {
     const frames = Number(creative.frames) || 124;
     project.extensions = [{
       ...createExtension(),
-      prompt: text(example?.prompt, 4000),
+      prompt: text(examplePrompt, 4000),
       seconds: Math.max(0.2, frames / 24),
       status: "draft",
     }];
