@@ -1,0 +1,425 @@
+// 无限画布纯函数：视口变换、节点几何、连线与上下游计算，便于独立测试。
+export const CANVAS_MIN_ZOOM = 0.1;
+export const CANVAS_MAX_ZOOM = 4;
+export const CANVAS_NODE_MIN = 80;
+export const CANVAS_NODE_MAX = 4000;
+
+export const CANVAS_NODE_DEFAULTS = {
+  text: { width: 300, height: 190, title: "文本", label: "文本" },
+  image: { width: 320, height: 320, title: "图片", label: "图片" },
+  video: { width: 320, height: 270, title: "视频", label: "视频" },
+  group: { width: 400, height: 300, title: "分组", label: "分组" },
+};
+export const CANVAS_MINIMAP_WIDTH = 190;
+export const CANVAS_MINIMAP_HEIGHT = 130;
+export const CANVAS_GROUP_PADDING = 30;
+
+export const CANVAS_ASPECTS = ["9:16", "16:9", "1:1", "4:3", "3:4", "3:2", "2:3", "21:9"];
+
+export function canvasId(prefix = "node") {
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export function clampNumber(value, low, high, fallback = low) {
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) return fallback;
+  return Math.min(high, Math.max(low, numeric));
+}
+
+export function clampZoom(value) {
+  return clampNumber(value, CANVAS_MIN_ZOOM, CANVAS_MAX_ZOOM, 1);
+}
+
+export function createCanvasProject(title = "未命名画布") {
+  return {
+    schema: 1,
+    id: "",
+    title,
+    viewport: { x: 0, y: 0, zoom: 1 },
+    nodes: [],
+    edges: [],
+  };
+}
+
+export function createCanvasNode(type, x, y, extras = {}) {
+  const preset = CANVAS_NODE_DEFAULTS[type] || CANVAS_NODE_DEFAULTS.text;
+  const normalizedType = CANVAS_NODE_DEFAULTS[type] ? type : "text";
+  const node = {
+    id: canvasId("node"),
+    type: normalizedType,
+    title: extras.title || preset.title,
+    x: Math.round(Number(x) || 0),
+    y: Math.round(Number(y) || 0),
+    width: preset.width,
+    height: preset.height,
+    text: "",
+    prompt: "",
+    job_id: "",
+    job_status: "",
+    error: "",
+    options: {
+      aspect: normalizedType === "image" ? "1:1" : "16:9",
+      seconds: 5,
+      video_mode: "t2va",
+    },
+    ...extras,
+  };
+  if (normalizedType === "image" || normalizedType === "video") {
+    node.asset = extras.asset || {
+      kind: "job",
+      media: normalizedType === "video" ? "video" : "image",
+      path: "",
+      url: "",
+      name: "",
+      source_job_id: "",
+    };
+  }
+  if (normalizedType === "group") {
+    node.group_members = Array.isArray(extras.group_members) ? extras.group_members : [];
+  }
+  return node;
+}
+
+/** 把容器内坐标换算成画布世界坐标。rect 为容器 getBoundingClientRect()。 */
+export function screenToWorld(clientX, clientY, rect, viewport) {
+  const zoom = clampZoom(viewport?.zoom);
+  return {
+    x: (clientX - rect.left - (Number(viewport?.x) || 0)) / zoom,
+    y: (clientY - rect.top - (Number(viewport?.y) || 0)) / zoom,
+  };
+}
+
+/** 以容器内某个锚点（一般指鼠标位置）为中心缩放，保持锚点下的世界坐标不动。 */
+export function zoomViewportAt(viewport, anchorX, anchorY, nextZoom) {
+  const current = clampZoom(viewport?.zoom);
+  const zoom = clampZoom(nextZoom);
+  const worldX = (anchorX - (Number(viewport?.x) || 0)) / current;
+  const worldY = (anchorY - (Number(viewport?.y) || 0)) / current;
+  return {
+    x: Math.round((anchorX - worldX * zoom) * 100) / 100,
+    y: Math.round((anchorY - worldY * zoom) * 100) / 100,
+    zoom: Math.round(zoom * 10000) / 10000,
+  };
+}
+
+export function nodeBounds(nodes) {
+  if (!Array.isArray(nodes) || !nodes.length) return null;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const node of nodes) {
+    minX = Math.min(minX, node.x);
+    minY = Math.min(minY, node.y);
+    maxX = Math.max(maxX, node.x + node.width);
+    maxY = Math.max(maxY, node.y + node.height);
+  }
+  return { minX, minY, maxX, maxY };
+}
+
+/** 把所有节点装进当前视口；没有节点时回到默认视图。 */
+export function fitViewport(nodes, width, height, padding = 80) {
+  const bounds = nodeBounds(nodes);
+  if (!bounds || width <= 0 || height <= 0) return { x: 0, y: 0, zoom: 1 };
+  const contentWidth = Math.max(1, bounds.maxX - bounds.minX);
+  const contentHeight = Math.max(1, bounds.maxY - bounds.minY);
+  const zoom = clampNumber(
+    Math.min((width - padding * 2) / contentWidth, (height - padding * 2) / contentHeight),
+    CANVAS_MIN_ZOOM,
+    1,
+    1
+  );
+  return {
+    x: Math.round(((width - contentWidth * zoom) / 2 - bounds.minX * zoom) * 100) / 100,
+    y: Math.round(((height - contentHeight * zoom) / 2 - bounds.minY * zoom) * 100) / 100,
+    zoom: Math.round(zoom * 10000) / 10000,
+  };
+}
+
+export function normalizeRect(a, b) {
+  return {
+    x1: Math.min(a.x, b.x),
+    y1: Math.min(a.y, b.y),
+    x2: Math.max(a.x, b.x),
+    y2: Math.max(a.y, b.y),
+  };
+}
+
+/** 返回与框选矩形相交（而非被完全包住）的节点 id，和常见画布工具一致。 */
+export function nodesInRect(nodes, rect) {
+  if (!rect) return [];
+  return (nodes || [])
+    .filter((node) => (
+      node.x < rect.x2
+      && node.x + node.width > rect.x1
+      && node.y < rect.y2
+      && node.y + node.height > rect.y1
+    ))
+    .map((node) => node.id);
+}
+
+export function wouldCreateCycle(edges, from, to) {
+  if (!from || !to) return true;
+  if (from === to) return true;
+  const adjacency = new Map();
+  for (const edge of edges || []) {
+    if (!adjacency.has(edge.from)) adjacency.set(edge.from, []);
+    adjacency.get(edge.from).push(edge.to);
+  }
+  const queue = [to];
+  const visited = new Set([to]);
+  while (queue.length) {
+    const current = queue.shift();
+    if (current === from) return true;
+    for (const next of adjacency.get(current) || []) {
+      if (!visited.has(next)) {
+        visited.add(next);
+        queue.push(next);
+      }
+    }
+  }
+  return false;
+}
+
+export function canConnect(edges, from, to) {
+  if (!from || !to || from === to) return false;
+  if ((edges || []).some((edge) => edge.from === from && edge.to === to)) return false;
+  return !wouldCreateCycle(edges, from, to);
+}
+
+export function addEdge(edges, from, to) {
+  if (!canConnect(edges, from, to)) return null;
+  return [...(edges || []), { id: canvasId("edge"), from, to }];
+}
+
+/** 删除节点时同步清掉挂在它们身上的连线。 */
+export function removeNodes(project, nodeIds) {
+  const ids = new Set(nodeIds || []);
+  if (!ids.size) return project;
+  return {
+    ...project,
+    nodes: (project.nodes || []).filter((node) => !ids.has(node.id)),
+    edges: (project.edges || []).filter((edge) => !ids.has(edge.from) && !ids.has(edge.to)),
+  };
+}
+
+export function duplicateCanvasNode(node, offset = 36) {
+  if (!node) return null;
+  return {
+    ...node,
+    id: canvasId("node"),
+    title: node.title ? `${node.title} 副本` : "",
+    x: node.x + offset,
+    y: node.y + offset,
+    options: { ...(node.options || {}) },
+    ...(node.asset ? { asset: { ...node.asset } } : {}),
+  };
+}
+
+/** 节点某条边的锚点（世界坐标）：输出在右中，输入在左中。 */
+export function nodeAnchor(node, side) {
+  if (side === "input") return { x: node.x, y: node.y + node.height / 2 };
+  return { x: node.x + node.width, y: node.y + node.height / 2 };
+}
+
+export function edgePath(fromNode, toNode) {
+  const start = nodeAnchor(fromNode, "output");
+  const end = nodeAnchor(toNode, "input");
+  const distance = Math.max(60, Math.abs(end.x - start.x) * 0.5);
+  return `M ${start.x} ${start.y} C ${start.x + distance} ${start.y}, ${end.x - distance} ${end.y}, ${end.x} ${end.y}`;
+}
+
+/** 从 nodeId 出发沿连线反查所有上游节点 id（由近到远）。 */
+export function upstreamNodeIds(edges, nodeId) {
+  const incoming = new Map();
+  for (const edge of edges || []) {
+    if (!incoming.has(edge.to)) incoming.set(edge.to, []);
+    incoming.get(edge.to).push(edge.from);
+  }
+  const result = [];
+  const visited = new Set([nodeId]);
+  const queue = [...(incoming.get(nodeId) || [])];
+  while (queue.length) {
+    const current = queue.shift();
+    if (visited.has(current)) continue;
+    visited.add(current);
+    result.push(current);
+    for (const next of incoming.get(current) || []) {
+      if (!visited.has(next)) queue.push(next);
+    }
+  }
+  return result;
+}
+
+/** 上游文本节点拼接成提示词；按节点位置从上到下排列，避免依赖连线顺序。 */
+export function upstreamPrompt(nodes, edges, nodeId) {
+  const ids = new Set(upstreamNodeIds(edges, nodeId));
+  return (nodes || [])
+    .filter((node) => ids.has(node.id) && node.type === "text")
+    .sort((a, b) => (a.y - b.y) || (a.x - b.x))
+    .map((node) => String(node.text || "").trim())
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+/** 上游图片节点里「已经落在 uploads 里的素材」，可直接作为生成参考。 */
+export function upstreamImageAssets(nodes, edges, nodeId) {
+  const byId = new Map((nodes || []).map((node) => [node.id, node]));
+  return upstreamNodeIds(edges, nodeId)
+    .map((id) => byId.get(id))
+    .filter((node) => node && node.type === "image" && node.asset && node.asset.media === "image")
+    .map((node) => node.asset);
+}
+
+export function patchCanvasNode(nodes, nodeId, patch) {
+  return (nodes || []).map((node) => (
+    node.id === nodeId
+      ? { ...node, ...(typeof patch === "function" ? patch(node) : patch) }
+      : node
+  ));
+}
+
+// ---------- 分组 ----------
+export function isGroupNode(node) {
+  return node?.type === "group";
+}
+
+/** 一组成员卡片的包围盒（含内边距）；没有成员时返回 null。 */
+export function groupBounds(memberNodes, padding = CANVAS_GROUP_PADDING) {
+  const bounds = nodeBounds((memberNodes || []).filter((node) => node && !isGroupNode(node)));
+  if (!bounds) return null;
+  let minX = bounds.minX;
+  let minY = bounds.minY;
+  let maxX = bounds.maxX;
+  let maxY = bounds.maxY;
+  // 给分组标题条留出顶部空间。
+  minY -= padding + 18;
+  minX -= padding;
+  maxX += padding;
+  maxY += padding;
+  return {
+    x: minX,
+    y: minY,
+    width: Math.max(120, maxX - minX),
+    height: Math.max(80, maxY - minY),
+  };
+}
+
+export function groupMembersOf(group, nodes) {
+  if (!isGroupNode(group)) return [];
+  const map = new Map((nodes || []).map((node) => [node.id, node]));
+  return (group.group_members || [])
+    .map((id) => map.get(id))
+    .filter((node) => node && !isGroupNode(node));
+}
+
+/** 把选中的卡片（或选中分组里的卡片）收进一个新分组；返回 {group, nodes} 或 null。 */
+export function buildGroup(nodes, selectedIds, title = "分组") {
+  const byId = new Map((nodes || []).map((node) => [node.id, node]));
+  const memberIds = [];
+  for (const id of selectedIds || []) {
+    const node = byId.get(id);
+    if (!node) continue;
+    const ids = isGroupNode(node) ? (node.group_members || []) : [node.id];
+    for (const memberId of ids) {
+      const member = byId.get(memberId);
+      if (member && !isGroupNode(member) && !memberIds.includes(memberId)) memberIds.push(memberId);
+    }
+  }
+  if (!memberIds.length) return null;
+  const bounds = groupBounds(memberIds.map((id) => byId.get(id)));
+  const group = createCanvasNode("group", bounds.x, bounds.y, {
+    title,
+    width: bounds.width,
+    height: bounds.height,
+    group_members: memberIds,
+  });
+  const memberSet = new Set(memberIds);
+  const remaining = (nodes || [])
+    .map((node) => {
+      if (!isGroupNode(node)) return node;
+      // 成员被收进新分组后从旧分组移除；旧分组被清空则丢弃。
+      const left = (node.group_members || []).filter((id) => !memberSet.has(id));
+      return { ...node, group_members: left };
+    })
+    .filter((node) => !isGroupNode(node) || node.group_members.length > 0);
+  return { group, nodes: [...remaining, group] };
+}
+
+/** 解散分组只移除分组框，成员卡片保留。 */
+export function dissolveGroups(nodes, groupIds) {
+  const ids = new Set(groupIds || []);
+  return (nodes || []).filter((node) => !(isGroupNode(node) && ids.has(node.id)));
+}
+
+// ---------- 小地图 ----------
+/** 当前视口对应的世界坐标矩形。 */
+export function viewportWorldRect(viewport, width, height) {
+  const zoom = clampZoom(viewport?.zoom);
+  const x = -(Number(viewport?.x) || 0) / zoom;
+  const y = -(Number(viewport?.y) || 0) / zoom;
+  return {
+    x: x || 0,
+    y: y || 0,
+    width: Math.max(1, (Number(width) || 0) / zoom),
+    height: Math.max(1, (Number(height) || 0) / zoom),
+  };
+}
+
+/** 让指定世界坐标点落在视口正中央（保持当前缩放）。 */
+export function viewportForCenter(worldPoint, width, height, zoom) {
+  const nextZoom = clampZoom(zoom);
+  return {
+    x: (Math.round(((Number(width) || 0) / 2 - worldPoint.x * nextZoom) * 100) / 100) || 0,
+    y: (Math.round(((Number(height) || 0) / 2 - worldPoint.y * nextZoom) * 100) / 100) || 0,
+    zoom: Math.round(nextZoom * 10000) / 10000,
+  };
+}
+
+/**
+ * 小地图布局：把「所有卡片 + 当前视口」并集适配进 mapWidth×mapHeight。
+ * 返回的 scale/offset 用于 world → map 的线性变换：map = offset + (world - origin) * scale。
+ */
+export function minimapLayout(nodes, viewRect, mapWidth, mapHeight, padding = 8) {
+  const bounds = nodeBounds((nodes || []).filter((node) => !isGroupNode(node)));
+  const rects = [];
+  if (bounds) rects.push(bounds);
+  if (viewRect) {
+    rects.push({
+      minX: viewRect.x,
+      minY: viewRect.y,
+      maxX: viewRect.x + viewRect.width,
+      maxY: viewRect.y + viewRect.height,
+    });
+  }
+  if (!rects.length) {
+    return { scale: 1, offsetX: padding, offsetY: padding, originX: 0, originY: 0, width: mapWidth, height: mapHeight };
+  }
+  const minX = Math.min(...rects.map((rect) => rect.minX));
+  const minY = Math.min(...rects.map((rect) => rect.minY));
+  const maxX = Math.max(...rects.map((rect) => rect.maxX));
+  const maxY = Math.max(...rects.map((rect) => rect.maxY));
+  const spanX = Math.max(1, maxX - minX);
+  const spanY = Math.max(1, maxY - minY);
+  const scale = Math.min(
+    (mapWidth - padding * 2) / spanX,
+    (mapHeight - padding * 2) / spanY
+  );
+  const offsetX = padding + (mapWidth - padding * 2 - spanX * scale) / 2 - minX * scale;
+  const offsetY = padding + (mapHeight - padding * 2 - spanY * scale) / 2 - minY * scale;
+  return { scale, offsetX, offsetY, originX: 0, originY: 0, width: mapWidth, height: mapHeight };
+}
+
+export function worldToMinimap(x, y, layout) {
+  return {
+    x: layout.offsetX + x * layout.scale,
+    y: layout.offsetY + y * layout.scale,
+  };
+}
+
+export function minimapToWorld(mx, my, layout) {
+  return {
+    x: (mx - layout.offsetX) / layout.scale,
+    y: (my - layout.offsetY) / layout.scale,
+  };
+}

@@ -136,6 +136,7 @@ from .llm_vram import (
     status_local_llms,
     unload_local_llms,
 )
+from .canvas import CanvasProjectStore
 from .drama import (
     _drama_text,
     _extract_json_array,
@@ -1845,6 +1846,7 @@ class App:
         self.jobs = JobManager(self.settings)
         self.drama = DramaProjectStore()
         self.drama_series = DramaSeriesStore()
+        self.canvas = CanvasProjectStore()
         self._drama_ids_cache: tuple[tuple[int, int], set[str]] | None = None
         self._refmods_cache: tuple[Any, dict[str, Any]] | None = None
         self.jobs.drama_job_ids_provider = self._drama_job_ids
@@ -1937,6 +1939,8 @@ class App:
             visit(list(self.jobs.jobs.values()))
         visit(self.drama.list())
         visit(self.drama_series.list())
+        # 画布项目直接保存上传素材路径；不纳入扫描的话「清理素材缓存」会把画布在用的图删掉。
+        visit(self.canvas.list())
         return names
 
     def uploads_stats(self) -> dict[str, Any]:
@@ -2194,10 +2198,23 @@ class App:
             explicit_segments is not None
             or ai_generate_allows_segments(instruction)
         )
+        source_section_names = ai_prompt_section_names(source_prompt)
         requires_sections = (
             workflow not in {"image", "upscale", "storyboard"}
-            or bool(ai_prompt_section_names(source_prompt))
+            or bool(source_section_names)
         )
+        required_schema = (
+            "reference"
+            if workflow in {"character", "reference"}
+            else ""
+        )
+        require_frame_alignment = workflow == "frames"
+        forbid_sections = (
+            workflow in {"image", "upscale", "storyboard"}
+            and not source_section_names
+        )
+        require_nondiegetic_na = workflow == "edit"
+        forbid_reference_tags = workflow == "frames"
 
         def prepare(
             raw_content: str,
@@ -2241,6 +2258,11 @@ class App:
                 mode=mode,
                 explicit_segments=explicit_segments,
                 require_sections=requires_sections,
+                required_schema=required_schema,
+                require_frame_alignment=require_frame_alignment,
+                forbid_sections=forbid_sections,
+                require_nondiegetic_na=require_nondiegetic_na,
+                forbid_reference_tags=forbid_reference_tags,
             )
             return candidate, issues
 
@@ -2254,6 +2276,33 @@ class App:
         prompt, issues = prepare(content, finish_reason)
         if issues:
             corrections = issues[:8]
+            if workflow in {"character", "reference"} or (
+                {"subject_definitions", "retention_analysis"}
+                & set(source_section_names)
+            ):
+                schema_retry_rule = "参考/换人工作流必须写参考六段式；"
+            elif workflow in {"image", "upscale", "storyboard"} and not source_section_names:
+                schema_retry_rule = (
+                    "图片/风格提示词只输出纯自然语言，不要任何 H3 字段；"
+                )
+            else:
+                schema_retry_rule = "视频工作流写基础三段式；"
+            retry_rules = (
+                schema_retry_rule
+                + "每个 || 分段内的 [Shot N] 各自从 [Shot 1] 重新编号；"
+                + "对白写成 (S1) 加 <d>[语种]台词</d>，不要写成 <S1> 或省略 <d>；"
+                + (
+                    "首尾帧工作流最上方必须有「关键帧对齐」指令行；"
+                    if workflow == "frames"
+                    else ""
+                )
+                + (
+                    "时间码区间必须从 00:00.000 起首尾相接、不重叠，"
+                    "零散动作节点改用 At 00:02.500 写法；"
+                    if workflow not in {"image", "upscale", "storyboard"}
+                    else ""
+                )
+            )
             retry_messages = [
                 *messages,
                 {"role": "assistant", "content": content},
@@ -2265,7 +2314,8 @@ class App:
                         + "。请只重新输出修正后的完整提示词，"
                         "保留参考语法、字段名、用户原意和已有分段内容；"
                         "每个分段字段顺序固定、不缺失、不重复、不留空；"
-                        "不要解释，不要输出前言。"
+                        + retry_rules
+                        + "不要解释，不要输出前言。"
                     ),
                 },
             ]
@@ -2895,6 +2945,14 @@ class WebUIHandler(BaseHTTPRequestHandler):
                 ),
             )
             return
+        if path == "/api/canvas/projects":
+            self._send_json(200, {"projects": self.app.canvas.list()})
+            return
+        canvas_match = re.fullmatch(r"/api/canvas/projects/([^/]+)", path)
+        if canvas_match:
+            project_id = urllib.parse.unquote(canvas_match.group(1))
+            self._send_json(200, self.app.canvas.get(project_id))
+            return
         if path == "/api/drama/projects":
             self._send_json(200, {"projects": self.app.drama.list()})
             return
@@ -3142,6 +3200,14 @@ class WebUIHandler(BaseHTTPRequestHandler):
             position = (query.get("position") or ["first"])[0]
             self._send_json(201, self.app.adopt_job_frame(job_id, position))
             return
+        if path == "/api/canvas/projects":
+            self._send_json(201, self.app.canvas.create(self._read_json()))
+            return
+        canvas_match = re.fullmatch(r"/api/canvas/projects/([^/]+)", path)
+        if canvas_match:
+            project_id = urllib.parse.unquote(canvas_match.group(1))
+            self._send_json(200, self.app.canvas.update(project_id, self._read_json()))
+            return
         if path == "/api/drama/projects":
             self._send_json(201, self.app.drama.create(self._read_json()))
             return
@@ -3314,6 +3380,12 @@ class WebUIHandler(BaseHTTPRequestHandler):
         try:
             self._guard_request(unsafe=True)
             path = urllib.parse.urlsplit(self.path).path
+            canvas_match = re.fullmatch(r"/api/canvas/projects/([^/]+)", path)
+            if canvas_match:
+                self._drain_body()
+                project_id = urllib.parse.unquote(canvas_match.group(1))
+                self._send_json(200, self.app.canvas.delete(project_id))
+                return
             drama_match = re.fullmatch(r"/api/drama/projects/([^/]+)", path)
             if drama_match:
                 self._drain_body()

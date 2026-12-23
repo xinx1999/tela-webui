@@ -15,9 +15,11 @@ import { readRecipes, writeRecipes } from "./RecipeManager.jsx";
 const loadLibraryPage = () => import("./LibraryPage.jsx");
 const loadExamplePage = () => import("./ExamplePage.jsx");
 const loadDramaStudio = () => import("./DramaStudio.jsx");
+const loadCanvasPage = () => import("./CanvasPage.jsx");
 const LibraryPage = lazy(() => loadLibraryPage().then((module) => ({ default: module.LibraryPage })));
 const ExamplePage = lazy(() => loadExamplePage().then((module) => ({ default: module.ExamplePage })));
 const DramaStudio = lazy(() => loadDramaStudio().then((module) => ({ default: module.DramaStudio })));
+const CanvasPage = lazy(() => loadCanvasPage().then((module) => ({ default: module.CanvasPage })));
 const SettingsModal = lazy(() => import("./SettingsModal.jsx").then((module) => ({ default: module.SettingsModal })));
 const AIConfigModal = lazy(() => import("./AIConfigModal.jsx").then((module) => ({ default: module.AIConfigModal })));
 const EngineUpgradeModal = lazy(() => import("./EngineUpgradeModal.jsx").then((module) => ({ default: module.EngineUpgradeModal })));
@@ -167,6 +169,7 @@ export default function App() {
       loadLibraryPage().catch(() => {});
       loadDramaStudio().catch(() => {});
       loadExamplePage().catch(() => {});
+      loadCanvasPage().catch(() => {});
     };
     if (typeof window.requestIdleCallback === "function") {
       idleId = window.requestIdleCallback(preload, { timeout: 2600 });
@@ -179,7 +182,7 @@ export default function App() {
     };
   }, []);
 
-  // 全局快捷键：Ctrl/Cmd+S 保存短剧、/ 聚焦作品库搜索、1-4 切换主视图。
+  // 全局快捷键：Ctrl/Cmd+S 保存短剧、/ 聚焦作品库搜索、1-5 切换主视图。
   useEffect(() => {
     const onKeyDown = (event) => {
       const target = event.target;
@@ -194,7 +197,7 @@ export default function App() {
         return;
       }
       if (typing || event.ctrlKey || event.metaKey || event.altKey) return;
-      if (document.querySelector(".library-modal-backdrop, .asset-picker-backdrop, .modal-backdrop, .examples-modal-backdrop, .compare-backdrop")) return;
+      if (document.querySelector(".library-modal-backdrop, .asset-picker-backdrop, .modal-backdrop, .examples-modal-backdrop, .compare-backdrop, .confirm-backdrop")) return;
       if (event.key === "/" && view === "library") {
         const input = document.querySelector(".library-search input");
         if (input instanceof HTMLInputElement) {
@@ -204,8 +207,8 @@ export default function App() {
         }
         return;
       }
-      if (["1", "2", "3", "4"].includes(event.key)) {
-        const targetView = { "1": "create", "2": "drama", "3": "library", "4": "examples" }[event.key];
+      if (["1", "2", "3", "4", "5"].includes(event.key)) {
+        const targetView = { "1": "create", "2": "drama", "3": "library", "4": "examples", "5": "canvas" }[event.key];
         if (targetView) {
           event.preventDefault();
           setView(targetView);
@@ -1337,7 +1340,7 @@ export default function App() {
   };
 
   const selectedJob = jobs.find((j) => j.id === selectedJobId) || null;
-  const createViewActive = view !== "library" && view !== "examples" && view !== "drama";
+  const createViewActive = view !== "library" && view !== "examples" && view !== "drama" && view !== "canvas";
 
   return (
     <div className="app-shell">
@@ -1430,6 +1433,22 @@ export default function App() {
               loadLogs(jobId).catch(() => {});
               setView("library");
             }}
+          />
+          </Suspense>
+        </div>
+        ) : null}
+        {(visitedViews.has("canvas") || view === "canvas") ? (
+        <div
+          className={`view-layer${view === "canvas" ? " is-active" : ""}`}
+          aria-hidden={view !== "canvas"}
+          inert={view !== "canvas"}
+        >
+          <Suspense fallback={<ViewLoading label="正在加载画布…" />}>
+          <CanvasPage
+            jobs={jobs}
+            models={models}
+            onReuseJob={reuseJob}
+            active={view === "canvas"}
           />
           </Suspense>
         </div>

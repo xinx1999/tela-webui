@@ -33,6 +33,8 @@ DRAMA_PROJECTS_DIR = DATA_DIR / "drama_projects"
 
 DRAMA_SERIES_DIR = DATA_DIR / "drama_series"
 
+CANVAS_PROJECTS_DIR = DATA_DIR / "canvas_projects"
+
 DEFAULT_HOST = "127.0.0.1"
 
 DEFAULT_PORT = 8790

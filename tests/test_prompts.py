@@ -711,6 +711,15 @@ for (const template of WORKFLOW_PROMPT_TEMPLATES) {
     if (output.length > 7000) errors.push(`${template.id} ${language} length ${output.length}`);
     if (/【[^】]*】/.test(output)) errors.push(`${template.id} ${language} literal placeholder`);
     if (/fully_copy|partially_copy/.test(output)) errors.push(`${template.id} ${language} nonstandard retention`);
+    if (/<d>/i.test(output) && !/[（(]\s*S\d+\s*[)）]/.test(output)) {
+      errors.push(`${template.id} ${language} <d> dialogue missing (S1)`);
+    }
+    if (/[（(]\s*S\d+\s*[)）]/.test(output) && !/<d>\s*\[[^\]]+\]/i.test(output)) {
+      errors.push(`${template.id} ${language} speaker marker missing <d>[lang]`);
+    }
+    if (template.workflow === "frames" && !/(关键帧对齐|Keyframe alignment)/i.test(output)) {
+      errors.push(`${template.id} ${language} missing keyframe alignment`);
+    }
     if (language === "en" && /[\u3400-\u9fff\u3000-\u303f\uff00-\uffef]/.test(output)) {
       errors.push(`${template.id} en contains CJK`);
     }
@@ -1117,3 +1126,329 @@ class AiStoryboardTests(unittest.TestCase):
         self.assertEqual(shots[1]["character_ids"], ["character-ling"])
         self.assertEqual(shots[1]["scene_id"], "scene-office")
         self.assertEqual(shots[1]["seconds"], 15.0)
+
+
+class AIWorkflowComplianceTests(unittest.TestCase):
+    BASIC_PROMPT = (
+        "integrated_multimodal_description: [Shot 1] A cat sits by a rainy window.\n\n"
+        "overall_soundscape: Steady rain and soft room tone.\n\n"
+        "non_diegetic_music: N/A"
+    )
+    REFERENCE_PROMPT = (
+        "subject_definitions:\n"
+        "<Picture 1> is a cat with grey fur.\n\n"
+        "summary:\n"
+        "[reference generation] The cat from <Picture 1> sits by a window.\n\n"
+        "retention_analysis:\n"
+        "<Subject 1> (throughout [Shot 1]): fur pattern and eye color "
+        "fully_preserved from <Picture 1>.\n\n"
+        "detailed_description:\n"
+        "[Shot 1] The cat watches rain slide down the glass.\n\n"
+        "overall_soundscape: Steady rain and soft room tone.\n\n"
+        "non_diegetic_music: N/A"
+    )
+
+    @staticmethod
+    def make_ai_prompt_app() -> App:
+        app = App.__new__(App)
+        app.settings = MemorySettings({"ai_model": "test-model"})
+        return app
+
+    def test_reference_workflow_generate_requires_reference_six_sections(self) -> None:
+        messages = build_ai_prompt_messages(
+            {
+                "mode": "generate",
+                "instruction": "Put the person from <Picture 1> into a rainy street",
+                "language": "en",
+                "workflow": "reference",
+                "context": {"aspect": "9:16", "audio": "generate"},
+            }
+        )
+        system = messages[0]["content"]
+        self.assertIn("参考六段式", system)
+        self.assertIn("不要改成基础三段式", system)
+
+        app = self.make_ai_prompt_app()
+        with patch(
+            "webui.server.call_ai_chat",
+            side_effect=[
+                (self.BASIC_PROMPT, {}, "stop"),
+                (self.REFERENCE_PROMPT, {}, "stop"),
+            ],
+        ) as chat:
+            result = app.ai_prompt(
+                {
+                    "mode": "generate",
+                    "instruction": "Put the person from <Picture 1> into a rainy street",
+                    "language": "en",
+                    "workflow": "reference",
+                    "context": {"aspect": "9:16", "audio": "generate"},
+                }
+            )
+        self.assertEqual(result["prompt"], self.REFERENCE_PROMPT)
+        self.assertEqual(chat.call_count, 2)
+        retry_message = chat.call_args_list[1].args[1][-1]["content"]
+        self.assertIn("subject_definitions", retry_message)
+        self.assertIn("参考六段式", retry_message)
+
+    def test_character_workflow_generate_requires_reference_schema(self) -> None:
+        issues = ai_prompt_validation_issues(
+            self.BASIC_PROMPT,
+            language="en",
+            mode="generate",
+            required_schema="reference",
+        )
+        self.assertTrue(any("缺少字段" in item and "subject_definitions" in item for item in issues))
+        self.assertEqual(
+            ai_prompt_validation_issues(
+                self.REFERENCE_PROMPT,
+                language="en",
+                mode="generate",
+                required_schema="reference",
+            ),
+            [],
+        )
+
+    def test_dialogue_tags_require_speaker_and_language_tag(self) -> None:
+        wrong_speaker = self.BASIC_PROMPT.replace(
+            "A cat sits by a rainy window.",
+            "A cat sits by a rainy window. <S1> says: 别回头",
+        )
+        issues = ai_prompt_validation_issues(wrong_speaker, language="zh")
+        self.assertTrue(any("说话人标记写错" in item for item in issues))
+
+        missing_lang = self.BASIC_PROMPT.replace(
+            "A cat sits by a rainy window.",
+            "(S1) says: <d>Hello</d>",
+        )
+        issues = ai_prompt_validation_issues(missing_lang, language="en")
+        self.assertTrue(any("缺少语种" in item for item in issues))
+
+        missing_dialogue = self.BASIC_PROMPT.replace(
+            "A cat sits by a rainy window.",
+            "(S1) says: 你好",
+        )
+        issues = ai_prompt_validation_issues(missing_dialogue, language="zh")
+        self.assertTrue(any("缺少 <d>" in item for item in issues))
+
+        no_speaker = self.BASIC_PROMPT.replace(
+            "A cat sits by a rainy window.",
+            "A cat says: <d>[Chinese]你好</d>",
+        )
+        issues = ai_prompt_validation_issues(no_speaker, language="zh")
+        self.assertTrue(any("必须用 (S1)" in item for item in issues))
+
+        proper = self.BASIC_PROMPT.replace(
+            "A cat sits by a rainy window.",
+            "一只猫坐在雨窗前，(S1) 说：<d>[Chinese]你好</d>",
+        )
+        self.assertEqual(ai_prompt_validation_issues(proper, language="zh"), [])
+
+        fullwidth = self.BASIC_PROMPT.replace(
+            "A cat sits by a rainy window.",
+            "猫（S1）说：<d>[Chinese]你好</d>",
+        )
+        self.assertEqual(ai_prompt_validation_issues(fullwidth, language="zh"), [])
+
+    def test_frames_generate_includes_and_requires_keyframe_alignment(self) -> None:
+        messages = build_ai_prompt_messages(
+            {
+                "mode": "generate",
+                "instruction": "The girl turns from the window and walks to the door",
+                "language": "zh",
+                "workflow": "frames",
+                "context": {
+                    "aspect": "9:16",
+                    "frames": 209,
+                    "seconds": 8.71,
+                    "audio": "generate",
+                    "first_frame": True,
+                    "last_frame": True,
+                },
+            }
+        )
+        system = messages[0]["content"]
+        user = messages[1]["content"]
+        alignment = "关键帧对齐：第 0.00 秒必须精确使用提供的首帧，并在 8.71 秒精确结束于提供的尾帧。"
+        self.assertIn(alignment, system)
+        self.assertIn(alignment, user)
+
+        issues = ai_prompt_validation_issues(
+            self.BASIC_PROMPT.replace("A cat sits by a rainy window.", "一只猫坐在雨窗前。").replace("Steady rain and soft room tone.", "持续的雨声。"),
+            language="zh",
+            mode="generate",
+            require_frame_alignment=True,
+        )
+        self.assertTrue(any("缺少关键帧对齐指令" in item for item in issues))
+
+        aligned = "关键帧对齐：第 0.00 秒必须精确使用提供的首帧，并在 8.71 秒精确结束于提供的尾帧。\n\n" + self.BASIC_PROMPT.replace("A cat sits by a rainy window.", "一只猫坐在雨窗前。").replace("Steady rain and soft room tone.", "持续的雨声。")
+        self.assertEqual(
+            ai_prompt_validation_issues(
+                aligned,
+                language="zh",
+                mode="generate",
+                require_frame_alignment=True,
+            ),
+            [],
+        )
+
+        single = build_ai_prompt_messages(
+            {
+                "mode": "generate",
+                "instruction": "猫在窗边转头",
+                "language": "zh",
+                "workflow": "frames",
+                "context": {
+                    "frames": 209,
+                    "seconds": 8.71,
+                    "first_frame": False,
+                    "last_frame": True,
+                },
+            }
+        )
+        self.assertIn("提供的尾帧就是第 8.71 秒的精确最后一帧", single[0]["content"])
+        self.assertIn("不要使用 <Picture N>", single[0]["content"])
+
+        tagged = aligned.replace("一只猫坐在雨窗前。", "<Picture 1> 中的一只猫坐在雨窗前。")
+        issues = ai_prompt_validation_issues(
+            tagged,
+            language="zh",
+            mode="generate",
+            require_frame_alignment=True,
+            forbid_reference_tags=True,
+        )
+        self.assertTrue(any("首尾帧提示词没有图片编号" in item for item in issues))
+
+    def test_multi_segment_shot_numbering_resets_per_beat(self) -> None:
+        messages = build_ai_prompt_messages(
+            {
+                "mode": "generate",
+                "instruction": "请分成两个镜头：女孩回头，然后推门进店",
+                "language": "zh",
+                "workflow": "text",
+            }
+        )
+        system = messages[0]["content"]
+        self.assertIn("各自从 [Shot 1] 重新开始编号", system)
+        self.assertIn("不要跨 || 分段连续编号", system)
+        self.assertIn("首尾相接", system)
+        self.assertIn("At 00:02.500", system)
+
+        bad_second_beat = (
+            self.BASIC_PROMPT.replace("A cat sits by a rainy window.", "A cat sits by a window.")
+            + " || "
+            + self.BASIC_PROMPT.replace("[Shot 1]", "[Shot 2]").replace(
+                "A cat sits by a rainy window.", "The cat jumps down."
+            )
+        )
+        issues = ai_prompt_validation_issues(
+            bad_second_beat,
+            language="en",
+            mode="generate",
+            explicit_segments=2,
+        )
+        self.assertTrue(any("第 2 段" in item and "编号必须从 1" in item for item in issues))
+
+        good = (
+            self.BASIC_PROMPT.replace("A cat sits by a rainy window.", "A cat sits by a window.")
+            + " || "
+            + self.BASIC_PROMPT.replace("A cat sits by a rainy window.", "The cat jumps down.")
+        )
+        self.assertEqual(
+            ai_prompt_validation_issues(
+                good,
+                language="en",
+                mode="generate",
+                explicit_segments=2,
+            ),
+            [],
+        )
+
+        app = self.make_ai_prompt_app()
+        with patch(
+            "webui.server.call_ai_chat",
+            side_effect=[(bad_second_beat, {}, "stop"), (good, {}, "stop")],
+        ) as chat:
+            result = app.ai_prompt(
+                {
+                    "mode": "generate",
+                    "instruction": "please use 2 segments for a cat",
+                    "language": "en",
+                    "workflow": "text",
+                }
+            )
+        self.assertEqual(result["prompt"], good)
+        self.assertEqual(chat.call_count, 2)
+        retry_message = chat.call_args_list[1].args[1][-1]["content"]
+        self.assertIn("[Shot 1] 重新编号", retry_message)
+
+    def test_edit_requires_na_music_and_image_forbids_h3_sections(self) -> None:
+        with_music = self.BASIC_PROMPT.replace(
+            "non_diegetic_music: N/A",
+            "non_diegetic_music: Soft ambient synth pad.",
+        )
+        issues = ai_prompt_validation_issues(
+            with_music,
+            language="en",
+            mode="generate",
+            require_nondiegetic_na=True,
+        )
+        self.assertTrue(any("non_diegetic_music 必须写 N/A" in item for item in issues))
+
+        image_with_sections = self.BASIC_PROMPT.replace(
+            "A cat sits by a rainy window.", "一只猫坐在雨窗前。"
+        ).replace("Steady rain and soft room tone.", "雨声。")
+        issues = ai_prompt_validation_issues(
+            image_with_sections,
+            language="zh",
+            mode="generate",
+            require_sections=False,
+            forbid_sections=True,
+        )
+        self.assertTrue(any("图片/风格提示词不使用" in item for item in issues))
+
+        colonless_fields = (
+            "integrated_multimodal_description\n"
+            "写实动作段落。\n"
+            "subject_definitions\n"
+            "主角为一名短发男子。summary\n"
+            "一段连续镜头。\n"
+        )
+        issues = ai_prompt_validation_issues(
+            colonless_fields,
+            language="zh",
+            mode="generate",
+            require_sections=False,
+            forbid_sections=True,
+        )
+        self.assertTrue(any("图片/风格提示词不使用" in item for item in issues))
+        self.assertEqual(
+            ai_prompt_validation_issues(
+                "清晨窗边的手冲咖啡，逆光，50mm 镜头，写实摄影。",
+                language="zh",
+                mode="generate",
+                require_sections=False,
+                forbid_sections=True,
+            ),
+            [],
+        )
+
+        edit_messages = build_ai_prompt_messages(
+            {
+                "mode": "generate",
+                "instruction": "把红色雨伞换成透明雨伞",
+                "language": "zh",
+                "workflow": "edit",
+            }
+        )
+        self.assertIn("non_diegetic_music 必须写 N/A", edit_messages[0]["content"])
+        image_messages = build_ai_prompt_messages(
+            {
+                "mode": "generate",
+                "instruction": "清晨手冲咖啡",
+                "language": "zh",
+                "workflow": "image",
+            }
+        )
+        self.assertIn("不要写声音", image_messages[0]["content"])
+        self.assertIn("未提供的素材不要虚构参考标签", image_messages[0]["content"])

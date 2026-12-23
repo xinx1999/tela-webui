@@ -112,6 +112,14 @@ export function Topbar({
         </button>
         <button
           type="button"
+          className={`top-nav-item${view === "canvas" ? " active" : ""}`}
+          onClick={() => onNavigate?.("canvas")}
+          title="无限画布（快捷键 5）"
+        >
+          画布
+        </button>
+        <button
+          type="button"
           className={`top-nav-item${view === "library" ? " active" : ""}`}
           onClick={() => onNavigate?.("library")}
         >

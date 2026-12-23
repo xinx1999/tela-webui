@@ -295,6 +295,36 @@ _AI_SEGMENT_INSTRUCTION_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
+_AI_SPEAKER_TAG_PATTERN = re.compile(r"[（(]\s*S\d+\s*[)）]")
+
+_AI_MALFORMED_SPEAKER_PATTERN = re.compile(r"<\s*S\d+\s*>", re.IGNORECASE)
+
+_AI_DIALOGUE_OPEN_PATTERN = re.compile(r"<d(?:\s[^>]{0,40})?>", re.IGNORECASE)
+
+_AI_DIALOGUE_CLOSE_PATTERN = re.compile(r"</d>", re.IGNORECASE)
+
+_AI_DIALOGUE_LANG_PATTERN = re.compile(
+    r"<d>\s*\[[^\]\n]{1,40}\]",
+    re.IGNORECASE,
+)
+
+_AI_FRAME_ALIGNMENT_PATTERN = re.compile(
+    r"关键帧对齐|Keyframe\s+alignment",
+    re.IGNORECASE,
+)
+
+_AI_H3_FIELD_TOKEN_PATTERN = re.compile(
+    r"\b(?:subject_definitions|summary|retention_analysis|detailed_description|"
+    r"integrated_multimodal_description|overall_soundscape|non_diegetic_music)\b",
+    re.IGNORECASE,
+)
+
+_AI_REFERENCE_TAG_PATTERN = re.compile(
+    r"<(?:Picture|Subject)\s+\d+>", re.IGNORECASE
+)
+
+_AI_REFERENCE_WORKFLOWS = frozenset({"character", "reference"})
+
 def split_ai_prompt_beats(value: Any) -> list[str]:
     text = str(value or "").replace("\r\n", "\n").replace("\r", "\n")
     return [
@@ -489,13 +519,115 @@ def _ai_timeline_issues(text: str) -> list[str]:
             issues.append("时间码区间不连续")
     return issues
 
+def _ai_dialogue_issues(text: str) -> list[str]:
+    issues: list[str] = []
+    malformed = sorted(
+        {
+            match.group(0)
+            for match in _AI_MALFORMED_SPEAKER_PATTERN.finditer(text)
+        }
+    )
+    if malformed:
+        issues.append(
+            "说话人标记写错："
+            + "、".join(malformed)
+            + "，应写成 (S1) 或 （S1）"
+        )
+    speaker_count = len(_AI_SPEAKER_TAG_PATTERN.findall(text))
+    open_tags = list(_AI_DIALOGUE_OPEN_PATTERN.finditer(text))
+    close_tags = list(_AI_DIALOGUE_CLOSE_PATTERN.finditer(text))
+    if open_tags:
+        if len(open_tags) != len(close_tags):
+            issues.append(
+                "对白标签 <d> 必须成对闭合，写成 <d>[Chinese]台词</d> "
+                "或 <d>[English]台词</d>"
+            )
+        for match in open_tags:
+            if not _AI_DIALOGUE_LANG_PATTERN.match(text, match.start()):
+                issues.append(
+                    "对白标签缺少语种，必须写成 <d>[Chinese]台词</d> "
+                    "或 <d>[English]台词</d>"
+                )
+                break
+        for match in re.finditer(
+            r"<d(?:\s[^>]{0,40})?>([\s\S]*?)</d>",
+            text,
+            re.IGNORECASE,
+        ):
+            body = match.group(1)
+            body = re.sub(r"^\s*\[[^\]\n]{1,40}\]", "", body).strip()
+            if not body:
+                issues.append("对白标签 <d> 内容为空")
+                break
+        if not speaker_count:
+            issues.append(
+                "使用 <d> 台词时必须用 (S1) 或 （S1）标记说话人"
+            )
+    elif speaker_count:
+        issues.append(
+            "有说话人标记 (S1) 但缺少 <d>[Chinese]台词</d> 标签，"
+            "直接写台词会导致配音乱码"
+        )
+    return issues
+
+
+def _ai_frame_alignment_instruction(
+    *,
+    language: str,
+    seconds: float,
+    first_frame: bool,
+    last_frame: bool,
+) -> str:
+    seconds_label = f"{seconds:.2f}" if seconds > 0 else ""
+    if language == "en":
+        if first_frame and last_frame and seconds_label:
+            return (
+                "Keyframe alignment: start exactly on the provided opening "
+                f"frame at 0.00 seconds and finish exactly on the provided "
+                f"closing frame at {seconds_label} seconds."
+            )
+        if first_frame and not last_frame:
+            return (
+                "Keyframe alignment: the provided opening frame is the exact "
+                "first frame at 0.00 seconds."
+            )
+        if last_frame and not first_frame and seconds_label:
+            return (
+                "Keyframe alignment: the provided closing frame is the exact "
+                f"final frame at {seconds_label} seconds."
+            )
+        return (
+            "Keyframe alignment: use the provided opening keyframe at the "
+            "start and the provided closing keyframe at the end."
+        )
+    if first_frame and last_frame and seconds_label:
+        return (
+            "关键帧对齐：第 0.00 秒必须精确使用提供的首帧，并在 "
+            f"{seconds_label} 秒精确结束于提供的尾帧。"
+        )
+    if first_frame and not last_frame:
+        return "关键帧对齐：提供的首帧就是第 0.00 秒的精确第一帧。"
+    if last_frame and not first_frame and seconds_label:
+        return (
+            f"关键帧对齐：提供的尾帧就是第 {seconds_label} 秒的精确最后一帧。"
+        )
+    return "关键帧对齐：使用提供的首帧作为起点、尾帧作为终点。"
+
+
 def _ai_h3_beat_issues(
     beat: str,
     *,
     require_sections: bool,
+    required_schema: str = "",
 ) -> tuple[list[str], tuple[str, ...] | None]:
     sections = parse_ai_prompt_sections(beat)
     if not sections:
+        if required_schema == "reference":
+            return [
+                "缺少 MiniMax H3 参考六段式字段（subject_definitions、"
+                "summary、retention_analysis、detailed_description、"
+                "overall_soundscape、non_diegetic_music）"
+            ], None
         return (
             ["缺少 MiniMax H3 字段（基础三段式或参考六段式）"]
             if require_sections
@@ -514,11 +646,16 @@ def _ai_h3_beat_issues(
         "retention_analysis",
         "detailed_description",
     }
-    expected = (
-        H3_REFERENCE_SECTIONS
-        if reference_only.intersection(names)
-        else H3_BASIC_SECTIONS
-    )
+    if required_schema == "reference":
+        expected = H3_REFERENCE_SECTIONS
+    elif required_schema == "basic":
+        expected = H3_BASIC_SECTIONS
+    else:
+        expected = (
+            H3_REFERENCE_SECTIONS
+            if reference_only.intersection(names)
+            else H3_BASIC_SECTIONS
+        )
     missing = [name for name in expected if name not in names]
     unexpected = [name for name in names if name not in expected]
     if missing:
@@ -552,6 +689,11 @@ def ai_prompt_validation_issues(
     mode: str = "optimize",
     explicit_segments: int | None = None,
     require_sections: bool = True,
+    required_schema: str = "",
+    require_frame_alignment: bool = False,
+    forbid_sections: bool = False,
+    require_nondiegetic_na: bool = False,
+    forbid_reference_tags: bool = False,
 ) -> list[str]:
     text = str(value or "")
     issues: list[str] = []
@@ -588,6 +730,17 @@ def ai_prompt_validation_issues(
                 )
         source_names = ai_prompt_section_names(source_prompt)
         source_schema = ai_prompt_schema(source_prompt)
+    if require_frame_alignment and not _AI_FRAME_ALIGNMENT_PATTERN.search(text):
+        if language == "en":
+            issues.append(
+                "缺少关键帧对齐指令（需单独一行写明 Keyframe alignment: ...，"
+                "包含首帧 0.00 秒与尾帧精确时间）"
+            )
+        else:
+            issues.append(
+                "缺少关键帧对齐指令（需单独一行写明「关键帧对齐：第 0.00 秒…"
+                "第 X 秒…」，包含首帧与尾帧的精确时间）"
+            )
     invalid_retention = ai_prompt_invalid_retention_words(text)
     if invalid_retention:
         issues.append(
@@ -605,7 +758,37 @@ def ai_prompt_validation_issues(
         beat_issues, beat_schema = _ai_h3_beat_issues(
             beat,
             require_sections=require_sections or bool(source_names),
+            required_schema=required_schema,
         )
+        beat_sections = parse_ai_prompt_sections(beat)
+        if forbid_sections and _AI_H3_FIELD_TOKEN_PATTERN.search(beat):
+            beat_issues.append(
+                "图片/风格提示词不使用 MiniMax H3 字段，"
+                "请直接输出自然语言描述"
+            )
+        if require_nondiegetic_na:
+            for section_name, section_content in beat_sections:
+                if (
+                    section_name == "non_diegetic_music"
+                    and section_content.strip().upper() != "N/A"
+                ):
+                    beat_issues.append(
+                        "局部重绘不新增配乐，non_diegetic_music 必须写 N/A"
+                    )
+        if forbid_reference_tags:
+            bad_tags = sorted(
+                {
+                    match.group(0)
+                    for match in _AI_REFERENCE_TAG_PATTERN.finditer(beat)
+                }
+            )
+            if bad_tags:
+                beat_issues.append(
+                    "首尾帧提示词没有图片编号，不能使用 "
+                    + "、".join(bad_tags)
+                    + "，请改用「提供的首帧」「提供的尾帧」和普通主体描述"
+                )
+        beat_issues.extend(_ai_dialogue_issues(beat))
         issues.extend(
             f"{prefix}：{issue}" if prefix else issue
             for issue in beat_issues
@@ -671,7 +854,12 @@ def build_ai_prompt_messages(payload: dict[str, Any]) -> list[dict[str, str]]:
     source_segments = ai_prompt_segment_count(prompt)
 
     workflow = str(payload.get("workflow") or "text").strip()
-    is_video_prompt = workflow.lower() not in {"image", "upscale", "storyboard"}
+    workflow_key = workflow.lower()
+    reference_workflow = workflow_key in _AI_REFERENCE_WORKFLOWS
+    frames_workflow = workflow_key == "frames"
+    edit_workflow = workflow_key == "edit"
+    image_workflow = workflow_key == "image"
+    is_video_prompt = workflow_key not in {"image", "upscale", "storyboard"}
     workflow_label = AI_WORKFLOW_LABELS.get(workflow, workflow or "文生视频")
     raw_context = payload.get("context")
     context = raw_context if isinstance(raw_context, dict) else {}
@@ -680,13 +868,21 @@ def build_ai_prompt_messages(payload: dict[str, Any]) -> list[dict[str, str]]:
         context_lines.append(f"画面比例：{context['aspect']}")
     if context.get("frames"):
         context_lines.append(f"计划时长：{context['frames']} 帧")
+    seconds_value = 0.0
     if context.get("seconds"):
         try:
-            seconds = float(context["seconds"])
+            seconds_value = float(context["seconds"])
         except (TypeError, ValueError):
-            seconds = 0
-        if seconds > 0:
-            context_lines.append(f"约 {seconds:.2f} 秒")
+            seconds_value = 0.0
+        if seconds_value > 0:
+            context_lines.append(f"约 {seconds_value:.2f} 秒")
+    if seconds_value <= 0 and context.get("frames"):
+        try:
+            frames_value = float(context["frames"])
+        except (TypeError, ValueError):
+            frames_value = 0.0
+        if frames_value > 0:
+            seconds_value = frames_value / 24.0
     audio = str(context.get("audio") or "")
     if audio:
         context_lines.append(
@@ -713,39 +909,137 @@ def build_ai_prompt_messages(payload: dict[str, Any]) -> list[dict[str, str]]:
     if context.get("storyboard"):
         context_lines.append("当前使用分段故事板，请保持分段结构与镜头连续性。")
 
+    frame_alignment = ""
+    if frames_workflow:
+        first_frame = bool(
+            context.get("first_frame") or context.get("has_first_frame")
+        )
+        last_frame = bool(
+            context.get("last_frame") or context.get("has_last_frame")
+        )
+        frame_images = 0
+        if isinstance(reference_kinds, dict):
+            try:
+                frame_images = int(reference_kinds.get("image") or 0)
+            except (TypeError, ValueError):
+                frame_images = 0
+        if not first_frame and not last_frame and frame_images >= 2:
+            first_frame = last_frame = True
+        frame_alignment = _ai_frame_alignment_instruction(
+            language=language,
+            seconds=seconds_value,
+            first_frame=first_frame,
+            last_frame=last_frame,
+        )
+        context_lines.append("关键帧对齐要求：" + frame_alignment)
+
     if is_video_prompt:
-        structure_rule = (
-            "视频提示词必须遵循 MiniMax H3 规范，只能二选一："
-            "基础三段式 integrated_multimodal_description、overall_soundscape、non_diegetic_music；"
-            "或参考六段式 subject_definitions、summary、retention_analysis、"
-            "detailed_description、overall_soundscape、non_diegetic_music。"
-            "字段顺序固定，不缺失、不重复、不留空；每个字段用行首“字段名: 内容”书写，"
-            "字段之间只用换行分隔。原文已有参考六段式字段时保持参考六段式，"
-            "否则使用基础三段式。"
-            "标准保留词只能使用 fully_preserved、partially_preserved、attribute_transfer、"
-            "weak_reference，禁止 fully_copy 等非标准保留词。"
-            "参考标签必须完整：<Picture 1>、<Subject 1>、<Video 1>、<Audio 1>，"
-            "用到 <Picture n>、<Subject n>、<Video n>、<Audio n> 时在对应字段中说明其定义；"
-            "对白用 (S1)/(S2) 标记说话人。"
-            "多个镜头或分段时，[Shot N] / [Segment N] 编号从 1 连续递增且不重复；"
-            "切镜时间写成 [Shot 2] At 00:06.000，时间轴从 00:00.000 起连续递增、不重叠。"
+        if reference_workflow:
+            structure_rule = (
+                "参考类/换人视频提示词必须使用 MiniMax H3 参考六段式："
+                "subject_definitions、summary、retention_analysis、detailed_description、"
+                "overall_soundscape、non_diegetic_music。"
+                "字段顺序固定，不缺失、不重复、不留空；每个字段用行首“字段名: 内容”书写，"
+                "字段之间只用换行分隔。"
+                "参考标签必须完整：<Picture 1>、<Subject 1>、<Video 1>、<Audio 1>，"
+                "只使用上下文确实提供素材的标签，未提供的素材不要虚构参考标签；"
+                "用到 <Picture n>、<Subject n>、<Video n>、<Audio n> 时必须在 "
+                "subject_definitions 中说明其定义；"
+                "retention_analysis 中逐项写清每个参考的保留方式。"
+                "标准保留词只能使用 fully_preserved、partially_preserved、attribute_transfer、"
+                "weak_reference，禁止 fully_copy 等非标准保留词。"
+                "对白用 (S1)/(S2)（或全角（S1））标记说话人，写成 <d>[语种]台词</d>；"
+                "禁止写成 <S1> 或省略 <d> 标签；沿用原声时不要写说话人或对白标记。"
+                "多个镜头或分段时，[Shot N] / [Segment N] 编号在每个 || 分段内各自从 1 "
+                "连续递增且不重复；切镜时间写成 [Shot 2] At 00:06.000，"
+                "时间轴从 00:00.000 起连续递增、不重叠。"
+            )
+        else:
+            if frames_workflow:
+                tag_rule = (
+                    "首尾帧工作流没有图片编号：不要使用 <Picture N>、<Subject N> "
+                    "标签，用“提供的首帧”“提供的尾帧”和普通主体描述（主要人物/主体）；"
+                )
+            else:
+                tag_rule = (
+                    "参考标签必须完整：<Picture 1>、<Subject 1>、<Video 1>、<Audio 1>，"
+                    "只使用上下文确实提供素材的标签，未提供的素材不要虚构参考标签；"
+                    "用到 <Picture n>、<Subject n>、<Video n>、<Audio n> 时在对应字段中说明其定义；"
+                )
+            structure_rule = (
+                "视频提示词使用 MiniMax H3 规范：基础三段式 "
+                "integrated_multimodal_description、overall_soundscape、non_diegetic_music；"
+                "如果用户原文已经包含参考六段式字段（subject_definitions、summary、"
+                "retention_analysis、detailed_description），则保持原文的参考六段式结构。"
+                "字段顺序固定，不缺失、不重复、不留空；每个字段用行首“字段名: 内容”书写，"
+                "字段之间只用换行分隔。"
+                "标准保留词只能使用 fully_preserved、partially_preserved、attribute_transfer、"
+                "weak_reference，禁止 fully_copy 等非标准保留词。"
+                f"{tag_rule}"
+                "对白用 (S1)/(S2)（或全角（S1））标记说话人，写成 <d>[语种]台词</d>；"
+                "禁止写成 <S1> 或省略 <d> 标签。"
+                "多个镜头或分段时，[Shot N] / [Segment N] 编号在每个 || 分段内各自从 1 "
+                "连续递增且不重复；切镜时间写成 [Shot 2] At 00:06.000，"
+                "时间轴从 00:00.000 起连续递增、不重叠。"
+            )
+            if edit_workflow:
+                structure_rule += (
+                    "局部重绘只重绘遮罩区域，不新增配乐，non_diegetic_music 必须写 N/A。"
+                )
+    else:
+        source_has_sections = bool(ai_prompt_section_names(prompt))
+        if mode == "optimize" and source_has_sections:
+            structure_rule = (
+                "原文已经包含 MiniMax H3 字段，请保留原有字段顺序、名称与内容结构；"
+                "若原文是纯自然语言，则保持纯自然语言。"
+            )
+        else:
+            structure_rule = (
+                "图片/风格提示词只写简洁、具体的纯自然语言描述，"
+                "不要输出任何 MiniMax H3 字段名（integrated_multimodal_description、"
+                "subject_definitions、summary、retention_analysis、detailed_description、"
+                "overall_soundscape、non_diegetic_music 等），"
+                "不输出音频字段，不要写“静音”“无声音”“配乐”“音效”等音频描述。"
+            )
+    if is_video_prompt:
+        preserve_rule = (
+            "保留原提示词的结构、字段名和段落标签，例如 subject_definitions、summary、"
+            "retention_analysis、detailed_description、integrated_multimodal_description、"
+            "overall_soundscape、non_diegetic_music 以及 [Shot N] / [Segment N] 编号。"
         )
     else:
-        structure_rule = (
-            "图片/风格提示词使用简洁、具体的自然语言描述，不输出音频字段；"
-            "若原文已经包含 MiniMax H3 字段，则保留原有字段顺序、名称与内容结构。"
+        preserve_rule = (
+            "保持纯自然语言段落，不要添加字段名、标签标题或分析结构。"
+        )
+    timeline_rule = (
+        "时间码区间（如 00:00.000–00:04.000）只能用于从 00:00.000 开始"
+        "首尾相接的整段时间轴，区间之间不能重叠或留空；独立动作节点请写成 "
+        "[Shot N] At 00:02.500 或句中 At 00:02.500。"
+        if is_video_prompt
+        else ""
+    )
+    if frames_workflow:
+        reference_syntax_rule = (
+            "首尾帧工作流没有图片编号：禁止使用 <Picture N>、<Subject N> 标签，"
+            "用“提供的首帧”“提供的尾帧”和普通主体描述（主要人物/主体）。"
+        )
+    else:
+        reference_syntax_rule = (
+            "保持所有参考语法原样：<Picture 1>、<Subject 1>、<Video 1>、<Audio 1>、"
+            "(S1)/(S2)。只有当上下文「已提供素材」中确实提供了对应素材时，才使用 "
+            "<Picture n>、<Video n>、<Audio n>、<Subject n>；"
+            "未提供的素材不要虚构参考标签。"
         )
     rules = (
         "你是一名 MiniMax H3 / Tela 视频与图片提示词专家。"
         "只输出最终提示词正文，不要解释、不要标题、不要 Markdown 代码块、不要包在引号里。"
-        "保持所有参考语法原样：<Picture 1>、<Subject 1>、<Video 1>、<Audio 1>、"
-        "(S1)/(S2)。"
-        f"新写对白时使用 <d>[{dialogue_language}]...</d>；"
+        f"{reference_syntax_rule}"
+        f"新写对白时使用 <d>[{dialogue_language}]...</d>，并在台词前用 (S1) 标记说话人；"
+        "禁止把说话人写成 <S1> 或省略 <d> 标签。"
         "如果用户原文已经明确指定台词语种，则保留其指定。"
-        "保留原提示词的结构、字段名和段落标签，例如 subject_definitions、summary、"
-        "retention_analysis、detailed_description、integrated_multimodal_description、"
-        "overall_soundscape、non_diegetic_music 以及 [Shot N] / [Segment N] 编号。"
+        f"{preserve_rule}"
         f"{structure_rule}"
+        f"{timeline_rule}"
         "字段之间只用换行分隔，字段内不能出现 ||。"
         "|| 只能用于窗口/分段边界，前后必须有空格或换行（写成“ || ”），"
         "禁止写成裸 ||、禁止紧贴文字，每个 || 前后都必须保留空格或换行。"
@@ -760,6 +1054,19 @@ def build_ai_prompt_messages(payload: dict[str, Any]) -> list[dict[str, str]]:
         "参考标签、字段名、用户明确要求保留的台词不翻译。"
     )
     if mode == "optimize":
+        mode_rule = ""
+        if frames_workflow and frame_alignment:
+            mode_rule += (
+                "提示词最上方必须保留或补上单独一行的关键帧对齐指令："
+                f"「{frame_alignment}」，然后空一行再写字段；"
+                "不要添加 <Picture N>/<Subject N> 标签，原文若出现请删除并改为"
+                "“提供的首帧”“提供的尾帧”和普通主体描述。"
+            )
+        if reference_workflow:
+            mode_rule += (
+                "参考/换人工作流必须输出完整的参考六段式；"
+                "原文缺少参考字段时请改写为参考六段式并保留全部原意与参考标签。"
+            )
         system = (
             f"{rules}"
             "任务：在不改变用户创作意图的前提下优化给出的提示词。"
@@ -767,6 +1074,7 @@ def build_ai_prompt_messages(payload: dict[str, Any]) -> list[dict[str, str]]:
             "优化后长度通常控制在原文的 1.5 倍以内，不要为了变长而堆砌形容词。"
             f"原文共有 {source_segments} 段；输出必须保持完全相同的 || 分段数量，"
             "单段原文不得新增 ||；每个分段都要保留完整字段结构。"
+            f"{mode_rule}"
         )
         user = "\n".join(
             [
@@ -779,6 +1087,14 @@ def build_ai_prompt_messages(payload: dict[str, Any]) -> list[dict[str, str]]:
         )
     else:
         requested_segments = requested_ai_segment_count(instruction)
+        frame_rule = (
+            "提示词最上方必须单独一行原样输出："
+            f"「{frame_alignment}」，然后空一行再写字段；"
+            "不要使用 <Picture N>/<Subject N> 标签，用“提供的首帧”“提供的尾帧”"
+            "和普通主体描述。"
+            if frames_workflow and frame_alignment
+            else ""
+        )
         if requested_segments:
             segment_rule = (
                 f"用户明确要求输出 {requested_segments} 个镜头/分段。必须输出恰好 "
@@ -786,12 +1102,56 @@ def build_ai_prompt_messages(payload: dict[str, Any]) -> list[dict[str, str]]:
                 "（前后各保留空格或换行）；"
                 "不要用空行、Markdown 标题或镜头清单代替 ||。"
                 "每个 || 分段内部保持一个连贯镜头。"
+                "每个分段内的 [Shot N] 各自从 [Shot 1] 重新开始编号，"
+                "不要跨 || 分段连续编号。"
             )
-            if is_video_prompt:
+            if reference_workflow:
+                segment_rule += (
+                    "每个 || 分段都要写全参考六段式字段（subject_definitions、summary、"
+                    "retention_analysis、detailed_description、overall_soundscape、"
+                    "non_diegetic_music），不要只写基础三段式或只写一个字段。"
+                )
+            elif is_video_prompt:
                 segment_rule += (
                     "每个 || 分段都要写全基础三段式字段"
                     "（integrated_multimodal_description、overall_soundscape、"
                     "non_diegetic_music），不要只写一个字段。"
+                )
+            segment_rule = f"{frame_rule}{segment_rule}"
+        elif reference_workflow:
+            segment_rule = (
+                "默认只写一个连续镜头，必须使用参考六段式：subject_definitions、"
+                "summary、retention_analysis、detailed_description、overall_soundscape、"
+                "non_diegetic_music，字段顺序固定、不缺失、不重复、不留空，"
+                "不要改成基础三段式。"
+                "summary 用 [reference generation] 或 "
+                "[video editing + reference generation] 等方括号标签开头；"
+                "retention_analysis 中逐项写清每个参考的保留方式；"
+                "不要输出多个 [Shot N]，字段之间和单个镜头内都不要使用 ||。"
+                "中文通常控制在 400–1100 字，英文通常控制在 900–2400 个字符。"
+            )
+            if workflow_key == "character":
+                if audio == "forced":
+                    segment_rule += (
+                        "本次沿用参考音频：不要新增台词，不要写 (S1) 或 <d> 标签，"
+                        "overall_soundscape 写完整匹配 <Audio 1> 的原声，"
+                        "summary 可标注 audio reuse，retention_analysis 保留 <Audio 1>。"
+                    )
+                elif audio == "none":
+                    segment_rule += (
+                        "本次静音：overall_soundscape 与 non_diegetic_music 写 N/A，"
+                        "不要写对白或声音。"
+                    )
+                else:
+                    segment_rule += (
+                        "本次生成新声音：台词用 (S1) 标记说话人并写成 "
+                        f"<d>[{dialogue_language}]台词</d>，口型与新台词同步。"
+                    )
+                segment_rule += (
+                    "视频换人时 <Video 1> 是源表演视频，<Subject 1> 的身份只来自 "
+                    "<Picture 1> 或 RefMod，summary 标明用 <Subject 1> 完整替换 "
+                    "<Video 1> 的表演者，<Video 1> 的动作/机位/场景/光线在 "
+                    "retention_analysis 中写 attribute_transfer。"
                 )
         elif is_video_prompt:
             segment_rule = (
@@ -802,10 +1162,14 @@ def build_ai_prompt_messages(payload: dict[str, Any]) -> list[dict[str, str]]:
                 "字段之间和单个镜头内都不要使用 ||。"
                 "中文通常控制在 280–700 字，英文通常控制在 700–1600 个字符。"
             )
+            if edit_workflow:
+                segment_rule += "局部重绘不新增配乐，non_diegetic_music 必须写 N/A。"
+            segment_rule = f"{frame_rule}{segment_rule}"
         else:
             segment_rule = (
                 "默认只写一个连续画面：主体、景别、场景、光线、镜头与材质要完整；"
-                "不要输出音频字段、时间码、镜头清单或多个 [Shot N]，不要使用 ||。"
+                "不要输出音频字段、时间码、镜头清单或多个 [Shot N]，不要使用 ||；"
+                "不要写声音、静音、配乐等音频描述。"
                 "中文通常控制在 80–300 字，英文通常控制在 200–700 个字符。"
             )
         system = (

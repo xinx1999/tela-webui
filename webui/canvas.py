@@ -1,0 +1,281 @@
+"""Infinite canvas project normalization and persistence."""
+from __future__ import annotations
+
+import math
+import re
+import secrets
+import threading
+from pathlib import Path
+from typing import Any
+
+from .core import (
+    ApiError,
+    CANVAS_PROJECTS_DIR,
+    read_json,
+    utc_now,
+    write_json_atomic,
+)
+
+CANVAS_NODE_TYPES = {"text", "image", "video", "group"}
+CANVAS_ASPECTS = {"9:16", "16:9", "1:1", "4:3", "3:4", "3:2", "2:3", "21:9"}
+CANVAS_MAX_NODES = 200
+CANVAS_MAX_EDGES = 400
+CANVAS_MAX_GROUP_MEMBERS = 100
+CANVAS_COORD_LIMIT = 1_000_000.0
+CANVAS_NODE_MIN = 80.0
+CANVAS_NODE_MAX = 4000.0
+CANVAS_ZOOM_MIN = 0.1
+CANVAS_ZOOM_MAX = 4.0
+CANVAS_DEFAULT_SIZES = {
+    "text": (300.0, 200.0),
+    "image": (320.0, 320.0),
+    "video": (320.0, 260.0),
+    "group": (400.0, 300.0),
+}
+
+
+def _canvas_text(value: Any, limit: int = 4000) -> str:
+    text = str(value or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+    return text[:limit]
+
+
+def _canvas_id(value: Any, prefix: str) -> str:
+    text = str(value or "").strip()
+    if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", text):
+        return text
+    return f"{prefix}-{secrets.token_hex(6)}"
+
+
+def _canvas_number(value: Any, default: float = 0.0) -> float:
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError):
+        return default
+    if not math.isfinite(numeric):
+        return default
+    return numeric
+
+
+def _canvas_clamp(value: float, low: float, high: float) -> float:
+    return min(high, max(low, value))
+
+
+def _canvas_url(value: Any) -> str:
+    url = _canvas_text(value, 2000)
+    # 只接受本机接口路径或 http(s) 直链，避免把 javascript:/data: 之类写进项目文件后回显。
+    if url.startswith("/api/") or url.startswith("http://") or url.startswith("https://"):
+        return url
+    return ""
+
+
+def _normalize_canvas_asset(raw: Any) -> dict[str, Any]:
+    raw = raw if isinstance(raw, dict) else {}
+    source = _canvas_text(raw.get("kind"), 20).lower()
+    media = _canvas_text(raw.get("media"), 20).lower()
+    return {
+        "kind": "upload" if source == "upload" else "job",
+        "media": "video" if media == "video" else "image",
+        "path": _canvas_text(raw.get("path"), 2000),
+        "url": _canvas_url(raw.get("url")),
+        "name": _canvas_text(raw.get("name"), 500),
+        "source_job_id": _canvas_text(raw.get("source_job_id"), 120),
+    }
+
+
+def _normalize_canvas_options(raw: Any, node_type: str) -> dict[str, Any]:
+    raw = raw if isinstance(raw, dict) else {}
+    aspect = _canvas_text(raw.get("aspect"), 20)
+    if aspect not in CANVAS_ASPECTS:
+        aspect = "1:1" if node_type == "image" else "16:9"
+    seconds = _canvas_number(raw.get("seconds"), 5.0)
+    seconds = _canvas_clamp(seconds, 1.0, 30.0)
+    steps = _canvas_text(raw.get("steps"), 8)
+    if steps not in {"4", "6", "8"}:
+        steps = ""
+    return {
+        "aspect": aspect,
+        "seconds": round(seconds, 2),
+        "video_mode": "fl2va" if _canvas_text(raw.get("video_mode"), 20) == "fl2va" else "t2va",
+        # 生成面板的手动模型/步数覆盖：留空表示走自动预设。
+        "checkpoint": _canvas_text(raw.get("checkpoint"), 2000),
+        "steps": steps,
+    }
+
+
+def _normalize_canvas_node(raw: Any, index: int) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    node_type = _canvas_text(raw.get("type"), 20).lower()
+    if node_type not in CANVAS_NODE_TYPES:
+        return None
+    default_width, default_height = CANVAS_DEFAULT_SIZES[node_type]
+    width = _canvas_clamp(_canvas_number(raw.get("width"), default_width), CANVAS_NODE_MIN, CANVAS_NODE_MAX)
+    height = _canvas_clamp(_canvas_number(raw.get("height"), default_height), CANVAS_NODE_MIN, CANVAS_NODE_MAX)
+    node: dict[str, Any] = {
+        "id": _canvas_id(raw.get("id"), f"node-{index + 1}"),
+        "type": node_type,
+        "title": _canvas_text(raw.get("title"), 120),
+        "x": round(_canvas_clamp(_canvas_number(raw.get("x"), 0.0), -CANVAS_COORD_LIMIT, CANVAS_COORD_LIMIT), 2),
+        "y": round(_canvas_clamp(_canvas_number(raw.get("y"), 0.0), -CANVAS_COORD_LIMIT, CANVAS_COORD_LIMIT), 2),
+        "width": round(width, 2),
+        "height": round(height, 2),
+        "text": _canvas_text(raw.get("text"), 12000),
+        "prompt": _canvas_text(raw.get("prompt"), 7000),
+        "job_id": _canvas_text(raw.get("job_id"), 120),
+        "job_status": _canvas_text(raw.get("job_status"), 40),
+        "error": _canvas_text(raw.get("error"), 1000),
+        "options": _normalize_canvas_options(raw.get("options"), node_type),
+    }
+    if node_type in {"image", "video"}:
+        asset = _normalize_canvas_asset(raw.get("asset"))
+        # 视频节点不接收图片素材，反之亦然；类型不符时清空，避免渲染错媒体。
+        if asset["url"] and asset["media"] != node_type:
+            asset = _normalize_canvas_asset({})
+        node["asset"] = asset
+    if node_type == "group":
+        raw_members = raw.get("group_members")
+        members: list[str] = []
+        for item in (raw_members if isinstance(raw_members, list) else [])[:CANVAS_MAX_GROUP_MEMBERS]:
+            member_id = _canvas_text(item, 80)
+            if member_id and member_id != node["id"] and member_id not in members:
+                members.append(member_id)
+        node["group_members"] = members
+    return node
+
+
+def _normalize_canvas_viewport(raw: Any) -> dict[str, Any]:
+    raw = raw if isinstance(raw, dict) else {}
+    return {
+        "x": round(_canvas_clamp(_canvas_number(raw.get("x"), 0.0), -CANVAS_COORD_LIMIT, CANVAS_COORD_LIMIT), 2),
+        "y": round(_canvas_clamp(_canvas_number(raw.get("y"), 0.0), -CANVAS_COORD_LIMIT, CANVAS_COORD_LIMIT), 2),
+        "zoom": round(_canvas_clamp(_canvas_number(raw.get("zoom"), 1.0), CANVAS_ZOOM_MIN, CANVAS_ZOOM_MAX), 4),
+    }
+
+
+def normalize_canvas_project(payload: dict[str, Any], project_id: str = "") -> dict[str, Any]:
+    now = utc_now()
+    payload = payload if isinstance(payload, dict) else {}
+    raw_nodes = payload.get("nodes")
+    nodes: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for index, raw in enumerate((raw_nodes if isinstance(raw_nodes, list) else [])[:CANVAS_MAX_NODES]):
+        node = _normalize_canvas_node(raw, index)
+        if not node:
+            continue
+        if node["id"] in seen_ids:
+            node["id"] = _canvas_id("", f"node-{index + 1}")
+            while node["id"] in seen_ids:
+                node["id"] = _canvas_id("", f"node-{index + 1}")
+        seen_ids.add(node["id"])
+        nodes.append(node)
+
+    # 分组只能包住真实存在的非分组节点；成员全部失效的空分组直接丢掉。
+    node_types = {node["id"]: node["type"] for node in nodes}
+    resolved_nodes: list[dict[str, Any]] = []
+    for node in nodes:
+        if node["type"] == "group":
+            members = [
+                member_id
+                for member_id in node.get("group_members", [])
+                if member_id in node_types and node_types[member_id] != "group"
+            ]
+            if not members:
+                continue
+            node["group_members"] = members
+        resolved_nodes.append(node)
+    nodes = resolved_nodes
+    valid_ids = {node["id"] for node in nodes}
+
+    raw_edges = payload.get("edges")
+    edges: list[dict[str, Any]] = []
+    seen_pairs: set[tuple[str, str]] = set()
+    for index, raw in enumerate((raw_edges if isinstance(raw_edges, list) else [])[:CANVAS_MAX_EDGES]):
+        if not isinstance(raw, dict):
+            continue
+        source = _canvas_text(raw.get("from"), 80)
+        target = _canvas_text(raw.get("to"), 80)
+        if source not in valid_ids or target not in valid_ids or source == target:
+            continue
+        # 分组是容器，不参与连线；连线只表达具体卡片之间的关系。
+        if node_types.get(source) == "group" or node_types.get(target) == "group":
+            continue
+        if (source, target) in seen_pairs:
+            continue
+        seen_pairs.add((source, target))
+        edges.append(
+            {
+                "id": _canvas_id(raw.get("id"), f"edge-{index + 1}"),
+                "from": source,
+                "to": target,
+            }
+        )
+
+    return {
+        "schema": 1,
+        "id": _canvas_id(project_id or payload.get("id"), "canvas"),
+        "title": _canvas_text(payload.get("title"), 120) or "未命名画布",
+        "viewport": _normalize_canvas_viewport(payload.get("viewport")),
+        "nodes": nodes,
+        "edges": edges,
+        "created_at": _canvas_text(payload.get("created_at"), 80) or now,
+        "updated_at": now,
+    }
+
+
+class CanvasProjectStore:
+    def __init__(self, directory: Path | None = None) -> None:
+        self.directory = directory or CANVAS_PROJECTS_DIR
+        self.directory.mkdir(parents=True, exist_ok=True)
+        self.lock = threading.RLock()
+        self.revision = 0
+
+    def _path(self, project_id: str) -> Path:
+        value = str(project_id or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", value):
+            raise ApiError("画布项目 ID 无效。", 400)
+        path = (self.directory / f"{value}.json").resolve()
+        if path.parent != self.directory.resolve():
+            raise ApiError("画布项目路径无效。", 403)
+        return path
+
+    def list(self) -> list[dict[str, Any]]:
+        with self.lock:
+            projects = []
+            for path in self.directory.glob("*.json"):
+                value = read_json(path, None)
+                if isinstance(value, dict) and value.get("id"):
+                    projects.append(value)
+            projects.sort(key=lambda item: item.get("updated_at") or "", reverse=True)
+            return projects
+
+    def get(self, project_id: str) -> dict[str, Any]:
+        path = self._path(project_id)
+        value = read_json(path, None)
+        if not isinstance(value, dict):
+            raise ApiError("画布项目不存在。", 404)
+        return value
+
+    def create(self, payload: dict[str, Any]) -> dict[str, Any]:
+        project = normalize_canvas_project(payload)
+        with self.lock:
+            write_json_atomic(self._path(project["id"]), project)
+            self.revision += 1
+        return project
+
+    def update(self, project_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        with self.lock:
+            existing = self.get(project_id)
+            merged = {**existing, **payload, "id": project_id, "created_at": existing.get("created_at")}
+            project = normalize_canvas_project(merged, project_id)
+            write_json_atomic(self._path(project_id), project)
+            self.revision += 1
+        return project
+
+    def delete(self, project_id: str) -> dict[str, Any]:
+        path = self._path(project_id)
+        if not path.is_file():
+            raise ApiError("画布项目不存在。", 404)
+        with self.lock:
+            path.unlink()
+            self.revision += 1
+        return {"ok": True, "id": project_id}

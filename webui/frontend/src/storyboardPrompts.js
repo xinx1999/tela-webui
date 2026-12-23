@@ -485,7 +485,7 @@ non_diegetic_music: N/A`;
 
 export function buildDubPrompt({ base = "", beat = "" } = {}) {
   const content = joinPromptParts([base, beat])
-    || "An adult speaker with a clear voice, tone and speaking pace says: <d>[English] Replace this with the exact spoken line</d>, then closes their mouth";
+    || "An adult speaker (S1) with a clear voice, tone and speaking pace says: <d>[English] Replace this with the exact spoken line</d>, then closes their mouth";
   return `integrated_multimodal_description: [Shot 1] Keep the original video picture unchanged and regenerate only the audio. ${sentence(content)} Action sounds and ambience stay synchronized with the picture.
 
 overall_soundscape: Indoor room tone, footsteps, fabric movement and breathing.
@@ -925,7 +925,7 @@ non_diegetic_music: N/A`;
 
 export function buildDubPromptZh({ base = "", beat = "" } = {}) {
   const content = joinPromptParts([base, beat])
-    || "【角色】用【语气与语速】的嗓音说：<d>[Chinese]【逐字台词】</d>，说完后闭口";
+    || "【角色】（S1）用【语气与语速】的嗓音说：<d>[Chinese]【逐字台词】</d>，说完后闭口";
   return `integrated_multimodal_description: [Shot 1] 画面保持原视频不变，只重制声音。${sentence(content, "zh")}【动作音效与环境声】保持与画面同步。
 
 overall_soundscape: 【环境底噪与动作音效：室内底噪、脚步、衣物摩擦、呼吸等】

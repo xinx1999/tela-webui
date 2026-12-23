@@ -110,6 +110,8 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
     audio: creative.audio,
     storyboard: Boolean(creative.storyboardEnabled),
     reference_kinds: referenceKinds,
+    first_frame: Boolean(firstFrame),
+    last_frame: Boolean(lastFrame),
   };
   const wizardSteps = showUpscale ? UPSCALE_WIZARD_STEPS : WIZARD_STEPS;
   const goToStep = (next) => { if (typeof setStep === "function") setStep(next); };

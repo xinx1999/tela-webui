@@ -14,6 +14,35 @@ import {
 } from "../src/api.js";
 import { comparePairForJob } from "../src/comparePair.js";
 import {
+  addEdge,
+  buildGroup,
+  canConnect,
+  createCanvasNode,
+  createCanvasProject,
+  dissolveGroups,
+  duplicateCanvasNode,
+  edgePath,
+  fitViewport,
+  groupBounds,
+  groupMembersOf,
+  isGroupNode,
+  minimapLayout,
+  minimapToWorld,
+  nodeAnchor,
+  nodesInRect,
+  normalizeRect,
+  removeNodes,
+  screenToWorld,
+  upstreamImageAssets,
+  upstreamNodeIds,
+  upstreamPrompt,
+  viewportForCenter,
+  viewportWorldRect,
+  wouldCreateCycle,
+  worldToMinimap,
+  zoomViewportAt,
+} from "../src/canvasModel.js";
+import {
   promptFromTemplate,
   storyboardFrameCount,
   templatesForWorkflow,
@@ -119,6 +148,176 @@ test("storyboard templates survive the data/prompt split", () => {
   assert.ok(english.length > 20);
   assert.ok(chinese.length > 10);
   assert.ok(storyboardFrameCount([{ seconds: 5 }]) >= 120);
+});
+
+test("canvas viewport zoom keeps the world point under the anchor fixed", () => {
+  const viewport = { x: 100, y: 50, zoom: 1 };
+  const rect = { left: 0, top: 0 };
+  const before = screenToWorld(300, 200, rect, viewport);
+  const next = zoomViewportAt(viewport, 300, 200, 2);
+  const after = screenToWorld(300, 200, rect, next);
+  assert.ok(Math.abs(next.zoom - 2) < 1e-6);
+  assert.ok(Math.abs(before.x - after.x) < 1e-6);
+  assert.ok(Math.abs(before.y - after.y) < 1e-6);
+  // 缩放夹在 0.1–4 之间
+  assert.equal(zoomViewportAt(viewport, 0, 0, 99).zoom, 4);
+  assert.equal(zoomViewportAt(viewport, 0, 0, -5).zoom, 0.1);
+});
+
+test("canvas marquee, fit and node bounds behave on world coordinates", () => {
+  const a = createCanvasNode("image", 0, 0);
+  const b = createCanvasNode("text", 500, 200);
+  const rect = normalizeRect({ x: 100, y: 100 }, { x: -10, y: -10 });
+  assert.deepEqual(rect, { x1: -10, y1: -10, x2: 100, y2: 100 });
+  assert.deepEqual(nodesInRect([a, b], rect), [a.id]);
+  const fitted = fitViewport([a, b], 1000, 800, 50);
+  assert.ok(fitted.zoom > 0.1 && fitted.zoom <= 1);
+  // 两个节点应当落在视口内
+  for (const node of [a, b]) {
+    const left = node.x * fitted.zoom + fitted.x;
+    const top = node.y * fitted.zoom + fitted.y;
+    assert.ok(left >= 49 && left + node.width * fitted.zoom <= 951.5);
+    assert.ok(top >= 0 && top + node.height * fitted.zoom <= 800.5);
+  }
+  assert.deepEqual(fitViewport([], 1000, 800), { x: 0, y: 0, zoom: 1 });
+});
+
+test("canvas edges reject duplicates, self loops and cycles and clean up with nodes", () => {
+  const project = {
+    ...createCanvasProject("t"),
+    nodes: [
+      createCanvasNode("text", 0, 0, { id: "a" }),
+      createCanvasNode("image", 400, 0, { id: "b" }),
+      createCanvasNode("video", 800, 0, { id: "c" }),
+    ],
+    edges: [],
+  };
+  let edges = addEdge(project.edges, "a", "b");
+  assert.equal(edges.length, 1);
+  assert.equal(addEdge(edges, "a", "b"), null);
+  assert.equal(addEdge(edges, "a", "a"), null);
+  edges = addEdge(edges, "b", "c");
+  assert.equal(edges.length, 2);
+  assert.equal(wouldCreateCycle(edges, "c", "a"), true);
+  assert.equal(canConnect(edges, "c", "a"), false);
+  assert.equal(addEdge(edges, "c", "a"), null);
+  assert.equal(wouldCreateCycle(edges, "a", "c"), false);
+
+  const remaining = removeNodes({ ...project, edges }, ["b"]);
+  assert.deepEqual(remaining.nodes.map((node) => node.id), ["a", "c"]);
+  assert.deepEqual(remaining.edges, []);
+});
+
+test("canvas upstream lookup collects text prompts and image assets", () => {
+  const nodes = [
+    createCanvasNode("text", 0, 100, { id: "t2", text: "第二段" }),
+    createCanvasNode("text", 0, 0, { id: "t1", text: "第一段" }),
+    createCanvasNode("image", 300, 0, {
+      id: "img",
+      asset: { kind: "upload", media: "image", path: "D:/data/uploads/ref.png", url: "/api/uploads/ref.png", name: "ref.png" },
+    }),
+    createCanvasNode("video", 600, 0, { id: "vid" }),
+  ];
+  const edges = [
+    { id: "e1", from: "t1", to: "vid" },
+    { id: "e2", from: "t2", to: "vid" },
+    { id: "e3", from: "img", to: "vid" },
+  ];
+  assert.deepEqual(upstreamNodeIds(edges, "vid").sort(), ["img", "t1", "t2"]);
+  assert.equal(upstreamPrompt(nodes, edges, "vid"), "第一段\n\n第二段");
+  assert.deepEqual(upstreamImageAssets(nodes, edges, "vid").map((asset) => asset.name), ["ref.png"]);
+  assert.equal(upstreamPrompt(nodes, edges, "t1"), "");
+});
+
+test("canvas anchors, edge paths and duplicate offsets stay deterministic", () => {
+  const from = createCanvasNode("text", 10, 20, { id: "from", width: 200, height: 100 });
+  const to = createCanvasNode("image", 500, 200, { id: "to", width: 300, height: 300 });
+  assert.deepEqual(nodeAnchor(from, "output"), { x: 210, y: 70 });
+  assert.deepEqual(nodeAnchor(to, "input"), { x: 500, y: 350 });
+  assert.match(edgePath(from, to), /^M 210 70 C /);
+  const copy = duplicateCanvasNode(from, 30);
+  assert.notEqual(copy.id, from.id);
+  assert.equal(copy.x, 40);
+  assert.equal(copy.y, 50);
+  assert.equal(copy.text, from.text);
+});
+
+test("canvas minimap layout keeps world→map→world round trip stable", () => {
+  const nodes = [
+    createCanvasNode("image", 100, 50, { width: 300, height: 200 }),
+    createCanvasNode("video", 600, 300, { width: 320, height: 260 }),
+  ];
+  const layout = minimapLayout(nodes, null, 190, 130, 8);
+  for (const [x, y] of [[100, 50], [700, 400], [-250, 900]]) {
+    const mapped = worldToMinimap(x, y, layout);
+    const back = minimapToWorld(mapped.x, mapped.y, layout);
+    assert.ok(Math.abs(back.x - x) < 1e-6);
+    assert.ok(Math.abs(back.y - y) < 1e-6);
+  }
+  const first = worldToMinimap(100, 50, layout);
+  const last = worldToMinimap(920, 560, layout);
+  assert.ok(first.x >= 8 - 1e-6 && first.y >= 8 - 1e-6);
+  assert.ok(last.x <= 190 - 8 + 1e-6 && last.y <= 130 - 8 + 1e-6);
+  // 不受视口矩形影响：传入视口只影响布局边界时仍可逆
+  const layoutWithRect = minimapLayout(nodes, { x: -500, y: -300, width: 2400, height: 1400 }, 190, 130, 8);
+  const point = worldToMinimap(250, 180, layoutWithRect);
+  const round = minimapToWorld(point.x, point.y, layoutWithRect);
+  assert.ok(Math.abs(round.x - 250) < 1e-6 && Math.abs(round.y - 180) < 1e-6);
+  assert.equal(minimapLayout([createCanvasNode("group", 0, 0, { group_members: ["x"] })], null, 190, 130).scale, 1);
+});
+
+test("canvas viewport center and world rect are consistent", () => {
+  const rect = viewportWorldRect({ x: -200, y: -100, zoom: 2 }, 1000, 800);
+  assert.deepEqual(rect, { x: 100, y: 50, width: 500, height: 400 });
+  const centered = viewportForCenter({ x: 300, y: 200 }, 1000, 800, 2);
+  assert.equal(centered.x, -100);
+  assert.equal(centered.y, 0);
+  const check = viewportWorldRect(centered, 1000, 800);
+  assert.equal(check.x, 50);
+  assert.equal(check.y, 0);
+  assert.equal(check.x + check.width / 2, 300);
+  assert.equal(check.y + check.height / 2, 200);
+});
+
+test("canvas groups wrap members, regroup moves membership and dissolve keeps cards", () => {
+  const a = createCanvasNode("text", 0, 0, { id: "a", width: 200, height: 100 });
+  const b = createCanvasNode("image", 300, 40, { id: "b", width: 200, height: 200 });
+  const c = createCanvasNode("video", 700, 0, { id: "c", width: 200, height: 100 });
+
+  const bounds = groupBounds([a, b], 20);
+  assert.equal(bounds.x, -20);
+  assert.ok(bounds.y <= -38);
+  assert.ok(bounds.width >= 540);
+  assert.ok(bounds.height >= 280);
+  assert.equal(groupBounds([]), null);
+  assert.equal(groupBounds([createCanvasNode("group", 0, 0, { group_members: ["a"] })]), null);
+
+  const first = buildGroup([a, b, c], ["a", "b"], "分组 1");
+  assert.ok(first);
+  assert.equal(isGroupNode(first.group), true);
+  assert.deepEqual(first.group.group_members, ["a", "b"]);
+  const groupA = first.nodes.find(isGroupNode);
+  assert.deepEqual(groupMembersOf(groupA, first.nodes).map((node) => node.id), ["a", "b"]);
+
+  // 把 b 和 c 重新打组：旧分组只剩 a；新分组包含 b、c
+  const second = buildGroup(first.nodes, ["b", "c"], "分组 2");
+  const groups = second.nodes.filter(isGroupNode);
+  assert.equal(groups.length, 2);
+  assert.deepEqual(groups.find((group) => group.id === groupA.id).group_members, ["a"]);
+  assert.deepEqual(groups.find((group) => group.id !== groupA.id).group_members, ["b", "c"]);
+
+  // 选中整组再打组：等价于组内成员收进新组，旧组被清空丢弃
+  const groupB = groups.find((group) => group.id !== groupA.id);
+  const regrouped = buildGroup(second.nodes, [groupB.id], "分组 3");
+  assert.equal(regrouped.nodes.filter(isGroupNode).length, 3 - 1);
+  assert.deepEqual(regrouped.group.group_members, ["b", "c"]);
+  assert.equal(regrouped.nodes.filter(isGroupNode).some((group) => group.id === groupB.id), false);
+
+  const dissolved = dissolveGroups(second.nodes, [groupA.id]);
+  assert.equal(dissolved.filter(isGroupNode).length, 1);
+  assert.deepEqual(dissolved.filter((node) => !isGroupNode(node)).map((node) => node.id), ["a", "b", "c"]);
+  assert.equal(buildGroup([a], []), null);
+  assert.equal(buildGroup([a], ["missing"]), null);
 });
 
 test("megapixel, shortName and upload url helpers", () => {
