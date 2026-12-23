@@ -126,6 +126,8 @@
   cursor: pointer;
 }
 .canvas-edge.related .canvas-edge-line { stroke: rgba(63, 224, 180, 0.82); }
+.canvas-edge.inert .canvas-edge-line { stroke: rgba(148, 163, 184, 0.38); stroke-dasharray: 5 5; }
+.canvas-edge.inert.selected .canvas-edge-line { stroke: var(--warn); filter: none; }
 .canvas-edge.selected .canvas-edge-line {
   stroke: var(--accent);
   stroke-width: 2.6;
@@ -236,7 +238,9 @@
   background: #04070a;
   user-select: none;
 }
-.canvas-node-text {
+/* 注意：卡片本体 class 是 canvas-node canvas-node-text（按类型后缀），textarea 不能再叫
+   canvas-node-text，否则选择器会同时命中卡片 section（曾导致文本卡片丢边框/背景）。 */
+.canvas-node-textarea {
   width: 100%;
   height: 100%;
   border: 0;
@@ -250,7 +254,7 @@
   cursor: text;
   user-select: text;
 }
-.canvas-node-text::placeholder { color: var(--faint); }
+.canvas-node-textarea::placeholder { color: var(--faint); }
 
 .canvas-node-empty {
   width: 100%;

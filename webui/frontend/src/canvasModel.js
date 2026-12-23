@@ -279,6 +279,21 @@ export function patchCanvasNode(nodes, nodeId, patch) {
   ));
 }
 
+/**
+ * 连线是否会被生成流程使用：只有「文本 / 图片」卡片连到「图片 / 视频」卡片才有效
+ * （文本 → 提示词；图片 → 参考图或首/尾帧）。其余组合（视频→任意、图片→文本、文本→文本）
+ * 目前不参与生成，前端禁止新建并把历史遗留连线标成无效。
+ */
+export function isEffectiveEdge(edge, nodeMap) {
+  if (!edge || !nodeMap) return false;
+  const from = typeof nodeMap.get === "function" ? nodeMap.get(edge.from) : null;
+  const to = typeof nodeMap.get === "function" ? nodeMap.get(edge.to) : null;
+  if (!from || !to) return false;
+  const sourceOk = from.type === "text" || from.type === "image";
+  const targetOk = to.type === "image" || to.type === "video";
+  return sourceOk && targetOk;
+}
+
 // ---------- 分组 ----------
 export function isGroupNode(node) {
   return node?.type === "group";

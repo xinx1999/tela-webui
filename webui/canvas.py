@@ -18,6 +18,7 @@ from .core import (
 
 CANVAS_NODE_TYPES = {"text", "image", "video", "group"}
 CANVAS_ASPECTS = {"9:16", "16:9", "1:1", "4:3", "3:4", "3:2", "2:3", "21:9"}
+CANVAS_STEP_VALUES = {"4", "6", "8"}
 CANVAS_MAX_NODES = 200
 CANVAS_MAX_EDGES = 400
 CANVAS_MAX_GROUP_MEMBERS = 100
@@ -90,7 +91,7 @@ def _normalize_canvas_options(raw: Any, node_type: str) -> dict[str, Any]:
     seconds = _canvas_number(raw.get("seconds"), 5.0)
     seconds = _canvas_clamp(seconds, 1.0, 30.0)
     steps = _canvas_text(raw.get("steps"), 8)
-    if steps not in {"4", "6", "8"}:
+    if steps not in CANVAS_STEP_VALUES:
         steps = ""
     return {
         "aspect": aspect,

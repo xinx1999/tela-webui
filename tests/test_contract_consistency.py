@@ -52,6 +52,23 @@ class FrontendBackendConstantTests(unittest.TestCase):
             labels[workflow_id] = short.group(1)
         self.assertEqual(labels, JOB_WORKFLOW_LABELS)
 
+    def test_canvas_aspects_and_step_options_match_backend(self) -> None:
+        from webui import canvas as canvas_module
+
+        model_text = _read("canvasModel.js")
+        aspects_match = re.search(r"export const CANVAS_ASPECTS = \[(.*?)\];", model_text, re.S)
+        self.assertIsNotNone(aspects_match)
+        aspects = re.findall(r'"([^"]+)"', aspects_match.group(1))
+        self.assertEqual(set(aspects), canvas_module.CANVAS_ASPECTS)
+
+        payload_text = _read("canvasPayload.js")
+        steps_match = re.search(r"export const CANVAS_STEP_OPTIONS = \[(.*?)\];", payload_text, re.S)
+        self.assertIsNotNone(steps_match)
+        values = re.findall(r'value:\s*"([^"]*)"', steps_match.group(1))
+        # 第一项固定是空字符串（自动），其余与后端白名单一致。
+        self.assertEqual(values[0], "")
+        self.assertEqual(set(values[1:]), canvas_module.CANVAS_STEP_VALUES)
+
     @unittest.skipUnless(shutil.which("node"), "node is required for JS parity check")
     def test_workflow_for_params_matches_backend(self) -> None:
         cases = [

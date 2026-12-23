@@ -465,7 +465,7 @@
 .prompt-ai-result textarea:disabled { opacity: .55; }
 .prompt-ai-note { margin: 0; color: var(--faint); font-size: 10.5px; line-height: 1.55; }
 .prompt-ai-note code { font-family: var(--mono); color: var(--accent); }
-.prompt-ai-examples { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.prompt-ai-examples { display: flex; flex-wrap: wrap; align-items: center; align-content: flex-start; gap: 5px; max-height: 132px; overflow-y: auto; padding-right: 4px; }
 .prompt-ai-examples > span { color: var(--faint); font-size: 10.5px; }
 .prompt-ai-examples button {
   max-width: 100%;

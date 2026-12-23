@@ -17,6 +17,7 @@ import {
   fitViewport,
   groupBounds,
   groupMembersOf,
+  isEffectiveEdge,
   isGroupNode,
   minimapLayout,
   minimapToWorld,
@@ -112,6 +113,228 @@ function sourceJobIdOf(node) {
   return match ? decodeURIComponent(match[1]) : "";
 }
 
+function isJobActive(node, jobById) {
+  if (!node?.job_id) return false;
+  const status = jobById.get(node.job_id)?.status || node.job_status;
+  return Boolean(status) && !FINAL_JOB_STATUSES.has(status);
+}
+
+/**
+ * 单张卡片的纯展示组件：用 React.memo 隔离 SSE 进度刷新与拖动时的整页重渲染——
+ * 只有节点对象、选中/忙碌状态、自己的任务进度或素材失败状态变化时才重渲染。
+ * 事件处理函数统一从 actionsRef.current 取最新实现，保持 props 稳定。
+ */
+const CanvasNodeCard = React.memo(function CanvasNodeCard({
+  node,
+  selected,
+  busy,
+  jobLabel,
+  jobPercent,
+  failedUrl,
+  actionsRef,
+}) {
+  const act = () => actionsRef.current || {};
+  const preset = CANVAS_NODE_DEFAULTS[node.type] || CANVAS_NODE_DEFAULTS.text;
+  const asset = node.asset || null;
+  const assetUrl = node.type === "text" ? "" : (failedUrl ? "" : asset?.url || "");
+  const running = Boolean(jobLabel);
+  const isFailed = ["failed", "canceled", "interrupted"].includes(node.job_status);
+  const displayTitle = node.title || asset?.name || `未命名${preset.label}`;
+  const sourceJobId = sourceJobIdOf(node);
+  const canUpscale = canUpscaleAsset(asset);
+  const canReuse = Boolean(sourceJobId && act().reuseNodeJob);
+  const editableText = node.type === "text";
+  return (
+    <section
+      className={`canvas-node canvas-node-${node.type}${selected ? " selected" : ""}${running ? " busy" : ""}`}
+      style={{ left: node.x, top: node.y, width: node.width, height: node.height }}
+      data-node-id={node.id}
+      onPointerDown={(event) => act().onNodePointerDown?.(event, node)}
+      aria-label={`${preset.label}卡片：${displayTitle}`}
+    >
+      <header className="canvas-node-head">
+        <span className={`canvas-node-badge badge-${node.type}`}>{preset.label}</span>
+        <span className="canvas-node-title" title={displayTitle}>{displayTitle}</span>
+        <div className="canvas-node-actions">
+          {node.type !== "text" ? (
+            <button
+              type="button"
+              className="canvas-node-btn"
+              title="打开生成面板"
+              aria-label="生成"
+              onClick={(event) => { event.stopPropagation(); act().openGeneration?.(node.id); }}
+            >
+              ▷
+            </button>
+          ) : null}
+          {canUpscale ? (
+            <button
+              type="button"
+              className="canvas-node-btn"
+              title="超分 ×2（RelayVSR，新建派生卡片）"
+              aria-label="超分"
+              disabled={busy}
+              onClick={(event) => { event.stopPropagation(); act().runUpscale?.(node.id); }}
+            >
+              ⤢
+            </button>
+          ) : null}
+          {canReuse ? (
+            <button
+              type="button"
+              className="canvas-node-btn"
+              title="带入创作台复用参数"
+              aria-label="带入创作台"
+              onClick={(event) => { event.stopPropagation(); act().reuseNodeJob?.(node); }}
+            >
+              ↺
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="canvas-node-btn"
+            title="复制卡片 (Ctrl+D)"
+            aria-label="复制卡片"
+            onClick={(event) => { event.stopPropagation(); act().duplicateNode?.(node); }}
+          >
+            ⧉
+          </button>
+          <button
+            type="button"
+            className="canvas-node-btn danger"
+            title="删除卡片 (Delete)"
+            aria-label="删除卡片"
+            onClick={(event) => { event.stopPropagation(); act().deleteNode?.(node); }}
+          >
+            ✕
+          </button>
+        </div>
+      </header>
+
+      <div className="canvas-node-body">
+        {editableText ? (
+          <textarea
+            className="canvas-node-textarea"
+            value={node.text || ""}
+            placeholder="写下提示词、想法或备注；连到右侧的卡片会自动读取这段文字。"
+            spellCheck="false"
+            onChange={(event) => act().changeText?.(node.id, event.target.value)}
+            onFocus={() => act().beginTextEdit?.()}
+            onBlur={() => act().endTextEdit?.()}
+          />
+        ) : assetUrl ? (
+          asset.media === "video" ? (
+            <video
+              className="canvas-node-media"
+              src={assetUrl}
+              controls
+              preload="metadata"
+              playsInline
+              onError={() => act().mediaError?.(asset.url)}
+            />
+          ) : (
+            <img
+              className="canvas-node-media"
+              src={assetUrl}
+              alt={displayTitle}
+              draggable={false}
+              loading="lazy"
+              onError={() => act().mediaError?.(asset.url)}
+            />
+          )
+        ) : (
+          <div className="canvas-node-empty">
+            <span>
+              {asset?.url && failedUrl
+                ? "素材已不可用（可能作品已被删除）"
+                : node.type === "image" ? "还没有图片" : "还没有视频"}
+            </span>
+            <div className="canvas-node-empty-actions">
+              <button
+                type="button"
+                className="mini-button"
+                onClick={(event) => { event.stopPropagation(); act().pickAsset?.(node.type, node.id); }}
+              >
+                从作品库选择
+              </button>
+              <button
+                type="button"
+                className="mini-button"
+                onClick={(event) => { event.stopPropagation(); act().uploadToNode?.(node.id); }}
+              >
+                上传文件
+              </button>
+            </div>
+            {!isFailed ? (
+              <button
+                type="button"
+                className="mini-button accent-outline"
+                onClick={(event) => { event.stopPropagation(); act().openGeneration?.(node.id); }}
+              >
+                打开生成面板
+              </button>
+            ) : null}
+          </div>
+        )}
+
+        {running ? (
+          <div className="canvas-node-status" data-state="running">
+            <span className="view-loading-spinner" aria-hidden="true" />
+            <strong>{jobLabel}{jobPercent ? ` ${jobPercent}%` : ""}</strong>
+            <button
+              type="button"
+              className="mini-button"
+              onClick={(event) => { event.stopPropagation(); act().cancelNodeJob?.(node); }}
+            >
+              停止
+            </button>
+          </div>
+        ) : null}
+        {!running && isFailed ? (
+          <div className="canvas-node-status" data-state="error" title={node.error || "生成失败"}>
+            <strong>{node.error || "生成失败"}</strong>
+            <button
+              type="button"
+              className="mini-button"
+              onClick={(event) => { event.stopPropagation(); act().openGeneration?.(node.id); }}
+            >
+              重试
+            </button>
+          </div>
+        ) : null}
+      </div>
+
+      <span
+        className="canvas-handle canvas-handle-in"
+        data-side="input"
+        title="输入"
+        aria-hidden="true"
+      />
+      <span
+        className="canvas-handle canvas-handle-out"
+        data-side="output"
+        title="拖动连线到另一张卡片"
+        onPointerDown={(event) => act().onConnectPointerDown?.(event, node)}
+      />
+      {!editableText ? (
+        <span
+          className="canvas-resize"
+          title="拖动调整卡片大小"
+          onPointerDown={(event) => act().onResizePointerDown?.(event, node)}
+        />
+      ) : null}
+    </section>
+  );
+}, (previous, next) => (
+  previous.node === next.node
+  && previous.selected === next.selected
+  && previous.busy === next.busy
+  && previous.jobLabel === next.jobLabel
+  && previous.jobPercent === next.jobPercent
+  && previous.failedUrl === next.failedUrl
+  && previous.actionsRef === next.actionsRef
+));
+
 export function CanvasPage({
   jobs = [],
   models = {},
@@ -154,6 +377,7 @@ export function CanvasPage({
   const submittingRef = useRef(false);
   const selectedIdsRef = useRef([]);
   const selectedEdgeIdRef = useRef("");
+  const nodeActionsRef = useRef({});
   const initializedRef = useRef(false);
 
   selectedIdsRef.current = selectedIds;
@@ -289,6 +513,52 @@ export function CanvasPage({
       return true;
     }
     return persistProject(current);
+  }, [persistProject]);
+
+  // 离开页面或切到后台时立即落盘，避免 700ms 防抖窗口内丢掉最后一次改动。
+  useEffect(() => {
+    const isDirty = () => {
+      const current = projectRef.current;
+      if (!current?.id) return false;
+      return current !== savedSnapshotRef.current || Boolean(queuedProjectRef.current) || savingRef.current;
+    };
+    const flushNow = () => {
+      if (!isDirty()) return;
+      persistProject(projectRef.current);
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") flushNow();
+    };
+    const onPageHide = () => flushNow();
+    const onBeforeUnload = (event) => {
+      if (!isDirty()) return undefined;
+      const current = projectRef.current;
+      // 载荷不大时用 keepalive 请求兜底提交一次，同时弹原生确认避免真正丢数据。
+      try {
+        const body = JSON.stringify(current);
+        if (body.length < 60000) {
+          fetch(`/api/canvas/projects/${encodeURIComponent(current.id)}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body,
+            keepalive: true,
+          }).catch(() => {});
+        }
+      } catch {
+        // 序列化失败时交给下面的确认弹窗兜底。
+      }
+      event.preventDefault();
+      event.returnValue = "";
+      return "";
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("beforeunload", onBeforeUnload);
+    };
   }, [persistProject]);
 
   const selectProject = useCallback((target) => {
@@ -529,6 +799,10 @@ export function CanvasPage({
       if (!fromNode || !toNode) return;
       if (isGroupNode(fromNode) || isGroupNode(toNode)) {
         toast("分组框不能直接连线，请连接里面的具体卡片。", "warning", 3200);
+        return;
+      }
+      if (!isEffectiveEdge({ from: fromNode.id, to: toNode.id }, new Map([[fromNode.id, fromNode], [toNode.id, toNode]]))) {
+        toast("这样连不会参与生成：文本/图片卡片可连到图片或视频卡片（文本作提示词，图片作参考图或首帧），视频卡片暂不支持作为上游。", "warning", 5200);
         return;
       }
       const nextEdges = addEdge(current.edges, drag.fromId, targetId);
@@ -1057,6 +1331,10 @@ export function CanvasPage({
     const current = projectRef.current;
     const target = current?.nodes.find((node) => node.id === nodeId);
     if (!current || !target || submittingRef.current) return;
+    if (isJobActive(target, jobById)) {
+      toast("这张卡片的任务还在运行中，完成或停止后再生成。", "warning", 3600);
+      return;
+    }
     const promptText = String(target.prompt || "").trim()
       || upstreamPrompt(current.nodes, current.edges, nodeId);
     if (!promptText) {
@@ -1262,6 +1540,23 @@ export function CanvasPage({
     setSelectedEdgeId("");
     selectedEdgeIdRef.current = "";
   }, [mutateProject]);
+
+  const duplicateNode = (node) => {
+    const copy = duplicateCanvasNode(node);
+    if (!copy) return;
+    mutateProject((previous) => (previous ? { ...previous, nodes: [...previous.nodes, copy] } : previous));
+    setSelectedIds([copy.id]);
+    selectedIdsRef.current = [copy.id];
+    setSelectedEdgeId("");
+    selectedEdgeIdRef.current = "";
+  };
+
+  const deleteNode = (node) => {
+    mutateProject((previous) => (previous ? removeNodes(previous, [node.id]) : previous));
+    setSelectedIds((previous) => previous.filter((id) => id !== node.id));
+    selectedIdsRef.current = selectedIdsRef.current.filter((id) => id !== node.id);
+    setGenNodeId((previous) => (previous === node.id ? "" : previous));
+  };
 
   const groupSelection = useCallback(() => {
     const current = projectRef.current;
@@ -1588,228 +1883,32 @@ export function CanvasPage({
     };
   };
 
-  const makeAssetUrl = (url) => {
-    if (!url) return "";
-    return failedMedia[url] ? "" : url;
-  };
+  const genJobState = genNode ? renderNodeJobState(genNode) : null;
 
-  const renderNode = (node) => {
-    if (isGroupNode(node)) return null;
-    const isSelected = selectedSet.has(node.id);
-    const preset = CANVAS_NODE_DEFAULTS[node.type] || CANVAS_NODE_DEFAULTS.text;
-    const asset = node.asset || null;
-    const assetUrl = node.type === "text" ? "" : makeAssetUrl(asset?.url || "");
-    const running = renderNodeJobState(node);
-    const isFailed = node.job_status === "failed" || node.job_status === "canceled" || node.job_status === "interrupted";
-    const displayTitle = node.title || asset?.name || `未命名${preset.label}`;
-    const sourceJobId = sourceJobIdOf(node);
-    const canUpscale = canUpscaleAsset(asset);
-    const editableText = node.type === "text";
-    return (
-      <section
-        key={node.id}
-        className={`canvas-node canvas-node-${node.type}${isSelected ? " selected" : ""}${running ? " busy" : ""}`}
-        style={{ left: node.x, top: node.y, width: node.width, height: node.height }}
-        data-node-id={node.id}
-        onPointerDown={(event) => onNodePointerDown(event, node)}
-        aria-label={`${preset.label}卡片：${displayTitle}`}
-      >
-        <header className="canvas-node-head">
-          <span className={`canvas-node-badge badge-${node.type}`}>{preset.label}</span>
-          <span className="canvas-node-title" title={displayTitle}>{displayTitle}</span>
-          <div className="canvas-node-actions">
-            {node.type !== "text" ? (
-              <button
-                type="button"
-                className="canvas-node-btn"
-                title="打开生成面板"
-                aria-label="生成"
-                onClick={(event) => { event.stopPropagation(); openGeneration(node.id); }}
-              >
-                ▷
-              </button>
-            ) : null}
-            {canUpscale ? (
-              <button
-                type="button"
-                className="canvas-node-btn"
-                title="超分 ×2（RelayVSR，新建派生卡片）"
-                aria-label="超分"
-                disabled={busyNodeId === node.id}
-                onClick={(event) => { event.stopPropagation(); runUpscale(node.id); }}
-              >
-                ⤢
-              </button>
-            ) : null}
-            {sourceJobId && onReuseJob ? (
-              <button
-                type="button"
-                className="canvas-node-btn"
-                title="带入创作台复用参数"
-                aria-label="带入创作台"
-                onClick={(event) => { event.stopPropagation(); reuseNodeJob(node); }}
-              >
-                ↺
-              </button>
-            ) : null}
-            <button
-              type="button"
-              className="canvas-node-btn"
-              title="复制卡片 (Ctrl+D)"
-              aria-label="复制卡片"
-              onClick={(event) => {
-                event.stopPropagation();
-                const copy = duplicateCanvasNode(node);
-                if (!copy) return;
-                mutateProject((previous) => (previous ? { ...previous, nodes: [...previous.nodes, copy] } : previous));
-                setSelectedIds([copy.id]);
-                selectedIdsRef.current = [copy.id];
-              }}
-            >
-              ⧉
-            </button>
-            <button
-              type="button"
-              className="canvas-node-btn danger"
-              title="删除卡片 (Delete)"
-              aria-label="删除卡片"
-              onClick={(event) => {
-                event.stopPropagation();
-                mutateProject((previous) => (previous ? removeNodes(previous, [node.id]) : previous));
-                setSelectedIds((previous) => previous.filter((id) => id !== node.id));
-                selectedIdsRef.current = selectedIdsRef.current.filter((id) => id !== node.id);
-                setGenNodeId((previous) => (previous === node.id ? "" : previous));
-              }}
-            >
-              ✕
-            </button>
-          </div>
-        </header>
-
-        <div className="canvas-node-body">
-          {editableText ? (
-            <textarea
-              className="canvas-node-text"
-              value={node.text || ""}
-              placeholder="写下提示词、想法或备注；连到右侧的卡片会自动读取这段文字。"
-              spellCheck="false"
-              onChange={(event) => {
-                const value = event.target.value;
-                mutateProject((previous) => (previous ? {
-                  ...previous,
-                  nodes: patchCanvasNode(previous.nodes, node.id, { text: value }),
-                } : previous), { record: false });
-              }}
-              onFocus={beginTextEdit}
-              onBlur={endTextEdit}
-            />
-          ) : assetUrl ? (
-            asset.media === "video" ? (
-              <video
-                className="canvas-node-media"
-                src={assetUrl}
-                controls
-                preload="metadata"
-                playsInline
-                onError={() => setFailedMedia((previous) => ({ ...previous, [asset.url]: true }))}
-              />
-            ) : (
-              <img
-                className="canvas-node-media"
-                src={assetUrl}
-                alt={displayTitle}
-                draggable={false}
-                loading="lazy"
-                onError={() => setFailedMedia((previous) => ({ ...previous, [asset.url]: true }))}
-              />
-            )
-          ) : (
-            <div className="canvas-node-empty">
-              <span>
-                {asset?.url && failedMedia[asset.url]
-                  ? "素材已不可用（可能作品已被删除）"
-                  : node.type === "image" ? "还没有图片" : "还没有视频"}
-              </span>
-              <div className="canvas-node-empty-actions">
-                <button
-                  type="button"
-                  className="mini-button"
-                  onClick={(event) => { event.stopPropagation(); openPicker(node.type, node.id); }}
-                >
-                  从作品库选择
-                </button>
-                <button
-                  type="button"
-                  className="mini-button"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    uploadTargetRef.current = node.id;
-                    fileInputRef.current?.click();
-                  }}
-                >
-                  上传文件
-                </button>
-              </div>
-              {!isFailed ? (
-                <button
-                  type="button"
-                  className="mini-button accent-outline"
-                  onClick={(event) => { event.stopPropagation(); openGeneration(node.id); }}
-                >
-                  打开生成面板
-                </button>
-              ) : null}
-            </div>
-          )}
-
-          {running ? (
-            <div className="canvas-node-status" data-state="running">
-              <span className="view-loading-spinner" aria-hidden="true" />
-              <strong>{running.label}{running.percent != null ? ` ${running.percent}%` : ""}</strong>
-              <button
-                type="button"
-                className="mini-button"
-                onClick={(event) => { event.stopPropagation(); cancelNodeJob(node); }}
-              >
-                停止
-              </button>
-            </div>
-          ) : null}
-          {!running && isFailed ? (
-            <div className="canvas-node-status" data-state="error" title={node.error || "生成失败"}>
-              <strong>{node.error || "生成失败"}</strong>
-              <button
-                type="button"
-                className="mini-button"
-                onClick={(event) => { event.stopPropagation(); openGeneration(node.id); }}
-              >
-                重试
-              </button>
-            </div>
-          ) : null}
-        </div>
-
-        <span
-          className="canvas-handle canvas-handle-in"
-          data-side="input"
-          title="输入"
-          aria-hidden="true"
-        />
-        <span
-          className="canvas-handle canvas-handle-out"
-          data-side="output"
-          title="拖动连线到另一张卡片"
-          onPointerDown={(event) => onConnectPointerDown(event, node)}
-        />
-        {!editableText ? (
-          <span
-            className="canvas-resize"
-            title="拖动调整卡片大小"
-            onPointerDown={(event) => onResizePointerDown(event, node)}
-          />
-        ) : null}
-      </section>
-    );
+  nodeActionsRef.current = {
+    onNodePointerDown,
+    onResizePointerDown,
+    onConnectPointerDown,
+    openGeneration,
+    runUpscale,
+    reuseNodeJob,
+    cancelNodeJob,
+    pickAsset: openPicker,
+    uploadToNode: (nodeId) => {
+      uploadTargetRef.current = nodeId;
+      fileInputRef.current?.click();
+    },
+    duplicateNode,
+    deleteNode,
+    changeText: (nodeId, value) => {
+      mutateProject((previous) => (previous ? {
+        ...previous,
+        nodes: patchCanvasNode(previous.nodes, nodeId, { text: value }),
+      } : previous), { record: false });
+    },
+    beginTextEdit,
+    endTextEdit,
+    mediaError: (url) => setFailedMedia((previous) => ({ ...previous, [url]: true })),
   };
 
   const connectingFrom = connecting ? nodeMap.get(connecting.fromId) : null;
@@ -1948,8 +2047,10 @@ export function CanvasPage({
                   const d = edgePath(from, to);
                   const active = selectedEdgeId === edge.id;
                   const related = selectedSet.has(edge.from) || selectedSet.has(edge.to);
+                  const inert = !isEffectiveEdge(edge, nodeMap);
                   return (
-                    <g key={edge.id} className={`canvas-edge${active ? " selected" : ""}${related ? " related" : ""}`}>
+                    <g key={edge.id} className={`canvas-edge${active ? " selected" : ""}${related ? " related" : ""}${inert ? " inert" : ""}`}>
+                      {inert ? <title>该连线类型不会参与生成（文本/图片 → 图片/视频 才有效）</title> : null}
                       <path
                         className="canvas-edge-hit"
                         d={d}
@@ -1980,7 +2081,21 @@ export function CanvasPage({
                   />
                 ) : null}
               </svg>
-              {cardNodes.map(renderNode)}
+              {cardNodes.map((node) => {
+                const jobState = renderNodeJobState(node);
+                return (
+                  <CanvasNodeCard
+                    key={node.id}
+                    node={node}
+                    selected={selectedSet.has(node.id)}
+                    busy={busyNodeId === node.id}
+                    jobLabel={jobState?.label || ""}
+                    jobPercent={jobState?.percent != null ? String(jobState.percent) : ""}
+                    failedUrl={Boolean(node.asset?.url && failedMedia[node.asset.url])}
+                    actionsRef={nodeActionsRef}
+                  />
+                );
+              })}
             </div>
 
             {marquee && project ? (
@@ -2218,7 +2333,7 @@ export function CanvasPage({
                     </label>
                   ) : null}
                   <span className="canvas-gen-spacer" />
-                  {renderNodeJobState(genNode) ? (
+                  {genJobState ? (
                     <button
                       type="button"
                       className="mini-button"
@@ -2231,9 +2346,10 @@ export function CanvasPage({
                     type="button"
                     className="mini-button accent-button"
                     onClick={() => submitGeneration(genNode.id)}
-                    disabled={busyNodeId === genNode.id || !String(genNode.prompt || "").trim() || Boolean(genMeta?.error)}
+                    disabled={busyNodeId === genNode.id || Boolean(genJobState) || !String(genNode.prompt || "").trim() || Boolean(genMeta?.error)}
+                    title={genJobState ? "当前任务运行中，可先停止或等完成后再生成" : "提交生成任务"}
                   >
-                    {busyNodeId === genNode.id ? "提交中…" : "生成"}
+                    {busyNodeId === genNode.id ? "提交中…" : genJobState ? "生成中…" : "生成"}
                   </button>
                 </div>
               </div>

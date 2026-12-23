@@ -7,7 +7,13 @@ from pathlib import Path
 from unittest.mock import patch
 
 from webui.canvas import CanvasProjectStore, normalize_canvas_project
-from webui.server import App, DramaProjectStore, DramaSeriesStore
+from webui.server import (
+    App,
+    DramaProjectStore,
+    DramaSeriesStore,
+    precheck_render_payload,
+    precheck_upscale_payload,
+)
 
 
 class CanvasProjectTests(unittest.TestCase):
@@ -223,6 +229,160 @@ class CanvasProjectTests(unittest.TestCase):
                 removed = app.cleanup_uploads({})
                 self.assertEqual(removed["removed"], ["unused.png"])
                 self.assertTrue((uploads / "used-by-canvas.png").is_file())
+
+
+class CanvasPayloadPrecheckContractTests(unittest.TestCase):
+    """画布前端 canvasPayload.js 产出的载荷形状，必须能通过后端 precheck。
+
+    本机不一定有真实模型，这里用临时假文件覆盖图片 / 文生视频 / 首尾帧 / 超分四条路径，
+    防止前后端字段约定漂移（例如后端要求 text_encoder、loras 或 watermark 字段）。
+    """
+
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        executable = self.root / "tela.exe"
+        executable.write_bytes(b"fake")
+        models_dir = self.root / "models"
+        models_dir.mkdir()
+        output_dir = self.root / "outputs"
+        output_dir.mkdir()
+        self.settings = {
+            "tela_path": str(executable),
+            "models_dir": str(models_dir),
+            "output_dir": str(output_dir),
+            "offline": True,
+        }
+        self.image_checkpoint = self.root / "minimax-h3-image_pruned_int8_convrot.safetensors"
+        self.image_checkpoint.write_bytes(b"image")
+        self.video_checkpoint = self.root / "minimax-h3-fl2va-int4.safetensors"
+        self.video_checkpoint.write_bytes(b"video")
+        self.lora = self.root / "anyflow2_h3_t2va_33b_4step_bf16.safetensors"
+        self.lora.write_bytes(b"lora")
+        self.first_frame = self.root / "first.png"
+        self.first_frame.write_bytes(b"png")
+        self.last_frame = self.root / "last.png"
+        self.last_frame.write_bytes(b"png")
+
+    def tearDown(self) -> None:
+        self.temporary.cleanup()
+
+    def _image_payload(self) -> dict:
+        # 对应 buildCanvasImagePayload：H3-Image 预设 + 上游参考图
+        return {
+            "mode": "image",
+            "precision": "int8",
+            "prompt": "雨夜中的咖啡馆，霓虹灯倒映在湿漉漉的街道上",
+            "negative_prompt": "",
+            "checkpoint": str(self.image_checkpoint),
+            "preset": "",
+            "text_encoder": "",
+            "image_vae": "",
+            "width": 1024,
+            "height": 1024,
+            "frames": 1,
+            "sampler": "euler",
+            "steps": 6,
+            "cfg": 1,
+            "seed": -1,
+            "spark": True,
+            "audio": "none",
+            "refs": [{"path": str(self.first_frame), "name": "first.png", "kind": "image"}],
+            "loras": [],
+            "quant": ["dit=int8", "text=int8"],
+            "watermark_enabled": False,
+        }
+
+    def _video_payload(self, **overrides: object) -> dict:
+        # 对应 buildCanvasVideoPayload：INT4 branch 4 步预设
+        payload: dict[str, object] = {
+            "mode": "t2va",
+            "precision": "int4",
+            "prompt": "镜头缓慢推进，雨滴落在玻璃窗上",
+            "negative_prompt": "",
+            "checkpoint": str(self.video_checkpoint),
+            "preset": "",
+            "text_encoder": "",
+            "image_vae": "",
+            "width": 1024,
+            "height": 576,
+            "frames": 124,
+            "sampler": "euler",
+            "steps": 4,
+            "cfg": 1,
+            "seed": -1,
+            "spark": True,
+            "audio": "generate",
+            "refs": [],
+            "first_frame": "",
+            "last_frame": "",
+            "loras": [{"path": str(self.lora), "strength": 1, "modifier": "branch"}],
+            "knots": "",
+            "shift": "12/3",
+            "quant": ["dit=w4a8", "text=w4a8"],
+            "storyboard": [],
+            "extend_clip": "",
+            "extend_frames": "",
+            "extend_at": None,
+            "extend_no_audio": False,
+            "extend_soft": False,
+            "watermark_enabled": True,
+            "watermark_text": "xin",
+            "watermark_image": True,
+            "watermark_video": True,
+        }
+        payload.update(overrides)
+        return payload
+
+    def _upscale_payload(self) -> dict:
+        # 对应 buildCanvasUpscalePayload：与作品库快速超分同一套 RelayVSR ×2 参数
+        return {
+            "kind": "upscale",
+            "source": str(self.first_frame),
+            "source_name": "first.png",
+            "source_url": "/api/uploads/first.png",
+            "upscaler": "relayvsr",
+            "scale": "2",
+            "upscaler_quant": "auto",
+            "upscaler_seed": "123",
+            "upscaler_detail": "1",
+            "upscaler_interval": "15",
+            "watermark_enabled": True,
+            "watermark_text": "xin",
+            "watermark_image": True,
+            "watermark_video": True,
+            "chunk_enabled": True,
+            "chunk_seconds": "30",
+            "chunk_threshold": "45",
+        }
+
+    def _error_codes(self, result: dict) -> list[str]:
+        return [item.get("code", "") for item in result.get("errors", [])]
+
+    def test_canvas_image_payload_passes_precheck(self) -> None:
+        result = precheck_render_payload(self._image_payload(), self.settings, None)
+        self.assertEqual(self._error_codes(result), [], result.get("errors"))
+
+    def test_canvas_text_to_video_payload_passes_precheck(self) -> None:
+        result = precheck_render_payload(self._video_payload(), self.settings, None)
+        self.assertEqual(self._error_codes(result), [], result.get("errors"))
+
+    def test_canvas_first_last_frame_payload_passes_precheck(self) -> None:
+        payload = self._video_payload(
+            mode="fl2va",
+            first_frame=str(self.first_frame),
+            last_frame=str(self.last_frame),
+        )
+        result = precheck_render_payload(payload, self.settings, None)
+        self.assertEqual(self._error_codes(result), [], result.get("errors"))
+
+        only_first = self._video_payload(mode="fl2va", first_frame=str(self.first_frame))
+        result_first = precheck_render_payload(only_first, self.settings, None)
+        self.assertEqual(self._error_codes(result_first), [], result_first.get("errors"))
+
+    def test_canvas_upscale_payload_passes_precheck(self) -> None:
+        result = precheck_upscale_payload(self._upscale_payload(), self.settings, None)
+        self.assertEqual(self._error_codes(result), [], result.get("errors"))
 
 
 if __name__ == "__main__":

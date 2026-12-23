@@ -25,6 +25,7 @@ import {
   fitViewport,
   groupBounds,
   groupMembersOf,
+  isEffectiveEdge,
   isGroupNode,
   minimapLayout,
   minimapToWorld,
@@ -318,6 +319,30 @@ test("canvas groups wrap members, regroup moves membership and dissolve keeps ca
   assert.deepEqual(dissolved.filter((node) => !isGroupNode(node)).map((node) => node.id), ["a", "b", "c"]);
   assert.equal(buildGroup([a], []), null);
   assert.equal(buildGroup([a], ["missing"]), null);
+});
+
+test("canvas edges only count as effective for text/image → image/video", () => {
+  const nodes = [
+    createCanvasNode("text", 0, 0, { id: "t" }),
+    createCanvasNode("image", 0, 0, { id: "i" }),
+    createCanvasNode("video", 0, 0, { id: "v" }),
+    createCanvasNode("group", 0, 0, { id: "g", group_members: ["t", "i"] }),
+  ];
+  const map = new Map(nodes.map((node) => [node.id, node]));
+  const check = (from, to) => isEffectiveEdge({ from, to }, map);
+  assert.equal(check("t", "i"), true);
+  assert.equal(check("t", "v"), true);
+  assert.equal(check("i", "i"), true);
+  assert.equal(check("i", "v"), true);
+  // 视频作上游、图片/文本作目标文本、分组参与连线都不参与生成
+  assert.equal(check("v", "i"), false);
+  assert.equal(check("v", "v"), false);
+  assert.equal(check("i", "t"), false);
+  assert.equal(check("t", "t"), false);
+  assert.equal(check("g", "i"), false);
+  assert.equal(check("i", "g"), false);
+  assert.equal(check("missing", "i"), false);
+  assert.equal(isEffectiveEdge(null, map), false);
 });
 
 test("megapixel, shortName and upload url helpers", () => {
