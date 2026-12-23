@@ -649,3 +649,86 @@
   .canvas-title-input { min-width: 120px; }
   .canvas-minimap { width: 140px; height: 96px; right: 12px; bottom: 66px; }
 }
+
+/* ---------- 画布项目列表（列表模式） ---------- */
+.canvas-project-list {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 34px 40px 60px;
+  height: 100%;
+  overflow-y: auto;
+  box-sizing: border-box;
+}
+.canvas-project-list-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.canvas-project-list-head strong {
+  font-size: 20px;
+  color: var(--text);
+}
+.canvas-project-list-head p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--faint);
+}
+.canvas-project-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 14px;
+}
+.canvas-project-item {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 14px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  cursor: pointer;
+  user-select: none;
+  transition: border-color 0.12s ease, box-shadow 0.12s ease, transform 0.12s ease;
+}
+.canvas-project-item:hover,
+.canvas-project-item:focus-visible {
+  border-color: var(--accent-border);
+  box-shadow: 0 0 0 3px rgba(63, 224, 180, 0.08);
+  transform: translateY(-1px);
+  outline: none;
+}
+.canvas-project-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.canvas-project-item-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 620;
+  color: var(--text);
+}
+.canvas-project-item-title-input {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 6px;
+  border: 1px solid var(--accent-border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 14px;
+  outline: none;
+}
+.canvas-project-item-actions { display: flex; gap: 6px; flex-shrink: 0; }
+.canvas-project-item-meta {
+  font-size: 11.5px;
+  color: var(--faint);
+}

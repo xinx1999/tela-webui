@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { api, basename, postJson, shortName, toast } from "./api.js";
 import { ConfirmDialog } from "./ConfirmDialog.jsx";
 import { LibraryAssetPicker } from "./LibraryAssetPicker.jsx";
+import { formatUpdatedAt } from "./dramaParts.jsx";
 import {
   CANVAS_ASPECTS,
   CANVAS_MINIMAP_HEIGHT,
@@ -55,7 +56,7 @@ const CANVAS_SAVE_DELAY_MS = 700;
 const CANVAS_HISTORY_LIMIT = 60;
 const CANVAS_RESIZE_MIN = 140;
 const CANVAS_RESIZE_MAX = 4000;
-const LAST_PROJECT_KEY = "tela.canvas.lastProject";
+const LAST_VISIT_KEY = "tela.canvas.lastVisit";
 const MINIMAP_KEY = "tela.canvas.minimap";
 const LAST_OPTIONS_KEY = "tela.canvas.lastOptions";
 const FINAL_JOB_STATUSES = new Set(["completed", "failed", "canceled", "interrupted"]);
@@ -106,20 +107,20 @@ function groupMembershipSignature(nodes) {
     .join("|");
 }
 
-function readLastProjectId() {
+function readLastVisit() {
   try {
-    return localStorage.getItem(LAST_PROJECT_KEY) || "";
+    return localStorage.getItem(LAST_VISIT_KEY) || "";
   } catch {
     return "";
   }
 }
 
-function writeLastProjectId(projectId) {
+function writeLastVisit(projectId) {
   try {
-    if (projectId) localStorage.setItem(LAST_PROJECT_KEY, projectId);
-    else localStorage.removeItem(LAST_PROJECT_KEY);
+    if (projectId) localStorage.setItem(LAST_VISIT_KEY, projectId);
+    else localStorage.removeItem(LAST_VISIT_KEY);
   } catch {
-    // 只用于记住上次打开的画布，浏览器存储不可用时忽略。
+    // 只用于记住上次进入的画布，浏览器存储不可用时忽略。
   }
 }
 
@@ -422,6 +423,7 @@ export function CanvasPage({
   const [busyNodeId, setBusyNodeId] = useState("");
   const [picker, setPicker] = useState(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmDeleteListId, setConfirmDeleteListId] = useState("");
   const [marquee, setMarquee] = useState(null);
   const [connecting, setConnecting] = useState(null);
   const [isPanning, setIsPanning] = useState(false);
@@ -430,6 +432,10 @@ export function CanvasPage({
   const [renamingNodeId, setRenamingNodeId] = useState("");
   const [renameDraft, setRenameDraft] = useState("");
   const [genPanelHeight, setGenPanelHeight] = useState(330);
+  // 列表 / 详情：进入时若最近使用过的画布还在列表里就直接进详情，否则先显示列表。
+  const [mode, setMode] = useState("list");
+  const [renamingListId, setRenamingListId] = useState("");
+  const [listRenameDraft, setListRenameDraft] = useState("");
   const [, setHistoryTick] = useState(0);
   const [failedMedia, setFailedMedia] = useState({});
 
@@ -452,6 +458,7 @@ export function CanvasPage({
   const genPanelRef = useRef(null);
   const skipRenameCommitRef = useRef(false);
   const renameDraftRef = useRef("");
+  const listRenameDraftRef = useRef("");
   const lastOptionsRef = useRef(null);
   const initializedRef = useRef(false);
 
@@ -640,7 +647,7 @@ export function CanvasPage({
     };
   }, [persistProject]);
 
-  const selectProject = useCallback((target) => {
+  const selectProject = useCallback((target, { clearVisit = true } = {}) => {
     historyRef.current = { past: [], future: [] };
     setHistoryTick((value) => value + 1);
     setSelectedIds([]);
@@ -656,6 +663,9 @@ export function CanvasPage({
     setRenamingNodeId("");
     renameDraftRef.current = "";
     setRenameDraft("");
+    setRenamingListId("");
+    listRenameDraftRef.current = "";
+    setListRenameDraft("");
     textBaselineRef.current = null;
     wheelBaselineRef.current = null;
     skipSaveRef.current = true;
@@ -666,7 +676,8 @@ export function CanvasPage({
       setProjectId("");
       setTitleDraft("");
       setSaveState({ status: "saved", error: "" });
-      writeLastProjectId("");
+      if (clearVisit) writeLastVisit("");
+      setMode("list");
       return;
     }
     const normalized = target.nodes ? { ...target, nodes: syncGroupGeometry(target.nodes) } : target;
@@ -676,7 +687,8 @@ export function CanvasPage({
     setProjectId(target.id);
     setTitleDraft(target.title || "未命名画布");
     setSaveState({ status: "saved", error: "" });
-    writeLastProjectId(target.id);
+    writeLastVisit(target.id);
+    setMode("detail");
   }, []);
 
   const loadProjects = useCallback(async () => {
@@ -685,9 +697,14 @@ export function CanvasPage({
       const payload = await api("/api/canvas/projects");
       const list = Array.isArray(payload?.projects) ? payload.projects : [];
       setProjects(list);
-      const lastId = readLastProjectId();
-      const target = list.find((item) => item.id === lastId) || list[0] || null;
-      selectProject(target);
+      // 最近使用过的画布还在列表里 → 直接进详情；否则先显示列表。
+      const lastId = readLastVisit();
+      const target = list.find((item) => item.id === lastId) || null;
+      if (target) {
+        selectProject(target);
+      } else {
+        selectProject(null, { clearVisit: false });
+      }
     } catch (error) {
       toast(`加载画布项目失败：${error.message}`, "error", 6500);
     } finally {
@@ -1926,6 +1943,53 @@ export function CanvasPage({
     if (current?.id) persistProject(current);
   };
 
+  // ---------- 列表模式操作 ----------
+  const showProjectList = async () => {
+    const flushed = await flushPendingSave();
+    if (!flushed) return;
+    // 回到列表时保留「最近使用」记录，下次进入画布仍可直接回到刚才的画布。
+    selectProject(null, { clearVisit: false });
+  };
+
+  const commitListRename = async (item) => {
+    const value = listRenameDraftRef.current.trim();
+    setRenamingListId("");
+    listRenameDraftRef.current = "";
+    setListRenameDraft("");
+    if (!value || value === item.title) return;
+    try {
+      const updated = await postJson(`/api/canvas/projects/${encodeURIComponent(item.id)}`, {
+        ...item,
+        title: value,
+      });
+      setProjects((previous) => previous.map((entry) => (entry.id === item.id ? updated : entry)));
+      if (projectRef.current?.id === item.id) {
+        const next = { ...projectRef.current, title: value };
+        projectRef.current = next;
+        savedSnapshotRef.current = next;
+        setProject(next);
+        setTitleDraft(value);
+      }
+      toast("画布名称已更新。", "success", 2600);
+    } catch (error) {
+      toast(`重命名画布失败：${error.message}`, "error", 5600);
+    }
+  };
+
+  const deleteListProject = async (id) => {
+    const item = projects.find((entry) => entry.id === id);
+    if (!item) return;
+    try {
+      await api(`/api/canvas/projects/${encodeURIComponent(id)}`, { method: "DELETE" });
+      setProjects((previous) => previous.filter((entry) => entry.id !== id));
+      if (readLastVisit() === id) writeLastVisit("");
+      setConfirmDeleteListId("");
+      toast("画布项目已删除，已生成的作品仍保留在作品库。", "success", 4200);
+    } catch (error) {
+      toast(`删除画布失败：${error.message}`, "error", 6500);
+    }
+  };
+
   // ---------- 键盘快捷键 ----------
   useEffect(() => {
     if (!active) return undefined;
@@ -1935,6 +1999,8 @@ export function CanvasPage({
         ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) || target.isContentEditable
       );
       if (typing) return;
+      // 列表模式（还没有进入某张画布）时，快捷键与选择操作都不生效。
+      if (!projectRef.current) return;
       if (picker || confirmDelete) return;
       const mod = event.ctrlKey || event.metaKey;
       const key = String(event.key || "").toLowerCase();
@@ -2162,7 +2228,7 @@ export function CanvasPage({
           <div>
             <span className="eyebrow">INFINITE CANVAS</span>
             <div className="canvas-project-row">
-              {projects.length > 1 ? (
+              {project && projects.length > 1 ? (
                 <select
                   className="canvas-project-select"
                   value={projectId}
@@ -2196,29 +2262,37 @@ export function CanvasPage({
           </div>
         </div>
         <div className="canvas-topbar-actions">
+          {project ? (
+            <button type="button" className="mini-button" onClick={showProjectList}>
+              ← 画布列表
+            </button>
+          ) : null}
           <button type="button" className="mini-button accent-outline" onClick={createProject} disabled={creating}>
             {creating ? "新建中…" : "＋ 新建画布"}
           </button>
-          <button
-            type="button"
-            className="mini-button danger-outline"
-            onClick={() => setConfirmDelete(true)}
-            disabled={!project}
-          >
-            删除画布
-          </button>
-          <button
-            type="button"
-            className="canvas-save-chip"
-            data-state={saveState.status}
-            onClick={saveState.status === "error" ? retrySave : undefined}
-            title={saveState.status === "error" ? "点击重试保存" : "画布自动保存到本机"}
-          >
-            {saveState.status === "saved" ? "已保存" : null}
-            {saveState.status === "pending" ? "待保存…" : null}
-            {saveState.status === "saving" ? "保存中…" : null}
-            {saveState.status === "error" ? `保存失败 · 点击重试` : null}
-          </button>
+          {project ? (
+            <>
+              <button
+                type="button"
+                className="mini-button danger-outline"
+                onClick={() => setConfirmDelete(true)}
+              >
+                删除画布
+              </button>
+              <button
+                type="button"
+                className="canvas-save-chip"
+                data-state={saveState.status}
+                onClick={saveState.status === "error" ? retrySave : undefined}
+                title={saveState.status === "error" ? "点击重试保存" : "画布自动保存到本机"}
+              >
+                {saveState.status === "saved" ? "已保存" : null}
+                {saveState.status === "pending" ? "待保存…" : null}
+                {saveState.status === "saving" ? "保存中…" : null}
+                {saveState.status === "error" ? `保存失败 · 点击重试` : null}
+              </button>
+            </>
+          ) : null}
         </div>
       </header>
 
@@ -2228,16 +2302,114 @@ export function CanvasPage({
             <span className="view-loading-spinner" aria-hidden="true" />
             <strong>正在加载画布…</strong>
           </div>
-        ) : !project ? (
-          <div className="canvas-empty-state">
-            <span className="eyebrow">FREE-FORM WORKSPACE</span>
-            <strong>还没有画布项目</strong>
-            <p>把作品库里的图片和视频拖到一张无限画布上，用连线表达参考与派生关系，在卡片里直接生成、续写和超分。</p>
-            <button type="button" className="mini-button accent-button" onClick={createProject} disabled={creating}>
-              {creating ? "新建中…" : "新建第一张画布"}
-            </button>
+        ) : mode === "list" ? (
+          <div className="canvas-project-list">
+            <div className="canvas-project-list-head">
+              <span className="eyebrow">INFINITE CANVAS</span>
+              <strong>画布项目</strong>
+              <p>点击任意画布进入工作区；最近使用过的会自动直接进入。</p>
+            </div>
+            {projects.length ? (
+              <div className="canvas-project-grid">
+                {projects.map((item) => {
+                  const cardCount = (item.nodes || []).filter((node) => !isGroupNode(node)).length;
+                  const groupCount = (item.nodes || []).filter(isGroupNode).length;
+                  const isRenaming = renamingListId === item.id;
+                  return (
+                    <div
+                      key={item.id}
+                      className={`canvas-project-item${isRenaming ? " renaming" : ""}`}
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`进入画布 ${item.title || "未命名画布"}`}
+                      onClick={() => {
+                        const flushed = flushPendingSave();
+                        selectProject(item);
+                        if (flushed instanceof Promise) flushed.catch(() => {});
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.target !== event.currentTarget) return;
+                        if (event.key === "Enter" || event.key === " ") {
+                          event.preventDefault();
+                          selectProject(item);
+                        }
+                      }}
+                    >
+                      <div className="canvas-project-item-head">
+                        {isRenaming ? (
+                          <input
+                            className="canvas-project-item-title-input"
+                            value={listRenameDraft}
+                            maxLength={120}
+                            aria-label="画布名称"
+                            autoFocus
+                            onFocus={(event) => event.currentTarget.select()}
+                            onChange={(event) => {
+                              listRenameDraftRef.current = event.target.value;
+                              setListRenameDraft(event.target.value);
+                            }}
+                            onBlur={() => commitListRename(item)}
+                            onKeyDown={(event) => {
+                              event.stopPropagation();
+                              if (event.key === "Enter") event.currentTarget.blur();
+                              if (event.key === "Escape") {
+                                listRenameDraftRef.current = "";
+                                setRenamingListId("");
+                                setListRenameDraft("");
+                                event.currentTarget.blur();
+                              }
+                            }}
+                            onClick={(event) => event.stopPropagation()}
+                            onPointerDown={(event) => event.stopPropagation()}
+                          />
+                        ) : (
+                          <span
+                            className="canvas-project-item-title"
+                            title={`${item.title || "未命名画布"}（双击重命名）`}
+                            onClick={(event) => event.stopPropagation()}
+                            onDoubleClick={(event) => {
+                              event.stopPropagation();
+                              listRenameDraftRef.current = item.title || "";
+                              setRenamingListId(item.id);
+                              setListRenameDraft(item.title || "");
+                            }}
+                          >
+                            {item.title || "未命名画布"}
+                          </span>
+                        )}
+                        <div className="canvas-project-item-actions">
+                          <button
+                            type="button"
+                            className="mini-button danger-outline"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setConfirmDeleteListId(item.id);
+                            }}
+                          >
+                            删除
+                          </button>
+                        </div>
+                      </div>
+                      <div className="canvas-project-item-meta">
+                        {cardCount} 张卡片{groupCount > 0 ? ` · ${groupCount} 个分组` : ""} ·
+                        {item.updated_at ? ` 更新 ${formatUpdatedAt(item.updated_at)}` : " 未记录时间"}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="canvas-empty-state">
+                <span className="eyebrow">FREE-FORM WORKSPACE</span>
+                <strong>还没有画布项目</strong>
+                <p>把作品库里的图片和视频拖到一张无限画布上，用连线表达参考与派生关系，在卡片里直接生成、续写和超分。</p>
+                <button type="button" className="mini-button accent-button" onClick={createProject} disabled={creating}>
+                  {creating ? "新建中…" : "新建第一张画布"}
+                </button>
+              </div>
+            )}
           </div>
-        ) : (
+        ) : project ? (
           <div
             className={`canvas-viewport${isPanning ? " panning" : ""}`}
             ref={canvasRef}
@@ -2649,7 +2821,7 @@ export function CanvasPage({
               </div>
             ) : null}
           </div>
-        )}
+        ) : null}
       </div>
 
       <input
@@ -2688,6 +2860,18 @@ export function CanvasPage({
         tone="danger"
         onConfirm={confirmDeleteProject}
         onCancel={() => setConfirmDelete(false)}
+      />
+
+      <ConfirmDialog
+        open={Boolean(confirmDeleteListId)}
+        title="删除画布项目"
+        message={`确定要删除「${projects.find((item) => item.id === confirmDeleteListId)?.title || "未命名画布"}」吗？`}
+        detail="画布上的卡片、连线与位置记录会一并删除，此操作不可恢复；已生成的作品和上传素材仍保留在作品库。"
+        confirmLabel="确认删除"
+        cancelLabel="取消"
+        tone="danger"
+        onConfirm={() => deleteListProject(confirmDeleteListId)}
+        onCancel={() => setConfirmDeleteListId("")}
       />
     </div>
   );
