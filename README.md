@@ -73,7 +73,7 @@ Tela WebUI 是围绕 [Tela](https://github.com/sfumato-ai/tela) CLI 构建的本
 | **短剧跨集复用** | 新建分集继承上一集资产、剧情状态承接、AI 智能拆解剧本、关键帧试拍预检 |
 | **作品素材复用** | 参考素材、首尾帧和 RefMod 烘焙可直接选择作品库中已完成的图片或视频，并保存为独立 `asset-*` 副本 |
 | **本地模型管理** | 模型扫描、完整性检查、HTTPS 下载、缺失组件提示和引擎升级 |
-| **精度与加速配方** | INT4 / INT8 切换；默认 8 步 LightX2V（画质稳态），另 4 步 AnyFlow2、6 步 Pika；换人锁 6 步、图片固定 INT8 且默认 6 步可调；显存与内存预算提示 |
+| **精度与加速配方** | INT4 / INT8 切换；INT8 视频统一优先 Singularity Ref2VA 主模型（见 3.5），默认 8 步 LightX2V（画质稳态），另 4 步 AnyFlow2、6 步 Pika；换人锁 6 步、图片固定 INT8 且默认 6 步可调；显存与内存预算提示 |
 | **本地 LLM 显存释放** | 检测 Ollama / LM Studio 已加载模型，一键卸载释放显存；可选 AI 调用后自动卸载 |
 
 ## 支持的工作流
@@ -226,6 +226,8 @@ hf download Comfy-Org/MiniMax-H3 `
 ```
 
 > 注意 Turbo LoRA 上游当前文件名为 `minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors`（**不含 `768p`**）。若你本地已有带 `768p` 的旧版命名 `minimax_h3_fl2v_turbo_8step_v1.0_768p_comfyui_bf16.safetensors`，同样可以直接使用、自动配方也会识别，无需重下。
+>
+> 若已按 [3.5](#35-视频换人可选) 安装 Singularity INT8 主模型，创作台、短剧与画布在 INT8 视频模式下会统一优先使用它，上述两个官方 INT8 DiT 作为回退；图片模式与 INT4 模式不受影响。
 
 #### 3.2 4 步 AnyFlow2 LoRA（可选，官方 4 步配方）
 
@@ -282,6 +284,8 @@ Get-ChildItem "$MODELS\dit\*.safetensors" | Move-Item -Destination "$MODELS\diff
 #### 3.5 视频换人（可选）
 
 视频换人使用第三方 Singularity Ref2VA 权重 `Minimax-h3_Singularity_ref2va_Pruned_v1.3_int8.safetensors`，配合 `pika_h3_flex_ref2va_v1_bf16.safetensors`（上面 3.1 已下载）。该权重来自第三方社区仓库（HuggingFace / ModelScope 均有分发），**请自行搜索可信来源下载并核对文件完整性**，然后在页面「模型管理」中确认已被扫描到。
+
+此外，只要模型目录中存在该权重，**创作台、短剧、画布的 INT8 视频模式（T2VA / FL2VA / Ref2VA）都会统一优先选用它**；未安装时仍按各模式回退到官方 INT8 主模型（见 [模型配方速查](docs/recipes.md)）。图片创作固定使用 H3-Image / Ideogram，INT4 模式仍按原配方匹配。
 
 #### 3.6 仓库速查
 
@@ -475,7 +479,7 @@ python3 webui/server.py --open
 ## 模型与显存策略
 
 - **速度与画质**：INT8 DiT 比 INT4（W4A8）更快（实测约快 20%）；INT4 的价值是省显存，不是提速。追求又快又好优先 INT8。
-- **步数与配方**：文生视频 / 首尾帧默认 8 步 LightX2V（FL2VA 官方稳态，`euler` / `shift 6/3` / 不传 knots，画质优先）；4 步用官方 AnyFlow2 preset（INT8 + `fold`，`euler` / `shift 12/3`，速度优先）；6 步 Pika H3 Flex 是官方 Ref2VA / 换人配方（`lcm`），用于文生视频 / 首尾帧时属于**实验性**用法（该调度借自官方 Ref2VA，Tela 无对应官方 6 步配方），界面会标注。**视频换人锁定 6 步 Pika**。
+- **主模型与步数配方**：INT8 视频模式（创作台 / 短剧 / 画布）统一优先 `Minimax-h3_Singularity_ref2va_Pruned_v1.3_int8`（见 3.5），未安装时回退到官方按模式匹配的 INT8 DiT；LoRA、步数与调度仍按所选配方不变。文生视频 / 首尾帧默认 8 步 LightX2V（FL2VA 官方稳态，`euler` / `shift 6/3` / 不传 knots，画质优先）；4 步用官方 AnyFlow2 preset（INT8 + `fold`，`euler` / `shift 12/3`，速度优先）；6 步 Pika H3 Flex 是官方 Ref2VA / 换人配方（`lcm`），用于文生视频 / 首尾帧时属于**实验性**用法（该调度借自官方 Ref2VA，Tela 无对应官方 6 步配方），界面会标注。**视频换人锁定 6 步 Pika**。
 - **图片创作固定 INT8**：H3-Image 默认用 checkpoint 内置的 6 步 PDD Euler 调度；可在采样参数里手动改步数，非 6 步会覆盖内置 PDD 调度。官方配方为 `--lora none`，因此图片模式不显示 INT4、也不挂载 LoRA。
 - **Ideogram 4.6 独立配方**：按主模型文件名自动识别（`ideogram_4.6_*`），默认 12 步 `euler`、CFG 1.0、无负向提示词、无 H3 预设/LoRA；用 `--vae` 指定 Flux.2 VAE、`--snapback on/off` 控制背景锁定。不支持 CFG>1、负向提示词或非 `euler` 采样器（会自动纠正并提示）。
 - **LoRA 与精度匹配**：INT8/BF16 主模型用 `:fold`，INT4/NVFP4 用 `:branch`；WebUI 自动处理，切换精度会重新匹配主模型、文本编码器和量化参数，不要混用。预量化 INT4 主模型不能挂 `:fold` LoRA（Tela 会拒绝），此时请用 8 步 / 6 步配方或切回 INT8。

@@ -727,7 +727,8 @@ export default function App() {
 
   const {
     jobs, setJobs, jobTotal, selectedJobId, setSelectedJobId, selectedJobRef,
-    logs, logRef, refreshJobs, loadLogs, selectJob, onRetry, onRetryStage2,
+    logs, logRef, onLogScroll, stickLogsToBottom,
+    refreshJobs, loadLogs, selectJob, onRetry, onRetryStage2,
     onCancel, onDeleteJob, shutdownInfo, shutdownNow, cancelShutdown,
   } = useJobMonitor({ settings, setView, setConfirmDialog });
 
@@ -1276,7 +1277,8 @@ export default function App() {
               onPromptLanguageChange={changePromptLanguage}
               step={step} setStep={setStep} />
             <OutputPanel selectedJobId={selectedJobId} setSelectedJobId={selectJob}
-              logs={logs} logRef={logRef} selectedJob={selectedJob}
+              logs={logs} logRef={logRef} onLogScroll={onLogScroll} stickLogsToBottom={stickLogsToBottom}
+              selectedJob={selectedJob}
               onCancel={onCancel} onReuse={reuseJob} onDelete={onDeleteJob} onRetry={onRetry}
               onRetryStage2={onRetryStage2} />
             <RecentTasksPanel jobs={jobs} total={jobTotal} selectedJobId={selectedJobId} onSelect={selectJob} onNavigate={setView}

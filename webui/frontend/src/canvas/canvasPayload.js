@@ -4,6 +4,7 @@ import { CANVAS_ASPECTS } from "./canvasModel.js";
 import {
   findIdeogramModel,
   isIdeogramModel,
+  isUniversalInt8VideoModel,
   loraModifierForPrecision,
   quantForPrecision,
   resolveInt4BranchPreset,
@@ -206,6 +207,7 @@ export function filterCheckpointsForMode(checkpoints, mode, videoMode = "") {
     const kind = checkpointModeFor(item);
     if (kind && kind !== wanted) return false;
     if (wanted === "video") {
+      if (isUniversalInt8VideoModel(item)) return true;
       if (isRef2vaMode) return isRef2vaSwapModel(item) || !kind;
       return !isRef2vaSwapModel(item);
     }
@@ -221,6 +223,7 @@ export function isCheckpointAllowedForMode(checkpoint, models, mode, videoMode =
   const kind = checkpointModeFor(item);
   if (kind && kind !== (mode === "image" ? "image" : "video")) return false;
   if (mode !== "image") {
+    if (isUniversalInt8VideoModel(item)) return true;
     const isRef2vaMode = videoMode === "ref2va";
     return isRef2vaMode ? (isRef2vaSwapModel(item) || !kind) : !isRef2vaSwapModel(item);
   }
@@ -340,7 +343,7 @@ export function resolveCanvasVideoPreset(models, mode = "t2va", { checkpoint = "
     if (!item) throw new Error("所选视频模型已不在模型列表中，请重新选择或改回自动。");
     const kind = checkpointModeFor(item);
     if (kind && kind !== "video") throw new Error("所选模型仅支持图片生成，不能用于视频。");
-    if (videoMode !== "ref2va" && isRef2vaSwapModel(item)) {
+    if (videoMode !== "ref2va" && isRef2vaSwapModel(item) && !isUniversalInt8VideoModel(item)) {
       throw new Error("该模型用于「多图参考」模式，请在生成模式中切换到多图参考。");
     }
     if (videoMode === "ref2va" && kind && !isRef2vaSwapModel(item)) {
@@ -362,6 +365,16 @@ export function resolveCanvasVideoPreset(models, mode = "t2va", { checkpoint = "
   }
   const checkpointPath = preset.base?.path || "";
   if (!checkpointPath) {
+    // INT4 主模型不可用时回退到 INT8 预设（统一优先 Singularity Ref2VA int8）。
+    const int8Preset = resolveQuickPreset(
+      videoMode,
+      Number(requestedSteps || preset.steps || 6),
+      models || {},
+      "int8"
+    );
+    if (int8Preset.base?.path) {
+      return { ...int8Preset, steps: Number(requestedSteps || int8Preset.steps || 6) };
+    }
     throw new Error("没有找到可用的视频主模型，请先在模型路径中配置。");
   }
   return { ...preset, steps: Number(requestedSteps || preset.steps || 6) };

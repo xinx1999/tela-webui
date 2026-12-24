@@ -2,14 +2,17 @@
 
 [← 返回 README](../README.md) · [参数说明](parameters.md)
 
-
 > 本章列出 WebUI 各工作流实际传给 Tela 的**模型搭配、LoRA、步数与采样参数**，与前端 `webui/frontend/src/shared/modelPresets.js` 的配方常量和 Tela 官方配方表一一对应。文件名可对照 [README「下载模型权重」章节](../README.md#3-下载模型权重)。
 >
 > 一张表 = 一个配方。选某个步数预设时，WebUI 会自动配齐主模型、文本编码器、LoRA 与量化参数，无需手动填写。
 
+> **INT8 视频主模型统一规则**：创作台、短剧、画布在 INT8 视频模式（文生视频 T2VA / 首尾帧 FL2VA / 参考视频 Ref2VA）下，统一优先使用 `Minimax-h3_Singularity_ref2va_Pruned_v1.3_int8.safetensors`（第三方权重，来源见 [README 3.5](../README.md#35-视频换人可选)）。只有模型目录中没有该权重时，才回退到下表各模式的官方 INT8 主模型。图片创作（H3-Image / Ideogram）与 INT4 模式不受此规则影响。
+
 ## 视频配方（文生视频 T2VA / 首尾帧 FL2VA）
 
-| 配方 | 主模型（INT8） | 主模型（INT4） | 文本编码器 | LoRA | 步数 | sampler | shift | knots | quant | LoRA 修饰符 |
+下表的 INT8 主模型为**未安装 Singularity 权重时的回退搭配**；装上 Singularity 后，INT8 视频模式统一使用该权重，LoRA / 步数 / 调度仍按所选配方不变。
+
+| 配方 | 主模型（INT8 回退） | 主模型（INT4） | 文本编码器 | LoRA | 步数 | sampler | shift | knots | quant | LoRA 修饰符 |
 | --- | --- | --- | --- | --- | ---: | --- | --- | --- | --- | --- |
 | **4 步 AnyFlow2**<br>官方推荐 | `minimax_h3_fl2va_pruned_int8_convrot.safetensors` | ❌ 不支持（自动切 INT8） | `qwen3vl_32b_minimax_h3_int8_convrot.safetensors` | `anyflow2_h3_t2va_33b_4step_bf16.safetensors` | 4 | `euler` | `12/3` | — | `dit=int8` | `:fold` |
 | **6 步 Pika**<br>⚠️ 实验性 | `minimax_h3_fl2va_pruned_int8_convrot.safetensors` | `minimax-h3-fl2va-int4.safetensors` | `qwen3vl_32b_minimax_h3_{int8_convrot,int4}.safetensors` | `pika_h3_flex_fl2va_v1_bf16.safetensors` | 6 | `lcm` | 默认 `12/3` | `1.0,0.972973,0.923077,0.8,0.571429,0.333333,0.0` | `dit=int8` 或 `dit=w4a8` | `:fold`（INT8）/ `:branch`（INT4） |

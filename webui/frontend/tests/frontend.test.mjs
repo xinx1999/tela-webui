@@ -15,6 +15,8 @@ import {
   withDefaultVideoDecodeQuant,
 } from "../src/shared/api.js";
 import { comparePairForJob } from "../src/ui/comparePair.js";
+import { resolveQuickPreset } from "../src/shared/modelPresets.js";
+import { resolveCanvasVideoPreset } from "../src/canvas/canvasPayload.js";
 import {
   formatExtraLoras,
   parseControlnetSpec,
@@ -559,5 +561,37 @@ test("paramParsers split composite P1 strings without breaking drive colons", ()
       { file: "b.safetensors", strength: 0.5, mode: "fold" },
     ]),
     "a.safetensors\nb.safetensors:0.5:fold"
+  );
+});
+
+test("INT8 video presets uniformly prefer Singularity Ref2VA across creator, drama and canvas", () => {
+  const singularity = "C:/models/diffusion_models/Minimax-h3_Singularity_ref2va_Pruned_v1.3_int8.safetensors";
+  const fl2vaInt4 = "C:/models/diffusion_models/minimax-h3-fl2va-int4.safetensors";
+  const imageInt8 = "C:/models/diffusion_models/minimax_h3_image_pruned_int8_convrot.safetensors";
+  const models = {
+    checkpoints: [
+      { name: "minimax-h3-fl2va-int4.safetensors", path: fl2vaInt4 },
+      { name: "Minimax-h3_Singularity_ref2va_Pruned_v1.3_int8.safetensors", path: singularity },
+      { name: "minimax_h3_image_pruned_int8_convrot.safetensors", path: imageInt8 },
+    ],
+    loras: [
+      { name: "pika_h3_flex_ref2va_v1_bf16.safetensors", path: "C:/models/loras/pika_h3_flex_ref2va_v1_bf16.safetensors" },
+    ],
+    text_encoders: [
+      { name: "qwen3vl_32b_minimax_h3_int8_convrot.safetensors", path: "C:/models/text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors" },
+    ],
+  };
+
+  for (const mode of ["t2va", "fl2va", "ref2va"]) {
+    const preset = resolveQuickPreset(mode, 6, models, "int8");
+    assert.equal(preset.base?.path, singularity, `${mode} INT8 should pick Singularity Ref2VA`);
+    assert.equal(preset.precision, "int8");
+    assert.equal(preset.quant, "dit=int8");
+  }
+  assert.equal(resolveQuickPreset("image", 6, models, "int8").base?.path, imageInt8);
+  assert.equal(resolveQuickPreset("t2va", 8, models, "int4").base?.path, fl2vaInt4);
+  assert.equal(
+    resolveCanvasVideoPreset(models, "t2va", { checkpoint: singularity }).base?.path,
+    singularity
   );
 });

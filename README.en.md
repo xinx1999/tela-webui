@@ -119,7 +119,9 @@ Weights are `.safetensors` files (typically 10–27 GB per main model). Keep ple
   └─ refmods/            # baked character RefMods
   ```
 
-  Low-VRAM INT4 (W4A8) checkpoints live in the `dit/` subfolder of `sfumato-ai/MiniMax-H3-INT4` — move them into `diffusion_models/`. **INT4 / NVFP4 checkpoints cannot use `:fold` LoRA modifiers** (Tela rejects them); stick to 8-step or 6-step presets or switch back to INT8. For optional workflows (H3-Image, Ideogram 4.6, AnyFlow2 4-step, Singularity character-swap weights), see the [Chinese README model section](README.md#3-下载模型权重).
+  Low-VRAM INT4 (W4A8) checkpoints live in the `dit/` subfolder of `sfumato-ai/MiniMax-H3-INT4` — move them into `diffusion_models/`. **INT4 / NVFP4 checkpoints cannot use `:fold` LoRA modifiers** (Tela rejects them); stick to 8-step or 6-step presets or switch back to INT8.
+
+  When `Minimax-h3_Singularity_ref2va_Pruned_v1.3_int8.safetensors` is present in the model directory, **all INT8 video modes (T2VA / FL2VA / Ref2VA) in Creator, Drama and Canvas prefer it as the DiT checkpoint**; otherwise WebUI falls back to the official per-mode INT8 checkpoints above. Image creation and INT4 presets are unchanged. For optional workflows (H3-Image, Ideogram 4.6, AnyFlow2 4-step, Singularity character-swap weights), see the [Chinese README model section](README.md#3-下载模型权重) and [recipe cheat sheet](docs/recipes.md).
 
 ### 4. Launch WebUI
 

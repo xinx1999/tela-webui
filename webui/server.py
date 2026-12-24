@@ -56,6 +56,19 @@ from webui.engine.tela_caps import (
 from webui.engine.tela_hud import TelaHudParser, should_replace_hud_frame, split_hud_row
 from webui.engine.tela_runtime import prepare_tela_command
 from webui.base.events import EventBus, format_sse
+from webui.server_parts.http import (
+    GET_PATTERNS,
+    GET_ROUTES,
+    POST_PATTERNS,
+    POST_ROUTES,
+    TelaHTTPServer,
+    WebUIHandler,
+    _LOOPBACK_HOSTS,
+    _RequestContext,
+    _WILDCARD_BIND_HOSTS,
+    _is_ip_literal,
+    _split_host_header,
+)
 
 
 # Core modules used by the server; tests import shared helpers from their own modules.
@@ -3613,19 +3626,3 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-
-
-# HTTP layer split into webui.server_parts.http; keep legacy imports working.
-from webui.server_parts.http import (  # noqa: E402
-    GET_PATTERNS,
-    GET_ROUTES,
-    POST_PATTERNS,
-    POST_ROUTES,
-    TelaHTTPServer,
-    WebUIHandler,
-    _LOOPBACK_HOSTS,
-    _RequestContext,
-    _WILDCARD_BIND_HOSTS,
-    _is_ip_literal,
-    _split_host_header,
-)

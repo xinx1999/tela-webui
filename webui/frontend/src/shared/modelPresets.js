@@ -34,6 +34,14 @@ const H3_REF2VA_SWAP_RECIPE = {
   knots: "1.0,0.972973,0.923077,0.8,0.571429,0.333333,0.0",
 };
 export const QUICK_MODE_LABELS = { t2va: "文本生视频", fl2va: "首尾帧", ref2va: "参考视频", image: "图片创作" };
+// INT8 视频模式（文生视频 / 首尾帧 / 多图参考）统一优先使用的主模型；
+// 图片模式仍使用 H3-Image / Ideogram，INT4 模式维持原有按模式匹配。
+export const INT8_SINGULARITY_REF2VA_RE = /singularity.*ref2va.*int8/i;
+export function isUniversalInt8VideoModel(item) {
+  const name = typeof item === "string" ? item : (item?.name || item?.path || "");
+  return INT8_SINGULARITY_REF2VA_RE.test(name);
+}
+
 const BASE_PATTERNS = {
   int8: {
     ref2va: [/ref2va.*pruned.*int8/i, /singularity.*ref2va.*int8/i, /minimax_h3_ref2va.*int8/i],
@@ -267,7 +275,11 @@ export function resolveQuickPreset(mode, steps, models, precision = "int4", work
   // 官方仅给 Ref2VA 背书，T2VA/FL2VA 借用它属于实验性用法（参数合法但无官方配方保证）。
   const experimental = effectiveSteps === 6
     && (normalizedMode === "t2va" || normalizedMode === "fl2va");
-  const base = firstMatch(models.checkpoints || [], BASE_PATTERNS[normalizedPrecision][normalizedMode]);
+  // INT8 视频模式统一优先 Singularity Ref2VA int8；没有该模型时回退到按模式匹配。
+  const base = (normalizedPrecision === "int8" && normalizedMode !== "image"
+    ? firstMatch(models.checkpoints || [], [INT8_SINGULARITY_REF2VA_RE])
+    : null)
+    || firstMatch(models.checkpoints || [], BASE_PATTERNS[normalizedPrecision][normalizedMode]);
   const lora = useAnyFlow2
     ? anyflow2Lora
     : firstMatch(loras, LORA_PATTERNS[normalizedMode]?.[steps]);

@@ -96,7 +96,7 @@ function useJobElapsed(job) {
 }
 
 export function OutputPanel({
-  selectedJobId, setSelectedJobId, logs, logRef, selectedJob,
+  selectedJobId, setSelectedJobId, logs, logRef, onLogScroll, stickLogsToBottom, selectedJob,
   onCancel, onReuse, onDelete, onRetry, onRetryStage2,
 }) {
   const { t } = useI18n();
@@ -158,6 +158,7 @@ export function OutputPanel({
       window.localStorage.setItem(LOG_VISIBILITY_KEY, next ? "1" : "0");
     } catch {}
     if (next) {
+      stickLogsToBottom?.();
       window.requestAnimationFrame(() => {
         if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
       });
@@ -281,6 +282,7 @@ export function OutputPanel({
           className="log-output"
           id="live-log-output"
           ref={logRef}
+          onScroll={onLogScroll}
           hidden={!logsOpen}
         >
           {logs.text || t("等待任务启动…")}

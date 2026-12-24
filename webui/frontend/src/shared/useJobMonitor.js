@@ -11,6 +11,16 @@ export function useJobMonitor({ settings, setView, setConfirmDialog }) {
   const [shutdownInfo, setShutdownInfo] = useState(null);
   const [shutdownNow, setShutdownNow] = useState(() => Date.now() / 1000);
   const logRef = useRef(null);
+  // 用户手动向上滚动查看历史日志时暂停自动贴底，滚回底部附近再恢复跟随。
+  const logStickRef = useRef(true);
+  const onLogScroll = useCallback(() => {
+    const el = logRef.current;
+    if (!el) return;
+    logStickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 24;
+  }, []);
+  const stickLogsToBottom = useCallback(() => {
+    logStickRef.current = true;
+  }, []);
 
   const refreshJobs = useCallback(async () => {
     const payload = await api("/api/jobs");
@@ -135,16 +145,20 @@ export function useJobMonitor({ settings, setView, setConfirmDialog }) {
     const payload = await api(`/api/jobs/${encodeURIComponent(jobId)}/logs?tail=360`);
     // 旧请求可能晚于新请求返回；只接受最新一次、且仍是当前选中任务的响应。
     if (seq !== logsSeqRef.current || selectedJobRef.current !== jobId) return;
-    setLogs({
-      text: payload.text || "",
-      hudLines: Array.isArray(payload.hud_lines) ? payload.hud_lines : [],
-      hudStatus: payload.hud_status || "",
-      jobId,
+    setLogs((prev) => {
+      if (prev.jobId !== jobId) logStickRef.current = true;
+      return {
+        text: payload.text || "",
+        hudLines: Array.isArray(payload.hud_lines) ? payload.hud_lines : [],
+        hudStatus: payload.hud_status || "",
+        jobId,
+      };
     });
   }, []);
 
   const selectJob = useCallback((id) => {
     logsSeqRef.current += 1;
+    logStickRef.current = true;
     setSelectedJobId(id);
     if (id) loadLogs(id).catch(() => {});
   }, [loadLogs]);
@@ -200,7 +214,11 @@ export function useJobMonitor({ settings, setView, setConfirmDialog }) {
     return () => window.clearInterval(pollTimer.current);
   }, [sseConnected, selectedJobId, refreshJobs, loadLogs]);
 
-  useEffect(() => { if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight; }, [logs]);
+  useEffect(() => {
+    if (logStickRef.current && logRef.current) {
+      logRef.current.scrollTop = logRef.current.scrollHeight;
+    }
+  }, [logs]);
 
   const onCancel = async (jobId) => {
     try { await postJson(`/api/jobs/${encodeURIComponent(jobId)}/cancel`, {}); toast("已发送停止请求。", "warning"); await refreshJobs(); }
@@ -241,7 +259,8 @@ export function useJobMonitor({ settings, setView, setConfirmDialog }) {
 
   return {
     jobs, setJobs, jobTotal, selectedJobId, setSelectedJobId, selectedJobRef,
-    logs, logRef, refreshJobs, loadLogs, selectJob, onRetry, onRetryStage2,
+    logs, logRef, onLogScroll, stickLogsToBottom,
+    refreshJobs, loadLogs, selectJob, onRetry, onRetryStage2,
     onCancel, onDeleteJob, shutdownInfo, shutdownNow, cancelShutdown,
   };
 }

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { quickVideoModel } from "../src/drama/dramaHelpers.js";
 
 import {
   CANVAS_STEP_OPTIONS,
@@ -387,11 +388,16 @@ describe("canvas payload builders", () => {
     expect(isRef2vaSwapModel(VIDEO_INT4)).toBe(false);
     expect(filterCheckpointsForMode(withSwaps.checkpoints, "video").map((item) => item.name))
       .not.toContain(swapInt4.name);
+    // INT8 视频统一使用 Singularity Ref2VA，画布各视频模式均允许它。
     expect(filterCheckpointsForMode(withSwaps.checkpoints, "video").map((item) => item.name))
-      .not.toContain(swapInt8.name);
+      .toContain(swapInt8.name);
     expect(isCheckpointAllowedForMode(swapInt4.path, withSwaps, "video")).toBe(false);
+    expect(isCheckpointAllowedForMode(swapInt8.path, withSwaps, "video")).toBe(true);
     expect(() => resolveCanvasVideoPreset(withSwaps, "t2va", { checkpoint: swapInt4.path }))
       .toThrow(/多图参考/);
+    expect(resolveCanvasVideoPreset(withSwaps, "t2va", { checkpoint: swapInt8.path }).precision)
+      .toBe("int8");
+    expect(quickVideoModel(withSwaps, "int8", 6).checkpoint).toBe(swapInt8.path);
 
     expect(checkpointLabel(IMAGE_INT8)).toBe("H3-Image");
     expect(checkpointLabel(IDEOGRAM)).toBe("Ideogram 4.6");
