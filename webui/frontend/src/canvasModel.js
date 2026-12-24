@@ -219,6 +219,41 @@ export function duplicateCanvasNode(node, offset = 36) {
   };
 }
 
+/**
+ * 复制选中的卡片及它们之间的内部连线，生成一套全新 id 的子图。
+ * 只保留两端都在选中集合内的连线（外部连线不复制），避免副本与原图互相串连；
+ * 生成节点上的显式 ref_order 也按新 id 重映射，只保留落在副本内的上游卡片。
+ */
+export function duplicateCanvasSubgraph(nodes, edges, selectedIds, offset = 36) {
+  const idSet = new Set(selectedIds || []);
+  const sources = (nodes || []).filter((node) => idSet.has(node.id) && !isGroupNode(node));
+  if (!sources.length) return { nodes: [], edges: [], idMap: new Map() };
+  const idMap = new Map();
+  const copies = sources.map((node) => {
+    const copy = duplicateCanvasNode(node, offset);
+    idMap.set(node.id, copy.id);
+    return copy;
+  });
+  for (const copy of copies) {
+    const order = copy.options?.ref_order;
+    if (Array.isArray(order) && order.length) {
+      copy.options = {
+        ...copy.options,
+        ref_order: order.map((id) => idMap.get(id)).filter(Boolean),
+      };
+    }
+  }
+  const internalEdges = (edges || [])
+    .filter((edge) => idMap.has(edge.from) && idMap.has(edge.to))
+    .map((edge) => ({
+      ...edge,
+      id: canvasId("edge"),
+      from: idMap.get(edge.from),
+      to: idMap.get(edge.to),
+    }));
+  return { nodes: copies, edges: internalEdges, idMap };
+}
+
 /** 节点某条边的锚点（世界坐标）：输出在右中，输入在左中。 */
 export function nodeAnchor(node, side) {
   if (side === "input") return { x: node.x, y: node.y + node.height / 2 };

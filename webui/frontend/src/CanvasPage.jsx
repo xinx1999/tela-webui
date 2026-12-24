@@ -18,6 +18,7 @@ import {
   createCanvasNode,
   dissolveGroups,
   duplicateCanvasNode,
+  duplicateCanvasSubgraph,
   edgeMidpoint,
   edgePath,
   fitViewport,
@@ -461,6 +462,7 @@ export function CanvasPage({
   const [renamingNodeId, setRenamingNodeId] = useState("");
   const [renameDraft, setRenameDraft] = useState("");
   const [genPanelHeight, setGenPanelHeight] = useState(330);
+  const [clipboardSize, setClipboardSize] = useState(0);
   // 列表 / 详情：进入时若最近使用过的画布还在列表里就直接进详情，否则先显示列表。
   const [mode, setMode] = useState("list");
   const [renamingListId, setRenamingListId] = useState("");
@@ -489,6 +491,8 @@ export function CanvasPage({
   const renameDraftRef = useRef("");
   const listRenameDraftRef = useRef("");
   const lastOptionsRef = useRef(null);
+  const clipboardRef = useRef(null);
+  const pasteCountRef = useRef(0);
   const initializedRef = useRef(false);
 
   selectedIdsRef.current = selectedIds;
@@ -1787,20 +1791,65 @@ export function CanvasPage({
     setGenNodeId((previous) => (removed.has(previous) ? "" : previous));
   }, [mutateProject]);
 
+  const selectNewNodes = (ids) => {
+    setSelectedIds(ids);
+    selectedIdsRef.current = ids;
+    setSelectedEdgeId("");
+    selectedEdgeIdRef.current = "";
+  };
+
   const duplicateSelection = useCallback(() => {
     const current = projectRef.current;
     const ids = selectedIdsRef.current;
     if (!current || !ids.length) return;
-    const copies = current.nodes
-      .filter((node) => ids.includes(node.id) && !isGroupNode(node))
-      .map((node) => duplicateCanvasNode(node));
+    const { nodes: copies, edges: internalEdges } = duplicateCanvasSubgraph(
+      current.nodes,
+      current.edges,
+      ids,
+      36
+    );
     if (!copies.length) return;
-    mutateProject({ ...current, nodes: [...current.nodes, ...copies] });
-    const nextIds = copies.map((node) => node.id);
-    setSelectedIds(nextIds);
-    selectedIdsRef.current = nextIds;
-    setSelectedEdgeId("");
-    selectedEdgeIdRef.current = "";
+    mutateProject({
+      ...current,
+      nodes: [...current.nodes, ...copies],
+      edges: [...current.edges, ...internalEdges],
+    });
+    selectNewNodes(copies.map((node) => node.id));
+  }, [mutateProject]);
+
+  const copySelection = useCallback(() => {
+    const current = projectRef.current;
+    const ids = selectedIdsRef.current;
+    if (!current || !ids.length) return;
+    // 存一份相对坐标（offset=0）的子图快照，粘贴时再整体平移。
+    const clip = duplicateCanvasSubgraph(current.nodes, current.edges, ids, 0);
+    if (!clip.nodes.length) return;
+    clipboardRef.current = { nodes: clip.nodes, edges: clip.edges };
+    pasteCountRef.current = 0;
+    setClipboardSize(clip.nodes.length);
+    toast(`已复制 ${clip.nodes.length} 张卡片${clip.edges.length ? `与 ${clip.edges.length} 条连线` : ""}。`, "success", 3000);
+  }, []);
+
+  const pasteClipboard = useCallback(() => {
+    const clip = clipboardRef.current;
+    const current = projectRef.current;
+    if (!clip?.nodes?.length || !current) return;
+    pasteCountRef.current += 1;
+    const offset = 36 * pasteCountRef.current;
+    const pasted = duplicateCanvasSubgraph(
+      clip.nodes,
+      clip.edges,
+      clip.nodes.map((node) => node.id),
+      offset
+    );
+    if (!pasted.nodes.length) return;
+    mutateProject({
+      ...current,
+      nodes: [...current.nodes, ...pasted.nodes],
+      edges: [...current.edges, ...pasted.edges],
+    });
+    selectNewNodes(pasted.nodes.map((node) => node.id));
+    toast(`已粘贴 ${pasted.nodes.length} 张卡片${pasted.edges.length ? `与 ${pasted.edges.length} 条连线` : ""}。`, "success", 3000);
   }, [mutateProject]);
 
   const duplicateNode = (node) => {
@@ -2060,6 +2109,16 @@ export function CanvasPage({
         duplicateSelection();
         return;
       }
+      if (mod && key === "c" && selectedIdsRef.current.length) {
+        event.preventDefault();
+        copySelection();
+        return;
+      }
+      if (mod && key === "v" && clipboardRef.current?.nodes?.length) {
+        event.preventDefault();
+        pasteClipboard();
+        return;
+      }
       if (mod && key === "a") {
         event.preventDefault();
         const ids = (projectRef.current?.nodes || []).map((node) => node.id);
@@ -2086,7 +2145,7 @@ export function CanvasPage({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [active, picker, confirmDelete, lightbox, promptPreview, undo, redo, duplicateSelection, deleteSelection, groupSelection, dissolveSelection]);
+  }, [active, picker, confirmDelete, lightbox, promptPreview, undo, redo, duplicateSelection, copySelection, pasteClipboard, deleteSelection, groupSelection, dissolveSelection]);
 
   // ---------- 派生数据 ----------
   const viewport = project?.viewport || { x: 0, y: 0, zoom: 1 };
@@ -2712,7 +2771,7 @@ export function CanvasPage({
                   <button type="button" className="mini-button" onClick={dissolveSelection} title="解散分组 (Ctrl+Shift+G)">解散分组</button>
                 ) : null}
                 {selectedCardIds.length ? (
-                  <button type="button" className="mini-button" onClick={duplicateSelection}>复制</button>
+                  <button type="button" className="mini-button" onClick={duplicateSelection} title="复制所选卡片与内部连线 (Ctrl+D)">复制</button>
                 ) : null}
                 <button
                   type="button"
@@ -3045,13 +3104,14 @@ export function CanvasPage({
               <span className="canvas-tool-divider" aria-hidden="true" />
               <button type="button" className="canvas-tool-btn" onClick={undo} disabled={!canUndo}>撤销</button>
               <button type="button" className="canvas-tool-btn" onClick={redo} disabled={!canRedo}>重做</button>
+              <button type="button" className="canvas-tool-btn" onClick={pasteClipboard} disabled={!clipboardSize} title="粘贴已复制的卡片与连线 (Ctrl+V)">粘贴</button>
               <button type="button" className="canvas-tool-btn" onClick={fitAll}>适应</button>
               <button type="button" className="canvas-tool-btn" onClick={resetView}>重置视图</button>
             </div>
 
             {!genNode ? (
               <div className="canvas-hint" data-canvas-no-zoom>
-                拖动空白平移 · 滚轮缩放 · Ctrl/⌘+拖动框选 · 拖动右侧圆点连线 · Ctrl+G 打组 · Delete 删除 · Ctrl+Z 撤销
+                拖动空白平移 · 滚轮缩放 · Ctrl/⌘+拖动框选 · 拖动右侧圆点连线 · Ctrl+C/V 复制粘贴（含连线） · Ctrl+G 打组 · Delete 删除 · Ctrl+Z 撤销
               </div>
             ) : null}
           </div>

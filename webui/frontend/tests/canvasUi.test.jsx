@@ -614,4 +614,49 @@ describe("canvas prompt viewer and image lightbox", () => {
       expect(document.body.querySelector(".prompt-viewer-textarea").value).toBe("大图对应的完整提示词");
     });
   });
+
+  it("Ctrl+C/V 复制粘贴带内部连线，粘贴按钮同步可用", async () => {
+    const linkedProject = {
+      ...createCanvasProject("连线复制画布"),
+      id: "canvas-copy-edges",
+      updated_at: "2026-12-24T10:00:00+08:00",
+      nodes: [
+        createCanvasNode("image", 40, 60, {
+          id: "cp-img",
+          asset: { url: "/api/uploads/a.png", media: "image", name: "a.png" },
+        }),
+        createCanvasNode("video", 400, 60, { id: "cp-video", prompt: "镜头" }),
+      ],
+      edges: [{ id: "cp-edge", from: "cp-img", to: "cp-video" }],
+    };
+    api.mockImplementation(async (url) => {
+      if (url === "/api/canvas/projects") return { projects: [linkedProject] };
+      return {};
+    });
+    localStorage.setItem("tela.canvas.lastVisit", linkedProject.id);
+    const view = render(<CanvasPage models={MODELS} jobs={[]} active onReuseJob={() => {}} />);
+    await waitFor(() => {
+      expect(view.container.querySelectorAll(".canvas-node").length).toBe(2);
+    });
+    expect(view.container.querySelectorAll(".canvas-edge").length).toBe(1);
+
+    fireEvent.keyDown(window, { key: "a", ctrlKey: true });
+    fireEvent.keyDown(window, { key: "c", ctrlKey: true });
+    await waitFor(() => {
+      expect(view.container.querySelector("button[title='粘贴已复制的卡片与连线 (Ctrl+V)']").disabled)
+        .toBe(false);
+    });
+    fireEvent.keyDown(window, { key: "v", ctrlKey: true });
+    await waitFor(() => {
+      expect(view.container.querySelectorAll(".canvas-node").length).toBe(4);
+      expect(view.container.querySelectorAll(".canvas-edge").length).toBe(2);
+    });
+
+    // 粘贴按钮也能再贴一次，且偏移递增
+    fireEvent.click(view.container.querySelector("button[title='粘贴已复制的卡片与连线 (Ctrl+V)']"));
+    await waitFor(() => {
+      expect(view.container.querySelectorAll(".canvas-node").length).toBe(6);
+      expect(view.container.querySelectorAll(".canvas-edge").length).toBe(3);
+    });
+  });
 });

@@ -20,7 +20,11 @@ import {
   resolveCanvasVideoPreset,
   resolveRememberedOptions,
 } from "../src/canvasPayload.js";
-import { canvasRefRole, orderedUpstreamImageNodes } from "../src/canvasModel.js";
+import {
+  canvasRefRole,
+  duplicateCanvasSubgraph,
+  orderedUpstreamImageNodes,
+} from "../src/canvasModel.js";
 
 const MODELS = {
   checkpoints: [
@@ -542,5 +546,47 @@ describe("canvas upstream image order", () => {
     expect(canvasRefRole(2, "video", "ref2va")).toBe("参考 3");
     expect(canvasRefRole(0, "video", "t2va")).toBe("不使用");
     expect(canvasRefRole(1, "image")).toBe("参考 2");
+  });
+});
+
+describe("canvas duplicate subgraph with internal edges", () => {
+  const node = (id, extras = {}) => ({
+    id, type: "image", title: id, x: 10, y: 20, width: 100, height: 100,
+    options: {}, ...extras,
+  });
+  const edge = (from, to) => ({ id: `edge-${from}-${to}`, from, to });
+
+  it("copies selected nodes with internal edges only and remaps ids", () => {
+    const nodes = [node("A"), node("B"), node("C"), node("X")];
+    const edges = [edge("A", "B"), edge("B", "C"), edge("A", "X"), edge("X", "B")];
+    const { nodes: copies, edges: internal, idMap } = duplicateCanvasSubgraph(
+      nodes, edges, ["A", "B", "C"], 36
+    );
+    expect(copies.map((item) => item.id)).toEqual(["A", "B", "C"].map((id) => idMap.get(id)));
+    expect(new Set(copies.map((item) => item.id)).size).toBe(3);
+    expect(copies.every((item) => !["A", "B", "C", "X"].includes(item.id))).toBe(true);
+    expect(copies[0].x).toBe(46);
+    expect(copies[0].title).toBe("A 副本");
+    expect(internal).toHaveLength(2);
+    expect(internal.map((item) => [item.from, item.to]))
+      .toEqual([[idMap.get("A"), idMap.get("B")], [idMap.get("B"), idMap.get("C")]]);
+  });
+
+  it("remaps explicit ref_order inside the copied subgraph", () => {
+    const nodes = [
+      node("A"), node("B"), node("X"),
+      node("V", { type: "video", options: { ref_order: ["B", "A", "X"] } }),
+    ];
+    const edges = [edge("A", "V"), edge("B", "V"), edge("X", "V")];
+    const { nodes: copies, idMap } = duplicateCanvasSubgraph(nodes, edges, ["A", "B", "V"], 0);
+    const copiedVideo = copies.find((item) => item.id === idMap.get("V"));
+    expect(copiedVideo.options.ref_order)
+      .toEqual([idMap.get("B"), idMap.get("A")]);
+  });
+
+  it("returns empty when no copyable cards are selected", () => {
+    const nodes = [node("A"), { id: "G", type: "group", group_members: ["A"] }];
+    expect(duplicateCanvasSubgraph(nodes, [], ["G"], 36))
+      .toEqual({ nodes: [], edges: [], idMap: new Map() });
   });
 });
