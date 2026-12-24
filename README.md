@@ -39,8 +39,8 @@ Tela WebUI 是围绕 [Tela](https://github.com/sfumato-ai/tela) CLI 构建的本
 - [使用要点](#使用要点)
 - [输出目录与作品库管理](#输出目录与作品库管理)
 - [模型与显存策略](#模型与显存策略)
-- [模型配方速查](#模型配方速查)
-- [参数说明](#参数说明)
+- [模型配方速查](docs/recipes.md)
+- [参数说明](docs/parameters.md)
 - [许可](#许可)
 - [项目结构](#项目结构)
 - [开发](#开发)
@@ -299,11 +299,14 @@ Get-ChildItem "$MODELS\dit\*.safetensors" | Move-Item -Destination "$MODELS\diff
 
 ### 4. 启动 WebUI
 
-双击根目录的启动脚本：
+双击根目录的启动脚本（也提供纯英文文件名 `start-webui.bat`，功能一致）：
 
 ```bat
 启动Tela-WebUI.bat
 启动Tela-WebUI.bat 8791
+rem 或英文名脚本
+start-webui.bat
+start-webui.bat 8791
 ```
 
 Windows 也可手动启动：
@@ -482,133 +485,11 @@ python3 webui/server.py --open
 
 ## 模型配方速查
 
-> 本章列出 WebUI 各工作流实际传给 Tela 的**模型搭配、LoRA、步数与采样参数**，与前端 `ModelPanel.jsx` 的配方常量和 Tela 官方配方表一一对应。文件名可对照上文「下载模型权重」章节。
->
-> 一张表 = 一个配方。选某个步数预设时，WebUI 会自动配齐主模型、文本编码器、LoRA 与量化参数，无需手动填写。
-
-### 视频配方（文生视频 T2VA / 首尾帧 FL2VA）
-
-| 配方 | 主模型（INT8） | 主模型（INT4） | 文本编码器 | LoRA | 步数 | sampler | shift | knots | quant | LoRA 修饰符 |
-| --- | --- | --- | --- | --- | ---: | --- | --- | --- | --- | --- |
-| **4 步 AnyFlow2**<br>官方推荐 | `minimax_h3_fl2va_pruned_int8_convrot.safetensors` | ❌ 不支持（自动切 INT8） | `qwen3vl_32b_minimax_h3_int8_convrot.safetensors` | `anyflow2_h3_t2va_33b_4step_bf16.safetensors` | 4 | `euler` | `12/3` | — | `dit=int8` | `:fold` |
-| **6 步 Pika**<br>⚠️ 实验性 | `minimax_h3_fl2va_pruned_int8_convrot.safetensors` | `minimax-h3-fl2va-int4.safetensors` | `qwen3vl_32b_minimax_h3_{int8_convrot,int4}.safetensors` | `pika_h3_flex_fl2va_v1_bf16.safetensors` | 6 | `lcm` | 默认 `12/3` | `1.0,0.972973,0.923077,0.8,0.571429,0.333333,0.0` | `dit=int8` 或 `dit=w4a8` | `:fold`（INT8）/ `:branch`（INT4） |
-| **8 步 LightX2V**<br>默认 / 官方推荐 | `minimax_h3_fl2va_pruned_int8_convrot.safetensors` | `minimax-h3-fl2va-int4.safetensors` | `qwen3vl_32b_minimax_h3_{int8_convrot,int4}.safetensors` | `minimax_h3_fl2v_turbo_8step_v1.0_{768p_}comfyui_bf16.safetensors` | 8 | `euler` | `6/3` | — | 同上 | 同上 |
-
-> **8 步 LightX2V 的默认说明**：文生视频 / 首尾帧默认走这条官方 FL2VA 稳态配方——`euler` + 8 步 + `shift 6/3` + LightX2V 8 步 LoRA，**不传 knots**（残留手动 Sigmas 会吞掉 `shift 6/3` 并错配步数）。INT4 下 LoRA 自动用 `:branch`，INT8 下用 `:fold`。
->
-> **6 步 Pika 的实验性说明**：这组 `lcm` + knots 调度来自 Tela 官方 `default.txt`，是 **Ref2VA 换人**配方。Tela 官方只给 Ref2VA 背书 6 步 Pika，没有文生视频 / 首尾帧的 6 步官方配方。WebUI 借用它跑 T2VA / FL2VA，参数合法、引擎不会拒绝，但效果无官方保证，界面会标注「实验性」。追求稳定请用默认的 8 步 LightX2V 或 4 步 AnyFlow2。
-
-### 参考视频 Ref2VA / 视频换人配方
-
-| 配方 | 主模型 | 文本编码器 | LoRA | 步数 | sampler | shift | knots | 音频 | 说明 |
-| --- | --- | --- | --- | ---: | --- | --- | --- | --- | --- |
-| **4 步 AnyFlow2 Ref2VA** | `Minimax-h3_Singularity_ref2va_Pruned_v1.3_int8.safetensors`（preset 默认） | `qwen3vl_32b_minimax_h3_int8_convrot.safetensors` | preset 内置 `anyflow2_h3_ref2va_33b_4step_bf16.safetensors:1.0:fold` | 4 | `euler` | `12/3` | — | 按需要 | `--preset anyflow2-ref2va` |
-| **6 步 Pika / 视频换人** | `Minimax-h3_Singularity_ref2va_Pruned_v1.3_int8.safetensors` | `qwen3vl_32b_minimax_h3_int8_convrot.safetensors` | `pika_h3_flex_ref2va_v1_bf16.safetensors:1.0:fold` | 6 | `lcm` | `12/3` | `1.0,0.972973,0.923077,0.8,0.571429,0.333333,0.0` | 默认 `forced`（沿用原声） | **官方唯一换人配方**，锁定 6 步；参考视频压 `:0.23mp`、人物图压 `:0.92mp` |
-
-> 普通 Ref2VA 主模型只能做参考生成，不会真正换人。视频换人必须用 Singularity 主模型 + Pika Ref2VA LoRA，WebUI 会阻止误提交。
-
-### 图片创作配方
-
-| 配方 | 主模型 | 文本编码器 | VAE | LoRA | 步数 | sampler | shift / knots | 说明 |
-| --- | --- | --- | --- | --- | ---: | --- | --- | --- |
-| **H3-Image PDD 默认** | `minimax_h3_image_pruned_int8_convrot.safetensors` | `qwen3vl_32b_minimax_h3_int8_convrot.safetensors` | `ostris_h3_image_vae_fp16.safetensors` | `--lora none` | 6 | `euler` | 由 checkpoint 内置 PDD 调度，不传 `--steps`/`--sampler`/`--shift` | 固定 INT8，无 INT4；手动改步数会覆盖内置 PDD |
-| **Ideogram 4.6** | `ideogram_4.6_int8_convrot.safetensors` | `qwen3vl_8b_int8_convrot.safetensors` | `flux2-vae.safetensors`（`--vae`） | `--lora none` | 12 | `euler` | CFG 1.0，无负向提示词；`--snapback on/off` | 单图编辑省略 `--size` 保背景；多参考自动 `--snapback off` |
-
-### 独立超分配方
-
-| 配方 | 模型 | 传参 | 说明 |
-| --- | --- | --- | --- |
-| **RelayVSR** | `relayvsr` / `relayvsr-x2` / `relayvsr-x4` | `-i <源> --upscaler relayvsr` | 单步 Wan2.2-5B DiT，×2 / ×4 |
-| **SeedVR2** | `seedvr2` / `seedvr2-7b` | `-i <源> --upscaler seedvr2` | 3B / 7B，默认 ×2 |
-
-> 独立超分**不加载主模型、不传 `--checkpoint` / `--prompt`**，保留源文件 FPS 与音轨。
-
-长视频与两阶段超分补充：
-
-- RelayVSR 默认对超过 **45 秒** 的视频自动按 **30 秒** 无损分块（`ffmpeg -c copy`），逐段超分后用 concat demuxer 无损拼接，并沿用原视频音轨；可在超分面板调整或关闭。
-- 创作台「高级选项 → 两阶段超分」可让生成任务完成后自动执行第二阶段超分；阶段 1 先写入 `*_stage1`，成功后清理，阶段 2 失败则保留为 `*_stage1_saved`，可在输出面板直接查看。
-- 超分修饰符**按模型族自动过滤**：RelayVSR 只允许 `x` / `quant` / `seed` / `vae` / `detail` / `interval`，SeedVR2 才支持 `color-fix` / `batch` / `overlap` / `tile` / `tile-overlap` / `noise`。不支持的字段不会写进命令，避免出现「RelayVSR 不支持超分修饰符：color-fix」这类报错。超分种子留空表示自动（不再传 `-1`），独立超分填非负整数即可。
-- 输出面板与作品库提供「对比视图」：并排 / 幕帘 / 洋葱皮三种模式，支持滚轮 1–8x 缩放、拖动平移、双击重置，视频在幕帘与洋葱皮模式下同步播放。
-
-### 参数说明
-
-| 参数 | 含义 | 本项目的取值规则 |
-| --- | --- | --- |
-| `--checkpoint` | DiT 主模型 | 按工作流和精度自动匹配，见上表 |
-| `--text-encoder` | Qwen3-VL 文本编码器 | INT8 用 `qwen3vl_32b_..._int8_convrot`，INT4 用 `..._int4` |
-| `--lora <文件>:<强度>:<修饰符>` | 加速 LoRA | 路径 + `1.0` + 修饰符；INT8 用 `:fold`，INT4/NVFP4 用 `:branch` |
-| `--quant dit=` | 精度切换 | INT8：`dit=int8`；INT4：`dit=w4a8`；`text=` 走引擎 `auto`（对齐 H3-Studio，引擎按文本编码器文件自动判断），默认不显式发 |
-| `--steps` | 去噪步数 | 4 / 6 / 8；与 `--knots` 互斥，填了 knots 就不传 steps |
-| `--sampler` | 采样器 | `euler`（4/8 步）、`lcm`（6 步） |
-| `--shift <视频/音频>` | 时间步偏移 | `12/3`、`6/3` 两段格式，不接受单值 |
-| `--knots <csv>` | 显式 sigma 阶梯 | 与 Tela 官方配方一致的逗号分隔数值 |
-| `--audio` | 音频模式 | `forced`（沿用参考）/ `generate`（生成）/ `none`（静音）；换人默认 `forced` |
-
-> `--steps` 和 `--knots` 不能同时传（Tela 规定后者覆盖前者）；WebUI 在填了 knots 时会自动省略 `--steps`，实际步数由 knots 长度决定。
+各工作流实际传给 Tela 的主模型、文本编码器、VAE、LoRA、步数、采样器、shift / knots 与修饰符速查表，已拆分到 **[docs/recipes.md](docs/recipes.md)**（含视频、Ref2VA / 视频换人、图片、独立超分配方与 CLI 参数取值规则）。
 
 ## 参数说明
 
-本章解释界面上各参数**实际产生的效果**，按用途分组。配方类参数（步数、sampler 等）的推荐取值见上一章「模型配方速查」。高级参数在「高级设置」折叠区里；当前 Tela 版本不支持的项会自动禁用。
-
-### 生成内容与时长
-
-| 参数 | 作用 | 怎么影响结果 |
-| --- | --- | --- |
-| **正向提示词** | 描述要生成的内容 | 视频建议用 H3 六段式结构；角色/音频绑定靠 `<Picture 1>` / `<Subject 1>` / `<d>[语言]...</d>` 等标记。写"说话"却不给 `<d>` 标签会产生乱码音频 |
-| **负向提示词** | 排除不想要的元素 | 仅 CFG > 1 的未蒸馏模型有效；4/6/8 步加速配方是 CFG=1，负向词不生效 |
-| **分辨率 / MP** | 输出画面尺寸 | 越高越清晰、越吃显存；H3 要求边长为 32 的倍数，WebUI 用 `1/1.5/2/4/8/16 MP` 档位简化 |
-| **帧数** | 视频长度 | 按 24 FPS 对齐到 `17k+5` 序列（73≈3 秒、124≈5.2 秒）；越长越慢越占显存 |
-| **种子 seed** | 随机性来源 | 固定种子可复现同一结果；`0` / `-1` / `random` 表示每次随机 |
-| **CFG** | 提示词跟随强度 | 加速配方固定 1.0；调高（需负向词）会让模型更听话，但 DiT 计算约翻倍、可能过饱和 |
-
-### 采样与调度（决定画质与速度）
-
-| 参数 | 作用 | 怎么影响结果 |
-| --- | --- | --- |
-| **步数 steps** | 去噪迭代次数 | 越多越精细越慢；4/6/8 步靠加速 LoRA，未蒸馏基础模型要 25–32 步。填了 knots 时被其取代 |
-| **sampler** | 数值求解器 | `euler` 稳定通用（4/8 步配方）；`lcm` 配 Pika 6 步；其他如 `dpmpp_2m` 属进阶 |
-| **knots** | 显式 sigma 阶梯 | 直接指定每一步的噪声强度，等于官方配方的"精确节奏"；比单纯步数更可控。填了它就不传 steps |
-| **shift（视频/音频）** | 时间步分布偏移 | 格式 `视频/音频`，如 `12/3`、`6/3`；改变去噪在整条时间轴上的分布，影响动态与细节。必须是两段数值 |
-| **spark 稀疏注意力** | 长序列加速 | 对长视频 / 高分辨率静帧显著提速，代价是初始化稍慢。官方推荐开启 |
-| **step cache** | 跨步缓存复用 | 多步未蒸馏模型可省 1.5–1.9× 时间；`liteca` 适用 ≥10 步 euler，少于 10 步的加速配方会被自动跳过 |
-
-### 图像 / 视频编辑
-
-| 参数 | 作用 | 怎么影响结果 |
-| --- | --- | --- |
-| **参考素材 ref** | 提供人物 / 风格 / 动作 / 声音 | 图片→`<Picture N>`，视频→`<Video N>`，音频→`<Audio N>`；按顺序编号，提示词里按编号引用。`:0.92mp` 这类后缀控制送入模型的像素上限 |
-| **RefMod** | 预烘焙的角色潜变量 | 绕过 VLM 直接注入 DiT，身份更稳；纯 RefMod 无可视锚点，必须写准 `description` |
-| **首帧 / 尾帧** | 锁定视频起止画面 | 用于首尾帧转场与循环；不产生 `<Picture 1>` 标记，提示词里别写它 |
-| **画布 canvas + 遮罩 mask** | 局部重绘 | 画布是来源图，遮罩圈定改动范围；`denoise` 越低越保留原图，`feather` 让边缘过渡自然 |
-| **重绘强度 denoise** | 局部改动自由度 | 0–1，越高越自由、越可能偏离原图；配合遮罩做换装、去物体、修复 |
-| **facefix** | 人脸精修 | 需同时提供画布与遮罩，针对面部区域二次优化 |
-| **ControlNet + control** | 结构条件控制 | 用深度图 / 姿势 / canny 约束构图与运动；格式 `文件:强度:起始:结束` |
-| **音频模式 audio** | 声音来源 | `forced` 沿用参考视频原声（换人默认）、`generate` 生成、`none` 静音 |
-| **潜空间超分 latent-upscaler** | 渲染内两阶段潜空间超分 | 格式 `模型名[:<S1>+<S2>|:denoise=<d>][:size=WxH|:x<scale>]`，模型放在 `latent_upscale_models/`；与像素超分、换人、Spectral、配音、ControlNet 两阶段互斥；续写需开启 `:soft`；split 模式不能分窗且步数需等于 S1+S2 |
-
-### 引导与高级扩散（进阶）
-
-| 参数 | 作用 | 怎么影响结果 |
-| --- | --- | --- |
-| **guidance** | 单遍引导阶段 | 未蒸馏模型的额外引导（如 `zero-star`、`apg`、`tcfg`）；要求 CFG>1，加速配方不适用 |
-| **slg** | 跳层引导 | 跳过指定 DiT 块并放大其影响，强化某些特征；与 ControlNet 不可同用 |
-| **spectral** | 粗到细 DCT 扩散 | 先低分辨率再升到全尺寸，长视频 / 高分辨率更快；`speed` 还缩小密集参考，但有不少不兼容项 |
-| **dial** | 训练免调的引导向量 | 微调风格 / 情绪方向，`:hold` 可正交化其他 dial |
-| **差分扩散 / ref 编码 / ref 缓存** | 参考处理细节 | 控制参考素材如何编码进 DiT（codec / pcrg、是否缓存复用），主要影响一致性与速度 |
-
-### 输出、性能与显存
-
-| 参数 | 作用 | 怎么影响结果 |
-| --- | --- | --- |
-| **video codec / CRF / 像素格式** | 成片编码 | `h264_nvenc` 快（显卡编码），`libx264` 画质稳；CRF 越小越清晰、文件越大 |
-| **metadata** | 参数快照 | `embed` 把生成参数写进 PNG/MP4，便于 `--from` 复现；`none` 得到干净文件 |
-| **vram / ram budget** | 显存 / 内存上限 | 显存不足时限制占用并启用流式加载，让大模型跑在小显存卡上，代价是变慢 |
-| **gpu limit** | GPU 占用百分比 | 限制显存占用比例，给同机其他程序留余量 |
-| **qkv chunk / cuda graph / swiglu 量化** | 底层性能开关 | 长序列分块、图捕获加速、激活量化，一般保持默认即可 |
-| **plato key / dwd adapter** | 高级模型接入 | 用小尺寸文本编码器 + 校准密钥省显存；pi-H3 DWD 用专用适配器走 4 步 |
-| **水印** | 成片标识 | WebUI 在 Tela 生成完成后用 ffmpeg 叠加，不进入提示词；默认右下角灰色 `xin` |
-
-> **术语速记**：`DiT` = 去噪主干；`VAE` = 把潜变量还原成画面/声音；`文本编码器` = 把提示词转成模型能懂的条件；`LoRA` = 小体积加速/风格适配器；`fold` = 加载时并入权重（快），`branch` = 运行时旁路（用于量化模型）。
+界面参数的实际效果与进阶调优说明（生成内容与时长、采样与调度、图像 / 视频编辑、引导与高级扩散、输出性能与显存），已拆分到 **[docs/parameters.md](docs/parameters.md)**。
 
 ## 许可
 
@@ -653,6 +534,8 @@ tela-webui/
 ├─ README.md
 ├─ LICENSE                  # 本仓库代码采用 MIT 许可
 ├─ 启动Tela-WebUI.bat / .sh # Windows / Linux 启动脚本
+├─ start-webui.bat             # 英文名 Windows 启动脚本（行为同启动Tela-WebUI.bat）
+├─ docs/                       # 参数说明、模型配方速查与界面截图
 ├─ .github/workflows/ci.yml # 后端 unittest、前端 lint/test/build、构建产物一致性校验
 ├─ docs/screenshots/        # 界面截图
 ├─ tests/                   # Python 后端单元测试
@@ -689,6 +572,21 @@ tela-webui/
    │  ├─ ai_prompts.py         # AI 提示词生成、校验与重试
    │  └─ jobs_data.py          # 任务序列化、来源分类与进程查询
    ├─ frontend/                # React + Vite 源码与前端测试（tests/）
+   │  └─ src/
+   │     ├─ main.jsx / App.jsx # 应用入口与顶层壳（根目录仅保留这两个文件）
+   │     ├─ shared/            # API 客户端、工作流注册、能力门控、参数解析与通用纯函数/hooks
+   │     ├─ ui/                # 通用 UI 组件（下拉、分页、确认框、缩略图、对比视图等）
+   │     ├─ i18n/              # 中英文切换基建与词典（i18n.jsx、i18nCore.js、locales/）
+   │     ├─ creator/           # 创作台五步向导、模型/超分面板、预检、右侧预览与最近任务
+   │     ├─ storyboard/        # 分镜数据、提示词模板与分镜编辑器
+   │     ├─ library/           # 作品库页面与素材挑选弹窗
+   │     ├─ drama/             # 短剧工作区、详情页与镜头数据逻辑
+   │     ├─ canvas/            # 无限画布及画布数据/导入导出/引用逻辑
+   │     ├─ models/            # 模型下载、引擎升级、RefMod 管理弹窗
+   │     ├─ settings/          # 设置弹窗与 AI 配置弹窗
+   │     ├─ layout/            # 顶栏与显卡状态组件
+   │     ├─ examples/          # 示例灵感库
+   │     └─ styles/            # 全局与各模块样式表
    ├─ static/                  # 构建产物，由后端托管
    └─ data/                    # 运行时数据（.gitignore，不入库）
       ├─ jobs.json / settings.json

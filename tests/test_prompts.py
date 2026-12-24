@@ -674,11 +674,11 @@ class PromptTemplateTests(unittest.TestCase):
         cls.root = Path(__file__).resolve().parents[1]
         cls.script = r"""
 import fs from "node:fs";
-import { buildStoryboardFromTemplate, promptFromTemplate } from "./webui/frontend/src/storyboard.js";
-import { WORKFLOW_PROMPT_TEMPLATES } from "./webui/frontend/src/storyboardData.js";
+import { buildStoryboardFromTemplate, promptFromTemplate } from "./webui/frontend/src/storyboard/storyboard.js";
+import { WORKFLOW_PROMPT_TEMPLATES } from "./webui/frontend/src/storyboard/storyboardData.js";
 
 const errors = [];
-const source = fs.readFileSync("./webui/frontend/src/storyboardData.js", "utf8");
+const source = fs.readFileSync("./webui/frontend/src/storyboard/storyboardData.js", "utf8");
 const start = source.indexOf("const PROMPT_PLACEHOLDER_DEFAULTS = {");
 const end = source.indexOf("const TEXT_BEATS = [");
 const chunk = source.slice(start, end);
@@ -798,7 +798,7 @@ import {
   megapixelOptionsForMode,
   defaultMegapixelsForMode,
   normalizeMegapixels,
-} from "./webui/frontend/src/api.js";
+} from "./webui/frontend/src/shared/api.js";
 
 const errors = [];
 const values = (items) => items.map(([value]) => value);
@@ -858,7 +858,7 @@ class ImageSchedulePayloadTests(unittest.TestCase):
 
     def test_current_steps_decide_builtin_schedule(self) -> None:
         script = r"""
-import { usesImageBuiltinSchedule } from "./webui/frontend/src/api.js";
+import { usesImageBuiltinSchedule } from "./webui/frontend/src/shared/api.js";
 
 const errors = [];
 const equal = (actual, expected, label) => {

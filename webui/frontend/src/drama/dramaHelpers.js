@@ -1,0 +1,1028 @@
+import {
+  alignedResolution, alignFramesUp, basename, DEFAULT_VIDEO_MEGAPIXELS,
+  normalizeMegapixels,
+} from "../shared/api.js";
+import { resolveQuickPreset } from "../shared/modelPresets.js";
+import { buildChainedUpscalePayload } from "../shared/appPayload.js";
+import { DEFAULT_CHAINED_UPSCALE } from "../creator/UpscalePanel.jsx";
+
+export const DRAMA_TABS = [
+  ["script", "剧本"],
+  ["characters", "角色"],
+  ["scenes", "场景"],
+  ["shots", "分镜"],
+  ["extensions", "续写"],
+];
+
+export function dramaId(prefix) {
+  const suffix = globalThis.crypto?.randomUUID?.().replaceAll("-", "").slice(0, 12)
+    || `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+  return `${prefix}-${suffix}`;
+}
+
+export function dramaTotalFrames(shots = []) {
+  return (shots || []).reduce(
+    (sum, shot) => sum + alignFramesUp(Math.round((Number(shot.seconds) || 5) * 24)),
+    0
+  );
+}
+
+export function dramaChainedUpscale(project) {
+  return { ...DEFAULT_CHAINED_UPSCALE, ...(project?.chained_upscale || {}) };
+}
+
+export function dramaUpscaleLabel(project) {
+  const chained = dramaChainedUpscale(project);
+  if (!chained.enabled) return "";
+  const name = basename(String(chained.upscaler || "")).replace(/\.[^.]+$/, "") || "超分";
+  return `${name} x${chained.scale || "2"}`;
+}
+
+export function dramaModelLabel(project) {
+  const modelName = project?.model?.checkpoint
+    ? basename(project.model.checkpoint).replace(/\.[^.]+$/, "")
+    : "";
+  const upscaleLabel = dramaUpscaleLabel(project);
+  return [
+    modelName,
+    project?.precision?.toUpperCase(),
+    `${project?.model?.steps || 6} 步`,
+    String(project?.model?.sampler || "lcm").toUpperCase(),
+    (project?.model?.loras || []).length ? `${project.model.loras.length} LoRA` : "",
+    upscaleLabel ? `两阶段超分 ${upscaleLabel}` : "",
+  ].filter(Boolean).join(" · ");
+}
+
+export function batchSetShotSeconds(shots = [], selectedIds = [], seconds = 5) {
+  const selectedSet = new Set(selectedIds);
+  return (shots || []).map((shot) => (
+    selectedSet.has(shot.id) ? { ...shot, seconds, status: "draft" } : shot
+  ));
+}
+
+export function removeShotsById(shots = [], selectedIds = []) {
+  const selectedSet = new Set(selectedIds);
+  return recomputeShotChain((shots || []).filter((shot) => !selectedSet.has(shot.id)));
+}
+
+function text(value, limit = 6000) {
+  return String(value || "").trim().slice(0, limit);
+}
+
+function numberText(value, fallback) {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? String(parsed) : String(fallback);
+}
+
+export function quantForCheckpoint(checkpoint) {
+  // 对齐 H3-Studio 默认：text 走引擎 auto，不显式发 text=（引擎按文本编码器文件自动判断）。
+  const checkpointName = basename(checkpoint || "").toLowerCase();
+  if (/nvfp4/.test(checkpointName)) return "dit=nvfp4";
+  if (/int4|w4a4/.test(checkpointName)) return "dit=w4a8";
+  return "dit=int8";
+}
+
+export function alignDramaModelForCheckpoint(model, checkpoint) {
+  const current = model || {};
+  const prequant = /int4|w4a4|nvfp4/i.test(basename(checkpoint || ""));
+  const modifier = prequant ? "branch" : "fold";
+  return {
+    ...current,
+    checkpoint,
+    quant: quantForCheckpoint(checkpoint, current.text_encoder || ""),
+    loras: (Array.isArray(current.loras) ? current.loras : []).map((item) => (
+      item && typeof item === "object"
+        ? { ...item, modifier: item.modifier === "ref" ? "ref" : modifier }
+        : item
+    )),
+  };
+}
+
+export function quickVideoModel(models, precision = "int4", steps = 6) {
+  const preset = resolveQuickPreset("t2va", steps, models, precision);
+  const base = preset.base || models.checkpoints?.[0] || null;
+  return {
+    checkpoint: base?.path || "",
+    text_encoder: preset.textEncoder?.path || "",
+    sampler: preset.recipe?.sampler || "lcm",
+    steps: String(preset.steps || steps),
+    cfg: String(preset.recipe?.cfg ?? 1),
+    preset: "",
+    knots: preset.recipe?.knots || "",
+    shift: preset.recipe?.shift || "",
+    quant: preset.quant || "",
+    spark: true,
+    loras: preset.lora ? [{
+      path: preset.lora.path,
+      strength: 1,
+      // modifier 必须跟随 preset 实际选用的精度：4 步 AnyFlow2 会强制切到 INT8
+      // checkpoint，此时应用 fold 而非 branch，避免出现 INT8 + branch 的非标准搭配。
+      modifier: preset.precision === "int4" ? "branch" : "fold",
+    }] : [],
+  };
+}
+
+export function createDramaProject({
+  title = "未命名短剧",
+  script = "",
+  models = { checkpoints: [], loras: [], text_encoders: [] },
+  precision = "int4",
+} = {}) {
+  return {
+    id: dramaId("drama"),
+    title,
+    script,
+    style: "实拍电影短剧，统一人物身份与场景空间，自然表演，克制的手持镜头，真实皮肤与布料质感。",
+    aspect: "16:9",
+    megapixels: DEFAULT_VIDEO_MEGAPIXELS,
+    precision,
+    audio: "generate",
+    model: quickVideoModel(models, precision),
+    chained_upscale: { ...DEFAULT_CHAINED_UPSCALE },
+    characters: [],
+    scenes: [],
+    shots: [],
+    extensions: [],
+    render_job_id: "",
+    render_status: "",
+    render_output_url: "",
+    status: "draft",
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  };
+}
+
+/**
+ * Create a new episode from an existing one, reusing its assets (characters, scenes,
+ * style, aspect, audio and model config) while starting with empty shots/extensions.
+ * Reference images and RefMods are shared by file path, not duplicated on disk.
+ */
+export function createEpisodeFromProject(source, title = "新分集") {
+  const base = createDramaProject({
+    title,
+    precision: source?.precision || "int4",
+  });
+  if (!source) return base;
+  const clone = (value) => JSON.parse(JSON.stringify(value ?? null));
+  return {
+    ...base,
+    style: String(source.style || ""),
+    aspect: String(source.aspect || base.aspect),
+    megapixels: normalizeMegapixels(
+      "t2va",
+      source.megapixels || base.megapixels
+    ),
+    audio: String(source.audio || base.audio),
+    model: source.model ? clone(source.model) : base.model,
+    chained_upscale: source.chained_upscale
+      ? clone(source.chained_upscale)
+      : { ...base.chained_upscale },
+    script: "",
+    characters: (Array.isArray(source.characters) ? source.characters : []).map((item) => ({
+      ...clone(item),
+      id: dramaId("character"),
+    })),
+    scenes: (Array.isArray(source.scenes) ? source.scenes : []).map((item) => ({
+      ...clone(item),
+      id: dramaId("scene"),
+    })),
+    shots: [],
+    extensions: [],
+  };
+}
+
+export function createCharacter(name = "新角色") {
+  return {
+    id: dramaId("character"),
+    name,
+    description: "",
+    appearance: "",
+    voice: "",
+    style: "",
+    ref_path: "",
+    ref_url: "",
+    refmod: "",
+    generation_job_id: "",
+    source_job_id: "",
+    status: "draft",
+  };
+}
+
+export function createScene(name = "新场景") {
+  return {
+    id: dramaId("scene"),
+    name,
+    description: "",
+    style: "",
+    ref_path: "",
+    ref_url: "",
+    refmod: "",
+    generation_job_id: "",
+    source_job_id: "",
+    status: "draft",
+  };
+}
+
+export function createShot(previous = null) {
+  return {
+    id: dramaId("shot"),
+    prompt: "",
+    seconds: Number(previous?.seconds) || 5,
+    chain: Boolean(previous),
+    character_ids: [],
+    scene_id: "",
+    negative_prompt: "",
+    seed: null,
+    steps: null,
+    cfg: null,
+    status: "draft",
+    job_id: "",
+    output_url: "",
+    output_path: "",
+    output_name: "",
+    source_job_id: "",
+    keyframe_url: "",
+    keyframe_path: "",
+    keyframe_job_id: "",
+    keyframe_status: "",
+  };
+}
+
+export function createExtension(source = null) {
+  return {
+    id: dramaId("extension"),
+    character_ids: [],
+    scene_id: "",
+    source_path: source?.path || "",
+    source_name: source?.name || (source?.path ? basename(source.path) : ""),
+    source_url: source?.url || "",
+    prompt: "",
+    seconds: 5,
+    status: source?.path ? "draft" : "missing-source",
+    job_id: "",
+    output_url: "",
+    output_path: "",
+    output_name: "",
+    created_at: new Date().toISOString(),
+  };
+}
+
+export function splitScriptToShots(script, shotCount = 4) {
+  const normalized = String(script || "")
+    .replace(/\r\n?/g, "\n")
+    .split(/\n\s*(?:---|===|\*{3,}|#{2,})\s*\n/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const blocks = normalized.length
+    ? normalized
+    : String(script || "")
+      .split(/\n+/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+  const count = Math.max(1, Math.min(12, Number(shotCount) || blocks.length || 1));
+  const perBlock = Math.max(1, Math.ceil(blocks.length / count));
+  const shots = [];
+  for (let index = 0; index < count; index += 1) {
+    const block = blocks.slice(index * perBlock, (index + 1) * perBlock).join("\n").trim();
+    if (block) {
+      shots.push(createShot(shots[shots.length - 1]));
+      shots[shots.length - 1].prompt = block.slice(0, 4000);
+    }
+  }
+  return recomputeShotChain(shots);
+}
+
+function ratioText(width, height) {
+  const w = Math.max(1, Math.round(Number(width) || 1));
+  const h = Math.max(1, Math.round(Number(height) || 1));
+  const gcd = (a, b) => (b ? gcd(b, a % b) : a);
+  const divisor = gcd(w, h);
+  return `${w / divisor}:${h / divisor}`;
+}
+
+function localizedExampleText(english, chinese, language = "en") {
+  const en = String(english || "").trim();
+  const zh = String(chinese || "").trim();
+  return language === "zh" ? (zh || en) : (en || zh);
+}
+
+function legacyShot(shot, language = "en") {
+  return {
+    id: dramaId("shot"),
+    prompt: text(localizedExampleText(shot?.prompt, shot?.promptZh, language), 4000),
+    seconds: Math.max(
+      0.2,
+      Number(shot?.seconds) || (Number(shot?.frames) || 120) / 24 || 5
+    ),
+    chain: shot?.chain !== false,
+    character_ids: [],
+    scene_id: "",
+    negative_prompt: text(shot?.prompt_neg || shot?.negative_prompt, 4000),
+    seed: shot?.seed ?? null,
+    steps: shot?.steps ?? null,
+    cfg: shot?.cfg ?? null,
+    status: "draft",
+    job_id: "",
+    output_url: "",
+    output_path: "",
+    output_name: "",
+    source_job_id: "",
+  };
+}
+
+export function projectFromExample(example, models, precision = "int4", language = "en") {
+  const creative = example?.creative || {};
+  const project = createDramaProject({
+    title: example?.title || "示例短剧",
+    models,
+    precision: creative.precision || precision,
+  });
+  const examplePrompt = localizedExampleText(example?.prompt, example?.promptZh, language);
+  project.style = example?.workflow === "extend"
+    ? ""
+    : text(examplePrompt || project.style);
+  project.aspect = creative.aspect || project.aspect;
+  project.megapixels = normalizeMegapixels(
+    "t2va",
+    creative.megapixels || project.megapixels
+  );
+  project.audio = creative.audio || project.audio;
+  project.model.sampler = creative.sampler || project.model.sampler;
+  project.model.steps = numberText(creative.steps, project.model.steps);
+  project.model.cfg = numberText(creative.cfg, project.model.cfg);
+
+  const sourceShots = Array.isArray(example?.storyboard)
+    ? example.storyboard
+    : Array.isArray(creative.storyboard) ? creative.storyboard : [];
+  project.shots = sourceShots.map((shot) => legacyShot(shot, language));
+
+  if (example?.workflow === "extend" || creative.extendClip || creative.extendFrames) {
+    const frames = Number(creative.frames) || 124;
+    project.extensions = [{
+      ...createExtension(),
+      prompt: text(examplePrompt, 4000),
+      seconds: Math.max(0.2, frames / 24),
+      status: "draft",
+    }];
+  }
+
+  return {
+    project,
+    tab: example?.workflow === "extend" ? "extensions" : "shots",
+  };
+}
+
+export function isDramaJobParams(params = {}) {
+  return Boolean(
+    (Array.isArray(params.storyboard) && params.storyboard.length)
+    || params.extend_clip
+  );
+}
+
+export function projectFromJob(job, models, precision = "int4") {
+  const params = job?.params || {};
+  const width = Number(params.width) || 1280;
+  const height = Number(params.height) || 736;
+  const detectedPrecision = params.precision
+    || (/int4|w4a4|nvfp4/i.test(params.checkpoint || "") ? "int4" : precision);
+  const project = createDramaProject({
+    title: job?.title || "导入的短剧任务",
+    models,
+    precision: detectedPrecision,
+  });
+  project.style = params.extend_clip
+    ? ""
+    : text(params.prompt || project.style, 20000);
+  project.aspect = ratioText(width, height);
+  project.megapixels = normalizeMegapixels(
+    "t2va",
+    numberText(
+      ((width * height) / 1_000_000).toFixed(2),
+      DEFAULT_VIDEO_MEGAPIXELS
+    )
+  );
+  project.audio = params.audio || project.audio;
+  project.chained_upscale = { ...DEFAULT_CHAINED_UPSCALE, ...(params.chained_upscale || {}) };
+  project.model = {
+    ...project.model,
+    checkpoint: params.checkpoint || project.model.checkpoint,
+    text_encoder: params.text_encoder || project.model.text_encoder,
+    sampler: params.sampler || project.model.sampler,
+    steps: numberText(params.steps, project.model.steps),
+    cfg: numberText(params.cfg, project.model.cfg),
+    preset: params.preset || "",
+    knots: params.knots || "",
+    shift: params.shift || "",
+    quant: Array.isArray(params.quant) ? params.quant.join(" ") : (params.quant || ""),
+    spark: params.spark !== false,
+    loras: Array.isArray(params.loras) ? params.loras : [],
+  };
+
+  const referenceImages = (Array.isArray(params.refs) ? params.refs : [])
+    .filter((item) => item?.path && (item.kind || "image") === "image");
+  const refmods = Array.isArray(params.refmods)
+    ? params.refmods
+    : String(params.refmods || "").split(/\s+/).filter(Boolean);
+  let importedCharacter = null;
+  let importedScene = null;
+  if (referenceImages[0]) {
+    importedCharacter = createCharacter("导入角色参考");
+    importedCharacter.ref_path = referenceImages[0].path;
+    importedCharacter.ref_url = referenceImages[0].url || "";
+    importedCharacter.refmod = refmods.join(" ");
+    importedCharacter.status = "ready";
+    project.characters = [importedCharacter];
+  } else if (refmods.length) {
+    importedCharacter = createCharacter("导入 RefMod");
+    importedCharacter.refmod = refmods.join(" ");
+    importedCharacter.status = "ready";
+    project.characters = [importedCharacter];
+  }
+  if (referenceImages[1]) {
+    importedScene = createScene("导入场景参考");
+    importedScene.ref_path = referenceImages[1].path;
+    importedScene.ref_url = referenceImages[1].url || "";
+    importedScene.status = "ready";
+    project.scenes = [importedScene];
+  }
+
+  project.shots = (Array.isArray(params.storyboard) ? params.storyboard : [])
+    .map((shot) => {
+      const next = legacyShot(shot);
+      if (importedCharacter) next.character_ids = [importedCharacter.id];
+      if (importedScene) next.scene_id = importedScene.id;
+      return next;
+    });
+
+  if (params.extend_clip) {
+    project.extensions = [{
+      ...createExtension({
+        path: params.extend_clip,
+        name: params.extend_clip_name || basename(params.extend_clip),
+      }),
+      prompt: text(params.prompt, 4000),
+      seconds: Math.max(0.2, (Number(params.frames) || 124) / 24),
+      status: "draft",
+    }];
+  }
+
+  return {
+    project,
+    tab: params.extend_clip ? "extensions" : "shots",
+  };
+}
+
+function videoBasePayload(project) {
+  const model = project.model || {};
+  const { width, height } = alignedResolution(project.aspect, project.megapixels);
+  const chained_upscale = buildChainedUpscalePayload(project?.chained_upscale);
+  if (chained_upscale.enabled && !String(chained_upscale.upscaler || "").trim()) {
+    throw new Error("已开启两阶段超分，请先在「项目设定」中选择第二阶段超分模型。");
+  }
+  return {
+    mode: "t2va",
+    origin: "drama",
+    drama_project_id: project?.id || "",
+    precision: project.precision || "int4",
+    prompt: "",
+    negative_prompt: "",
+    checkpoint: model.checkpoint || "",
+    preset: model.preset || "",
+    text_encoder: model.text_encoder || "",
+    image_vae: "",
+    width,
+    height,
+    frames: 124,
+    sampler: model.sampler || "lcm",
+    steps: Math.round(Number(model.steps) || 6),
+    cfg: Number(model.cfg) || 1,
+    seed: -1,
+    spark: model.spark !== false,
+    audio: project.audio || "generate",
+    refs: [],
+    first_frame: "",
+    last_frame: "",
+    loras: Array.isArray(model.loras) ? model.loras : [],
+    knots: model.knots || "",
+    shift: model.shift || "",
+    quant: String(model.quant || "").split(/\s+/).filter(Boolean),
+    storyboard: [],
+    extend_clip: "",
+    extend_frames: "",
+    extend_at: null,
+    extend_no_audio: false,
+    extend_soft: false,
+    watermark_enabled: true,
+    watermark_text: "xin",
+    watermark_image: true,
+    watermark_video: true,
+    chained_upscale,
+  };
+}
+
+function compact(value, limit) {
+  return text(value, limit);
+}
+
+function characterLine(character) {
+  return [
+    character.appearance,
+    character.description,
+    character.voice ? `声音：${character.voice}` : "",
+  ].filter(Boolean).join("；");
+}
+
+function sceneLine(scene) {
+  return [scene.description, scene.style].filter(Boolean).join("；");
+}
+
+export function composeShotPrompt(project, shot) {
+  const characters = (shot.character_ids || [])
+    .map((id) => project.characters.find((item) => item.id === id))
+    .filter(Boolean);
+  const scene = project.scenes.find((item) => item.id === shot.scene_id);
+  const prefix = [
+    project.style ? `统一风格：${compact(project.style, 600)}` : "",
+    project.state_carry ? `剧情状态承接：${compact(project.state_carry, 400)}` : "",
+    ...characters.map((item) => (
+      `角色「${item.name}」：${compact(characterLine(item) || "保持参考图中的同一人物身份与外观", 520)}`
+    )),
+    scene
+      ? `场景「${scene.name}」：${compact(sceneLine(scene) || "保持参考图中的同一空间与光线", 520)}`
+      : "",
+  ].filter(Boolean).join("\n").slice(0, 1900);
+  const shotBudget = Math.max(700, 3900 - prefix.length - 8);
+  return `${prefix ? `${prefix}\n` : ""}本镜：${compact(shot.prompt, shotBudget)}`.slice(0, 3900);
+}
+
+export function composeExtensionPrompt(project, extension) {
+  const characters = (project.characters || []).filter((item) => (
+    (extension.character_ids || []).includes(item.id)
+  ));
+  const scene = (project.scenes || []).find((item) => item.id === extension.scene_id);
+  return [
+    project.style ? `统一风格：${compact(project.style, 1200)}` : "",
+    project.state_carry ? `剧情状态承接：${compact(project.state_carry, 600)}` : "",
+    "从上一段视频的结尾继续，保持人物、服装、场景、光线和动作方向连续，不重新交代已经发生的剧情。",
+    ...characters.map((item) => (
+      `角色「${item.name}」：${compact(characterLine(item) || "保持参考图中的同一人物身份与外观", 520)}`
+    )),
+    scene ? `场景「${scene.name}」：${compact(sceneLine(scene) || "保持参考图中的同一空间与光线", 520)}` : "",
+    compact(extension.prompt, 2600),
+  ].filter(Boolean).join("\n");
+}
+
+export function recomputeShotChain(shots) {
+  return (Array.isArray(shots) ? shots : []).map((shot, index) => ({
+    ...shot,
+    chain: index > 0,
+  }));
+}
+
+export function dramaAssetReadiness(project) {
+  const characters = project.characters || [];
+  const scenes = project.scenes || [];
+  const shots = project.shots || [];
+  return {
+    characters: characters.length,
+    charactersReady: characters.filter((item) => item.ref_path).length,
+    scenes: scenes.length,
+    scenesReady: scenes.filter((item) => item.ref_path).length,
+    referencedCharacters: shots
+      .flatMap((shot) => shot.character_ids || [])
+      .filter((id, index, list) => list.indexOf(id) === index),
+    referencedScenes: shots
+      .map((shot) => shot.scene_id)
+      .filter(Boolean)
+      .filter((id, index, list) => list.indexOf(id) === index),
+  };
+}
+
+export function buildAssetImagePayload(project, asset, kind, models) {
+  const preset = resolveQuickPreset("image", 6, models, project.precision || "int4");
+  const fallback = (models.checkpoints || []).find((item) => /image/i.test(item.name));
+  const checkpoint = preset.base?.path || fallback?.path || "";
+  if (!checkpoint) {
+    throw new Error("没有找到可用的 H3-Image 主模型，请先在模型路径中配置。");
+  }
+  const { width, height } = alignedResolution(project.aspect, project.megapixels);
+  const characterPrompt = [
+    project.style ? `统一风格：${compact(project.style, 1000)}` : "",
+    `电影短剧角色定妆参考图，角色名「${asset.name}」。`,
+    asset.appearance ? `外观：${compact(asset.appearance, 1200)}` : "",
+    asset.description ? `人物设定：${compact(asset.description, 1200)}` : "",
+    asset.style ? `造型风格：${compact(asset.style, 600)}` : "",
+    "单人清晰可见，正面或四分之三视角，自然站姿，面部、发型、年龄和服装细节明确，背景简洁，不出现文字与水印。",
+  ];
+  const scenePrompt = [
+    project.style ? `统一风格：${compact(project.style, 1000)}` : "",
+    `电影短剧场景概念图，场景名「${asset.name}」。`,
+    asset.description ? `空间与陈设：${compact(asset.description, 1400)}` : "",
+    asset.style ? `场景风格：${compact(asset.style, 800)}` : "",
+    "无主要人物，广角建立镜头，空间布局、光线方向、材质与时间氛围明确，不出现文字与水印。",
+  ];
+  return {
+    mode: "image",
+    origin: "drama",
+    drama_project_id: project?.id || "",
+    precision: preset.precision,
+    prompt: (kind === "character" ? characterPrompt : scenePrompt).filter(Boolean).join("\n"),
+    negative_prompt: "低清晰度，畸形，多余肢体，错误手指，文字，字幕，标志，水印，模糊",
+    checkpoint,
+    preset: "",
+    text_encoder: preset.textEncoder?.path || "",
+    image_vae: "",
+    width,
+    height,
+    frames: 1,
+    sampler: preset.recipe?.sampler || "euler",
+    steps: Math.round(Number(preset.steps) || 6),
+    cfg: Number(preset.recipe?.cfg) || 1,
+    seed: -1,
+    spark: true,
+    audio: "none",
+    refs: asset.ref_path ? [{
+      path: asset.ref_path,
+      name: basename(asset.ref_path),
+      kind: "image",
+    }] : [],
+    loras: [],
+    quant: String(preset.quant || "").split(/\s+/).filter(Boolean),
+    watermark_enabled: false,
+  };
+}
+
+export function buildStoryboardPayload(project) {
+  const shots = Array.isArray(project.shots) ? project.shots : [];
+  if (!shots.length) throw new Error("至少添加一个分镜后才能生成。");
+  if (shots.some((shot) => !String(shot.prompt || "").trim())) {
+    throw new Error("还有分镜没有填写提示词。");
+  }
+  const base = videoBasePayload(project);
+  if (!base.checkpoint) throw new Error("请先选择视频主模型。");
+  const compiled = shots.map((shot, index) => {
+    const characters = (shot.character_ids || [])
+      .map((id) => project.characters.find((item) => item.id === id))
+      .filter(Boolean);
+    const scene = project.scenes.find((item) => item.id === shot.scene_id);
+    const refs = [...characters, scene]
+      .filter((item) => item?.ref_path)
+      .map((item) => item.ref_path)
+      .filter((path, pathIndex, list) => list.indexOf(path) === pathIndex);
+    const refmods = characters
+      .map((item) => String(item.refmod || "").trim())
+      .filter(Boolean);
+    return {
+      prompt: composeShotPrompt(project, shot),
+      seconds: Math.max(0.2, Number(shot.seconds) || 5),
+      chain: index > 0 && shot.chain !== false,
+      ...(refs.length ? { ref: refs } : {}),
+      ...(refmods.length ? { refmod: refmods } : {}),
+      ...(String(shot.negative_prompt || "").trim()
+        ? { prompt_neg: String(shot.negative_prompt).trim() }
+        : {}),
+      ...(shot.seed !== null && shot.seed !== "" ? { seed: Number(shot.seed) } : {}),
+      ...(shot.steps !== null && shot.steps !== "" ? { steps: Number(shot.steps) } : {}),
+      ...(shot.cfg !== null && shot.cfg !== "" ? { cfg: Number(shot.cfg) } : {}),
+    };
+  });
+  return {
+    ...base,
+    prompt: compiled.map((shot) => shot.prompt).join(" || ").slice(0, 19000),
+    frames: compiled.reduce(
+      (total, shot) => total + alignFramesUp(Math.round(shot.seconds * 24)),
+      0
+    ),
+    storyboard: compiled,
+  };
+}
+
+export function buildSingleShotPayload(project, shot, {
+  firstFramePath = "",
+  dramaLabel = "",
+  shotIndex = 0,
+  shotTotal = 0,
+  firstFrameFromJob = "",
+} = {}) {
+  const payload = buildStoryboardPayload({ ...project, shots: [shot] });
+  if (firstFramePath && Array.isArray(payload.storyboard) && payload.storyboard.length) {
+    payload.storyboard = payload.storyboard.map((item, index) => (
+      index === 0 ? { ...item, first_frame: firstFramePath } : item
+    ));
+  }
+  // 整集一次性入队的排序标识：服务端据此生成「剧名·集 · 第 N/M 镜」标题，
+  // 并在任务真正执行前从依赖任务抽上一镜尾帧。
+  if (dramaLabel) {
+    payload.drama_label = dramaLabel;
+    payload.drama_shot_index = shotIndex;
+    payload.drama_shot_total = shotTotal;
+  }
+  if (firstFrameFromJob) payload.first_frame_from_job = firstFrameFromJob;
+  return payload;
+}
+
+/** Human-readable episode label used as the prefix of every queued shot job. */
+export function dramaJobLabel(project) {
+  const raw = String(project?.title || "").trim() || "未命名短剧";
+  const match = raw.match(/^(.*?)\s*[·•・]\s*(第.+集|EP.?\d+|第\d+集.*)$/i);
+  const series = match ? match[1].trim() : raw;
+  const episode = match ? match[2].trim() : "正片";
+  return { series, episode, label: `${series}·${episode}` };
+}
+
+/**
+ * Describe the whole batch in shot order, before any job id exists.
+ * ``chainFrom`` points at either a shot in this batch (resolved after its job
+ * is submitted) or an already-rendered upstream job; the server-side FIFO
+ * worker guarantees the upstream clip exists when the dependent shot runs.
+ */
+export function planDramaJobBatch(project, plan = planDramaRender(project)) {
+  const shots = Array.isArray(project?.shots) ? project.shots : [];
+  const { label } = dramaJobLabel(project);
+  const pendingSet = new Set(plan.pending);
+  return plan.pending.map((shotId) => {
+    const index = shots.findIndex((item) => item.id === shotId);
+    const shot = index >= 0 ? shots[index] : null;
+    const previous = index > 0 ? shots[index - 1] : null;
+    let chainFrom = null;
+    if (shot?.chain !== false && previous) {
+      chainFrom = pendingSet.has(previous.id)
+        ? { pendingShotId: previous.id }
+        : { jobId: String(previous.source_job_id || "") };
+    }
+    return {
+      shotId,
+      shot,
+      index,
+      shotIndex: index + 1,
+      shotTotal: shots.length,
+      label,
+      chainFrom,
+    };
+  });
+}
+
+/** Small stable hash so shot fingerprints can be stored without bloating project JSON. */
+function dramaHash(value) {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+/**
+ * A shot's fingerprint covers everything that changes its pixels.  When the
+ * shot chains from the previous one, the upstream fingerprint is folded in, so
+ * re-rendering an earlier shot automatically invalidates every chained shot
+ * after it without any extra bookkeeping.
+ */
+export function dramaShotFingerprint(project, shot, upstreamFingerprint = "") {
+  const model = project?.model || {};
+  const { width, height } = alignedResolution(project?.aspect, project?.megapixels);
+  const characters = (shot.character_ids || [])
+    .map((id) => (project?.characters || []).find((item) => item.id === id))
+    .filter(Boolean);
+  const scene = (project?.scenes || []).find((item) => item.id === shot.scene_id);
+  const refs = [...characters, scene]
+    .map((item) => item?.ref_path || "")
+    .filter(Boolean)
+    .filter((path, index, list) => list.indexOf(path) === index);
+  const refmods = characters
+    .map((item) => String(item.refmod || "").trim())
+    .filter(Boolean);
+  const chained = dramaChainedUpscale(project);
+  const parts = [
+    "drama-shot-v1",
+    composeShotPrompt(project, shot),
+    String(shot.negative_prompt || "").trim(),
+    String(alignFramesUp(Math.round((Number(shot.seconds) || 5) * 24))),
+    shot.seed ?? "", shot.steps ?? "", shot.cfg ?? "",
+    String(width), String(height),
+    project?.precision || "", project?.audio || "",
+    model.checkpoint || "", model.preset || "", model.text_encoder || "",
+    JSON.stringify(model.loras || []), model.knots || "", model.shift || "",
+    model.sampler || "", model.steps ?? "", model.cfg ?? "", model.spark !== false,
+    JSON.stringify(String(model.quant || "").split(/\s+/).filter(Boolean)),
+    JSON.stringify(refs), JSON.stringify(refmods),
+    chained.enabled ? JSON.stringify(chained) : "",
+    shot.chain === false ? "chain-off" : "chain-on",
+    upstreamFingerprint,
+  ];
+  return dramaHash(parts.join("\u0001"));
+}
+
+/**
+ * Plan a whole-episode render: shots with a valid, matching output are reused,
+ * the rest are queued as individual shot jobs.  This is the B-plan entry point.
+ */
+export function planDramaRender(project) {
+  const shots = Array.isArray(project?.shots) ? project.shots : [];
+  const entries = [];
+  let upstream = "";
+  for (const shot of shots) {
+    const chain = shot.chain !== false;
+    const fingerprint = dramaShotFingerprint(project, shot, chain ? upstream : "");
+    const reusable = Boolean(
+      shot.output_path
+      && shot.output_fingerprint
+      && shot.output_fingerprint === fingerprint
+      && !["failed", "canceled", "interrupted", "stale"].includes(shot.status)
+    );
+    entries.push({ shot, index: entries.length, fingerprint, reusable, chain });
+    upstream = fingerprint;
+  }
+  return {
+    entries,
+    pending: entries.filter((entry) => !entry.reusable).map((entry) => entry.shot.id),
+    reusableCount: entries.filter((entry) => entry.reusable).length,
+    total: entries.length,
+  };
+}
+
+export function dramaShotFingerprintMap(project) {
+  const map = new Map();
+  for (const entry of planDramaRender(project).entries) {
+    map.set(entry.shot.id, entry.fingerprint);
+  }
+  return map;
+}
+
+/** Build a low-cost still-frame job for a shot, used as a pre-render consistency check. */
+export function buildKeyframePayload(project, shot, models) {
+  const preset = resolveQuickPreset("image", 6, models, project.precision || "int4");
+  const fallback = (models.checkpoints || []).find((item) => /image/i.test(item.name));
+  const checkpoint = preset.base?.path || fallback?.path || "";
+  if (!checkpoint) {
+    throw new Error("没有找到可用的 H3-Image 主模型，无法试拍关键帧。");
+  }
+  const { width, height } = alignedResolution(project.aspect, project.megapixels);
+  const characters = (shot.character_ids || [])
+    .map((id) => project.characters.find((item) => item.id === id))
+    .filter(Boolean);
+  const scene = project.scenes.find((item) => item.id === shot.scene_id);
+  const refs = [...characters, scene]
+    .filter((item) => item?.ref_path)
+    .map((item) => item.ref_path)
+    .filter((path, index, list) => list.indexOf(path) === index)
+    .slice(0, 8)
+    .map((path) => ({ path, name: basename(path), kind: "image" }));
+  return {
+    mode: "image",
+    origin: "drama",
+    drama_project_id: project?.id || "",
+    precision: preset.precision,
+    prompt: composeShotPrompt(project, shot),
+    negative_prompt: "低清晰度，畸形，多余肢体，错误手指，文字，字幕，标志，水印，模糊",
+    checkpoint,
+    preset: "",
+    text_encoder: preset.textEncoder?.path || "",
+    image_vae: "",
+    width,
+    height,
+    frames: 1,
+    sampler: preset.recipe?.sampler || "euler",
+    steps: Math.round(Number(preset.steps) || 6),
+    cfg: Number(preset.recipe?.cfg) || 1,
+    seed: shot.seed ?? -1,
+    spark: true,
+    audio: "none",
+    refs,
+    loras: [],
+    quant: String(preset.quant || "").split(/\s+/).filter(Boolean),
+    watermark_enabled: false,
+  };
+}
+
+export function buildExtensionPayload(project, extension) {
+  if (!extension?.source_path) throw new Error("请先上传前续视频。");
+  if (Number(extension.seconds) < 2) throw new Error("续写时长建议至少 2 秒，以容纳 39 帧连续性锚点。");
+  const base = videoBasePayload(project);
+  if (!base.checkpoint) throw new Error("请先选择视频主模型。");
+  return {
+    ...base,
+    prompt: composeExtensionPrompt(project, extension),
+    frames: alignFramesUp(Math.round(Math.max(2, Number(extension.seconds) || 5) * 24)),
+    extend_clip: extension.source_path,
+    extend_frames: "39",
+    extend_at: null,
+    extend_no_audio: false,
+    extend_soft: false,
+    refs: [
+      ...(project.characters || []).filter((item) => (extension.character_ids || []).includes(item.id)),
+      (project.scenes || []).find((item) => item.id === extension.scene_id),
+    ]
+      .filter((item) => item?.ref_path)
+      .map((item) => ({ path: item.ref_path, name: basename(item.ref_path), kind: "image" })),
+    refmods: (project.characters || [])
+      .filter((item) => (extension.character_ids || []).includes(item.id))
+      .map((item) => String(item.refmod || "").trim())
+      .filter(Boolean),
+  };
+}
+
+function jobTargetStatus(job) {
+  if (job?.status === "completed") return "ready";
+  if (job?.status === "failed") return "failed";
+  if (["canceled", "interrupted"].includes(job?.status)) return job.status;
+  return "generating";
+}
+
+export function patchDramaProjectForJob(project, watch, job, adopted = null) {
+  const status = jobTargetStatus(job);
+  if (watch.type === "shot") {
+    // 每个镜头只保存自己的单镜片段与生成指纹，整集 URL 永远不写进镜头。
+    const fingerprint = status === "ready" && adopted
+      ? dramaShotFingerprintMap(project).get(watch.targetId) || ""
+      : "";
+    return {
+      ...project,
+      shots: project.shots.map((item) => (
+        item.id === watch.targetId
+          ? {
+              ...item,
+              status: status === "ready" ? "rendered" : status,
+              job_id: job.id,
+              ...(adopted ? {
+                output_url: adopted.url,
+                output_path: adopted.path,
+                output_name: adopted.name,
+                source_job_id: job.id,
+                ...(fingerprint ? { output_fingerprint: fingerprint } : {}),
+              } : {}),
+            }
+          : item
+      )),
+      updated_at: new Date().toISOString(),
+    };
+  }
+  if (watch.type === "keyframe") {
+    return {
+      ...project,
+      shots: project.shots.map((item) => (
+        item.id === watch.targetId
+          ? {
+              ...item,
+              keyframe_status: status,
+              keyframe_job_id: job.id,
+              ...(adopted ? {
+                keyframe_url: adopted.url,
+                keyframe_path: adopted.path,
+              } : {}),
+            }
+          : item
+      )),
+      updated_at: new Date().toISOString(),
+    };
+  }
+  if (watch.type === "asset") {
+    const key = watch.assetKind === "scene" ? "scenes" : "characters";
+    return {
+      ...project,
+      [key]: project[key].map((item) => (
+        item.id === watch.targetId
+          ? {
+              ...item,
+              status: status === "ready" ? "ready" : status,
+              generation_job_id: job.id,
+              ...(adopted ? {
+                ref_path: adopted.path,
+                ref_url: adopted.url,
+                source_job_id: job.id,
+              } : {}),
+            }
+          : item
+      )),
+      updated_at: new Date().toISOString(),
+    };
+  }
+  if (watch.type === "extension") {
+    return {
+      ...project,
+      extensions: project.extensions.map((item) => (
+        item.id === watch.targetId
+          ? {
+              ...item,
+              status: status === "ready" ? "completed" : status,
+              job_id: job.id,
+              ...(adopted ? {
+                output_url: adopted.url,
+                output_path: adopted.path,
+                output_name: adopted.name,
+              } : {}),
+            }
+          : item
+      )),
+      updated_at: new Date().toISOString(),
+    };
+  }
+  // 历史整集 --shots 任务的 watcher 恢复路径：只更新项目级字段，不覆盖单镜片段。
+  return {
+    ...project,
+    render_job_id: job.id,
+    render_status: status === "ready" ? "completed" : status,
+    ...(adopted ? { render_output_url: adopted.url } : {}),
+    updated_at: new Date().toISOString(),
+  };
+}

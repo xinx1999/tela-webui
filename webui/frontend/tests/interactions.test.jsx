@@ -2,16 +2,16 @@ import React from "react";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../src/api.js", async (importOriginal) => {
+vi.mock("../src/shared/api.js", async (importOriginal) => {
   const actual = await importOriginal();
   return { ...actual, api: vi.fn(), postJson: vi.fn(), toast: vi.fn() };
 });
 
-import { api, postJson, toast } from "../src/api.js";
-import { buildRenderPayload, validateCreative } from "../src/appPayload.js";
-import { CreatorStepReview } from "../src/CreatorStepReview.jsx";
-import { DramaStudio } from "../src/DramaStudio.jsx";
-import { useCreatorUploads } from "../src/creatorUploads.js";
+import { api, postJson, toast } from "../src/shared/api.js";
+import { buildRenderPayload, validateCreative } from "../src/shared/appPayload.js";
+import { CreatorStepReview } from "../src/creator/CreatorStepReview.jsx";
+import { DramaStudio } from "../src/drama/DramaStudio.jsx";
+import { useCreatorUploads } from "../src/creator/creatorUploads.js";
 
 const CREATIVE = {
   mode: "t2va",

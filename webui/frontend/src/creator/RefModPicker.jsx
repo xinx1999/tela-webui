@@ -1,0 +1,145 @@
+import React from "react";
+import { Select } from "../ui/Select.jsx";
+
+function parseRows(value) {
+  return String(value || "")
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((token) => {
+      const parts = token.split(":");
+      const name = parts[0] || "";
+      const strength = parts.length > 1 ? parts[1] : "";
+      const copies = parts.length > 2 ? parts[2] : "";
+      return { name, strength, copies };
+    });
+}
+
+function serialize(rows) {
+  return rows
+    .filter((row) => row.name.trim())
+    .map((row) => {
+      const strength = String(row.strength ?? "").trim();
+      const copies = String(row.copies ?? "").trim();
+      if (copies) return `${row.name.trim()}:${strength || "1"}:${copies}`;
+      if (strength) return `${row.name.trim()}:${strength}`;
+      return row.name.trim();
+    })
+    .join(" ");
+}
+
+export function RefModPicker({ value, onChange, refmods = [], onManage }) {
+  const rows = parseRows(value);
+  const available = refmods.filter((item) => item.valid);
+  const names = available.map((item) => item.name);
+
+  const patchRow = (index, patch) => {
+    const next = rows.map((row, current) => current === index ? { ...row, ...patch } : row);
+    onChange(serialize(next));
+  };
+
+  const addRow = () => {
+    const fallback = names[0] || "";
+    onChange(serialize([...rows, { name: fallback, strength: "1", copies: "1" }]));
+  };
+
+  return (
+    <div className="refmod-picker">
+      <div className="section-title-row">
+        <div>
+          <h2>角色 RefMod</h2>
+          <span className="section-meta">烘焙 retention × 渲染 strength = 最终强度</span>
+        </div>
+        <div className="refmod-picker-actions">
+          <span className="workflow-badge">{refmods.length} 个可用</span>
+          <button type="button" className="mini-button accent-outline" onClick={onManage}>
+            {refmods.length ? "管理 / 新建" : "新建 RefMod"}
+          </button>
+        </div>
+      </div>
+
+      {rows.length ? (
+        <div className="refmod-picker-list">
+          {rows.map((row, index) => (
+            <div className="refmod-picker-row" key={`${index}-${row.name}`}>
+              <label>
+                <span>RefMod</span>
+                <Select
+                  value={row.name}
+                  onChange={(event) => patchRow(index, { name: event.target.value })}
+                >
+                  {!names.includes(row.name) && row.name ? <option value={row.name}>{row.name}（自定义）</option> : null}
+                  {available.map((item) => <option key={item.name} value={item.name} title={item.name}>{item.label || item.name}</option>)}
+                  {!names.length && !row.name ? <option value="">暂无已安装 RefMod</option> : null}
+                </Select>
+              </label>
+              <label>
+                <span>渲染强度</span>
+                <input
+                  type="number"
+                  min="0"
+                  max="1"
+                  step="0.05"
+                  value={row.strength}
+                  onChange={(event) => patchRow(index, { strength: event.target.value })}
+                />
+                <input
+                  className="refmod-strength-slider"
+                  type="range"
+                  min="0"
+                  max="1"
+                  step="0.05"
+                  value={row.strength}
+                  title="拖动调节：1.0 完整换人 / 0.95 严格 / 0.85 均衡 / 0.6 柔和"
+                  onChange={(event) => patchRow(index, { strength: event.target.value })}
+                />
+              </label>
+              <label>
+                <span>copies</span>
+                <input
+                  type="number"
+                  min="1"
+                  max="10"
+                  step="1"
+                  value={row.copies}
+                  onChange={(event) => patchRow(index, { copies: event.target.value })}
+                />
+              </label>
+              <button
+                type="button"
+                className="icon-button danger-text"
+                title="移除"
+                onClick={() => onChange(serialize(rows.filter((_, current) => current !== index)))}
+              >
+                ✕
+              </button>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="refmod-picker-empty">
+          <span>还没有选择 RefMod。也可以只用角色参考图；纯 RefMod 不需要原图，跨镜头复用更稳定。</span>
+        </div>
+      )}
+
+      <div className="refmod-picker-footer">
+        <button type="button" className="mini-button" onClick={addRow} disabled={!names.length}>
+          ＋ 添加 RefMod
+        </button>
+        <span>
+          <strong>strength</strong> 控制 latent 细节保留，<strong>copies</strong> 是条件权重复制次数，不是角色数量。
+        </span>
+      </div>
+
+      <details className="refmod-raw">
+        <summary>手动编辑参数</summary>
+        <input
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          placeholder="hero:1:1 other:0.85:2"
+          spellCheck="false"
+        />
+        <small>格式 <code>name[:strength[:copies]]</code>，空格分隔多个；<code>none</code> 可清空。</small>
+      </details>
+    </div>
+  );
+}

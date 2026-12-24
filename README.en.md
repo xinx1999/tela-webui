@@ -24,17 +24,17 @@ Use the **`中` / `EN`** buttons on the right side of the top bar to switch the 
 
 - **Default is Simplified Chinese (`zh-CN`)**, even if your browser language is English. English is enabled only when you explicitly click `EN`.
 - Your choice is saved in browser `localStorage` under the key **`tela.ui.language`** (`"zh-CN"` or `"en"`) and restored on the next visit. The page `<html lang>` attribute updates to match.
-- **Phase 1 coverage (English):**
+- **Coverage in English mode:**
   - Top bar, status badges, and navigation labels for the main workbench;
-  - Studio five-step wizard main flow (workflow & model selection, step presets, prompt & reference assets, first/last frames, output specs, review & preflight), stage preview / recent tasks / live log panels, standalone upscale options, and watermark controls;
+  - Studio five-step wizard (workflow & model selection, step presets, prompt & reference assets, first/last frames, output specs, review & preflight), **Advanced Options panel**, **Workflow Guide (steps, materials, tips)**, stage preview / recent tasks / live log panels, standalone upscale options, and watermark controls;
   - Settings dialog, Model Download / Model Management dialogs, Engine Upgrade dialog, and AI/hardware status panels;
   - Library page (filters, cards, detail actions) and the "pick from Library" asset picker;
-  - Shared dropdowns (`Select`), pagination, confirmation dialogs, and loading indicators;
+  - Shared dropdowns (`Select`), `ComboField` popups, pagination, confirmation dialogs, and loading indicators;
   - Pre-render checks (**precheck conflicts + one-click fix button labels** and `memory_guard` red/yellow/green memory summaries). Translation happens purely on the frontend, so deduplication still matches the original Chinese messages.
 - **What intentionally stays unchanged:**
   - **Prompt template language is independent of UI language.** Prompt templates have their own 中文 / English switch on the template card; switching the UI to English does not rewrite prompt templates, LLM prompt instructions, or H3 field constraints.
   - Your own prompt text, file paths and filenames, model names, `[CMD]` command lines, and engine logs / sampling HUD are never translated.
-  - Phase 1 does **not** translate the **Canvas** workspace UI, the **Drama** workspace UI, the **AdvancedPanel** body, or long-form workflow guide prose. Untranslated strings fall back to Chinese rather than breaking the UI.
+  - The **Canvas** workspace UI, **Drama** workspace UI, and Example inspiration-library content remain in Chinese for now. Untranslated strings fall back to Chinese rather than breaking the UI.
 
 ## Supported Workflows
 
@@ -47,7 +47,7 @@ Use the **`中` / `EN`** buttons on the right side of the top bar to switch the 
 | **Image Studio** | H3-Image / Ideogram 4.6 | Text-to-image, outfit/face swap posters, refinement, layout & zero-mask edit | Multi-reference, H3-Image 6-step PDD or Ideogram 4.6 12-step CFG-free Euler, Snapback |
 | **Standalone Upscale** | RelayVSR / SeedVR2 | Upscale existing images or videos | No main DiT checkpoint loaded, preserves video FPS and audio track |
 
-Drama creation (series/episodes/shots, `--shots` batch queueing, previous-shot tail-frame chaining) and Infinite Canvas are available in the app and documented in the [Chinese README](README.md); their workspace UI text remains Chinese in Phase 1.
+Drama creation (series/episodes/shots, `--shots` batch queueing, previous-shot tail-frame chaining) and Infinite Canvas are available in the app and documented in the [Chinese README](README.md); their workspace UI text remains Chinese in the current i18n scope.
 
 ## Requirements
 
@@ -126,9 +126,11 @@ Weights are `.safetensors` files (typically 10–27 GB per main model). Keep ple
 Double-click the root launcher, or start from a terminal:
 
 ```bat
-启动Tela-WebUI.bat
-启动Tela-WebUI.bat 8791
+start-webui.bat
+start-webui.bat 8791
 ```
+
+(`start-webui.bat` is an ASCII-only alias of `启动Tela-WebUI.bat`; either name works.)
 
 ```powershell
 python webui\server.py --open
@@ -173,7 +175,7 @@ The backend uses Python's standard library only. Frontend source lives in `webui
 cd webui\frontend
 npm install
 npm run lint
-npm test          # node --test unit tests + vitest UI/i18n tests
+npm test          # i18n dictionary coverage check + node --test unit tests + vitest UI/i18n tests
 npm run build     # outputs to webui/static/
 ```
 
@@ -185,11 +187,17 @@ python -X utf8 -m unittest discover -s tests -p "test_*.py"
 
 ### i18n architecture (frontend)
 
-- Zero runtime dependencies: `src/i18nCore.js` + `src/i18n.jsx` provide `I18nProvider`, `useI18n()`, and `t(source, vars)`. Chinese source text is the lookup key; `zh-CN` returns the source (with `{var}` interpolation), and `en` resolves `EN_MESSAGES` → dynamic message rules → dynamic label rules → source fallback.
-- Static translations live in `src/locales/en.js` (~1,400 keys, including backend precheck and `ApiError` strings). Parameterized messages and button labels are matched in `src/locales/messageEn.js`.
-- When adding new UI strings, wrap them with `t("中文原文")` and add the English entry to `src/locales/en.js` (or a dynamic rule in `messageEn.js`). Never wrap LLM prompt templates or user content.
+- Zero runtime dependencies: `src/i18n/i18nCore.js` + `src/i18n/i18n.jsx` provide `I18nProvider`, `useI18n()`, and `t(source, vars)`. Chinese source text is the lookup key; `zh-CN` returns the source (with `{var}` interpolation), and `en` resolves `EN_MESSAGES` → dynamic message rules → dynamic label rules → source fallback.
+- Static translations live in `src/i18n/locales/en.js` (~1,400 keys, including backend precheck and `ApiError` strings). Parameterized messages and button labels are matched in `src/i18n/locales/messageEn.js`.
+- When adding new UI strings, wrap them with `t("中文原文")` and add the English entry to `src/i18n/locales/en.js` (or a dynamic rule in `messageEn.js`). Never wrap LLM prompt templates or user content.
+
+`src/` keeps only `main.jsx` and `App.jsx` at the root and groups modules by domain: `shared/`, `ui/`, `i18n/`, `creator/`, `storyboard/`, `library/`, `drama/`, `canvas/`, `models/`, `settings/`, `layout/`, `examples/`, and `styles/`. Use relative imports to the concrete file (no re-export shim barrels).
+
+`npm test` starts with `scripts/check-i18n.mjs`, which fails if any Chinese literal `t("...")` in `src/` lacks an English translation. ESLint also enforces `react-hooks/rules-of-hooks` on all source files.
 
 ## Links
 
 - [Chinese README (full reference)](README.md)
+- Model recipes cheat sheet: [docs/recipes.md](docs/recipes.md) (Chinese)
+- Parameter reference: [docs/parameters.md](docs/parameters.md) (Chinese)
 - [Tela engine](https://github.com/sfumato-ai/tela) · [Tela Releases](https://github.com/sfumato-ai/tela/releases/latest)

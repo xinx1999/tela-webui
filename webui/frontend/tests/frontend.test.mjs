@@ -13,14 +13,14 @@ import {
   uploadPreviewUrl,
   DEFAULT_VIDEO_DECODE_QUANT,
   withDefaultVideoDecodeQuant,
-} from "../src/api.js";
-import { comparePairForJob } from "../src/comparePair.js";
+} from "../src/shared/api.js";
+import { comparePairForJob } from "../src/ui/comparePair.js";
 import {
   formatExtraLoras,
   parseControlnetSpec,
   parseExtraLoras,
   parseMaskSpec,
-} from "../src/paramParsers.js";
+} from "../src/shared/paramParsers.js";
 import {
   addEdge,
   applyGroupExit,
@@ -54,20 +54,20 @@ import {
   wouldCreateCycle,
   worldToMinimap,
   zoomViewportAt,
-} from "../src/canvasModel.js";
+} from "../src/canvas/canvasModel.js";
 import {
   promptFromTemplate,
   storyboardFrameCount,
   templatesForWorkflow,
-} from "../src/storyboard.js";
-import { WORKFLOW_PROMPT_TEMPLATES } from "../src/storyboardData.js";
+} from "../src/storyboard/storyboard.js";
+import { WORKFLOW_PROMPT_TEMPLATES } from "../src/storyboard/storyboardData.js";
 import {
   getWorkflow,
   workflowForMode,
   workflowForParams,
   workflowLabel,
   WORKFLOWS,
-} from "../src/workflows.js";
+} from "../src/shared/workflows.js";
 
 test("workflowForParams mirrors backend _job_workflow_id", () => {
   assert.equal(workflowForParams({ kind: "upscale" }), "upscale");

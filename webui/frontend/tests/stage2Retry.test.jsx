@@ -2,7 +2,7 @@ import React from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../src/api.js", async (importOriginal) => {
+vi.mock("../src/shared/api.js", async (importOriginal) => {
   const actual = await importOriginal();
   return {
     ...actual,
@@ -12,7 +12,7 @@ vi.mock("../src/api.js", async (importOriginal) => {
   };
 });
 
-import { OutputPanel } from "../src/OutputPanel.jsx";
+import { OutputPanel } from "../src/creator/OutputPanel.jsx";
 
 const makeJob = (overrides = {}) => ({
   id: "job-1",

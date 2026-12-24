@@ -2,7 +2,7 @@ import React from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../src/api.js", async (importOriginal) => {
+vi.mock("../src/shared/api.js", async (importOriginal) => {
   const actual = await importOriginal();
   return {
     ...actual,
@@ -12,7 +12,7 @@ vi.mock("../src/api.js", async (importOriginal) => {
   };
 });
 
-import { SettingsModal } from "../src/SettingsModal.jsx";
+import { SettingsModal } from "../src/settings/SettingsModal.jsx";
 
 const SETTINGS = {
   models_dir: "D:/models",

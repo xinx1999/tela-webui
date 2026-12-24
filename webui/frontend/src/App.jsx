@@ -4,29 +4,31 @@ import {
   alignFramesUp, basename, toast, uploadPreviewUrl,
   DEFAULT_VIDEO_MEGAPIXELS, defaultMegapixelsForMode, normalizeMegapixels,
   DEFAULT_VIDEO_DECODE_QUANT, withDefaultVideoDecodeQuant,
-} from "./api.js";
-import { Topbar } from "./Topbar.jsx";
-import { CreatorPanel } from "./CreatorPanel.jsx";
-import { useI18n } from "./i18n.jsx";
-import { OutputPanel } from "./OutputPanel.jsx";
-import { RecentTasksPanel } from "./RecentTasksPanel.jsx";
-import { ConfirmDialog } from "./ConfirmDialog.jsx";
-import { readRecipes, writeRecipes } from "./RecipeManager.jsx";
+} from "./shared/api.js";
+import { Topbar } from "./layout/Topbar.jsx";
+import { CreatorPanel } from "./creator/CreatorPanel.jsx";
+import { useI18n } from "./i18n/i18n.jsx";
+import { OutputPanel } from "./creator/OutputPanel.jsx";
+import { RecentTasksPanel } from "./creator/RecentTasksPanel.jsx";
+import { ConfirmDialog } from "./ui/ConfirmDialog.jsx";
+import { useCreatorRecipes } from "./creator/useCreatorRecipes.js";
+import { useJobMonitor } from "./shared/useJobMonitor.js";
+import { useEngineUpgrade } from "./models/useEngineUpgrade.js";
 
 // 路由级与弹窗级代码分割：首屏只加载创作台，作品库/短剧/示例与各类弹窗按需加载。
-const loadLibraryPage = () => import("./LibraryPage.jsx");
-const loadExamplePage = () => import("./ExamplePage.jsx");
-const loadDramaStudio = () => import("./DramaStudio.jsx");
-const loadCanvasPage = () => import("./CanvasPage.jsx");
+const loadLibraryPage = () => import("./library/LibraryPage.jsx");
+const loadExamplePage = () => import("./examples/ExamplePage.jsx");
+const loadDramaStudio = () => import("./drama/DramaStudio.jsx");
+const loadCanvasPage = () => import("./canvas/CanvasPage.jsx");
 const LibraryPage = lazy(() => loadLibraryPage().then((module) => ({ default: module.LibraryPage })));
 const ExamplePage = lazy(() => loadExamplePage().then((module) => ({ default: module.ExamplePage })));
 const DramaStudio = lazy(() => loadDramaStudio().then((module) => ({ default: module.DramaStudio })));
 const CanvasPage = lazy(() => loadCanvasPage().then((module) => ({ default: module.CanvasPage })));
-const SettingsModal = lazy(() => import("./SettingsModal.jsx").then((module) => ({ default: module.SettingsModal })));
-const AIConfigModal = lazy(() => import("./AIConfigModal.jsx").then((module) => ({ default: module.AIConfigModal })));
-const EngineUpgradeModal = lazy(() => import("./EngineUpgradeModal.jsx").then((module) => ({ default: module.EngineUpgradeModal })));
-const RefModManager = lazy(() => import("./RefModManager.jsx").then((module) => ({ default: module.RefModManager })));
-const ModelDownloadModal = lazy(() => import("./ModelDownloadModal.jsx").then((module) => ({ default: module.ModelDownloadModal })));
+const SettingsModal = lazy(() => import("./settings/SettingsModal.jsx").then((module) => ({ default: module.SettingsModal })));
+const AIConfigModal = lazy(() => import("./settings/AIConfigModal.jsx").then((module) => ({ default: module.AIConfigModal })));
+const EngineUpgradeModal = lazy(() => import("./models/EngineUpgradeModal.jsx").then((module) => ({ default: module.EngineUpgradeModal })));
+const RefModManager = lazy(() => import("./models/RefModManager.jsx").then((module) => ({ default: module.RefModManager })));
+const ModelDownloadModal = lazy(() => import("./models/ModelDownloadModal.jsx").then((module) => ({ default: module.ModelDownloadModal })));
 
 function ViewLoading({ label = "正在加载工作区…" }) {
   const { t } = useI18n();
@@ -50,11 +52,11 @@ function ModalLoading({ label = "正在加载…" }) {
 import {
   resolveQuickPreset, QUICK_MODE_LABELS, loraVisibleFor,
   loraModifierForPrecision, isCharacterSwapModel,
-} from "./ModelPanel.jsx";
-import { storyboardFrameCount } from "./storyboard.js";
-import { DEFAULT_WORKFLOW, getWorkflow, workflowForMode, workflowForParams } from "./workflows.js";
-import { isDramaJobParams } from "./dramaHelpers.js";
-import { DEFAULT_CHAINED_UPSCALE } from "./UpscalePanel.jsx";
+} from "./shared/modelPresets.js";
+import { storyboardFrameCount } from "./storyboard/storyboard.js";
+import { DEFAULT_WORKFLOW, getWorkflow, workflowForMode, workflowForParams } from "./shared/workflows.js";
+import { isDramaJobParams } from "./drama/dramaHelpers.js";
+import { DEFAULT_CHAINED_UPSCALE } from "./creator/UpscalePanel.jsx";
 import {
   workflowPatch,
   characterPipelinePatch,
@@ -62,11 +64,10 @@ import {
   formatCacheBytes,
   EXAMPLE_MEDIA_RESET,
   useBootstrap,
-  playChime,
   payloadFixToCreative,
-} from "./appHelpers.js";
-import { buildRenderPayload, validateCreative } from "./appPayload.js";
-import { formatExtraLoras, parseControlnetSpec, parseMaskSpec } from "./paramParsers.js";
+} from "./shared/appHelpers.js";
+import { buildRenderPayload, validateCreative } from "./shared/appPayload.js";
+import { formatExtraLoras, parseControlnetSpec, parseMaskSpec } from "./shared/paramParsers.js";
 
 const DEFAULTS = {
   mode: "t2va",
@@ -152,21 +153,12 @@ export default function App() {
   const [refs, setRefs] = useState([]);
   const [firstFrame, setFirstFrame] = useState(null);
   const [lastFrame, setLastFrame] = useState(null);
-  const [jobs, setJobs] = useState([]);
-  const [jobTotal, setJobTotal] = useState(0);
-  const [selectedJobId, setSelectedJobId] = useState(null);
-  const [logs, setLogs] = useState({ text: "", hudLines: [], hudStatus: "", jobId: "" });
   const [recentCollapsed, setRecentCollapsed] = useState(false);
-  const [sseConnected, setSseConnected] = useState(false);
-  const [shutdownInfo, setShutdownInfo] = useState(null);
-  const [shutdownNow, setShutdownNow] = useState(() => Date.now() / 1000);
   const [submitting, setSubmitting] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [modelsModalOpen, setModelsModalOpen] = useState(false);
   const [aiConfigOpen, setAiConfigOpen] = useState(false);
   const [refModManagerOpen, setRefModManagerOpen] = useState(false);
-  const [upgradeOpen, setUpgradeOpen] = useState(false);
-  const [upgradeInfo, setUpgradeInfo] = useState(null);
   const [step, setStep] = useState(1);
   const [view, setView] = useState("create");
   // 主视图首次访问才挂载，之后常驻保活，切回时保留筛选、页码与滚动位置。
@@ -246,7 +238,6 @@ export default function App() {
     }
   });
   const [confirmDialog, setConfirmDialog] = useState(null);
-  const [recipes, setRecipes] = useState(() => readRecipes());
   const [previewState, setPreviewState] = useState({
     command: "",
     warnings: [],
@@ -268,7 +259,6 @@ export default function App() {
     loading: false,
   });
   const fileInputRef = useRef(null);
-  const logRef = useRef(null);
   const previewRequest = useRef(0);
 
   const set = (patch) => setCreative((prev) => ({ ...prev, ...patch }));
@@ -606,118 +596,24 @@ export default function App() {
     return result;
   }, [loras]);
 
-  const persistRecipes = useCallback((next) => {
-    setRecipes(next);
-    if (!writeRecipes(next)) {
-      toast("浏览器存储不可用，配方仅保留到本次会话结束。", "warning", 5000);
-    }
-  }, []);
-
-  const saveRecipe = useCallback((label) => {
-    const flow = getWorkflow(creative.workflow || "text");
-    const fallbackName = `${flow.shortTitle} · ${String(creative.precision || "int4").toUpperCase()} ${creative.steps}步`;
-    const recipe = {
-      id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-      name: String(label || "").trim() || fallbackName,
-      created_at: new Date().toISOString(),
-      creative: { ...creative },
-      loras: selectedLoras.map((item) => ({ ...item })),
-      refs: refs.map((item) => ({
-        path: item.path,
-        name: item.name,
-        kind: item.kind,
-        url: uploadPreviewUrl(item.path, item.url),
-      })),
-      firstFrame: firstFrame ? {
-        path: firstFrame.path,
-        name: firstFrame.name,
-        url: uploadPreviewUrl(firstFrame.path, firstFrame.url),
-      } : null,
-      lastFrame: lastFrame ? {
-        path: lastFrame.path,
-        name: lastFrame.name,
-        url: uploadPreviewUrl(lastFrame.path, lastFrame.url),
-      } : null,
-    };
-    persistRecipes([recipe, ...recipes].slice(0, 30));
-    toast(`已保存配方「${recipe.name}」。`, "success", 4200);
-  }, [creative, firstFrame, lastFrame, persistRecipes, recipes, refs, selectedLoras]);
-
-  const applyRecipe = useCallback((recipe) => {
-    if (!recipe?.creative) return;
-    const savedLoras = Array.isArray(recipe.loras) ? recipe.loras : [];
-    const nextLoras = new Map();
-    for (const item of models.loras) {
-      const entry = savedLoras.find((candidate) => candidate.path === item.path);
-      nextLoras.set(item.path, {
-        checked: Boolean(entry),
-        strength: entry?.strength ?? 1,
-        modifier: entry?.modifier || "",
-      });
-    }
-    const missing = savedLoras.filter((entry) => !models.loras.some((item) => item.path === entry.path)).length;
-    const recipeMode = recipe.creative.mode || DEFAULTS.mode;
-    setCreative({
-      ...DEFAULTS,
-      ...recipe.creative,
-      megapixels: normalizeMegapixels(recipeMode, recipe.creative.megapixels),
-    });
-    setLoras(nextLoras);
-    setRefs((Array.isArray(recipe.refs) ? recipe.refs : []).map((item) => ({
-      path: item.path || "",
-      name: item.name || basename(item.path || ""),
-      kind: item.kind || "image",
-      url: uploadPreviewUrl(item.path, item.url),
-    })));
-    setFirstFrame(recipe.firstFrame ? {
-      ...recipe.firstFrame,
-      url: uploadPreviewUrl(recipe.firstFrame.path, recipe.firstFrame.url),
-    } : null);
-    setLastFrame(recipe.lastFrame ? {
-      ...recipe.lastFrame,
-      url: uploadPreviewUrl(recipe.lastFrame.path, recipe.lastFrame.url),
-    } : null);
-    setStep(5);
-    setView("create");
-    toast(
-      missing
-        ? `已套用配方「${recipe.name}」，但有 ${missing} 个 LoRA 不在当前目录，已跳过。`
-        : `已套用配方「${recipe.name}」。`,
-      missing ? "warning" : "success",
-      5200
-    );
-    document.querySelector(".creator-panel")?.scrollTo({ top: 0, behavior: "smooth" });
-  }, [models.loras]);
-
-  const importRecipes = useCallback((incoming) => {
-    const valid = (Array.isArray(incoming) ? incoming : []).filter(
-      (item) => item && typeof item === "object" && item.creative && typeof item.creative === "object"
-    );
-    if (!valid.length) return { imported: 0, replaced: 0 };
-    const byId = new Map(recipes.map((recipe) => [recipe.id, recipe]));
-    let imported = 0;
-    let replaced = 0;
-    for (const recipe of valid) {
-      const existingId = recipe.id && byId.has(recipe.id) ? recipe.id : "";
-      const nextId = existingId || `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-      const next = {
-        ...recipe,
-        id: nextId,
-        name: String(recipe.name || "").trim() || `导入配方 ${imported + replaced + 1}`,
-        created_at: recipe.created_at || new Date().toISOString(),
-      };
-      if (existingId) replaced += 1;
-      else imported += 1;
-      byId.set(nextId, next);
-    }
-    persistRecipes([...byId.values()].slice(0, 100));
-    return { imported, replaced };
-  }, [recipes, persistRecipes]);
-
-  const deleteRecipe = useCallback((id) => {
-    persistRecipes(recipes.filter((recipe) => recipe.id !== id));
-    toast("配方已删除。", "success", 3200);
-  }, [persistRecipes, recipes]);
+  const {
+    recipes, saveRecipe, applyRecipe, importRecipes, deleteRecipe,
+  } = useCreatorRecipes({
+    defaults: DEFAULTS,
+    creative,
+    setCreative,
+    setLoras,
+    refs,
+    setRefs,
+    firstFrame,
+    setFirstFrame,
+    lastFrame,
+    setLastFrame,
+    modelLoras: models.loras,
+    selectedLoras,
+    setStep,
+    setView,
+  });
 
   const collectPayload = useCallback(
     () => buildRenderPayload({ creative, resolution, effectiveFrames, refs, firstFrame, lastFrame, selectedLoras }),
@@ -829,223 +725,16 @@ export default function App() {
     [settings, creative, refs, firstFrame, lastFrame, effectiveFrames, models],
   );
 
-  const refreshJobs = useCallback(async () => {
-    const payload = await api("/api/jobs");
-    const list = payload.jobs || [];
-    setJobs(list);
-    setJobTotal(Number.isFinite(Number(payload.total)) ? Number(payload.total) : list.length);
-  }, []);
+  const {
+    jobs, setJobs, jobTotal, selectedJobId, setSelectedJobId, selectedJobRef,
+    logs, logRef, refreshJobs, loadLogs, selectJob, onRetry, onRetryStage2,
+    onCancel, onDeleteJob, shutdownInfo, shutdownNow, cancelShutdown,
+  } = useJobMonitor({ settings, setView, setConfirmDialog });
 
-  useEffect(() => { refreshJobs().catch(() => {}); }, [refreshJobs]);
-
-  useEffect(() => {
-    api("/api/system/power")
-      .then((payload) => setShutdownInfo(payload?.shutdown || null))
-      .catch(() => {});
-  }, []);
-
-  useEffect(() => {
-    if (!shutdownInfo) return undefined;
-    setShutdownNow(Date.now() / 1000);
-    const timer = window.setInterval(() => setShutdownNow(Date.now() / 1000), 1000);
-    return () => window.clearInterval(timer);
-  }, [shutdownInfo]);
-
-  const cancelShutdown = useCallback(async () => {
-    try {
-      await postJson("/api/system/shutdown/cancel", {});
-      setShutdownInfo(null);
-      toast("已取消自动关机。", "success", 3600);
-    } catch (error) {
-      toast(error.message, "error", 6000);
-    }
-  }, []);
-
-  const selectedJobRef = useRef(selectedJobId);
-  useEffect(() => { selectedJobRef.current = selectedJobId; }, [selectedJobId]);
-
-  // SSE 实时推送任务快照、进度/HUD 与日志；断线时自动切回轮询兜底。
-  useEffect(() => {
-    if (typeof EventSource === "undefined") return undefined;
-    const source = new EventSource("/api/events");
-    const applySnapshot = (event) => {
-      try {
-        const payload = JSON.parse(event.data);
-        const list = payload.jobs || [];
-        setJobs(list);
-        setJobTotal(Number.isFinite(Number(payload.total)) ? Number(payload.total) : list.length);
-        setSseConnected(true);
-      } catch (_) { /* ignore malformed frame */ }
-    };
-    source.addEventListener("snapshot", applySnapshot);
-    source.addEventListener("jobs", applySnapshot);
-    source.addEventListener("progress", (event) => {
-      try {
-        const patch = JSON.parse(event.data);
-        setJobs((prev) => prev.map((job) => (job.id === patch.id ? { ...job, ...patch } : job)));
-        const nextHud = Array.isArray(patch.hud_lines) ? patch.hud_lines : [];
-        const hasHudPicture = nextHud.some((line) => typeof line === "string" && line.trim());
-        setLogs((prev) => (
-          prev.jobId === patch.id
-            ? {
-                ...prev,
-                hudLines: hasHudPicture ? nextHud : prev.hudLines,
-                hudStatus: patch.hud_status || "",
-              }
-            : prev
-        ));
-      } catch (_) { /* ignore malformed frame */ }
-    });
-    source.addEventListener("log", (event) => {
-      try {
-        const entry = JSON.parse(event.data);
-        if (entry.id !== selectedJobRef.current) return;
-        setLogs((prev) => {
-          if (prev.jobId !== entry.id) return prev;
-          const lines = prev.text ? prev.text.split("\n") : [];
-          lines.push(entry.line || "");
-          return { ...prev, text: lines.slice(-360).join("\n") };
-        });
-      } catch (_) { /* ignore malformed frame */ }
-    });
-    source.addEventListener("shutdown", (event) => {
-      try { setShutdownInfo(JSON.parse(event.data)); } catch { /* ignore */ }
-    });
-    source.addEventListener("shutdown_canceled", () => setShutdownInfo(null));
-    source.onopen = () => setSseConnected(true);
-    source.onerror = () => setSseConnected(false);
-    return () => {
-      source.close();
-      setSseConnected(false);
-    };
-  }, []);
-
-  const previousStatuses = useRef(new Map());
-  useEffect(() => {
-    for (const job of jobs) {
-      const previous = previousStatuses.current.get(job.id);
-      previousStatuses.current.set(job.id, job.status);
-      if (!previous || previous === job.status) continue;
-      const notifyEnabled = settings?.desktop_notify !== false;
-      const soundEnabled = settings?.notify_sound !== false;
-      if (job.status === "completed") {
-        const message = `任务完成：${job.title || job.id}`;
-        toast(message, "success", 6000);
-        if (soundEnabled) playChime(false);
-        if (notifyEnabled && typeof Notification !== "undefined" && Notification.permission === "granted") {
-          new Notification("Tela WebUI", { body: message });
-        }
-      } else if (job.status === "failed") {
-        const message = `任务失败：${job.error || job.id}`;
-        toast(message, "error", 7000);
-        if (soundEnabled) playChime(true);
-        if (notifyEnabled && typeof Notification !== "undefined" && Notification.permission === "granted") {
-          new Notification("Tela WebUI", { body: message });
-        }
-      }
-    }
-  }, [jobs, settings?.desktop_notify, settings?.notify_sound]);
-
-  const loadUpgrade = useCallback(async (force = false) => {
-    const payload = await api(`/api/engine/upgrade${force ? "?refresh=1" : ""}`);
-    setUpgradeInfo(payload);
-    return payload;
-  }, []);
-
-  useEffect(() => {
-    if (!upgradeOpen) return undefined;
-    loadUpgrade().catch(() => {});
-    const timer = window.setInterval(() => loadUpgrade().catch(() => {}), 2000);
-    return () => window.clearInterval(timer);
-  }, [upgradeOpen, loadUpgrade]);
-
-  const startUpgrade = async () => {
-    if (!upgradeInfo?.url || !upgradeInfo?.sha256) return;
-    try {
-      await postJson("/api/engine/upgrade", {
-        url: upgradeInfo.url,
-        sha256: upgradeInfo.sha256,
-        size: upgradeInfo.size,
-      });
-      toast("引擎升级已开始，请等待下载与校验完成。", "success");
-      await loadUpgrade();
-    } catch (error) {
-      toast(error.message, "error", 6500);
-    }
-  };
-
-  const logsSeqRef = useRef(0);
-  const loadLogs = useCallback(async (jobId) => {
-    const seq = ++logsSeqRef.current;
-    const payload = await api(`/api/jobs/${encodeURIComponent(jobId)}/logs?tail=360`);
-    // 旧请求可能晚于新请求返回；只接受最新一次、且仍是当前选中任务的响应。
-    if (seq !== logsSeqRef.current || selectedJobRef.current !== jobId) return;
-    setLogs({
-      text: payload.text || "",
-      hudLines: Array.isArray(payload.hud_lines) ? payload.hud_lines : [],
-      hudStatus: payload.hud_status || "",
-      jobId,
-    });
-  }, []);
-
-  const selectJob = useCallback((id) => {
-    logsSeqRef.current += 1;
-    setSelectedJobId(id);
-    if (id) loadLogs(id).catch(() => {});
-  }, [loadLogs]);
-
-  const onRetry = async (job) => {
-    if (!job) return;
-    try {
-      const retried = await postJson(`/api/jobs/${encodeURIComponent(job.id)}/retry`, {});
-      setSelectedJobId(retried.id);
-      selectedJobRef.current = retried.id;
-      await refreshJobs();
-      await loadLogs(retried.id);
-      toast(`已创建重试任务 ${retried.id}。`, "success", 5000);
-      setView("create");
-    } catch (error) {
-      toast(error.message, "error", 6500);
-    }
-  };
-
-  const onRetryStage2 = async (job) => {
-    if (!job) return;
-    try {
-      const retried = await postJson(`/api/jobs/${encodeURIComponent(job.id)}/retry-stage2`, {});
-      setSelectedJobId(retried.id);
-      selectedJobRef.current = retried.id;
-      await refreshJobs();
-      await loadLogs(retried.id);
-      toast(`已创建仅重跑阶段 2 的任务 ${retried.id}，复用第一阶段成片。`, "success", 5500);
-    } catch (error) {
-      toast(error.message, "error", 6500);
-    }
-  };
-
-  const jobsRef = useRef(jobs);
-  useEffect(() => { jobsRef.current = jobs; }, [jobs]);
-
-  const pollTimer = useRef(null);
-  useEffect(() => {
-    if (sseConnected) return undefined;
-    pollTimer.current = window.setInterval(async () => {
-      const current = jobsRef.current;
-      const nowSeconds = Date.now() / 1000;
-      const running = current.some((j) => ["queued", "running"].includes(j.status));
-      const recentInterrupted = current.some((j) => (
-        j.status === "interrupted"
-        && j.started_epoch
-        && nowSeconds - Number(j.started_epoch) < 1800
-      ));
-      if (!running && !recentInterrupted) return;
-      await refreshJobs().catch(() => {});
-      if (selectedJobId) await loadLogs(selectedJobId).catch(() => {});
-    }, 2000);
-    return () => window.clearInterval(pollTimer.current);
-  }, [sseConnected, selectedJobId, refreshJobs, loadLogs]);
-
-  useEffect(() => { if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight; }, [logs]);
+  const {
+    upgradeOpen, setUpgradeOpen, upgradeInfo, setUpgradeInfo,
+    loadUpgrade, startUpgrade,
+  } = useEngineUpgrade();
 
   const applyPrecheckFix = useCallback((conflict) => {
     const raw = conflict?.fix_patch || {};
@@ -1112,43 +801,6 @@ export default function App() {
     } finally {
       setSubmitting(false);
     }
-  };
-
-  const onCancel = async (jobId) => {
-    try { await postJson(`/api/jobs/${encodeURIComponent(jobId)}/cancel`, {}); toast("已发送停止请求。", "warning"); await refreshJobs(); }
-    catch (error) { toast(error.message, "error"); }
-  };
-
-  const onDeleteJob = (job) => {
-    if (!job) return;
-    if (["queued", "running"].includes(job.status)) {
-      toast("任务正在排队或运行中，请先停止后再删除。", "warning");
-      return;
-    }
-    const label = job.title || job.id;
-    setConfirmDialog({
-      title: "删除作品",
-      message: `确定要删除「${label}」吗？`,
-      detail: "对应的输出文件、日志和参数快照也会一并删除，此操作不可恢复。",
-      confirmLabel: "确认删除",
-      cancelLabel: "取消",
-      tone: "danger",
-      onConfirm: async () => {
-        try {
-          await postJson(`/api/jobs/${encodeURIComponent(job.id)}/delete`, {});
-          if (selectedJobId === job.id) {
-            logsSeqRef.current += 1;
-            setSelectedJobId(null);
-            setLogs({ text: "", jobId: "" });
-          }
-          await refreshJobs();
-          setConfirmDialog(null);
-          toast("作品已删除。", "success");
-        } catch (error) {
-          toast(error.message, "error", 6000);
-        }
-      },
-    });
   };
 
   const reuseJob = (job) => {

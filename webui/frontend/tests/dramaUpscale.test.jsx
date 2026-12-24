@@ -10,7 +10,7 @@ import {
   dramaChainedUpscale,
   dramaModelLabel,
   projectFromJob,
-} from "../src/dramaHelpers.js";
+} from "../src/drama/dramaHelpers.js";
 
 afterEach(cleanup);
 

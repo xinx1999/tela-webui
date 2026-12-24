@@ -2,7 +2,7 @@ import React from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { RecentTasksPanel } from "../src/RecentTasksPanel.jsx";
+import { RecentTasksPanel } from "../src/creator/RecentTasksPanel.jsx";
 
 const makeJobs = (count) => Array.from({ length: count }, (_, index) => ({
   id: `job-${index + 1}`,

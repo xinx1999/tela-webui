@@ -2,13 +2,13 @@ import React from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../src/api.js", async (importOriginal) => {
+vi.mock("../src/shared/api.js", async (importOriginal) => {
   const actual = await importOriginal();
   return { ...actual, api: vi.fn() };
 });
 
-import { api } from "../src/api.js";
-import { PreflightMemory } from "../src/PreflightMemory.jsx";
+import { api } from "../src/shared/api.js";
+import { PreflightMemory } from "../src/creator/PreflightMemory.jsx";
 
 const MEMORY_GREEN = {
   available: true,

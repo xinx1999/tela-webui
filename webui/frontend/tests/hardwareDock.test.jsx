@@ -2,13 +2,13 @@ import React from "react";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../src/api.js", async (importOriginal) => {
+vi.mock("../src/shared/api.js", async (importOriginal) => {
   const actual = await importOriginal();
   return { ...actual, api: vi.fn() };
 });
 
-import { api } from "../src/api.js";
-import { HardwareDock } from "../src/HardwareDock.jsx";
+import { api } from "../src/shared/api.js";
+import { HardwareDock } from "../src/layout/HardwareDock.jsx";
 
 const PAYLOAD = {
   mode: "t2va",

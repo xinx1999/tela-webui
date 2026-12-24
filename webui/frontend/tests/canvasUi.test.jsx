@@ -2,14 +2,14 @@ import React from "react";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../src/api.js", async (importOriginal) => {
+vi.mock("../src/shared/api.js", async (importOriginal) => {
   const actual = await importOriginal();
   return { ...actual, api: vi.fn(), postJson: vi.fn(), toast: vi.fn() };
 });
 
-import { alignedResolution, api, postJson, toast } from "../src/api.js";
-import { CanvasPage } from "../src/CanvasPage.jsx";
-import { createCanvasNode, createCanvasProject, genPanelPosition } from "../src/canvasModel.js";
+import { alignedResolution, api, postJson, toast } from "../src/shared/api.js";
+import { CanvasPage } from "../src/canvas/CanvasPage.jsx";
+import { createCanvasNode, createCanvasProject, genPanelPosition } from "../src/canvas/canvasModel.js";
 
 const MODELS = {
   checkpoints: [

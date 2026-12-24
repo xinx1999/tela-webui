@@ -6,8 +6,8 @@ import {
   dramaShotFingerprintMap,
   planDramaJobBatch,
   planDramaRender,
-} from "../src/dramaHelpers.js";
-import { effectiveRenderStatus, effectiveShotStatus } from "../src/dramaParts.jsx";
+} from "../src/drama/dramaHelpers.js";
+import { effectiveRenderStatus, effectiveShotStatus } from "../src/drama/dramaParts.jsx";
 
 const makeProject = (shots = []) => ({
   id: "drama-1",

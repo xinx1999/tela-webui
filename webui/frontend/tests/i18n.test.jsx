@@ -2,7 +2,7 @@ import React from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../src/api.js", async (importOriginal) => {
+vi.mock("../src/shared/api.js", async (importOriginal) => {
   const actual = await importOriginal();
   return {
     ...actual,
@@ -12,15 +12,16 @@ vi.mock("../src/api.js", async (importOriginal) => {
   };
 });
 
-import { I18nProvider } from "../src/i18n.jsx";
+import { I18nProvider } from "../src/i18n/i18n.jsx";
 import {
   LANGUAGE_STORAGE_KEY,
   normalizeLanguage,
   readStoredLanguage,
   translate,
-} from "../src/i18nCore.js";
-import { Topbar } from "../src/Topbar.jsx";
-import { PreflightPanel } from "../src/creatorParts.jsx";
+} from "../src/i18n/i18nCore.js";
+import { Topbar } from "../src/layout/Topbar.jsx";
+import { PreflightPanel, WorkflowGuide } from "../src/creator/creatorParts.jsx";
+import { AdvancedPanel } from "../src/creator/AdvancedPanel.jsx";
 
 const ORIGINAL_HTML_LANG = document.documentElement.lang;
 
@@ -220,5 +221,36 @@ describe("language switch UI and preflight integration", () => {
     fireEvent.click(button);
     expect(onApplyFix).toHaveBeenCalledTimes(1);
     expect(container.querySelectorAll(".preflight-item")).toHaveLength(1);
+  });
+
+  it("localizes AdvancedPanel and WorkflowGuide in English while keeping Chinese by default", () => {
+    const workflow = { id: "text", title: "文生视频", icon: "✦" };
+    const renderBoth = () => (
+      <I18nProvider>
+        <AdvancedPanel
+          creative={{ mode: "t2va", workflow: "text", cfg: 1 }}
+          set={vi.fn()}
+          system={{ capabilities: { probed: true, version: "0.5.26", flags: ["--lora"] }, fieldMeta: {} }}
+          workflow={workflow}
+          models={{}}
+        />
+        <WorkflowGuide workflow={workflow} />
+      </I18nProvider>
+    );
+
+    const zhView = render(renderBoth());
+    expect(screen.getByText("先确定镜头目标")).toBeTruthy();
+    expect(screen.getByText("准备素材")).toBeTruthy();
+    zhView.unmount();
+
+    localStorage.setItem(LANGUAGE_STORAGE_KEY, "en");
+    render(renderBoth());
+    expect(screen.getByText("Text-to-Video · Advanced Options")).toBeTruthy();
+    expect(screen.getByText("Batch Generation")).toBeTruthy();
+    expect(screen.getByText("Two-stage upscale (auto upscale after generation)")).toBeTruthy();
+    expect(screen.getByText("Define the shot goal first")).toBeTruthy();
+    expect(screen.getByText("Materials to Prepare")).toBeTruthy();
+    expect(screen.queryByText("准备素材")).toBeNull();
+    expect(screen.queryByText("先确定镜头目标")).toBeNull();
   });
 });

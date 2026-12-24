@@ -19,19 +19,19 @@ import {
   resolveCanvasVideoMode,
   resolveCanvasVideoPreset,
   resolveRememberedOptions,
-} from "../src/canvasPayload.js";
+} from "../src/canvas/canvasPayload.js";
 import {
   canvasRefRole,
   duplicateCanvasSubgraph,
   orderedUpstreamImageNodes,
   upstreamNodeIds,
   upstreamPrompt,
-} from "../src/canvasModel.js";
+} from "../src/canvas/canvasModel.js";
 import {
   canvasExportFilename,
   canvasExportPayload,
   parseCanvasImport,
-} from "../src/canvasExport.js";
+} from "../src/canvas/canvasExport.js";
 import {
   assignMentionToken,
   filterAtCandidates,
@@ -39,14 +39,14 @@ import {
   insertMentionAt,
   pruneMentions,
   resolveCanvasMentions,
-} from "../src/canvasMentions.js";
+} from "../src/canvas/canvasMentions.js";
 import {
   buildGenMeta,
   buildRetryPayload,
   findMissingGenMetaInputs,
   isGenMetaInputsStale,
   snapshotInputsFromImages,
-} from "../src/canvasGenMeta.js";
+} from "../src/canvas/canvasGenMeta.js";
 
 const MODELS = {
   checkpoints: [

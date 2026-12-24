@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import re
 import shutil
 import subprocess
 import tempfile
@@ -17,55 +16,66 @@ ROOT = Path(__file__).resolve().parent.parent
 FRONTEND_SRC = ROOT / "webui" / "frontend" / "src"
 
 
-def _read(name: str) -> str:
-    return (FRONTEND_SRC / name).read_text(encoding="utf-8")
+def _eval_module(name: str, expression: str):
+    """Import a frontend ES module in Node and return JSON of `expression` (bound to `m`)."""
+    module_url = (FRONTEND_SRC / name).as_uri()
+    script = (
+        f"import({json.dumps(module_url)}).then((m) => {{"
+        f"console.log(JSON.stringify({expression}));"
+        "}).catch((err) => { console.error(err); process.exit(1); });"
+    )
+    completed = subprocess.run(
+        ["node", "--input-type=module", "-e", script],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=30,
+    )
+    if completed.returncode != 0:
+        raise AssertionError(f"Node import of {name} failed: {completed.stderr}")
+    return json.loads(completed.stdout)
 
 
 class FrontendBackendConstantTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "node is required for JS parity check")
     def test_sampler_ids_match_backend(self) -> None:
-        text = _read("api.js")
-        match = re.search(r"export const SAMPLERS = \[(.*?)\];", text, re.S)
-        self.assertIsNotNone(match)
-        js_ids = re.findall(r'\[\s*"([^"]+)"\s*,', match.group(1))
+        js_ids = _eval_module("shared/api.js", "m.SAMPLERS.map((item) => item[0])")
         self.assertEqual(js_ids, SAMPLERS)
 
+    @unittest.skipUnless(shutil.which("node"), "node is required for JS parity check")
     def test_h3_constants_match_backend(self) -> None:
-        text = _read("api.js")
-        for name in (
+        names = (
             "H3_FPS",
             "H3_MAX_SINGLE_PASS_FRAMES",
             "H3_RECOMMENDED_WINDOW_FRAMES",
             "H3_DEFAULT_WINDOW_OVERLAP",
-        ):
-            match = re.search(rf"export const {name} = (\d+);", text)
-            self.assertIsNotNone(match, name)
-            self.assertEqual(int(match.group(1)), getattr(core, name), name)
+        )
+        values = _eval_module(
+            "shared/api.js",
+            f"Object.fromEntries({json.dumps(list(names))}.map((k) => [k, m[k]]))",
+        )
+        for name in names:
+            self.assertEqual(values[name], getattr(core, name), name)
 
+    @unittest.skipUnless(shutil.which("node"), "node is required for JS parity check")
     def test_workflow_short_titles_match_job_labels(self) -> None:
-        text = _read("workflows.js")
-        match = re.search(r"export const WORKFLOWS = \[(.*?)\n\];", text, re.S)
-        self.assertIsNotNone(match)
-        labels: dict[str, str] = {}
-        for block in re.findall(r"\{\s*id:\s*\"([^\"]+)\"([\s\S]*?)\n  \}", match.group(1)):
-            workflow_id, body = block
-            short = re.search(r'shortTitle:\s*"([^"]+)"', body)
-            self.assertIsNotNone(short, workflow_id)
-            labels[workflow_id] = short.group(1)
+        labels = _eval_module(
+            "shared/workflows.js",
+            "Object.fromEntries(m.WORKFLOWS.map((w) => [w.id, w.shortTitle]))",
+        )
         self.assertEqual(labels, JOB_WORKFLOW_LABELS)
 
+    @unittest.skipUnless(shutil.which("node"), "node is required for JS parity check")
     def test_canvas_aspects_and_step_options_match_backend(self) -> None:
         from webui.workspaces import canvas as canvas_module
 
-        model_text = _read("canvasModel.js")
-        aspects_match = re.search(r"export const CANVAS_ASPECTS = \[(.*?)\];", model_text, re.S)
-        self.assertIsNotNone(aspects_match)
-        aspects = re.findall(r'"([^"]+)"', aspects_match.group(1))
+        aspects = _eval_module("canvas/canvasModel.js", "m.CANVAS_ASPECTS")
         self.assertEqual(set(aspects), canvas_module.CANVAS_ASPECTS)
 
-        payload_text = _read("canvasPayload.js")
-        steps_match = re.search(r"export const CANVAS_STEP_OPTIONS = \[(.*?)\];", payload_text, re.S)
-        self.assertIsNotNone(steps_match)
-        values = re.findall(r'value:\s*"([^"]*)"', steps_match.group(1))
+        values = _eval_module(
+            "canvas/canvasPayload.js",
+            "m.CANVAS_STEP_OPTIONS.map((item) => item.value)",
+        )
         # 第一项固定是空字符串（自动），其余与后端白名单一致。
         self.assertEqual(values[0], "")
         self.assertEqual(set(values[1:]), canvas_module.CANVAS_STEP_VALUES)
@@ -110,7 +120,7 @@ class FrontendBackendConstantTests(unittest.TestCase):
                 "flags": {flag: supports_flag(caps, flag) for flag in flag_list},
                 "features": {name: supports_capability(caps, name) for name in feature_list},
             })
-        module_url = (FRONTEND_SRC / "capabilities.js").as_uri()
+        module_url = (FRONTEND_SRC / "shared/capabilities.js").as_uri()
         script = (
             "import fs from 'node:fs';"
             f"import({json.dumps(module_url)}).then((m) => {{"
@@ -161,7 +171,7 @@ class FrontendBackendConstantTests(unittest.TestCase):
             {"mode": "t2va"},
             {},
         ]
-        module_url = (FRONTEND_SRC / "workflows.js").as_uri()
+        module_url = (FRONTEND_SRC / "shared/workflows.js").as_uri()
         script = (
             f"import({json.dumps(module_url)}).then((m) => {{"
             "const cases = JSON.parse(process.argv[1]);"

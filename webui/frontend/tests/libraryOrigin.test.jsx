@@ -2,13 +2,13 @@ import React from "react";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../src/api.js", async (importOriginal) => {
+vi.mock("../src/shared/api.js", async (importOriginal) => {
   const actual = await importOriginal();
   return { ...actual, api: vi.fn(), postJson: vi.fn() };
 });
 
-import { api } from "../src/api.js";
-import { LibraryPage } from "../src/LibraryPage.jsx";
+import { api } from "../src/shared/api.js";
+import { LibraryPage } from "../src/library/LibraryPage.jsx";
 
 const VIEW_STATE_KEY = "tela.library.view-state";
 
