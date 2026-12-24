@@ -390,6 +390,103 @@ describe("canvas prompt viewer and image lightbox", () => {
     const strong = panel.querySelector(".canvas-gen-hint strong");
     expect(strong.getAttribute("title")).toBeTruthy();
     expect(strong.getAttribute("title")).toContain("minimax-h3-image_pruned_int8_convrot.safetensors");
+    expect(panel.querySelector(".canvas-gen-config")).toBeTruthy();
+  });
+
+  it("模型下拉按精度分组、排除换人模型，手选后提示并支持切回自动", async () => {
+    const richModels = {
+      ...MODELS,
+      checkpoints: [
+        { ...MODELS.checkpoints[0], size: 9588217306 },
+        {
+          name: "minimax-h3-image_pruned_int4_convrot.safetensors",
+          path: "C:/models/minimax-h3-image_pruned_int4_convrot.safetensors",
+          size: 11773627872,
+        },
+        {
+          name: "Minimax-h3_Singularity_ref2va_Pruned_v1.3_int8.safetensors",
+          path: "C:/models/Minimax-h3_Singularity_ref2va_Pruned_v1.3_int8.safetensors",
+          size: 20967647456,
+        },
+      ],
+    };
+    localStorage.setItem("tela.canvas.lastVisit", PROJECT_A.id);
+    const view = render(<CanvasPage models={richModels} jobs={[]} active onReuseJob={() => {}} />);
+    await waitFor(() => {
+      expect(view.container.querySelector(".canvas-node-image")).toBeTruthy();
+    });
+    const panel = openImageGeneration(view.container);
+    const select = panel.querySelector("select[aria-label='生成模型']");
+    const groups = [...select.querySelectorAll("optgroup")].map((el) => el.label);
+    expect(groups).toEqual(["INT4 低显存", "INT8 高画质"]);
+    const optionTexts = [...select.querySelectorAll("option")].map((el) => el.textContent);
+    expect(optionTexts.some((text) => text.includes("H3-Image · INT4 · 11 GB"))).toBe(true);
+    expect(optionTexts.some((text) => text.includes("Singularity"))).toBe(false);
+
+    fireEvent.change(select, { target: { value: richModels.checkpoints[1].path } });
+    const note = await waitFor(() => {
+      const el = panel.querySelector(".canvas-gen-manual-note");
+      expect(el).toBeTruthy();
+      return el;
+    });
+    expect(note.textContent).toContain("不套用自动预设");
+    fireEvent.click(note.querySelector(".canvas-gen-reset-model"));
+    expect(select.value).toBe("");
+  });
+
+  it("视频卡片切换多图参考模式后，模型列表与上游提示随之切换", async () => {
+    const ref2vaCheckpoint = {
+      name: "minimax-h3-ref2va-int4.safetensors",
+      path: "C:/models/minimax-h3-ref2va-int4.safetensors",
+      size: 11773628456,
+    };
+    const richModels = {
+      ...MODELS,
+      checkpoints: [
+        { ...MODELS.checkpoints[0], name: "minimax-h3-fl2va-int4.safetensors", path: "C:/models/minimax-h3-fl2va-int4.safetensors" },
+        ref2vaCheckpoint,
+      ],
+    };
+    const videoProject = {
+      ...createCanvasProject("多图参考画布"),
+      id: "canvas-video-ref",
+      updated_at: "2026-12-24T10:00:00+08:00",
+      nodes: [
+        createCanvasNode("image", 40, 60, {
+          id: "vr-img",
+          asset: { url: "/api/outputs/a.png", media: "image", name: "a.png", path: "D:/uploads/a.png" },
+        }),
+        createCanvasNode("video", 400, 60, { id: "vr-video", prompt: "三人同框" }),
+      ],
+      edges: [{ id: "vr-edge", from: "vr-img", to: "vr-video" }],
+    };
+    api.mockImplementation(async (url) => {
+      if (url === "/api/canvas/projects") return { projects: [videoProject] };
+      return {};
+    });
+    localStorage.setItem("tela.canvas.lastVisit", videoProject.id);
+    const view = render(<CanvasPage models={richModels} jobs={[]} active onReuseJob={() => {}} />);
+    await waitFor(() => {
+      expect(view.container.querySelector(".canvas-node-video")).toBeTruthy();
+    });
+    fireEvent.click(view.container.querySelector(".canvas-node-video .canvas-node-btn"));
+    const panel = view.container.querySelector(".canvas-gen-panel");
+    expect(panel).toBeTruthy();
+
+    const modeSelect = panel.querySelector("select[aria-label='视频生成模式']");
+    expect(modeSelect).toBeTruthy();
+    expect([...modeSelect.querySelectorAll("option")].map((el) => el.value))
+      .toEqual(["", "t2va", "fl2va", "ref2va"]);
+    const modelSelect = panel.querySelector("select[aria-label='生成模型']");
+    expect([...modelSelect.querySelectorAll("option")].some((el) => el.textContent.includes("H3 FL2VA"))).toBe(true);
+
+    fireEvent.change(modeSelect, { target: { value: "ref2va" } });
+    await waitFor(() => {
+      const hint = panel.querySelector(".canvas-gen-hint");
+      expect(hint.textContent).toContain("全部作为多图参考");
+    });
+    expect([...modelSelect.querySelectorAll("option")].some((el) => el.textContent.includes("H3 Ref2VA"))).toBe(true);
+    expect([...modelSelect.querySelectorAll("option")].some((el) => el.textContent.includes("H3 FL2VA"))).toBe(false);
   });
 
   it("点击卡片图片弹出大图，滚轮可缩放", async () => {

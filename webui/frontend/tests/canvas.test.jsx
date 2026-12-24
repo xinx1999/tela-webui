@@ -2,14 +2,21 @@ import { describe, expect, it } from "vitest";
 
 import {
   CANVAS_STEP_OPTIONS,
+  CANVAS_VIDEO_MODES,
   CANVAS_VIDEO_SECONDS,
   buildCanvasImagePayload,
   buildCanvasUpscalePayload,
   buildCanvasVideoPayload,
   canUpscaleAsset,
+  canvasCheckpointGroups,
+  canvasPresetSummary,
+  checkpointLabel,
+  checkpointSizeLabel,
   filterCheckpointsForMode,
   isCheckpointAllowedForMode,
+  isRef2vaSwapModel,
   resolveCanvasImagePreset,
+  resolveCanvasVideoMode,
   resolveCanvasVideoPreset,
   resolveRememberedOptions,
 } from "../src/canvasPayload.js";
@@ -250,6 +257,7 @@ describe("canvas payload builders", () => {
       aspect: "4:3",
       megapixels: "4",
       seconds: 5,
+      gen_mode: "",
     });
     expect(resolveRememberedOptions("video", stored, MODELS)).toEqual({
       checkpoint: VIDEO_INT4.path,
@@ -257,26 +265,48 @@ describe("canvas payload builders", () => {
       aspect: "16:9",
       megapixels: "1",
       seconds: 8,
+      gen_mode: "",
     });
     // 记错的模式（视频模型存进图片记忆）或模型已被移除：丢弃 checkpoint，步数默认 6
     expect(resolveRememberedOptions("image", { image: { checkpoint: VIDEO_INT4.path, aspect: "21:9", megapixels: "16" } }, MODELS))
-      .toEqual({ checkpoint: "", steps: "6", aspect: "21:9", megapixels: "16", seconds: 5 });
+      .toEqual({ checkpoint: "", steps: "6", aspect: "21:9", megapixels: "16", seconds: 5, gen_mode: "" });
     expect(resolveRememberedOptions("video", { video: { checkpoint: "C:/models/gone.safetensors" } }, MODELS))
-      .toEqual({ checkpoint: "", steps: "6", aspect: "16:9", megapixels: "1", seconds: 5 });
+      .toEqual({ checkpoint: "", steps: "6", aspect: "16:9", megapixels: "1", seconds: 5, gen_mode: "" });
     expect(resolveRememberedOptions("image", null, MODELS)).toEqual({
       checkpoint: "",
       steps: "6",
       aspect: "1:1",
       megapixels: "4",
       seconds: 5,
+      gen_mode: "",
     });
-    expect(resolveRememberedOptions("video", {}, MODELS)).toEqual({
+    expect(resolveRememberedOptions("video", { video: { gen_mode: "ref2va" } }, MODELS)).toEqual({
       checkpoint: "",
       steps: "6",
       aspect: "16:9",
       megapixels: "1",
       seconds: 5,
+      gen_mode: "ref2va",
     });
+    // 记忆的多图参考模式必须连同手选的 Ref2VA 主模型一起恢复；未选多图参考时则不恢复它
+    const ref2vaCheckpoint = {
+      name: "minimax-h3-ref2va-int4.safetensors",
+      path: "C:/models/minimax-h3-ref2va-int4.safetensors",
+    };
+    const withRef2va = { ...MODELS, checkpoints: [...MODELS.checkpoints, ref2vaCheckpoint] };
+    expect(resolveRememberedOptions("video", {
+      video: { checkpoint: ref2vaCheckpoint.path, gen_mode: "ref2va" },
+    }, withRef2va)).toEqual({
+      checkpoint: ref2vaCheckpoint.path,
+      steps: "6",
+      aspect: "16:9",
+      megapixels: "1",
+      seconds: 5,
+      gen_mode: "ref2va",
+    });
+    expect(resolveRememberedOptions("video", {
+      video: { checkpoint: ref2vaCheckpoint.path, gen_mode: "" },
+    }, withRef2va).checkpoint).toBe("");
   });
 
   it("sends first_frame and last_frame only when two upstream images are given", () => {
@@ -310,6 +340,131 @@ describe("canvas payload builders", () => {
     expect(onlyLast.mode).toBe("fl2va");
     expect(onlyLast.first_frame).toBe("D:/data/uploads/b.png");
     expect(onlyLast.last_frame).toBe("");
+  });
+
+  it("excludes ref2va swap models from canvas and labels checkpoints semantically", () => {
+    const swapInt4 = {
+      name: "minimax-h3-ref2va-int4.safetensors",
+      path: "C:/models/diffusion_models/minimax-h3-ref2va-int4.safetensors",
+      size: 11773628456,
+    };
+    const swapInt8 = {
+      name: "Minimax-h3_Singularity_ref2va_Pruned_v1.3_int8.safetensors",
+      path: "C:/models/diffusion_models/Minimax-h3_Singularity_ref2va_Pruned_v1.3_int8.safetensors",
+      size: 20967647456,
+    };
+    const withSwaps = { ...MODELS, checkpoints: [...MODELS.checkpoints, swapInt4, swapInt8] };
+
+    expect(isRef2vaSwapModel(swapInt4)).toBe(true);
+    expect(isRef2vaSwapModel(swapInt8)).toBe(true);
+    expect(isRef2vaSwapModel(VIDEO_INT4)).toBe(false);
+    expect(filterCheckpointsForMode(withSwaps.checkpoints, "video").map((item) => item.name))
+      .not.toContain(swapInt4.name);
+    expect(filterCheckpointsForMode(withSwaps.checkpoints, "video").map((item) => item.name))
+      .not.toContain(swapInt8.name);
+    expect(isCheckpointAllowedForMode(swapInt4.path, withSwaps, "video")).toBe(false);
+    expect(() => resolveCanvasVideoPreset(withSwaps, "t2va", { checkpoint: swapInt4.path }))
+      .toThrow(/多图参考/);
+
+    expect(checkpointLabel(IMAGE_INT8)).toBe("H3-Image");
+    expect(checkpointLabel(IDEOGRAM)).toBe("Ideogram 4.6");
+    expect(checkpointLabel(swapInt8)).toBe("Singularity Ref2VA 换人");
+    expect(checkpointSizeLabel({ size: 11773628456 })).toBe("11 GB");
+    expect(checkpointSizeLabel({ size: 0 })).toBe("");
+
+    const groups = canvasCheckpointGroups(withSwaps.checkpoints, "video");
+    expect(groups.map((group) => group.label)).toEqual(["INT4 低显存", "INT8 高画质"]);
+    const allItems = groups.flatMap((group) => group.items);
+    expect(allItems.some((item) => item.value === swapInt4.path)).toBe(false);
+    expect(allItems.find((item) => item.value === VIDEO_INT4.path).text)
+      .toContain("H3 FL2VA · INT4");
+    expect(allItems.find((item) => item.value === VIDEO_INT4.path).title)
+      .toContain(VIDEO_INT4.path);
+  });
+
+  it("shows effective config summary and warns when a manual checkpoint drops the auto LoRA", () => {
+    const auto = resolveCanvasVideoPreset(MODELS, "t2va");
+    const autoSummary = canvasPresetSummary(MODELS, auto);
+    expect(autoSummary.main).toContain("INT4");
+    expect(autoSummary.detail).toContain("AnyFlow2 4 步");
+    expect(autoSummary.detail).toContain("dit=w4a8");
+    expect(autoSummary.manualNote).toBe("");
+
+    const manual = resolveCanvasVideoPreset(MODELS, "t2va", { checkpoint: VIDEO_INT8.path });
+    const manualSummary = canvasPresetSummary(MODELS, manual);
+    expect(manualSummary.main).toContain("INT8");
+    expect(manualSummary.detail).toContain("无加速 LoRA");
+    expect(manualSummary.manualNote).toContain("不会自动挂载加速 LoRA");
+
+    const imageManual = resolveCanvasImagePreset(MODELS, { checkpoint: IMAGE_INT4.path });
+    expect(imageManual.manualNote).toContain("不套用自动预设");
+  });
+
+  it("supports ref2va multi-image reference mode on video nodes", () => {
+    const ref2vaInt4 = {
+      name: "minimax-h3-ref2va-int4.safetensors",
+      path: "C:/models/diffusion_models/minimax-h3-ref2va-int4.safetensors",
+      size: 11773628456,
+    };
+    const ref2vaLora = {
+      name: "anyflow2_h3_ref2va_33b_4step_bf16.safetensors",
+      path: "C:/models/loras/anyflow2_h3_ref2va_33b_4step_bf16.safetensors",
+    };
+    const withRef2va = {
+      ...MODELS,
+      checkpoints: [...MODELS.checkpoints, ref2vaInt4],
+      loras: [...MODELS.loras, ref2vaLora],
+    };
+    const refs = [
+      { path: "D:/data/uploads/a.png", name: "a.png", kind: "image" },
+      { path: "D:/data/uploads/b.png", name: "b.png", kind: "image" },
+      { path: "D:/data/uploads/c.png", name: "c.png", kind: "image" },
+    ];
+
+    expect(CANVAS_VIDEO_MODES.map((item) => item.value)).toEqual(["", "t2va", "fl2va", "ref2va"]);
+    expect(resolveCanvasVideoMode("", 0)).toBe("t2va");
+    expect(resolveCanvasVideoMode("", 2)).toBe("fl2va");
+    expect(resolveCanvasVideoMode("ref2va", 0)).toBe("ref2va");
+    expect(resolveCanvasVideoMode("t2va", 3)).toBe("t2va");
+
+    const payload = buildCanvasVideoPayload({
+      models: withRef2va,
+      prompt: "让三人同框",
+      refs,
+      genMode: "ref2va",
+    });
+    expect(payload.mode).toBe("ref2va");
+    expect(payload.refs).toHaveLength(3);
+    expect(payload.first_frame).toBe("");
+    expect(payload.last_frame).toBe("");
+    expect(payload.checkpoint).toBe(ref2vaInt4.path);
+    expect(payload.precision).toBe("int4");
+    expect(payload.steps).toBe(4);
+    expect(payload.loras[0].path).toBe(ref2vaLora.path);
+    expect(payload.loras[0].modifier).toBe("branch");
+
+    // 多图参考至少要有一张参考图；手选非 Ref2VA 模型被拒绝
+    expect(() => buildCanvasVideoPayload({ models: withRef2va, prompt: "x", genMode: "ref2va" }))
+      .toThrow(/至少需要连接一张上游图片/);
+    expect(() => resolveCanvasVideoPreset(withRef2va, "ref2va", { checkpoint: VIDEO_INT4.path }))
+      .toThrow(/需要 Ref2VA 主模型/);
+
+    // 模型下拉按模式切换：ref2va 只列 Ref2VA 模型，fl2va/t2va 排除它
+    const refGroups = canvasCheckpointGroups(withRef2va.checkpoints, "video", "ref2va");
+    expect(refGroups.flatMap((group) => group.items).map((item) => item.value))
+      .toEqual([ref2vaInt4.path]);
+    expect(isCheckpointAllowedForMode(ref2vaInt4.path, withRef2va, "video", "ref2va")).toBe(true);
+    expect(isCheckpointAllowedForMode(ref2vaInt4.path, withRef2va, "video", "fl2va")).toBe(false);
+
+    // 显式 t2va 忽略上游图片
+    const t2va = buildCanvasVideoPayload({
+      models: withRef2va,
+      prompt: "x",
+      firstFrame: "D:/data/uploads/a.png",
+      genMode: "t2va",
+    });
+    expect(t2va.mode).toBe("t2va");
+    expect(t2va.first_frame).toBe("");
   });
 
   it("builds a relayvsr upscale payload and guards unsupported assets", () => {

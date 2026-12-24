@@ -43,15 +43,19 @@ import {
 import {
   CANVAS_DEFAULT_STEPS,
   CANVAS_MEGAPIXELS,
+  CANVAS_VIDEO_MODES,
+  CANVAS_VIDEO_REF_LIMIT,
   CANVAS_VIDEO_SECONDS,
   buildCanvasImagePayload,
   buildCanvasUpscalePayload,
   buildCanvasVideoPayload,
   canUpscaleAsset,
-  filterCheckpointsForMode,
+  canvasCheckpointGroups,
+  canvasPresetSummary,
   isCheckpointAllowedForMode,
   normalizeCanvasMegapixels,
   resolveCanvasImagePreset,
+  resolveCanvasVideoMode,
   resolveCanvasVideoPreset,
   resolveRememberedOptions,
 } from "./canvasPayload.js";
@@ -1318,6 +1322,7 @@ export function CanvasPage({
         aspect: options?.aspect || "",
         megapixels: options?.megapixels || "",
         seconds: options?.seconds || 5,
+        gen_mode: options?.gen_mode || "",
       },
     };
     lastOptionsRef.current = next;
@@ -1331,6 +1336,7 @@ export function CanvasPage({
       megapixels: remembered.megapixels,
       seconds: type === "video" ? remembered.seconds : 5,
       video_mode: "t2va",
+      gen_mode: type === "video" ? remembered.gen_mode : "",
       checkpoint: remembered.checkpoint,
       steps: remembered.steps,
     };
@@ -1633,15 +1639,22 @@ export function CanvasPage({
         } : previous), { record: false });
         toast(`图片任务 ${job.id} 已加入队列。`, "success", 4200);
       } else if (target.type === "video") {
-        // 上游 1 张图作首帧；2 张图作首尾帧；视频只需前两张，避免多余采用副本。
-        const images = await resolveUpstreamImages(projectRef.current, nodeId, 2);
+        const genMode = target.options?.gen_mode || "";
+        // 多图参考收集全部上游图片作 --ref；其余模式沿用首帧/首尾帧（只需前两张）。
+        const limit = genMode === "ref2va" ? CANVAS_VIDEO_REF_LIMIT : 2;
+        const images = await resolveUpstreamImages(projectRef.current, nodeId, limit);
         const firstFrame = images[0]?.path || "";
         const lastFrame = images[1]?.path || "";
+        const refs = genMode === "ref2va"
+          ? images.map((asset) => ({ path: asset.path, name: asset.name || basename(asset.path), kind: "image" }))
+          : [];
         const payload = buildCanvasVideoPayload({
           models,
           prompt: promptText,
           firstFrame,
           lastFrame,
+          refs,
+          genMode,
           aspect: target.options?.aspect || "16:9",
           megapixels: normalizeCanvasMegapixels("video", target.options?.megapixels),
           seconds: target.options?.seconds || 5,
@@ -1655,7 +1668,7 @@ export function CanvasPage({
             error: "",
             options: {
               ...(previous.nodes.find((item) => item.id === nodeId)?.options || {}),
-              video_mode: firstFrame ? "fl2va" : "t2va",
+              video_mode: payload.mode,
             },
           }),
         } : previous), { record: false });
@@ -2127,7 +2140,7 @@ export function CanvasPage({
     };
   }, [genNode, project, nodes, edges]);
 
-  const genVideoFrameMode = genUpstream.images.length >= 1 ? "fl2va" : "t2va";
+  const genVideoMode = resolveCanvasVideoMode(genNode?.options?.gen_mode, genUpstream.images.length);
   const genMeta = useMemo(() => {
     if (!genNode) return null;
     try {
@@ -2140,22 +2153,28 @@ export function CanvasPage({
           fullLabel: preset.base.path || preset.base.name || "",
           precision: preset.precision,
           steps: preset.steps,
+          summary: canvasPresetSummary(models, preset),
         };
       }
       const imageCount = genUpstream.images.length;
-      const mode = imageCount >= 1 ? "fl2va" : "t2va";
-      const preset = resolveCanvasVideoPreset(models, mode, { checkpoint, steps });
+      const preset = resolveCanvasVideoPreset(models, genVideoMode, { checkpoint, steps });
+      const modeLabel = genVideoMode === "ref2va"
+        ? `多图参考 · ${imageCount} 张`
+        : genVideoMode === "t2va"
+          ? "文生视频"
+          : imageCount >= 2 ? "首尾帧生视频" : imageCount === 1 ? "首帧生视频" : "文生视频";
       return {
         label: shortName(preset.base.path || preset.base.name || "", 34),
         fullLabel: preset.base.path || preset.base.name || "",
-        modeLabel: imageCount >= 2 ? "首尾帧生视频" : imageCount === 1 ? "首帧生视频" : "文生视频",
+        modeLabel,
         precision: preset.precision,
         steps: preset.steps,
+        summary: canvasPresetSummary(models, preset),
       };
     } catch (error) {
       return { error: error.message };
     }
-  }, [genNode, genUpstream, models]);
+  }, [genNode, genUpstream, genVideoMode, models]);
 
   const genAutoModel = useMemo(() => {
     if (!genNode) return { label: "自动预设", fullPath: "" };
@@ -2163,21 +2182,23 @@ export function CanvasPage({
       const steps = genNode.options?.steps || "";
       const preset = genNode.type === "image"
         ? resolveCanvasImagePreset(models, { steps })
-        : resolveCanvasVideoPreset(models, genVideoFrameMode, { steps });
+        : resolveCanvasVideoPreset(models, genVideoMode, { steps });
       const fullPath = preset.base.path || preset.base.name || "自动预设";
       return { label: shortName(fullPath, 28), fullPath };
     } catch {
       return { label: "自动预设", fullPath: "" };
     }
-  }, [genNode, genVideoFrameMode, models]);
+  }, [genNode, genVideoMode, models]);
 
-  const genCheckpointOptions = useMemo(
-    () => filterCheckpointsForMode(models?.checkpoints || [], genNode?.type === "image" ? "image" : "video"),
-    [models, genNode?.type]
+  const genCheckpointMode = genNode?.type === "image" ? "image" : "video";
+  const genVideoModeArg = genNode?.type === "image" ? "" : genVideoMode;
+  const genCheckpointGroups = useMemo(
+    () => canvasCheckpointGroups(models?.checkpoints || [], genCheckpointMode, genVideoModeArg),
+    [models, genCheckpointMode, genVideoModeArg]
   );
   const genCheckpointMismatch = Boolean(
     genNode?.options?.checkpoint
-    && !isCheckpointAllowedForMode(genNode.options.checkpoint, models, genNode.type === "image" ? "image" : "video")
+    && !isCheckpointAllowedForMode(genNode.options.checkpoint, models, genCheckpointMode, genVideoModeArg)
   );
 
   const canUndo = historyRef.current.past.length > 0;
@@ -2765,29 +2786,79 @@ export function CanvasPage({
                           <em className="canvas-gen-tag">{String(genMeta.precision).toUpperCase()} · {genMeta.steps} 步</em>
                         ) : null}
                       </span>
+                      {genMeta?.summary ? (
+                        <span className="canvas-gen-config" title={genMeta.summary.detail}>
+                          {genMeta.summary.main} · {genMeta.summary.detail}
+                          {genMeta.summary.encoder ? ` · ${genMeta.summary.encoder}` : ""}
+                        </span>
+                      ) : null}
+                      {genMeta?.summary?.manualNote ? (
+                        <span className="canvas-gen-manual-note">
+                          {genMeta.summary.manualNote}
+                          <button
+                            type="button"
+                            className="canvas-gen-reset-model"
+                            onClick={() => updateGenOption(genNode.id, { checkpoint: "" })}
+                          >
+                            切回自动
+                          </button>
+                        </span>
+                      ) : null}
                       {genUpstream.textCount || genUpstream.images.length ? (
                         <span className="canvas-gen-upstream">
                           {genUpstream.textCount ? "上游文本会带入提示词" : ""}
                           {genUpstream.images.length
                             ? `${genUpstream.textCount ? " · " : ""}${
-                                genNode.type === "video" && genUpstream.images.length >= 2
-                                  ? `上游图片 ${genUpstream.images.length} 张：第 1 张作首帧、第 2 张作尾帧（其余忽略）`
-                                  : genNode.type === "video"
-                                    ? `上游图片 ${genUpstream.images.length} 张：第 1 张作首帧`
-                                    : `上游图片 ${genUpstream.images.length} 张作为参考图`
+                                genNode.type === "video" && genVideoMode === "ref2va"
+                                  ? `上游图片 ${genUpstream.images.length} 张：全部作为多图参考（--ref）`
+                                  : genNode.type === "video" && genVideoMode === "t2va"
+                                    ? `文生视频模式，上游 ${genUpstream.images.length} 张图片不使用`
+                                    : genNode.type === "video" && genUpstream.images.length >= 2
+                                      ? `上游图片 ${genUpstream.images.length} 张：第 1 张作首帧、第 2 张作尾帧（其余忽略）`
+                                      : genNode.type === "video"
+                                        ? `上游图片 ${genUpstream.images.length} 张：第 1 张作首帧`
+                                        : `上游图片 ${genUpstream.images.length} 张作为参考图`
                               }`
                             : ""}
                         </span>
                       ) : (
                         <span className="canvas-gen-upstream">
                           {genNode.type === "video"
-                            ? "未连接上游图片，将文生视频；可再连第 2 张图作为尾帧"
+                            ? genVideoMode === "ref2va"
+                              ? "多图参考模式需要连接至少一张上游图片"
+                              : "未连接上游图片，将文生视频；可再连第 2 张图作为尾帧"
                             : "未连接上游卡片"}
                         </span>
                       )}
+                      {genNode.type === "video" && genVideoMode === "ref2va" && !genUpstream.images.length ? (
+                        <span className="canvas-gen-error">尚无参考图，请连接至少一张图片卡片</span>
+                      ) : null}
                     </>
                   )}
                 </div>
+                {genNode.type === "video" ? (
+                  <div className="canvas-gen-row canvas-gen-mode-row">
+                    <label>
+                      生成模式
+                      <select
+                        value={genNode.options?.gen_mode || ""}
+                        onChange={(event) => updateGenOption(genNode.id, { gen_mode: event.target.value })}
+                        aria-label="视频生成模式"
+                      >
+                        {CANVAS_VIDEO_MODES.map((item) => (
+                          <option key={item.value} value={item.value}>{item.label}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <span className="canvas-gen-mode-hint">
+                      {genVideoMode === "ref2va"
+                        ? "上游图片全部作为参考图，走 Ref2VA 主模型"
+                        : genVideoMode === "fl2va"
+                          ? "上游图片作首帧 / 首尾帧"
+                          : "仅用提示词生成"}
+                    </span>
+                  </div>
+                ) : null}
                 <div className="canvas-gen-row canvas-gen-model-row">
                   <label className="canvas-gen-model-field">
                     模型
@@ -2797,10 +2868,14 @@ export function CanvasPage({
                       aria-label="生成模型"
                     >
                       <option value="" title={genAutoModel.fullPath}>自动 · {genAutoModel.label}</option>
-                      {genCheckpointOptions.map((item) => (
-                        <option key={item.path || item.name} value={item.path || ""} title={item.path || item.name}>
-                          {shortName(item.name || item.path, 34)}
-                        </option>
+                      {genCheckpointGroups.map((group) => (
+                        <optgroup key={group.label} label={group.label}>
+                          {group.items.map((item) => (
+                            <option key={item.value || item.text} value={item.value} title={item.title}>
+                              {item.text}
+                            </option>
+                          ))}
+                        </optgroup>
                       ))}
                       {genCheckpointMismatch ? (
                         <option

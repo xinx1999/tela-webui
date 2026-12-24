@@ -63,6 +63,7 @@ export function createCanvasNode(type, x, y, extras = {}) {
       steps: "6",
       seconds: 5,
       video_mode: "t2va",
+      gen_mode: "",
     },
     ...extras,
   };

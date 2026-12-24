@@ -27,6 +27,13 @@ export const CANVAS_MEGAPIXELS = {
 };
 export const CANVAS_DEFAULT_MEGAPIXELS = { image: "4", video: "1" };
 export const CANVAS_VIDEO_SECONDS = [3, 5, 8, 10];
+export const CANVAS_VIDEO_MODES = [
+  { value: "", label: "自动 · 按连线" },
+  { value: "t2va", label: "文生视频" },
+  { value: "fl2va", label: "首尾帧" },
+  { value: "ref2va", label: "多图参考" },
+];
+export const CANVAS_VIDEO_REF_LIMIT = 8;
 const CANVAS_STEP_MIN = 1;
 const CANVAS_STEP_MAX = 50;
 const IDEOGRAM_RECIPE = { label: "Ideogram 12步", sampler: "euler", cfg: 1, shift: "", knots: "" };
@@ -74,6 +81,103 @@ function pickTextEncoder(models, precision) {
   return (models?.text_encoders || []).find((item) => pattern.test(item.name || "")) || null;
 }
 
+/** Ref2VA 主模型：用于多图参考（含换人权重），与 fl2va/t2va 通用视频模型区分。 */
+export function isRef2vaSwapModel(item) {
+  const name = String(item?.name || item?.path || "");
+  return /ref2va/i.test(name) && !/fl2va|t2va/i.test(name);
+}
+
+/**
+ * 根据「生成模式」和上游图片数推导实际引擎模式：
+ * - 显式选择优先（ref2va / t2va / fl2va）；
+ * - 自动模式沿用旧规则：有上游图片则 fl2va（首帧/首尾帧），否则 t2va。
+ */
+export function resolveCanvasVideoMode(genMode, imageCount = 0) {
+  if (genMode === "ref2va" || genMode === "t2va" || genMode === "fl2va") return genMode;
+  return Number(imageCount) >= 1 ? "fl2va" : "t2va";
+}
+
+/** 把 checkpoint 文件名转成可读的语义短名，去掉常见噪声后缀。 */
+export function checkpointLabel(item) {
+  const raw = String(item?.name || item?.path || "").replace(/\.(safetensors|pth|pt|gguf)$/i, "");
+  if (!raw) return "未命名模型";
+  if (/ideogram/i.test(raw)) return "Ideogram 4.6";
+  if (/anyflow2.*4step/i.test(raw)) return "AnyFlow2 4 步";
+  if (/turbo_8step/i.test(raw)) return "LightX2V 8 步";
+  if (/pika_h3_flex_ref2va/i.test(raw)) return "Pika Flex Ref2VA";
+  if (/singularity.*ref2va/i.test(raw)) return "Singularity Ref2VA 换人";
+  if (/h3[-_]?image|minimax_h3_image/i.test(raw)) return "H3-Image";
+  if (/ref2va/i.test(raw)) return "H3 Ref2VA 换人";
+  if (/fl2va|fl2v/i.test(raw)) return "H3 FL2VA";
+  if (/t2va|t2v/i.test(raw)) return "H3 T2VA";
+  return raw.length > 28 ? `${raw.slice(0, 27)}…` : raw;
+}
+
+/** 把 models.py 返回的字节大小格式化成 GB 标签；无大小信息时返回空串。 */
+export function checkpointSizeLabel(item) {
+  const size = Number(item?.size || 0);
+  if (!Number.isFinite(size) || size <= 0) return "";
+  const gb = size / (1024 ** 3);
+  return gb >= 10 ? `${Math.round(gb)} GB` : `${gb.toFixed(1)} GB`;
+}
+
+/**
+ * 画布模型下拉的语义化分组：按精度分 INT4 / INT8 / 其他，
+ * 每项带语义简称、精度与大小，完整路径放在 title 里。
+ */
+export function canvasCheckpointGroups(checkpoints, mode, videoMode = "") {
+  const groups = [
+    { label: "INT4 低显存", precision: "int4", items: [] },
+    { label: "INT8 高画质", precision: "int8", items: [] },
+    { label: "其他模型", precision: "", items: [] },
+  ];
+  const fallback = groups[2];
+  const modeLabel = mode === "image" ? "图片模型" : "视频模型";
+  for (const item of filterCheckpointsForMode(checkpoints, mode, videoMode)) {
+    const precision = precisionForCheckpoint(item.name || item.path, "");
+    const sizeLabel = checkpointSizeLabel(item);
+    const group = groups.find((entry) => entry.precision === precision) || fallback;
+    const text = [
+      checkpointLabel(item),
+      precision ? precision.toUpperCase() : "",
+      sizeLabel,
+    ].filter(Boolean).join(" · ");
+    group.items.push({
+      value: item.path || "",
+      text,
+      title: [item.path || item.name, modeLabel, sizeLabel].filter(Boolean).join("\n"),
+    });
+  }
+  return groups.filter((group) => group.items.length > 0);
+}
+
+/** 生成面板的生效配置摘要：直接反映实际提交载荷的关键参数。 */
+export function canvasPresetSummary(models, preset) {
+  const basePath = preset.base?.path || "";
+  const checkpoint = (models?.checkpoints || []).find((item) => item.path === basePath);
+  const sizeLabel = checkpointSizeLabel(checkpoint);
+  const main = [
+    checkpointLabel(checkpoint || { name: preset.base?.name, path: basePath }),
+    preset.precision ? preset.precision.toUpperCase() : "",
+    sizeLabel,
+  ].filter(Boolean).join(" · ");
+  const lora = preset.lora
+    ? `${checkpointLabel(preset.lora)} (${loraModifierForPrecision(preset.precision)})`
+    : "无加速 LoRA";
+  const quant = String(preset.quant || "").trim();
+  const sampler = preset.recipe?.sampler || "euler";
+  const shift = preset.recipe?.shift ? ` · shift ${preset.recipe.shift}` : "";
+  const detail = [
+    `LoRA ${lora}`,
+    ...(quant ? [quant] : []),
+    `${sampler} · ${preset.steps} 步${shift}`,
+  ].join(" · ");
+  const encoder = preset.textEncoder?.path
+    ? `文本编码器 ${checkpointLabel(preset.textEncoder)}`
+    : "";
+  return { main, detail, encoder, manualNote: preset.manualNote || "" };
+}
+
 // ---------- 模型按生成模式过滤 ----------
 /**
  * 判断一个 checkpoint 属于图片还是视频模型：
@@ -91,21 +195,36 @@ export function checkpointModeFor(item) {
   return "";
 }
 
-export function filterCheckpointsForMode(checkpoints, mode) {
+/**
+ * videoMode="ref2va" 时只保留 Ref2VA 主模型（以及无法从文件名判断角色的自定义模型），
+ * 其它视频模式（t2va/fl2va/auto）按画布产品规则排除 Ref2VA 换人模型（比旧版粗分更严）。
+ */
+export function filterCheckpointsForMode(checkpoints, mode, videoMode = "") {
   const wanted = mode === "image" ? "image" : "video";
+  const isRef2vaMode = mode !== "image" && videoMode === "ref2va";
   return (checkpoints || []).filter((item) => {
     const kind = checkpointModeFor(item);
-    return !kind || kind === wanted;
+    if (kind && kind !== wanted) return false;
+    if (wanted === "video") {
+      if (isRef2vaMode) return isRef2vaSwapModel(item) || !kind;
+      return !isRef2vaSwapModel(item);
+    }
+    return true;
   });
 }
 
-export function isCheckpointAllowedForMode(checkpoint, models, mode) {
+export function isCheckpointAllowedForMode(checkpoint, models, mode, videoMode = "") {
   const path = String(checkpoint || "").trim();
   if (!path) return true;
   const item = (models?.checkpoints || []).find((entry) => entry.path === path);
   if (!item) return false;
   const kind = checkpointModeFor(item);
-  return !kind || kind === (mode === "image" ? "image" : "video");
+  if (kind && kind !== (mode === "image" ? "image" : "video")) return false;
+  if (mode !== "image") {
+    const isRef2vaMode = videoMode === "ref2va";
+    return isRef2vaMode ? (isRef2vaSwapModel(item) || !kind) : !isRef2vaSwapModel(item);
+  }
+  return true;
 }
 
 /**
@@ -116,7 +235,15 @@ export function resolveRememberedOptions(type, stored, models) {
   const source = stored && typeof stored === "object" ? stored[type] : null;
   const raw = source && typeof source === "object" ? source : {};
   const mode = type === "video" ? "video" : "image";
-  const checkpoint = isCheckpointAllowedForMode(raw.checkpoint, models, mode)
+  const genMode = CANVAS_VIDEO_MODES.some((item) => item.value === raw.gen_mode)
+    ? raw.gen_mode
+    : "";
+  const checkpoint = isCheckpointAllowedForMode(
+    raw.checkpoint,
+    models,
+    mode,
+    mode === "video" ? genMode : ""
+  )
     ? String(raw.checkpoint || "")
     : "";
   const steps = normalizeSteps(raw.steps) || CANVAS_DEFAULT_STEPS;
@@ -125,7 +252,7 @@ export function resolveRememberedOptions(type, stored, models) {
   const megapixels = normalizeCanvasMegapixels(type, raw.megapixels);
   const secondsValue = Number(raw.seconds);
   const seconds = CANVAS_VIDEO_SECONDS.includes(secondsValue) ? secondsValue : 5;
-  return { checkpoint, steps, aspect, megapixels, seconds };
+  return { checkpoint, steps, aspect, megapixels, seconds, gen_mode: genMode };
 }
 
 function buildIdeogramPreset(models, checkpointPath, explicitSteps) {
@@ -168,6 +295,7 @@ export function resolveCanvasImagePreset(models, { checkpoint = "", steps = "" }
       textEncoder: pickTextEncoder(models, precision) || base.textEncoder,
       quant: quantForPrecision(precision),
       steps: Number(stepValue),
+      manualNote: "手选图片模型时按文件名推断精度与调度，不套用自动预设的完整配方。",
     };
   }
   const h3Path = base.base?.path
@@ -212,6 +340,12 @@ export function resolveCanvasVideoPreset(models, mode = "t2va", { checkpoint = "
     if (!item) throw new Error("所选视频模型已不在模型列表中，请重新选择或改回自动。");
     const kind = checkpointModeFor(item);
     if (kind && kind !== "video") throw new Error("所选模型仅支持图片生成，不能用于视频。");
+    if (videoMode !== "ref2va" && isRef2vaSwapModel(item)) {
+      throw new Error("该模型用于「多图参考」模式，请在生成模式中切换到多图参考。");
+    }
+    if (videoMode === "ref2va" && kind && !isRef2vaSwapModel(item)) {
+      throw new Error("「多图参考」模式需要 Ref2VA 主模型，请换选模型或改回自动。");
+    }
     const name = item.name || override;
     const precision = precisionForCheckpoint(name, preset.precision || "int4");
     return {
@@ -223,6 +357,7 @@ export function resolveCanvasVideoPreset(models, mode = "t2va", { checkpoint = "
       lora: null,
       preset: "",
       steps: Number(requestedSteps || preset.steps || 6),
+      manualNote: "手选主模型不会自动挂载加速 LoRA / 预设配方，速度与画质可能不同于自动模式。",
     };
   }
   const checkpointPath = preset.base?.path || "";
@@ -276,6 +411,8 @@ export function buildCanvasVideoPayload({
   prompt,
   firstFrame = "",
   lastFrame = "",
+  refs = [],
+  genMode = "",
   aspect = "16:9",
   megapixels = "1",
   seconds = 5,
@@ -286,10 +423,15 @@ export function buildCanvasVideoPayload({
   if (!text) throw new Error("请先填写视频提示词。");
   const firstPath = String(firstFrame || "").trim();
   const lastPath = String(lastFrame || "").trim();
-  // 引擎首尾帧规则：1 张图只作首帧；2 张图才同时发 first_frame 与 last_frame。
-  const mode = firstPath || lastPath ? "fl2va" : "t2va";
-  const safeFirst = firstPath || lastPath;
-  const safeLast = firstPath && lastPath ? lastPath : "";
+  const cleanRefList = cleanRefs(refs);
+  const mode = resolveCanvasVideoMode(genMode, firstPath || lastPath ? 1 : 0);
+  // ref2va 走多图 --ref；t2va/fl2va 沿用引擎首尾帧规则（1 张只作首帧，2 张才发首尾帧）。
+  const safeFirst = mode === "ref2va" || mode === "t2va" ? "" : (firstPath || lastPath);
+  const safeLast = mode === "ref2va" || mode === "t2va" ? "" : (firstPath && lastPath ? lastPath : "");
+  const safeRefs = mode === "ref2va" ? cleanRefList : [];
+  if (mode === "ref2va" && !safeRefs.length) {
+    throw new Error("多图参考模式至少需要连接一张上游图片。");
+  }
   const preset = resolveCanvasVideoPreset(models, mode, { checkpoint, steps });
   const { width, height } = alignedResolution(aspect, megapixels);
   const frames = alignFramesUp(Math.round(Math.max(1, Number(seconds) || 5) * 24));
@@ -312,7 +454,7 @@ export function buildCanvasVideoPayload({
     seed: -1,
     spark: true,
     audio: "generate",
-    refs: [],
+    refs: safeRefs,
     first_frame: safeFirst,
     last_frame: safeLast,
     loras: preset.lora
