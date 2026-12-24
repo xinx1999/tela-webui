@@ -614,6 +614,8 @@
   background: rgba(63, 224, 180, 0.08);
   box-shadow: 0 0 0 1px rgba(63, 224, 180, 0.22);
 }
+.canvas-group-handle-out { opacity: 0.9; }
+.canvas-group:hover .canvas-group-handle-out { opacity: 1; }
 .canvas-group-head {
   position: absolute;
   left: 10px;

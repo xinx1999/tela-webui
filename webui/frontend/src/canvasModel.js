@@ -280,31 +280,48 @@ export function edgeMidpoint(fromNode, toNode) {
   };
 }
 
-/** 从 nodeId 出发沿连线反查所有上游节点 id（由近到远）。 */
-export function upstreamNodeIds(edges, nodeId) {
+/**
+ * 从 nodeId 出发沿连线反查所有上游节点 id（由近到远）。
+ * 传入 nodes 时，遇到分组节点会按 group_members 顺序展开其成员：
+ * 「分组 → 生成卡片」的连线等价于把组内每张卡片分别连入，并保留组内先后顺序。
+ */
+export function upstreamNodeIds(edges, nodeId, nodes = []) {
   const incoming = new Map();
   for (const edge of edges || []) {
     if (!incoming.has(edge.to)) incoming.set(edge.to, []);
     incoming.get(edge.to).push(edge.from);
   }
+  const byId = new Map((nodes || []).map((node) => [node.id, node]));
   const result = [];
   const visited = new Set([nodeId]);
   const queue = [...(incoming.get(nodeId) || [])];
+  const enqueue = (id) => {
+    if (!visited.has(id)) queue.push(id);
+  };
   while (queue.length) {
     const current = queue.shift();
     if (visited.has(current)) continue;
     visited.add(current);
-    result.push(current);
-    for (const next of incoming.get(current) || []) {
-      if (!visited.has(next)) queue.push(next);
+    const node = byId.get(current);
+    if (node && isGroupNode(node)) {
+      for (const memberId of node.group_members || []) {
+        if (visited.has(memberId)) continue;
+        visited.add(memberId);
+        result.push(memberId);
+        for (const next of incoming.get(memberId) || []) enqueue(next);
+      }
+      for (const next of incoming.get(current) || []) enqueue(next);
+      continue;
     }
+    result.push(current);
+    for (const next of incoming.get(current) || []) enqueue(next);
   }
   return result;
 }
 
 /** 上游文本节点拼接成提示词；按节点位置从上到下排列，避免依赖连线顺序。 */
 export function upstreamPrompt(nodes, edges, nodeId) {
-  const ids = new Set(upstreamNodeIds(edges, nodeId));
+  const ids = new Set(upstreamNodeIds(edges, nodeId, nodes));
   return (nodes || [])
     .filter((node) => ids.has(node.id) && node.type === "text")
     .sort((a, b) => (a.y - b.y) || (a.x - b.x))
@@ -316,21 +333,22 @@ export function upstreamPrompt(nodes, edges, nodeId) {
 /** 上游图片节点里「已经落在 uploads 里的素材」，可直接作为生成参考。 */
 export function upstreamImageAssets(nodes, edges, nodeId) {
   const byId = new Map((nodes || []).map((node) => [node.id, node]));
-  return upstreamNodeIds(edges, nodeId)
+  return upstreamNodeIds(edges, nodeId, nodes)
     .map((id) => byId.get(id))
     .filter((node) => node && node.type === "image" && node.asset && node.asset.media === "image")
     .map((node) => node.asset);
 }
 
 /**
- * 上游图片卡片按「连线顺序」排列：由近到远、同层按连线建立顺序。
+ * 上游图片卡片按「连线顺序」排列：由近到远、同层按连线建立顺序；
+ * 分组连入时按 group_members 顺序展开组内成员。
  * 若传入显式顺序 refOrder（节点 id 数组），其中仍属于上游的卡片优先按该顺序排布，
  * 其余（包括之后新连入的卡片）按连线顺序追加在末尾；已删除的连线会自动失效。
  * 生成面板预览与实际提交共用此函数，避免顺序在两处不一致。
  */
 export function orderedUpstreamImageNodes(nodes, edges, nodeId, refOrder = []) {
   const byId = new Map((nodes || []).map((node) => [node.id, node]));
-  const defaultOrder = upstreamNodeIds(edges || [], nodeId).filter((id) => {
+  const defaultOrder = upstreamNodeIds(edges || [], nodeId, nodes).filter((id) => {
     const node = byId.get(id);
     return node && node.type === "image" && node.asset
       && node.asset.media === "image" && node.asset.url;
@@ -363,16 +381,17 @@ export function patchCanvasNode(nodes, nodeId, patch) {
 }
 
 /**
- * 连线是否会被生成流程使用：只有「文本 / 图片」卡片连到「图片 / 视频」卡片才有效
- * （文本 → 提示词；图片 → 参考图或首/尾帧）。其余组合（视频→任意、图片→文本、文本→文本）
- * 目前不参与生成，前端禁止新建并把历史遗留连线标成无效。
+ * 连线是否会被生成流程使用：只有「文本 / 图片 / 分组」连到「图片 / 视频」卡片才有效
+ * （文本 → 提示词；图片 → 参考图或首/尾帧；分组 → 展开组内卡片一次性作为输入）。
+ * 其余组合（视频→任意、图片→文本、文本→文本、分组→分组）不参与生成，
+ * 前端禁止新建并把历史遗留连线标成无效。
  */
 export function isEffectiveEdge(edge, nodeMap) {
   if (!edge || !nodeMap) return false;
   const from = typeof nodeMap.get === "function" ? nodeMap.get(edge.from) : null;
   const to = typeof nodeMap.get === "function" ? nodeMap.get(edge.to) : null;
   if (!from || !to) return false;
-  const sourceOk = from.type === "text" || from.type === "image";
+  const sourceOk = from.type === "text" || from.type === "image" || isGroupNode(from);
   const targetOk = to.type === "image" || to.type === "video";
   return sourceOk && targetOk;
 }

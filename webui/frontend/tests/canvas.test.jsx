@@ -24,6 +24,8 @@ import {
   canvasRefRole,
   duplicateCanvasSubgraph,
   orderedUpstreamImageNodes,
+  upstreamNodeIds,
+  upstreamPrompt,
 } from "../src/canvasModel.js";
 
 const MODELS = {
@@ -588,5 +590,64 @@ describe("canvas duplicate subgraph with internal edges", () => {
     const nodes = [node("A"), { id: "G", type: "group", group_members: ["A"] }];
     expect(duplicateCanvasSubgraph(nodes, [], ["G"], 36))
       .toEqual({ nodes: [], edges: [], idMap: new Map() });
+  });
+});
+
+describe("canvas group as generation input", () => {
+  const image = (id) => ({
+    id, type: "image", title: id,
+    asset: {
+      media: "image", url: `/api/uploads/${id}.png`,
+      path: `D:/uploads/${id}.png`, name: `${id}.png`,
+    },
+  });
+  const text = (id, value) => ({ id, type: "text", text: value });
+  const edge = (from, to) => ({ id: `edge-${from}-${to}`, from, to });
+
+  it("expands group members in group_members order along the connection", () => {
+    const nodes = [
+      image("A"), image("B"), image("C"),
+      { id: "G", type: "group", group_members: ["B", "A", "C"] },
+      { id: "target", type: "video" },
+    ];
+    const edges = [edge("G", "target")];
+    expect(orderedUpstreamImageNodes(nodes, edges, "target").map((item) => item.id))
+      .toEqual(["B", "A", "C"]);
+    expect(upstreamNodeIds(edges, "target", nodes)).toEqual(["B", "A", "C"]);
+  });
+
+  it("keeps group order relative to other connected cards and respects ref_order", () => {
+    const nodes = [
+      image("A"), image("B"), image("X"),
+      { id: "G", type: "group", group_members: ["B", "A"] },
+      { id: "target", type: "video" },
+    ];
+    const edges = [edge("G", "target"), edge("X", "target")];
+    expect(orderedUpstreamImageNodes(nodes, edges, "target").map((item) => item.id))
+      .toEqual(["B", "A", "X"]);
+    expect(orderedUpstreamImageNodes(nodes, edges, "target", ["X", "A"]).map((item) => item.id))
+      .toEqual(["X", "A", "B"]);
+  });
+
+  it("collects text inside a connected group into the prompt", () => {
+    const nodes = [
+      { ...text("T1", "第一句"), y: 10 },
+      { ...text("T2", "第二句"), y: 20 },
+      { id: "G", type: "group", group_members: ["T2", "T1"] },
+      { id: "target", type: "video" },
+    ];
+    const edges = [edge("G", "target")];
+    expect(upstreamPrompt(nodes, edges, "target")).toBe("第一句\n\n第二句");
+  });
+
+  it("deduplicates members connected both via group and directly", () => {
+    const nodes = [
+      image("A"), image("B"),
+      { id: "G", type: "group", group_members: ["A", "B"] },
+      { id: "target", type: "video" },
+    ];
+    const edges = [edge("G", "target"), edge("B", "target")];
+    expect(orderedUpstreamImageNodes(nodes, edges, "target").map((item) => item.id))
+      .toEqual(["A", "B"]);
   });
 });

@@ -659,4 +659,62 @@ describe("canvas prompt viewer and image lightbox", () => {
       expect(view.container.querySelectorAll(".canvas-edge").length).toBe(3);
     });
   });
+
+  it("分组连到视频卡片后，参考顺序与上游提示展开组内成员", async () => {
+    const videoModels = {
+      ...MODELS,
+      checkpoints: [
+        ...MODELS.checkpoints,
+        {
+          name: "minimax-h3-fl2va-int4.safetensors",
+          path: "C:/models/minimax-h3-fl2va-int4.safetensors",
+          size: 11773628456,
+        },
+      ],
+    };
+    const makeImg = (id, name) => createCanvasNode("image", 40, 60, {
+      id,
+      title: name,
+      asset: {
+        kind: "upload",
+        media: "image",
+        url: `/api/uploads/${name}`,
+        path: `D:/uploads/${name}`,
+        name,
+      },
+    });
+    const groupProject = {
+      ...createCanvasProject("分组输入画布"),
+      id: "canvas-group-input",
+      updated_at: "2026-12-24T10:00:00+08:00",
+      nodes: [
+        makeImg("gi-a", "a.png"),
+        makeImg("gi-b", "b.png"),
+        createCanvasNode("group", 20, 20, {
+          id: "gi-group", title: "镜头素材", group_members: ["gi-b", "gi-a"],
+        }),
+        createCanvasNode("video", 500, 60, { id: "gi-video", prompt: "镜头" }),
+      ],
+      edges: [{ id: "gi-edge", from: "gi-group", to: "gi-video" }],
+    };
+    api.mockImplementation(async (url) => {
+      if (url === "/api/canvas/projects") return { projects: [groupProject] };
+      return {};
+    });
+    localStorage.setItem("tela.canvas.lastVisit", groupProject.id);
+    const view = render(<CanvasPage models={videoModels} jobs={[]} active onReuseJob={() => {}} />);
+    await waitFor(() => {
+      expect(view.container.querySelector(".canvas-node-video")).toBeTruthy();
+    });
+    // 分组输出锚点存在且连线有效（非 inert）
+    expect(view.container.querySelector(".canvas-group-handle-out")).toBeTruthy();
+    expect(view.container.querySelector(".canvas-edge.inert")).toBeNull();
+
+    fireEvent.click(view.container.querySelector(".canvas-node-video .canvas-node-btn"));
+    const names = () => [...view.container.querySelectorAll(".canvas-gen-ref-name")]
+      .map((el) => el.textContent);
+    expect(names()).toEqual(["b.png", "a.png"]);
+    expect(view.container.querySelector(".canvas-gen-upstream").textContent)
+      .toContain("上游图片 2 张");
+  });
 });

@@ -346,13 +346,16 @@ test("canvas edges only count as effective for text/image → image/video", () =
   assert.equal(check("t", "v"), true);
   assert.equal(check("i", "i"), true);
   assert.equal(check("i", "v"), true);
-  // 视频作上游、图片/文本作目标文本、分组参与连线都不参与生成
+  // 分组可作输入一次性带入组内卡片；视频作上游、图片/文本作目标、分组作目标都不参与生成
+  assert.equal(check("g", "i"), true);
+  assert.equal(check("g", "v"), true);
   assert.equal(check("v", "i"), false);
   assert.equal(check("v", "v"), false);
   assert.equal(check("i", "t"), false);
   assert.equal(check("t", "t"), false);
-  assert.equal(check("g", "i"), false);
+  assert.equal(check("g", "g"), false);
   assert.equal(check("i", "g"), false);
+  assert.equal(check("t", "g"), false);
   assert.equal(check("missing", "i"), false);
   assert.equal(isEffectiveEdge(null, map), false);
 });

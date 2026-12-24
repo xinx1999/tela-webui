@@ -947,12 +947,12 @@ export function CanvasPage({
       const fromNode = current.nodes.find((node) => node.id === drag.fromId);
       const toNode = current.nodes.find((node) => node.id === targetId);
       if (!fromNode || !toNode) return;
-      if (isGroupNode(fromNode) || isGroupNode(toNode)) {
-        toast("分组框不能直接连线，请连接里面的具体卡片。", "warning", 3200);
+      if (isGroupNode(toNode)) {
+        toast("分组框只能作为输入连出，不能作为生成目标；请连到具体的图片或视频卡片。", "warning", 3600);
         return;
       }
       if (!isEffectiveEdge({ from: fromNode.id, to: toNode.id }, new Map([[fromNode.id, fromNode], [toNode.id, toNode]]))) {
-        toast("这样连不会参与生成：文本/图片卡片可连到图片或视频卡片（文本作提示词，图片作参考图或首帧），视频卡片暂不支持作为上游。", "warning", 5200);
+        toast("这样连不会参与生成：文本/图片/分组可连到图片或视频卡片（文本作提示词，图片作参考图或首帧，分组一次性带入组内卡片），视频卡片暂不支持作为上游。", "warning", 5600);
         return;
       }
       const nextEdges = addEdge(current.edges, drag.fromId, targetId);
@@ -2172,7 +2172,7 @@ export function CanvasPage({
       genNode.id,
       genNode.options?.ref_order
     );
-    const textIds = new Set(upstreamNodeIds(edges, genNode.id));
+    const textIds = new Set(upstreamNodeIds(edges, genNode.id, nodes));
     const textCount = nodes.filter((node) => textIds.has(node.id)
       && node.type === "text" && String(node.text || "").trim()).length;
     return {
@@ -2604,6 +2604,12 @@ export function CanvasPage({
                         解散
                       </button>
                     </div>
+                    <span
+                      className="canvas-handle canvas-handle-out canvas-group-handle-out"
+                      data-side="output"
+                      title="拖动连线到图片或视频卡片，一次性带入组内所有卡片"
+                      onPointerDown={(event) => onConnectPointerDown(event, group)}
+                    />
                   </div>
                 );
               })}
@@ -2619,7 +2625,7 @@ export function CanvasPage({
                   const inert = !isEffectiveEdge(edge, nodeMap);
                   return (
                     <g key={edge.id} className={`canvas-edge${active ? " selected" : ""}${related ? " related" : ""}${inert ? " inert" : ""}`}>
-                      {inert ? <title>该连线类型不会参与生成（文本/图片 → 图片/视频 才有效）</title> : null}
+                      {inert ? <title>该连线类型不会参与生成（文本/图片/分组 → 图片/视频 才有效）</title> : null}
                       <path
                         className="canvas-edge-hit"
                         d={d}
