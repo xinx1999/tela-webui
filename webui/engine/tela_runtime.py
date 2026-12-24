@@ -10,6 +10,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable
 
+from webui.base.core import DATA_DIR
+
 
 _PATH_FLAGS = {
     "--checkpoint",
@@ -119,7 +121,7 @@ def _split_path_suffix(value: str) -> tuple[str, str]:
 def _ascii_stage_root() -> Path:
     candidates = [
         os.environ.get("TELA_WEBUI_STAGING", ""),
-        str(Path(__file__).resolve().parents[0] / "data" / "tela-staging"),
+        str(DATA_DIR / "tela-staging"),
         str(Path.home()),
         tempfile.gettempdir(),
         os.environ.get("PUBLIC", ""),

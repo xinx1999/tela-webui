@@ -19,7 +19,7 @@ from webui.server import (
 )
 
 try:
-    from .support import FFMPEG, MemorySettings
+    from webui.support import FFMPEG, MemorySettings
 except ImportError:
     from support import FFMPEG, MemorySettings
 
@@ -610,7 +610,7 @@ class SseEventTests(unittest.TestCase):
         self.temporary.cleanup()
 
     def test_event_bus_fanout_unsubscribe_and_eviction(self) -> None:
-        from webui.events import EventBus, format_sse
+        from webui.base.events import EventBus, format_sse
 
         bus = EventBus(maxsize=2)
         first = bus.subscribe()

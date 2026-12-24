@@ -21,7 +21,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from .core import ApiError, DATA_DIR, shutil_which
+from webui.base.core import ApiError, DATA_DIR, shutil_which
 
 SERVE_LOG = DATA_DIR / "serve.log"
 LISTEN_RE = re.compile(r"^(\[[^\]]+\]|[^:]+):(\d{1,5})$")

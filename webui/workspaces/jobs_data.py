@@ -9,7 +9,7 @@ import urllib.parse
 from pathlib import Path
 from typing import Any
 
-from .core import (
+from webui.base.core import (
     JOB_ORIGIN_DRAMA,
     JOB_ORIGIN_STUDIO,
     JOB_ORIGINS,
@@ -17,7 +17,7 @@ from .core import (
     UPLOADS_DIR,
     UPSCALE_IMAGE_EXTENSIONS,
 )
-from .render_flags import diagnose_job_error
+from webui.engine.render_flags import diagnose_job_error
 
 def upload_preview_url(value: Any) -> str:
     """Return the WebUI media URL for uploads or per-origin output files."""

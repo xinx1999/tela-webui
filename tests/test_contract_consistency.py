@@ -9,9 +9,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from webui import core
-from webui.core import JOB_WORKFLOW_LABELS, SAMPLERS
-from webui.jobs_data import _job_workflow_id
+from webui.base import core
+from webui.base.core import JOB_WORKFLOW_LABELS, SAMPLERS
+from webui.workspaces.jobs_data import _job_workflow_id
 
 ROOT = Path(__file__).resolve().parent.parent
 FRONTEND_SRC = ROOT / "webui" / "frontend" / "src"
@@ -54,7 +54,7 @@ class FrontendBackendConstantTests(unittest.TestCase):
         self.assertEqual(labels, JOB_WORKFLOW_LABELS)
 
     def test_canvas_aspects_and_step_options_match_backend(self) -> None:
-        from webui import canvas as canvas_module
+        from webui.workspaces import canvas as canvas_module
 
         model_text = _read("canvasModel.js")
         aspects_match = re.search(r"export const CANVAS_ASPECTS = \[(.*?)\];", model_text, re.S)
@@ -72,7 +72,7 @@ class FrontendBackendConstantTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("node"), "node is required for JS parity check")
     def test_frontend_capability_probe_matches_backend(self) -> None:
-        from webui.tela_caps import derive_capabilities, supports_capability, supports_flag
+        from webui.engine.tela_caps import derive_capabilities, supports_capability, supports_flag
 
         flag_list = [
             "--canvas", "--metadata", "--spark-tau", "--quant", "--snapback", "--vae",

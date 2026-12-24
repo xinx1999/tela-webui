@@ -9,15 +9,15 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .core import (
+from webui.base.core import (
     APP_ROOT,
     MODEL_DIRECTORIES,
     MODEL_FILE_EXTENSIONS,
     strip_ansi,
     utc_now,
 )
-from .model_files import compute_model_readiness, inspect_model_entry
-from .tela_caps import derive_capabilities, probe_tela_capabilities
+from webui.models.model_files import compute_model_readiness, inspect_model_entry
+from webui.engine.tela_caps import derive_capabilities, probe_tela_capabilities
 
 def tela_environment(settings: dict[str, Any]) -> dict[str, str]:
     environment = os.environ.copy()

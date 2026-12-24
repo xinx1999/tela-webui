@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import unittest
 
-from webui.payload_schema import (
+from webui.base.payload_schema import (
     RENDER_PAYLOAD_FIELDS,
     UPSCALE_PAYLOAD_FIELDS,
     allowed_fields,

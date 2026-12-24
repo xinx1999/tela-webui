@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from webui.tela_hud import (
+from webui.engine.tela_hud import (
     CURSOR_HIDE,
     CURSOR_SHOW,
     TelaHudParser,

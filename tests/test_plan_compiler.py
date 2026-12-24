@@ -7,13 +7,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from webui.commands import (
+from webui.engine.commands import (
     compile_render_plan,
     compile_upscale_plan,
     preview_render_command,
 )
-from webui.core import ApiError
-from webui.payload_schema import normalize_payload
+from webui.base.core import ApiError
+from webui.base.payload_schema import normalize_payload
 
 
 class PayloadSchemaTests(unittest.TestCase):

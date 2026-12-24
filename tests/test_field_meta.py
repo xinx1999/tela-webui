@@ -9,9 +9,9 @@ import urllib.request
 from pathlib import Path
 from types import SimpleNamespace
 
-from webui.commands import _parse_lora_mode, expand_batch_seeds
-from webui.core import SAMPLERS, ApiError
-from webui.field_meta import (
+from webui.engine.commands import _parse_lora_mode, expand_batch_seeds
+from webui.base.core import SAMPLERS, ApiError
+from webui.base.field_meta import (
     BATCH_COUNT_MAX,
     BATCH_COUNT_MIN,
     BATCH_SEED_MODES,
@@ -20,7 +20,7 @@ from webui.field_meta import (
     LORA_MODES,
     payload_meta,
 )
-from webui.render_flags import (
+from webui.engine.render_flags import (
     _parse_color_match,
     _parse_decode,
     _parse_guidance,
@@ -35,7 +35,7 @@ from webui.render_flags import (
     _parse_video_codec,
     build_latent_upscaler_spec,
 )
-from webui.tela_caps import (
+from webui.engine.tela_caps import (
     capability_manifest,
     derive_capabilities,
     supports_capability,

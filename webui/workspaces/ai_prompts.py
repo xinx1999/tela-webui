@@ -8,7 +8,7 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
-from .core import (
+from webui.base.core import (
     AI_WORKFLOW_LABELS,
     ApiError,
     DEFAULT_AI_BASE_URL,
@@ -19,7 +19,7 @@ from .core import (
     H3_RETENTION_KEYWORDS,
     json_dumps,
 )
-from .tela_caps import probe_tela_capabilities
+from webui.engine.tela_caps import probe_tela_capabilities
 
 def _ai_chat_endpoint(base_url: str) -> str:
     cleaned = str(base_url or "").strip().rstrip("/")

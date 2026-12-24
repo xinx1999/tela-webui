@@ -12,14 +12,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .core import (
+from webui.base.core import (
     ApiError,
     MODEL_DIRECTORIES,
     REFMOD_NAME_RE,
     REFMOD_RETENTION_PRESETS,
     UPSCALE_IMAGE_EXTENSIONS,
 )
-from .render_flags import _resolve_file_payload
+from webui.engine.render_flags import _resolve_file_payload
 
 def refmods_directory(models_dir: Path) -> Path:
     return models_dir / "refmods"

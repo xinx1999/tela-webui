@@ -8,10 +8,10 @@ from webui.server import (
     build_render_command,
     precheck_render_payload,
 )
-from webui.tela_caps import supports_flag
+from webui.engine.tela_caps import supports_flag
 
 try:
-    from .support import argument_after, arguments_after
+    from webui.support import argument_after, arguments_after
 except ImportError:
     from support import argument_after, arguments_after
 
@@ -299,13 +299,13 @@ class IdeogramSupportTests(unittest.TestCase):
     """Ideogram 4.6 family: 12-step CFG-free Euler, snapback, Flux.2 VAE."""
 
     def setUp(self) -> None:
-        from webui.model_files import (
+        from webui.models.model_files import (
             ROLE_LABELS,
             _checkpoint_role,
             _compatible_modes,
             _vae_kind,
         )
-        from webui.tela_caps import SEMANTIC_CAPABILITY_RULES
+        from webui.engine.tela_caps import SEMANTIC_CAPABILITY_RULES
 
         self.ROLE_LABELS = ROLE_LABELS
         self._checkpoint_role = _checkpoint_role

@@ -9,10 +9,10 @@ import secrets
 from pathlib import Path
 from typing import Any
 
-from .model_files import checkpoint_mode_check
-from . import memory_guard
-from . import vram_guard
-from .core import (
+from webui.models.model_files import checkpoint_mode_check
+from webui.engine import memory_guard
+from webui.engine import vram_guard
+from webui.base.core import (
     ALLOWED_EXTENSIONS,
     ApiError,
     CHARACTER_SWAP_RECOMMENDED_MEGAPIXELS,
@@ -37,7 +37,7 @@ from .core import (
     origin_output_dir,
     settings_output_root,
 )
-from .field_meta import (
+from webui.base.field_meta import (
     BATCH_COUNT_MAX,
     BATCH_COUNT_MIN,
     BATCH_SEED_MODES,
@@ -45,7 +45,7 @@ from .field_meta import (
     MASK_PIXEL_MAX,
     MASK_PIXEL_MIN,
 )
-from .render_features import (
+from webui.engine.render_features import (
     DUAL_PASS_LATENT_SUFFIX,
     _color_match_source,
     _extra_lora_entries,
@@ -61,8 +61,8 @@ from .render_features import (
     _resolve_repro_flags,
     expand_batch_seeds,
 )
-from .payload_schema import normalize_payload
-from .render_flags import (
+from webui.base.payload_schema import normalize_payload
+from webui.engine.render_flags import (
     _align_h3_dit_quant,
     _align_h3_text_quant,
     _append_supported_flag,
@@ -146,7 +146,7 @@ from .render_flags import (
     recommend_long_video_beats,
     strip_prompt_placeholder_labels,
 )
-from .tela_caps import supports_flag
+from webui.engine.tela_caps import supports_flag
 
 
 

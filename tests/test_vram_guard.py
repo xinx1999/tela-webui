@@ -6,8 +6,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from webui import vram_guard
-from webui.commands import build_render_command, build_upscale_command
+from webui.engine import vram_guard
+from webui.engine.commands import build_render_command, build_upscale_command
 from tests.support import argument_after, arguments_after
 
 
@@ -102,7 +102,7 @@ class VramCommandIntegrationTests(unittest.TestCase):
 
     def test_auto_injects_safe_line_and_low_vram_codec_flags(self) -> None:
         gpu = {"index": 0, "name": "RTX 5060", "total_gb": 8.0, "free_gb": 7.2}
-        with patch("webui.vram_guard.gpu_memory_snapshot", return_value=gpu):
+        with patch("webui.engine.vram_guard.gpu_memory_snapshot", return_value=gpu):
             command, normalized = build_render_command(
                 self.payload, self.settings, self.output_dir / "auto.mp4"
             )
@@ -118,7 +118,7 @@ class VramCommandIntegrationTests(unittest.TestCase):
         gpu = {"index": 0, "name": "RTX 5060", "total_gb": 8.0, "free_gb": 7.2}
         settings = {**self.settings, "vram_budget": "7gb"}
         payload = {**self.payload, "preload_codecs": "on", "qkv_chunk": "256"}
-        with patch("webui.vram_guard.gpu_memory_snapshot", return_value=gpu):
+        with patch("webui.engine.vram_guard.gpu_memory_snapshot", return_value=gpu):
             command, normalized = build_render_command(
                 payload, settings, self.output_dir / "explicit.mp4"
             )
@@ -129,7 +129,7 @@ class VramCommandIntegrationTests(unittest.TestCase):
 
     def test_high_vram_auto_does_not_force_low_vram_flags(self) -> None:
         gpu = {"index": 0, "name": "RTX 4090", "total_gb": 24.0, "free_gb": 22.0}
-        with patch("webui.vram_guard.gpu_memory_snapshot", return_value=gpu):
+        with patch("webui.engine.vram_guard.gpu_memory_snapshot", return_value=gpu):
             command, normalized = build_render_command(
                 self.payload, self.settings, self.output_dir / "high.mp4"
             )
@@ -159,7 +159,7 @@ class VramCommandIntegrationTests(unittest.TestCase):
             "steps": 12,
         }
         for extra in ({}, {"qkv_chunk": "auto"}, {"qkv_chunk": "256"}):
-            with self.subTest(extra=extra), patch("webui.vram_guard.gpu_memory_snapshot", return_value=gpu):
+            with self.subTest(extra=extra), patch("webui.engine.vram_guard.gpu_memory_snapshot", return_value=gpu):
                 command, normalized = build_render_command(
                     {**base, **extra}, self.settings, self.output_dir / "ideogram.png"
                 )
@@ -173,7 +173,7 @@ class VramCommandIntegrationTests(unittest.TestCase):
             "source": str(self.source),
             "upscaler": "relayvsr",
         }
-        with patch("webui.vram_guard.gpu_memory_snapshot", return_value=gpu):
+        with patch("webui.engine.vram_guard.gpu_memory_snapshot", return_value=gpu):
             command, normalized = build_upscale_command(
                 payload, self.settings, self.output_dir / "up.mp4"
             )

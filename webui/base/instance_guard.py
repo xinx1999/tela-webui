@@ -30,7 +30,7 @@ import urllib.error
 import urllib.request
 from typing import Any
 
-from .jobs_data import _pid_alive
+from webui.workspaces.jobs_data import _pid_alive
 
 APP_ID = "tela-webui"
 #: File name of the launcher batch script.  ASCII part only so the match works

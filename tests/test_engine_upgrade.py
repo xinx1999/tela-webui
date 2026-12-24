@@ -7,16 +7,16 @@ import unittest
 import zipfile
 from pathlib import Path
 from unittest.mock import patch
-from webui.engine_upgrade import (
+from webui.engine.engine_upgrade import (
     check_latest,
     select_windows_asset,
 )
-from webui import engine_upgrade
+from webui.engine import engine_upgrade
 
 
 class EngineUpgradeStreamHashTests(unittest.TestCase):
     def test_sha256_file_streams_without_read_bytes(self) -> None:
-        from webui.engine_upgrade import _sha256_file
+        from webui.engine.engine_upgrade import _sha256_file
 
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "archive.zip"
@@ -57,7 +57,7 @@ class EngineUpgradeAssetTests(unittest.TestCase):
             "release_url": "https://example/release",
             "notes": "",
         }
-        with patch("webui.engine_upgrade._fetch_release", return_value=fake_release):
+        with patch("webui.engine.engine_upgrade._fetch_release", return_value=fake_release):
             cu134 = check_latest(driver_version=13000)
             cu128 = check_latest(driver_version=12080)
         self.assertEqual(cu134["asset"], "tela-windows-x86_64-cu134.zip")
@@ -90,8 +90,8 @@ class EngineUpgradeCleanupTests(unittest.TestCase):
         def download(url: str, destination: Path, total: int) -> None:
             shutil.copyfile(self.archive, destination)
 
-        with patch("webui.engine_upgrade._download", side_effect=download), patch(
-            "webui.engine_upgrade.probe_tela_capabilities", **probe_kwargs
+        with patch("webui.engine.engine_upgrade._download", side_effect=download), patch(
+            "webui.engine.engine_upgrade.probe_tela_capabilities", **probe_kwargs
         ):
             engine_upgrade._run("https://example/release.zip", self.sha256, 0, self.root, self.exe)
         return engine_upgrade.status()

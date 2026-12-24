@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-from webui.ai_prompts import (
+from webui.workspaces.ai_prompts import (
     _ai_models_endpoint,
     _extract_ai_models,
     ai_output_language_ok,
@@ -17,13 +17,13 @@ from webui.ai_prompts import (
     parse_ai_prompt_sections,
     split_ai_prompt_beats,
 )
-from webui.core import (
+from webui.base.core import (
     H3_BASIC_SECTIONS,
     H3_PROMPT_MAX_CHARS,
     H3_REFERENCE_SECTIONS,
 )
-from webui.media import build_watermark_filter
-from webui.render_flags import (
+from webui.models.media import build_watermark_filter
+from webui.engine.render_flags import (
     _parse_watermark_options,
     strip_prompt_placeholder_labels,
 )
@@ -44,7 +44,7 @@ from webui.server import (
 )
 
 try:
-    from .support import FFMPEG, MemorySettings, WATERMARK_FONT
+    from webui.support import FFMPEG, MemorySettings, WATERMARK_FONT
 except ImportError:
     from support import FFMPEG, MemorySettings, WATERMARK_FONT
 

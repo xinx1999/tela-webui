@@ -13,8 +13,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from webui import thumbnails
-from webui.core import ApiError
+from webui.models import thumbnails
+from webui.base.core import ApiError
 from webui.server import TelaHTTPServer
 from tests.support import MemorySettings
 
@@ -173,7 +173,7 @@ class ApiEndpointTests(unittest.TestCase):
                 "&preload_codecs=off&qkv_chunk=auto"
                 "&quant=dit%3Dw4a8%20text%3Dw4a8%20vae-video-dec%3Dint8"
             )
-            with patch("webui.vram_guard.gpu_memory_snapshot", return_value=None):
+            with patch("webui.engine.vram_guard.gpu_memory_snapshot", return_value=None):
                 with self._request(port, query) as response:
                     payload = json.loads(response.read().decode("utf-8"))
             # 73 frames at 736x1312 RGB = 202 MiB; safety line adds >= 512 MiB.
@@ -195,7 +195,7 @@ class ApiEndpointTests(unittest.TestCase):
             self.assertEqual(effective["ram_budget"], payload["budget"] or "auto")
             self.assertEqual(effective["ram_budget_source"], payload["budget_source"])
 
-            with patch("webui.vram_guard.gpu_memory_snapshot", return_value=None):
+            with patch("webui.engine.vram_guard.gpu_memory_snapshot", return_value=None):
                 with self._request(port, "/api/system/memory?mode=image&frames=73&width=736&height=1312") as response:
                     image_payload = json.loads(response.read().decode("utf-8"))
             self.assertEqual(image_payload["decode_need_gib"], 0)
@@ -203,7 +203,7 @@ class ApiEndpointTests(unittest.TestCase):
             self.assertFalse(image_payload["traffic_light"]["applicable"])
 
             gpu = {"index": 0, "name": "Test GPU", "total_gb": 8.0, "free_gb": 7.2}
-            with patch("webui.vram_guard.gpu_memory_snapshot", return_value=gpu):
+            with patch("webui.engine.vram_guard.gpu_memory_snapshot", return_value=gpu):
                 with self._request(
                     port,
                     "/api/system/memory?mode=t2va&frames=73&width=736&height=1312&vram_budget=",

@@ -23,9 +23,9 @@ from pathlib import Path
 from typing import Any
 
 try:
-    from .tela_caps import probe_tela_capabilities
+    from webui.engine.tela_caps import probe_tela_capabilities
 except ImportError:
-    from tela_caps import probe_tela_capabilities
+    from webui.engine.tela_caps import probe_tela_capabilities
 
 RELEASE_API = "https://api.github.com/repos/sfumato-ai/tela/releases/latest"
 RELEASES_URL = "https://github.com/sfumato-ai/tela/releases"

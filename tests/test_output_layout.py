@@ -7,19 +7,19 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from webui.canvas import CanvasProjectStore
-from webui.core import (
+from webui.workspaces.canvas import CanvasProjectStore
+from webui.base.core import (
     JOB_ORIGIN_CANVAS,
     JOB_ORIGIN_DRAMA,
     JOB_ORIGIN_STUDIO,
     origin_output_dir,
     settings_output_root,
 )
-from webui.drama import DramaProjectStore, DramaSeriesStore
+from webui.workspaces.drama import DramaProjectStore, DramaSeriesStore
 from webui.server import App, JobManager
 
 try:
-    from .support import MemorySettings
+    from webui.support import MemorySettings
 except ImportError:
     from support import MemorySettings
 

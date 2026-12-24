@@ -9,7 +9,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from .core import (
+from webui.base.core import (
     ApiError,
     CANVAS_PROJECTS_DIR,
     read_json,

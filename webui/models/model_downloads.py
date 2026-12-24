@@ -15,9 +15,9 @@ from pathlib import Path
 from typing import Any
 
 try:
-    from .model_files import read_safetensors_header
+    from webui.models.model_files import read_safetensors_header
 except ImportError:
-    from model_files import read_safetensors_header
+    from webui.models.model_files import read_safetensors_header
 
 
 CATEGORY_DIRS = {

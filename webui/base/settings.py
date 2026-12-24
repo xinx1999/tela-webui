@@ -12,7 +12,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from .core import (
+from webui.base.core import (
     APP_ROOT,
     ApiError,
     BUDGET_RE,
@@ -24,7 +24,7 @@ from .core import (
     shutil_which,
     write_json_atomic,
 )
-from .serve_manager import parse_listen
+from webui.engine.serve_manager import parse_listen
 
 def _validate_budget(value: str) -> bool:
     if value == "auto":

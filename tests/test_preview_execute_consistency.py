@@ -8,17 +8,17 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from webui.commands import (
+from webui.engine.commands import (
     compile_render_plan,
     precheck_render_payload,
     preview_render_command,
 )
-from webui.core import ApiError
-from webui.payload_schema import normalize_payload
+from webui.base.core import ApiError
+from webui.base.payload_schema import normalize_payload
 from webui.server import JobManager
 
 try:
-    from .support import MemorySettings
+    from webui.support import MemorySettings
 except ImportError:
     from support import MemorySettings
 

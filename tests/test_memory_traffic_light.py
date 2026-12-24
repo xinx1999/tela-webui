@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import unittest
 
-from webui import memory_guard
-from webui.memory_guard import GIB, MIB, HostMemory
+from webui.engine import memory_guard
+from webui.engine.memory_guard import GIB, MIB, HostMemory
 
 
 def _snapshot(

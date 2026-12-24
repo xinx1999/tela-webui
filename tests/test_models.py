@@ -5,10 +5,10 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-from webui.models import scan_model_directory
-from webui.model_files import compute_model_readiness
-from webui import tela_pull
-from webui.tela_caps import (
+from webui.models.models import scan_model_directory
+from webui.models.model_files import compute_model_readiness
+from webui.engine import tela_pull
+from webui.engine.tela_caps import (
     derive_capabilities,
     parse_version,
     supports_capability,
@@ -17,7 +17,7 @@ from webui.tela_caps import (
 )
 
 try:
-    from .support import MemorySettings
+    from webui.support import MemorySettings
 except ImportError:
     from support import MemorySettings
 
@@ -68,7 +68,7 @@ class ModelScanTests(unittest.TestCase):
             )
 
     def test_probe_gpus_stops_after_first_missing_device(self) -> None:
-        from webui.models import ModelInspector
+        from webui.models.models import ModelInspector
 
         inspector = ModelInspector(MemorySettings({"models_dir": "", "tela_path": "", "offline": True}))
         probed: list[int] = []
@@ -84,7 +84,7 @@ class ModelScanTests(unittest.TestCase):
                 }
             }
 
-        with patch("webui.models.run_doctor_json", side_effect=fake_doctor):
+        with patch("webui.models.models.run_doctor_json", side_effect=fake_doctor):
             devices = inspector._probe_gpus(
                 Path("tela.exe"),
                 {"models_dir": "", "output_dir": "", "offline": True},
@@ -107,7 +107,7 @@ class ModelScanTests(unittest.TestCase):
                 }
             }
 
-        with patch("webui.models.run_doctor_json", side_effect=two_gpu_doctor):
+        with patch("webui.models.models.run_doctor_json", side_effect=two_gpu_doctor):
             devices = inspector._probe_gpus(
                 Path("tela.exe"),
                 {"models_dir": "", "output_dir": "", "offline": True},

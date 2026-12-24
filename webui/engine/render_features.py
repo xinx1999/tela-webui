@@ -12,15 +12,15 @@ import secrets
 from pathlib import Path
 from typing import Any
 
-from .core import (
+from webui.base.core import (
     ApiError,
     H3_MAX_SINGLE_PASS_FRAMES,
     H3_REF2VA_SWAP_LORA,
     SAMPLERS,
     UPSCALE_IMAGE_EXTENSIONS,
 )
-from .field_meta import BATCH_COUNT_MAX, BATCH_COUNT_MIN, BATCH_SEED_MODES, LORA_MODES
-from .render_flags import (
+from webui.base.field_meta import BATCH_COUNT_MAX, BATCH_COUNT_MIN, BATCH_SEED_MODES, LORA_MODES
+from webui.engine.render_flags import (
     _find_in_models,
     _parse_decode,
     _parse_float_in_range,
@@ -31,7 +31,7 @@ from .render_flags import (
     _parse_step_number,
     _payload_bool,
 )
-from .tela_caps import supports_flag
+from webui.engine.tela_caps import supports_flag
 
 DUAL_PASS_LATENT_SUFFIX = "_p1_latent.safetensors"
 

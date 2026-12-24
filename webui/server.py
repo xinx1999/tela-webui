@@ -35,54 +35,41 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable
 
-try:
-    from .model_files import (
-        checkpoint_mode_check,
-        compute_model_readiness,
-        inspect_model_entry,
-    )
-    from .model_downloads import ModelDownloadManager
-    from .engine_upgrade import check_latest, compare, start_upgrade, status as upgrade_status
-    from . import tela_pull
-    from .tela_caps import (
-        derive_capabilities,
-        probe_tela_capabilities,
-        supports_flag,
-    )
-    from .tela_hud import TelaHudParser, should_replace_hud_frame, split_hud_row
-    from .tela_runtime import prepare_tela_command
-    from .events import EventBus, format_sse
-except ImportError:
-    from model_files import (
-        checkpoint_mode_check,
-        compute_model_readiness,
-        inspect_model_entry,
-    )
-    from model_downloads import ModelDownloadManager
-    from engine_upgrade import check_latest, compare, start_upgrade, status as upgrade_status
-    import tela_pull
-    from tela_caps import (
-        derive_capabilities,
-        probe_tela_capabilities,
-        supports_flag,
-    )
-    from tela_hud import TelaHudParser, should_replace_hud_frame, split_hud_row
-    from tela_runtime import prepare_tela_command
-    from events import EventBus, format_sse
+from webui.models.model_files import (
+    checkpoint_mode_check,
+    compute_model_readiness,
+    inspect_model_entry,
+)
+from webui.models.model_downloads import ModelDownloadManager
+from webui.engine.engine_upgrade import (
+    check_latest,
+    compare,
+    start_upgrade,
+    status as upgrade_status,
+)
+from webui.engine import tela_pull
+from webui.engine.tela_caps import (
+    derive_capabilities,
+    probe_tela_capabilities,
+    supports_flag,
+)
+from webui.engine.tela_hud import TelaHudParser, should_replace_hud_frame, split_hud_row
+from webui.engine.tela_runtime import prepare_tela_command
+from webui.base.events import EventBus, format_sse
 
 
 # Core modules used by the server; tests import shared helpers from their own modules.
-from . import media as _media_module
-from .serve_manager import ServeManager, terminate_tela_pid
-from . import instance_guard
-from . import thumbnails
-from .settings import (
+from webui.models import media as _media_module
+from webui.engine.serve_manager import ServeManager, terminate_tela_pid
+from webui.base import instance_guard
+from webui.models import thumbnails
+from webui.base.settings import (
     browse_paths,
     SettingsStore,
     _ai_settings_from_payload,
 )
-from .models import tela_environment, ModelInspector
-from .jobs_data import (
+from webui.models.models import tela_environment, ModelInspector
+from webui.workspaces.jobs_data import (
     public_job,
     _job_basename,
     _job_workflow_id,
@@ -95,7 +82,7 @@ from .jobs_data import (
     _pid_alive,
     _query_gpu_memory_used_mb,
 )
-from .media import (
+from webui.models.media import (
     _find_ffmpeg,
     _find_ffprobe,
     color_match_image,
@@ -103,7 +90,7 @@ from .media import (
     split_video_chunks,
     concat_video_chunks,
 )
-from .core import (
+from webui.base.core import (
     APP_ROOT,
     STATIC_DIR,
     DATA_DIR,
@@ -131,7 +118,7 @@ from .core import (
     all_origin_output_dirs,
     settings_output_root,
 )
-from .ai_prompts import (
+from webui.workspaces.ai_prompts import (
     call_ai_chat,
     fetch_ai_models,
     clean_ai_prompt,
@@ -142,27 +129,27 @@ from .ai_prompts import (
     normalize_explicit_ai_segments,
     build_ai_prompt_messages,
 )
-from .llm_vram import (
+from webui.engine.llm_vram import (
     auto_unload_local_llms,
     status_local_llms,
     unload_local_llms,
 )
-from .canvas import CanvasProjectStore
-from .drama import (
+from webui.workspaces.canvas import CanvasProjectStore
+from webui.workspaces.drama import (
     _drama_text,
     _extract_json_array,
     _normalize_ai_storyboard,
     DramaProjectStore,
     DramaSeriesStore,
 )
-from .render_flags import (
+from webui.engine.render_flags import (
     parse_presets,
     _payload_bool,
     diagnose_job_error,
     command_display,
     _resolve_file_payload,
 )
-from .refmods import (
+from webui.models.refmods import (
     refmods_directory,
     inspect_refmod,
     rewrite_refmod_metadata,
@@ -172,7 +159,7 @@ from .refmods import (
     _parse_retention,
     build_refmod_command,
 )
-from .commands import (
+from webui.engine.commands import (
     BATCH_SEED_MODES,
     expand_batch_seeds,
     _color_match_source,
@@ -188,10 +175,10 @@ from .commands import (
     preview_render_command,
     _upscale_payload_from_params,
 )
-from .field_meta import BATCH_COUNT_MAX, BATCH_COUNT_MIN, payload_meta
-from .payload_schema import normalize_payload, payload_kind
-from . import memory_guard
-from . import vram_guard
+from webui.base.field_meta import BATCH_COUNT_MAX, BATCH_COUNT_MIN, payload_meta
+from webui.base.payload_schema import normalize_payload, payload_kind
+from webui.engine import memory_guard
+from webui.engine import vram_guard
 
 
 # 「清理素材缓存」只在素材类文件里挑选候选，绝不触碰任务输出本体、

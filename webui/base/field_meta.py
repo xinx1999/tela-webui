@@ -36,7 +36,7 @@ SPARK_MIN_ROWS_RANGE = (0, 1_000_000)
 
 def payload_meta() -> dict[str, Any]:
     """Option enums, UI labels and numeric limits consumed by the frontend."""
-    from .core import SAMPLERS  # local import avoids a module cycle
+    from webui.base.core import SAMPLERS  # local import avoids a module cycle
 
     return {
         "version": 1,

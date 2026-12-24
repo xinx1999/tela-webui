@@ -29,7 +29,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from .core import ApiError, DATA_DIR
+from webui.base.core import ApiError, DATA_DIR
 
 THUMB_CACHE_DIR = DATA_DIR / "thumb_cache"
 MAX_CACHE_FILES = 1500

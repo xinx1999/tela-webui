@@ -11,8 +11,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from webui.core import ApiError
-from webui.serve_manager import (
+from webui.base.core import ApiError
+from webui.engine.serve_manager import (
     ALLOWED_PROXY_PREFIXES,
     ServeManager,
     build_serve_command,
@@ -165,7 +165,7 @@ class ServeAdoptionTests(unittest.TestCase):
         health = {"ok": True, "abi_version": 5, "version": "0.5.26"}
         with patch.object(self.manager, "_probe_tela_health", return_value=health), \
                 patch.object(self.manager, "_request", return_value=(200, json.dumps(health).encode(), "application/json")), \
-                patch("webui.serve_manager.subprocess.Popen", side_effect=AssertionError("must not spawn")):
+                patch("webui.engine.serve_manager.subprocess.Popen", side_effect=AssertionError("must not spawn")):
             status = self.manager.start()
         self.assertTrue(status["running"])
         self.assertTrue(status["adopted"])
@@ -173,9 +173,9 @@ class ServeAdoptionTests(unittest.TestCase):
         self.assertEqual(status["health"]["abi_version"], 5)
         self.assertEqual(status["listen"], "127.0.0.1:8765")
 
-        with patch("webui.serve_manager._listening_pid", return_value=4321) as find_pid, \
-                patch("webui.serve_manager._is_tela_process", return_value=True), \
-                patch("webui.serve_manager.os.kill") as kill:
+        with patch("webui.engine.serve_manager._listening_pid", return_value=4321) as find_pid, \
+                patch("webui.engine.serve_manager._is_tela_process", return_value=True), \
+                patch("webui.engine.serve_manager.os.kill") as kill:
             stopped = self.manager.stop()
         find_pid.assert_called_once_with(8765)
         self.assertEqual(kill.call_args[0][0], 4321)
@@ -192,7 +192,7 @@ class ServeAdoptionTests(unittest.TestCase):
         health = {"ok": True, "abi_version": 5}
         with patch.object(self.manager, "_probe_tela_health", return_value=None), \
                 patch.object(self.manager, "_request", return_value=(200, json.dumps(health).encode(), "application/json")), \
-                patch("webui.serve_manager.subprocess.Popen", return_value=FakeProcess()) as popen:
+                patch("webui.engine.serve_manager.subprocess.Popen", return_value=FakeProcess()) as popen:
             status = self.manager.start()
         popen.assert_called_once()
         self.assertTrue(status["running"])
@@ -202,9 +202,9 @@ class ServeAdoptionTests(unittest.TestCase):
     def test_stop_adopted_refuses_unverified_process(self) -> None:
         self.manager._adopted = True
         self.manager._listen = "127.0.0.1:8765"
-        with patch("webui.serve_manager._listening_pid", return_value=999), \
-                patch("webui.serve_manager._is_tela_process", return_value=False), \
-                patch("webui.serve_manager.os.kill") as kill:
+        with patch("webui.engine.serve_manager._listening_pid", return_value=999), \
+                patch("webui.engine.serve_manager._is_tela_process", return_value=False), \
+                patch("webui.engine.serve_manager.os.kill") as kill:
             with self.assertRaises(ApiError) as context:
                 self.manager.stop()
         self.assertIn("无法结束", str(context.exception))
@@ -227,7 +227,7 @@ class ServeAdoptionTests(unittest.TestCase):
     def test_proxy_works_for_adopted_serve(self) -> None:
         self.manager._listen = "127.0.0.1:8765"
         self.manager._adopted = True
-        with patch("webui.serve_manager.urllib.request.urlopen") as urlopen:
+        with patch("webui.engine.serve_manager.urllib.request.urlopen") as urlopen:
             urlopen.return_value.__enter__.return_value.status = 200
             urlopen.return_value.__enter__.return_value.read.return_value = b"{}"
             urlopen.return_value.__enter__.return_value.headers.get.return_value = "application/json"
@@ -238,9 +238,9 @@ class ServeAdoptionTests(unittest.TestCase):
     def test_cleanup_orphan_stops_leftover_tela_serve(self) -> None:
         health = {"ok": True, "abi_version": 5}
         with patch.object(self.manager, "_probe_tela_health", side_effect=[health, None]), \
-                patch("webui.serve_manager._listening_pid", return_value=4321) as find_pid, \
-                patch("webui.serve_manager._is_tela_process", return_value=True), \
-                patch("webui.serve_manager.os.kill") as kill:
+                patch("webui.engine.serve_manager._listening_pid", return_value=4321) as find_pid, \
+                patch("webui.engine.serve_manager._is_tela_process", return_value=True), \
+                patch("webui.engine.serve_manager.os.kill") as kill:
             result = self.manager.cleanup_orphan()
         find_pid.assert_called_once_with(8765)
         kill.assert_called_once_with(4321, signal.SIGTERM)
@@ -253,7 +253,7 @@ class ServeAdoptionTests(unittest.TestCase):
                 return None
 
         with patch.object(self.manager, "_probe_tela_health", return_value=None), \
-                patch("webui.serve_manager.subprocess.Popen", return_value=FakeProcess()) as popen:
+                patch("webui.engine.serve_manager.subprocess.Popen", return_value=FakeProcess()) as popen:
             status = self.manager.start()
         popen.assert_called_once()
         self.assertFalse(status["adopted"])
@@ -261,8 +261,8 @@ class ServeAdoptionTests(unittest.TestCase):
 
     def test_cleanup_orphan_skips_when_no_serve(self) -> None:
         with patch.object(self.manager, "_probe_tela_health", return_value=None), \
-                patch("webui.serve_manager._listening_pid") as find_pid, \
-                patch("webui.serve_manager.os.kill") as kill:
+                patch("webui.engine.serve_manager._listening_pid") as find_pid, \
+                patch("webui.engine.serve_manager.os.kill") as kill:
             result = self.manager.cleanup_orphan()
         find_pid.assert_not_called()
         kill.assert_not_called()
@@ -271,9 +271,9 @@ class ServeAdoptionTests(unittest.TestCase):
     def test_cleanup_orphan_refuses_unverified_process(self) -> None:
         health = {"ok": True, "abi_version": 5}
         with patch.object(self.manager, "_probe_tela_health", return_value=health), \
-                patch("webui.serve_manager._listening_pid", return_value=999), \
-                patch("webui.serve_manager._is_tela_process", return_value=False), \
-                patch("webui.serve_manager.os.kill") as kill:
+                patch("webui.engine.serve_manager._listening_pid", return_value=999), \
+                patch("webui.engine.serve_manager._is_tela_process", return_value=False), \
+                patch("webui.engine.serve_manager.os.kill") as kill:
             result = self.manager.cleanup_orphan()
         kill.assert_not_called()
         self.assertEqual(result, {"stopped": False, "reason": "unverified_process"})
@@ -282,9 +282,9 @@ class ServeAdoptionTests(unittest.TestCase):
         health = {"ok": True, "abi_version": 5}
         self.manager.settings["serve_api_key"] = "new-key"
         with patch.object(self.manager, "_probe_tela_health", side_effect=[None, health, None]) as probe, \
-                patch("webui.serve_manager._listening_pid", return_value=555), \
-                patch("webui.serve_manager._is_tela_process", return_value=True), \
-                patch("webui.serve_manager.os.kill") as kill:
+                patch("webui.engine.serve_manager._listening_pid", return_value=555), \
+                patch("webui.engine.serve_manager._is_tela_process", return_value=True), \
+                patch("webui.engine.serve_manager.os.kill") as kill:
             result = self.manager.cleanup_orphan()
         self.assertEqual(probe.call_args_list[0][0], ("127.0.0.1:8765", "new-key"))
         self.assertEqual(probe.call_args_list[1][0], ("127.0.0.1:8765",))
@@ -294,14 +294,14 @@ class ServeAdoptionTests(unittest.TestCase):
 
 class TerminateTelaPidTests(unittest.TestCase):
     def test_terminates_only_confirmed_tela_process(self) -> None:
-        with patch("webui.serve_manager._is_tela_process", return_value=True), \
-                patch("webui.serve_manager.os.kill") as kill:
+        with patch("webui.engine.serve_manager._is_tela_process", return_value=True), \
+                patch("webui.engine.serve_manager.os.kill") as kill:
             self.assertTrue(terminate_tela_pid(6488))
         kill.assert_called_once_with(6488, signal.SIGTERM)
 
     def test_refuses_non_tela_and_invalid_pid(self) -> None:
-        with patch("webui.serve_manager._is_tela_process", return_value=False), \
-                patch("webui.serve_manager.os.kill") as kill:
+        with patch("webui.engine.serve_manager._is_tela_process", return_value=False), \
+                patch("webui.engine.serve_manager.os.kill") as kill:
             self.assertFalse(terminate_tela_pid(999))
             self.assertFalse(terminate_tela_pid("abc"))
             self.assertFalse(terminate_tela_pid(0))
@@ -475,7 +475,7 @@ class FreeAllVramTests(unittest.TestCase):
                     else b'{"ok":true,"vram_free_mb":7100}')
             return io.BytesIO(body)
 
-        with patch("webui.serve_manager.urllib.request.urlopen", side_effect=fake_urlopen):
+        with patch("webui.engine.serve_manager.urllib.request.urlopen", side_effect=fake_urlopen):
             result = manager.free_if_listening()
         self.assertEqual(calls, ["http://127.0.0.1:8765/health", "http://127.0.0.1:8765/free"])
         self.assertEqual(result["vram_free_mb"], 7100)
@@ -488,7 +488,7 @@ class FreeAllVramTests(unittest.TestCase):
         def fake_urlopen(request, timeout=None):
             return io.BytesIO(b'{"ok":true}')  # no abi_version -> not tela serve
 
-        with patch("webui.serve_manager.urllib.request.urlopen", side_effect=fake_urlopen):
+        with patch("webui.engine.serve_manager.urllib.request.urlopen", side_effect=fake_urlopen):
             result = manager.free_if_listening()
         self.assertIsNone(result)
 

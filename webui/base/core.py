@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-WEBUI_DIR = Path(__file__).resolve().parent
+WEBUI_DIR = Path(__file__).resolve().parents[1]
 
 APP_ROOT = WEBUI_DIR.parent
 

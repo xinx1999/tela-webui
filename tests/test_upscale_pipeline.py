@@ -19,7 +19,7 @@ from webui.server import (
 )
 
 try:
-    from .support import MemorySettings
+    from webui.support import MemorySettings
 except ImportError:
     from support import MemorySettings
 
@@ -128,7 +128,7 @@ class UpscalePipelineTests(unittest.TestCase):
             "watermark_enabled": False,
         }
         with patch(
-            "webui.commands.vram_guard.resolve_vram_plan",
+            "webui.engine.commands.vram_guard.resolve_vram_plan",
             return_value={
                 "budget": "5gb",
                 "source": "auto_safe",

@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-from webui.render_flags import (
+from webui.engine.render_flags import (
     _parse_controlnet,
     estimate_render_metrics,
 )
@@ -15,10 +15,10 @@ from webui.server import (
     build_render_command,
     diagnose_job_error,
 )
-from webui.settings import _validate_budget
+from webui.base.settings import _validate_budget
 
 try:
-    from .support import argument_after, arguments_after
+    from webui.support import argument_after, arguments_after
 except ImportError:
     from support import argument_after, arguments_after
 
@@ -157,7 +157,7 @@ class RenderCommandTests(unittest.TestCase):
         )
 
     def test_prequantized_checkpoint_aligns_dit_quant(self) -> None:
-        from webui.render_flags import _align_h3_dit_quant
+        from webui.engine.render_flags import _align_h3_dit_quant
 
         self.assertEqual(
             _align_h3_dit_quant(["dit=int8", "text=int8"], "x/nvfp4.safetensors"),
@@ -198,8 +198,8 @@ class RenderCommandTests(unittest.TestCase):
         )
 
     def test_auto_ram_budget_never_caps_and_explicit_is_respected(self) -> None:
-        from webui.commands import _effective_ram_budget, resolve_ram_budget
-        from webui.memory_guard import GIB, HostMemory
+        from webui.engine.commands import _effective_ram_budget, resolve_ram_budget
+        from webui.engine.memory_guard import GIB, HostMemory
 
         self.assertEqual(_effective_ram_budget("4gb"), "4gb")
         self.assertEqual(resolve_ram_budget("4gb"), ("4gb", "explicit"))
@@ -207,11 +207,11 @@ class RenderCommandTests(unittest.TestCase):
         tight = HostMemory(16 * GIB, 1 * GIB, 26 * GIB, 1 * GIB, 2 * GIB, 0, None)
         # Auto never injects a budget even when headroom is tight: a cap would
         # clamp Tela to "budget - own committed memory" and fail final decode.
-        with patch("webui.memory_guard.host_memory_snapshot", return_value=healthy):
+        with patch("webui.engine.memory_guard.host_memory_snapshot", return_value=healthy):
             self.assertEqual(_effective_ram_budget(""), "")
             self.assertEqual(_effective_ram_budget("auto"), "")
             self.assertEqual(resolve_ram_budget(""), ("", "auto"))
-        with patch("webui.memory_guard.host_memory_snapshot", return_value=tight):
+        with patch("webui.engine.memory_guard.host_memory_snapshot", return_value=tight):
             self.assertEqual(_effective_ram_budget(""), "")
             self.assertEqual(_effective_ram_budget("auto"), "")
             self.assertEqual(resolve_ram_budget("auto"), ("", "auto"))
@@ -228,7 +228,7 @@ class RenderCommandTests(unittest.TestCase):
             "cfg": 1.0,
             "seed": -1,
         }
-        with patch("webui.memory_guard.host_memory_snapshot", return_value=tight):
+        with patch("webui.engine.memory_guard.host_memory_snapshot", return_value=tight):
             command, _normalized = build_render_command(
                 payload, self.settings, self.output_dir / "ram_tight.mp4"
             )

@@ -451,7 +451,7 @@ python3 webui/server.py --open
 | `output/drama/` | 短剧 | 逐镜单镜 mp4、整集 final mp4、短剧采纳素材 |
 | `output/canvas/` | 无限画布 | 画布节点内生成的图片 / 视频 |
 
-每个任务还会在同一分类目录保存 `.log` 日志、`.meta.json` 参数快照与 `.storyboard.json`，两阶段超分的 `*_stage1` 临时文件也放在这里。媒体通过 `/api/output/<分类>/<文件名>` 预览，旧的 `/api/uploads/<文件名>` 对历史素材保持兼容。手动上传的素材仍放在 `webui/data/uploads/`，与生成输出互不混淆。作品库仍按「创作台 / 短剧」归类展示，画布产物归到创作台展示但落盘在 `canvas/`。
+每个任务还会在同一分类目录保存 `.log` 日志、`.meta.json` 参数快照与 `.storyboard.json`，两阶段超分的 `*_stage1` 临时文件也放在这里。媒体通过 `/api/output/<分类>/<文件名>` 预览，旧的 `/api/uploads/<文件名>` 对历史素材保持兼容。手动上传的素材仍放在 `webui/data/uploads/`，与生成输出互不混淆。作品库按「全部作品 / 创作台 / 画布 / 短剧」归类展示，与各来源的落盘目录一一对应。
 
 ### 作品库删除联动
 
@@ -653,23 +653,37 @@ tela-webui/
 ├─ docs/screenshots/        # 界面截图
 ├─ tests/                   # Python 后端单元测试
 └─ webui/
-   ├─ server.py                # HTTP 服务、串行任务队列、请求处理与删除联动
-   ├─ commands.py              # 渲染 / 超分命令构建、预检规则
-   ├─ render_flags.py          # 声明式 CLI 参数表、超分/续写/步数等归一化
-   ├─ media.py                 # ffmpeg/ffprobe、抽帧、水印、长视频分块与拼接
-   ├─ core.py                  # 常量、错误类型、JSON/路径工具、输出分类目录
-   ├─ settings.py              # 配置读写与校验
-   ├─ models.py                # 模型扫描、doctor 与环境探测
-   ├─ jobs_data.py             # 任务序列化、来源分类与进程查询
-   ├─ drama.py                 # 短剧项目 / 系列存储、镜头指纹与渲染队列
-   ├─ canvas.py                # 无限画布项目存储与校验
-   ├─ refmods.py               # RefMod 扫描、烘焙与元数据
-   ├─ ai_prompts.py            # AI 提示词生成、校验与重试
-   ├─ llm_vram.py              # 本地 LLM（Ollama / LM Studio）显存探测与卸载
-   ├─ events.py                # SSE EventBus 与帧编码
-   ├─ tela_caps.py             # Tela 能力探测与版本门控
-   ├─ tela_hud.py              # 采样 HUD ANSI 解析
-   ├─ tela_runtime.py          # 非 ASCII 路径 / 提示词 staging
+   ├─ server.py                # 唯一保留在根目录的 py：启动入口、HTTP 服务、串行任务队列、请求处理与删除联动
+   ├─ base/                    # 基础配置与通用工具
+   │  ├─ core.py               # 常量、错误类型、JSON/路径工具、输出分类目录
+   │  ├─ settings.py           # 配置读写与校验
+   │  ├─ payload_schema.py     # 任务载荷字段白名单与归一化
+   │  ├─ field_meta.py         # 前端字段元数据与枚举契约
+   │  ├─ events.py             # SSE EventBus 与帧编码
+   │  └─ instance_guard.py     # 单实例端口锁与占用保护
+   ├─ engine/                  # 渲染编译、参数规则与 Tela 运行时
+   │  ├─ commands.py           # 渲染 / 超分命令构建、预检规则
+   │  ├─ render_flags.py       # 声明式 CLI 参数表、超分/续写/步数等归一化
+   │  ├─ render_features.py    # 高级渲染特性参数组装
+   │  ├─ memory_guard.py / vram_guard.py / llm_vram.py  # 内存/显存护栏与本地 LLM 显存卸载
+   │  ├─ tela_caps.py          # Tela 能力探测与版本门控
+   │  ├─ tela_hud.py           # 采样 HUD ANSI 解析
+   │  ├─ tela_runtime.py       # 非 ASCII 路径 / 提示词 staging
+   │  ├─ tela_pull.py          # Tela 模型/权重拉取
+   │  ├─ engine_upgrade.py     # 引擎在线升级与校验
+   │  └─ serve_manager.py      # Tela serve 常驻进程生命周期管理
+   ├─ models/                  # 模型扫描、下载与媒体处理
+   │  ├─ models.py             # 模型扫描、doctor 与环境探测
+   │  ├─ model_files.py        # 模型文件头检查与工作流就绪度
+   │  ├─ model_downloads.py    # 模型下载任务管理
+   │  ├─ refmods.py            # RefMod 扫描、烘焙与元数据
+   │  ├─ media.py              # ffmpeg/ffprobe、抽帧、水印、长视频分块与拼接
+   │  └─ thumbnails.py         # 缩略图生成与缓存
+   ├─ workspaces/              # 画布、短剧、AI 提示词与任务列表数据
+   │  ├─ canvas.py             # 无限画布项目存储与校验
+   │  ├─ drama.py              # 短剧项目 / 系列存储、镜头指纹与渲染队列
+   │  ├─ ai_prompts.py         # AI 提示词生成、校验与重试
+   │  └─ jobs_data.py          # 任务序列化、来源分类与进程查询
    ├─ frontend/                # React + Vite 源码与前端测试（tests/）
    ├─ static/                  # 构建产物，由后端托管
    └─ data/                    # 运行时数据（.gitignore，不入库）

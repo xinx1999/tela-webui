@@ -101,13 +101,13 @@ class DramaProjectTests(unittest.TestCase):
             self.assertEqual(legacy["chained_upscale"]["scale"], "2")
 
     def test_update_holds_store_lock_during_read_and_normalize(self) -> None:
-        from webui import drama as drama_module
+        from webui.workspaces import drama as drama_module
 
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             cases = (
-                (DramaProjectStore(root / "projects"), "webui.drama._normalize_drama_project", {"title": "ep"}),
-                (DramaSeriesStore(root / "series"), "webui.drama._normalize_drama_series", {"title": "show"}),
+                (DramaProjectStore(root / "projects"), "webui.workspaces.drama._normalize_drama_project", {"title": "ep"}),
+                (DramaSeriesStore(root / "series"), "webui.workspaces.drama._normalize_drama_series", {"title": "show"}),
             )
             for store, target, seed in cases:
                 record = store.create(seed)
@@ -182,7 +182,7 @@ class DramaSeriesTests(unittest.TestCase):
             self.assertTrue(store.delete(created["id"])["ok"])
 
     def test_project_normalize_accepts_series_id_and_legacy_without_it(self) -> None:
-        from webui.drama import _normalize_drama_project, _normalize_drama_series
+        from webui.workspaces.drama import _normalize_drama_project, _normalize_drama_series
 
         series = _normalize_drama_series({"title": "剧名"})
         linked = _normalize_drama_project({"title": "剧名·第一集", "series_id": series["id"]})
@@ -201,7 +201,7 @@ class DramaSeriesTests(unittest.TestCase):
 
 class PreflightAggregationTests(unittest.TestCase):
     def test_chained_upscale_requires_a_model_when_enabled(self) -> None:
-        from webui.drama import validate_drama_project
+        from webui.workspaces.drama import validate_drama_project
 
         base = {
             "model": {"checkpoint": "m.safetensors"},
@@ -229,7 +229,7 @@ class PreflightAggregationTests(unittest.TestCase):
         self.assertTrue(off["ok"], off["errors"])
 
     def test_missing_refs_are_aggregated_not_repeated_per_shot(self) -> None:
-        from webui.drama import validate_drama_project
+        from webui.workspaces.drama import validate_drama_project
 
         project = {
             "model": {"checkpoint": "m.safetensors"},
@@ -371,7 +371,7 @@ class PerShotRenderFieldTests(unittest.TestCase):
 
 class KeyframeFieldTests(unittest.TestCase):
     def test_project_store_keeps_keyframe_fields(self) -> None:
-        from webui.drama import _drama_shot
+        from webui.workspaces.drama import _drama_shot
 
         shot = _drama_shot({
             "prompt": "特写",

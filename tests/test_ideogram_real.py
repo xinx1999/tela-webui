@@ -3,8 +3,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from webui.commands import build_render_command
-from webui.tela_caps import BASELINE_RENDER_FLAGS, derive_capabilities, supports_flag
+from webui.engine.commands import build_render_command
+from webui.engine.tela_caps import BASELINE_RENDER_FLAGS, derive_capabilities, supports_flag
 
 
 def argument_after(command: list[str], flag: str) -> str | None:

@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from .core import (
+from webui.base.core import (
     ALLOWED_EXTENSIONS,
     APP_ROOT,
     ApiError,
@@ -40,8 +40,13 @@ from .core import (
     _upscaler_family,
     write_json_atomic,
 )
-from .field_meta import COLOR_MATCH_MODES, LATENT_UPSCALER_MODES, MASK_PIXEL_MAX, MASK_PIXEL_MIN
-from .tela_caps import supports_flag
+from webui.base.field_meta import (
+    COLOR_MATCH_MODES,
+    LATENT_UPSCALER_MODES,
+    MASK_PIXEL_MAX,
+    MASK_PIXEL_MIN,
+)
+from webui.engine.tela_caps import supports_flag
 
 def align_frames_up(value: int) -> int:
     if value <= 5:

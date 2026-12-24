@@ -8,13 +8,13 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from webui import tela_runtime
-from webui.commands import (
+from webui.engine import tela_runtime
+from webui.engine.commands import (
     _metadata_estimate_chars,
     _resolve_metadata_mode,
     build_render_command,
 )
-from webui.render_flags import diagnose_job_error
+from webui.engine.render_flags import diagnose_job_error
 from tests.support import argument_after
 
 
@@ -117,7 +117,7 @@ class MetadataSidecarTests(unittest.TestCase):
         self.assertGreater(shots, short)
 
     def test_windows_long_prompt_auto_switches_to_sidecar(self) -> None:
-        with patch("webui.commands._is_windows_host", return_value=True):
+        with patch("webui.engine.commands._is_windows_host", return_value=True):
             mode, warning = _resolve_metadata_mode(
                 "",
                 mode="t2va",
@@ -131,7 +131,7 @@ class MetadataSidecarTests(unittest.TestCase):
         self.assertIn("WinError 206", warning)
 
     def test_explicit_or_non_windows_metadata_is_untouched(self) -> None:
-        with patch("webui.commands._is_windows_host", return_value=True):
+        with patch("webui.engine.commands._is_windows_host", return_value=True):
             mode, warning = _resolve_metadata_mode(
                 "embed",
                 mode="t2va",
@@ -142,7 +142,7 @@ class MetadataSidecarTests(unittest.TestCase):
             )
         self.assertEqual(mode, "embed")
         self.assertEqual(warning, "")
-        with patch("webui.commands._is_windows_host", return_value=False):
+        with patch("webui.engine.commands._is_windows_host", return_value=False):
             mode, warning = _resolve_metadata_mode(
                 "",
                 mode="t2va",
@@ -182,7 +182,7 @@ class MetadataSidecarTests(unittest.TestCase):
                 "cfg": 1.0,
                 "seed": 42,
             }
-            with patch("webui.commands._is_windows_host", return_value=True):
+            with patch("webui.engine.commands._is_windows_host", return_value=True):
                 command, normalized = build_render_command(
                     payload, settings, root / "long.mp4"
                 )

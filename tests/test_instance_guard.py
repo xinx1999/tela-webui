@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from webui import instance_guard
+from webui.base import instance_guard
 from webui.server import TelaHTTPServer
 
 

@@ -16,7 +16,7 @@ from webui.server import (
 )
 
 try:
-    from .support import MemorySettings
+    from webui.support import MemorySettings
 except ImportError:
     from support import MemorySettings
 
@@ -26,7 +26,7 @@ class ApiKeySecurityTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.root = Path(self.temporary.name)
         self.settings_file = self.root / "settings.json"
-        self.patcher = patch("webui.settings.SETTINGS_FILE", self.settings_file)
+        self.patcher = patch("webui.base.settings.SETTINGS_FILE", self.settings_file)
         self.patcher.start()
         self.store = SettingsStore()
 
@@ -154,7 +154,7 @@ class PowerAndNotifySettingsTests(unittest.TestCase):
         settings_file = self.root / "settings.json"
         tela = self.root / "tela.exe"
         tela.write_bytes(b"fake")
-        with patch("webui.settings.SETTINGS_FILE", settings_file):
+        with patch("webui.base.settings.SETTINGS_FILE", settings_file):
             store = SettingsStore()
             store.update({"tela_path": str(tela), "models_dir": str(self.root / "models"),
                           "output_dir": str(self.root / "outputs")})
@@ -172,7 +172,7 @@ class PowerAndNotifySettingsTests(unittest.TestCase):
 
 class LocalLlmVramTests(unittest.TestCase):
     def test_normalize_and_parse_helpers(self) -> None:
-        from webui.llm_vram import (
+        from webui.engine.llm_vram import (
             is_local_url,
             normalize_service_base,
             parse_lmstudio_models,
@@ -208,7 +208,7 @@ class LocalLlmVramTests(unittest.TestCase):
         self.assertTrue(models[2]["loaded"])
 
     def test_status_detects_ollama_and_lmstudio(self) -> None:
-        from webui.llm_vram import status_local_llms
+        from webui.engine.llm_vram import status_local_llms
 
         def fake_http(method, url, payload=None, *, timeout=1.2):
             if url == "http://127.0.0.1:11434/api/ps":
@@ -217,7 +217,7 @@ class LocalLlmVramTests(unittest.TestCase):
                 return {"models": [{"key": "lm/model", "loaded_instances": [{"id": "i1"}]}]}
             raise OSError("connection refused")
 
-        with patch("webui.llm_vram._http_json", side_effect=fake_http):
+        with patch("webui.engine.llm_vram._http_json", side_effect=fake_http):
             data = status_local_llms({"ai_base_url": "http://127.0.0.1:3425/v1"})
         self.assertTrue(data["ok"])
         self.assertEqual(data["loaded_count"], 2)
@@ -228,7 +228,7 @@ class LocalLlmVramTests(unittest.TestCase):
         self.assertEqual(lmstudio["loaded"][0]["name"], "lm/model")
 
     def test_unload_ollama_posts_keep_alive_zero(self) -> None:
-        from webui.llm_vram import unload_local_llms
+        from webui.engine.llm_vram import unload_local_llms
 
         calls = []
 
@@ -240,8 +240,8 @@ class LocalLlmVramTests(unittest.TestCase):
                 return {"done": True}
             raise OSError("connection refused")
 
-        with patch("webui.llm_vram._http_json", side_effect=fake_http), patch(
-            "webui.llm_vram.shutil.which", return_value=None
+        with patch("webui.engine.llm_vram._http_json", side_effect=fake_http), patch(
+            "webui.engine.llm_vram.shutil.which", return_value=None
         ):
             result = unload_local_llms({"ai_base_url": "http://127.0.0.1:3425/v1"})
         self.assertTrue(result["ok"])
@@ -258,7 +258,7 @@ class LocalLlmVramTests(unittest.TestCase):
         self.assertIn("1.9 GB", result["message"])
 
     def test_unload_lmstudio_falls_back_to_cli(self) -> None:
-        from webui.llm_vram import unload_local_llms
+        from webui.engine.llm_vram import unload_local_llms
 
         state = {"loaded": True}
 
@@ -277,10 +277,10 @@ class LocalLlmVramTests(unittest.TestCase):
             state["loaded"] = False
             return subprocess.CompletedProcess(args, 0, "", "")
 
-        with patch("webui.llm_vram._http_json", side_effect=fake_http), patch(
-            "webui.llm_vram.shutil.which",
+        with patch("webui.engine.llm_vram._http_json", side_effect=fake_http), patch(
+            "webui.engine.llm_vram.shutil.which",
             side_effect=lambda name: "lms" if name == "lms" else None,
-        ), patch("webui.llm_vram.subprocess.run", side_effect=fake_run):
+        ), patch("webui.engine.llm_vram.subprocess.run", side_effect=fake_run):
             result = unload_local_llms({"ai_base_url": "http://127.0.0.1:3425/v1"})
         self.assertTrue(result["ok"])
         self.assertEqual(result["unloaded_count"], 1)
@@ -288,10 +288,10 @@ class LocalLlmVramTests(unittest.TestCase):
         self.assertEqual(result["results"][0]["unloaded"], ["lm/model"])
 
     def test_auto_unload_respects_setting(self) -> None:
-        from webui.llm_vram import auto_unload_local_llms
+        from webui.engine.llm_vram import auto_unload_local_llms
 
         with patch(
-            "webui.llm_vram.unload_local_llms",
+            "webui.engine.llm_vram.unload_local_llms",
             return_value={"unloaded_count": 1, "message": "ok"},
         ) as unload:
             self.assertIsNone(auto_unload_local_llms({"ai_auto_unload": False}))
@@ -303,7 +303,7 @@ class LocalLlmVramTests(unittest.TestCase):
             )
             unload.assert_called_once()
         with patch(
-            "webui.llm_vram.unload_local_llms",
+            "webui.engine.llm_vram.unload_local_llms",
             side_effect=RuntimeError("boom"),
         ):
             self.assertIsNone(auto_unload_local_llms({"ai_auto_unload": True}))
@@ -324,7 +324,7 @@ class LocalLlmVramTests(unittest.TestCase):
     def test_ai_auto_unload_setting_round_trips(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             settings_file = Path(temporary) / "settings.json"
-            with patch("webui.settings.SETTINGS_FILE", settings_file):
+            with patch("webui.base.settings.SETTINGS_FILE", settings_file):
                 store = SettingsStore()
                 self.assertFalse(store.snapshot()["ai_auto_unload"])
                 public = store.update_ai({"ai_auto_unload": True})
@@ -336,7 +336,7 @@ class LocalLlmVramTests(unittest.TestCase):
     def test_ram_auto_clean_setting_round_trips(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             settings_file = Path(temporary) / "settings.json"
-            with patch("webui.settings.SETTINGS_FILE", settings_file):
+            with patch("webui.base.settings.SETTINGS_FILE", settings_file):
                 store = SettingsStore()
                 self.assertTrue(store.snapshot()["ram_auto_clean"])
                 tela = Path(temporary) / "tela.exe"

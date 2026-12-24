@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import shutil
 
-from webui.media import _find_watermark_font
+from webui.models.media import _find_watermark_font
 
 
 FFMPEG = shutil.which("ffmpeg")

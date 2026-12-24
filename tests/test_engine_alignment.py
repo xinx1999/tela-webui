@@ -8,24 +8,24 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from webui.commands import build_render_command, precheck_render_payload
-from webui.core import (
+from webui.engine.commands import build_render_command, precheck_render_payload
+from webui.base.core import (
     RENDER_FLAG_SPECS,
     RENDER_REPEATED_FLAG_SPECS,
     RENDER_TAIL_FLAG_SPECS,
     ApiError,
 )
-from webui.model_files import (
+from webui.models.model_files import (
     inspect_model_entry,
     probe_tensor_family,
     read_safetensors_header,
 )
-from webui.render_flags import (
+from webui.engine.render_flags import (
     ENGINE_PRESETS,
     engine_preset_family,
     parse_presets,
 )
-from webui.tela_caps import (
+from webui.engine.tela_caps import (
     SEMANTIC_CAPABILITY_RULES,
     audit_render_flag_coverage,
     derive_capabilities,

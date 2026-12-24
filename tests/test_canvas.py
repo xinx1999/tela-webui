@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from webui.canvas import CanvasProjectStore, normalize_canvas_project
+from webui.workspaces.canvas import CanvasProjectStore, normalize_canvas_project
 from webui.server import (
     App,
     DramaProjectStore,
@@ -298,7 +298,7 @@ class CanvasProjectTests(unittest.TestCase):
     def test_update_holds_store_lock_during_read_and_normalize(self) -> None:
         import time
 
-        from webui import canvas as canvas_module
+        from webui.workspaces import canvas as canvas_module
 
         with tempfile.TemporaryDirectory() as temporary:
             store = CanvasProjectStore(Path(temporary))

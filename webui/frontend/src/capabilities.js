@@ -1,4 +1,4 @@
-// Frontend capability probe mirroring backend webui/tela_caps.py
+// Frontend capability probe mirroring backend webui/engine/tela_caps.py
 // supports_flag / supports_capability rules, driven by the feature manifest
 // published through /api/bootstrap and /api/capabilities.
 
