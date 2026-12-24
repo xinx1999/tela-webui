@@ -1,6 +1,7 @@
 // 画布内「快捷键 / 节点手册」浮层：内容与 CanvasPage.jsx 的真实实现保持一致。
 import React, { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
+import { useI18n } from "../i18n/i18n.jsx";
 
 export const CANVAS_SHORTCUT_GROUPS = [
   {
@@ -94,6 +95,7 @@ export const CANVAS_NODE_GUIDE = [
 export const CANVAS_EDGE_RULE = "有效连线：文本 / 图片 / 分组 → 图片 / 视频；上游图片默认按连线顺序参与生成，可在生成面板用「参考顺序」手动调整。";
 
 export function CanvasHelpDialog({ open = false, initialTab = "shortcuts", onClose }) {
+  const { t } = useI18n();
   const [tab, setTab] = useState(initialTab || "shortcuts");
 
   useEffect(() => {
@@ -120,16 +122,16 @@ export function CanvasHelpDialog({ open = false, initialTab = "shortcuts", onClo
         className="canvas-help-dialog"
         role="dialog"
         aria-modal="true"
-        aria-label="画布快捷键与节点手册"
+        aria-label={t("画布快捷键与节点手册")}
         data-canvas-no-zoom
         onClick={(event) => event.stopPropagation()}
       >
         <div className="canvas-help-head">
           <div>
             <span className="eyebrow">CANVAS GUIDE</span>
-            <h3>画布快捷键与节点手册</h3>
+            <h3>{t("画布快捷键与节点手册")}</h3>
           </div>
-          <button type="button" className="mini-button" onClick={onClose}>关闭</button>
+          <button type="button" className="mini-button" onClick={onClose}>{t("关闭")}</button>
         </div>
         <div className="canvas-help-tabs" role="tablist">
           <button
@@ -139,7 +141,7 @@ export function CanvasHelpDialog({ open = false, initialTab = "shortcuts", onClo
             className={`canvas-help-tab${tab === "shortcuts" ? " active" : ""}`}
             onClick={() => setTab("shortcuts")}
           >
-            快捷键
+            {t("快捷键")}
           </button>
           <button
             type="button"
@@ -148,7 +150,7 @@ export function CanvasHelpDialog({ open = false, initialTab = "shortcuts", onClo
             className={`canvas-help-tab${tab === "manual" ? " active" : ""}`}
             onClick={() => setTab("manual")}
           >
-            节点手册
+            {t("节点手册")}
           </button>
         </div>
         <div className="canvas-help-body">
@@ -156,7 +158,7 @@ export function CanvasHelpDialog({ open = false, initialTab = "shortcuts", onClo
             <div className="canvas-help-groups">
               {CANVAS_SHORTCUT_GROUPS.map((group) => (
                 <section key={group.title} className="canvas-help-group">
-                  <h4>{group.title}</h4>
+                  <h4>{t(group.title)}</h4>
                   <ul>
                     {group.items.map((item, itemIndex) => (
                       <li key={`${group.title}-${itemIndex}`}>
@@ -165,7 +167,7 @@ export function CanvasHelpDialog({ open = false, initialTab = "shortcuts", onClo
                             <kbd key={`${key}-${index}`}>{key}</kbd>
                           ))}
                         </span>
-                        <span className="canvas-help-desc">{item.desc}</span>
+                        <span className="canvas-help-desc">{t(item.desc)}</span>
                       </li>
                     ))}
                   </ul>
@@ -174,16 +176,16 @@ export function CanvasHelpDialog({ open = false, initialTab = "shortcuts", onClo
             </div>
           ) : (
             <div className="canvas-help-manual">
-              <div className="canvas-help-rule">{CANVAS_EDGE_RULE}</div>
+              <div className="canvas-help-rule">{t(CANVAS_EDGE_RULE)}</div>
               <div className="canvas-help-nodes">
                 {CANVAS_NODE_GUIDE.map((node) => (
                   <section key={node.type} className="canvas-help-node">
                     <h4>
                       <span className={`canvas-node-badge badge-${node.type}`}>{node.type}</span>
-                      {node.title}
+                      {t(node.title)}
                     </h4>
                     <ul>
-                      {node.points.map((point) => <li key={point}>{point}</li>)}
+                      {node.points.map((point) => <li key={point}>{t(point)}</li>)}
                     </ul>
                   </section>
                 ))}

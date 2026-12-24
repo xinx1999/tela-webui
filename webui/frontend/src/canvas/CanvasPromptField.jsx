@@ -1,5 +1,6 @@
 // 画布生成提示词输入框：支持 @ 引用上游图片/文本、候选菜单与已引用缩略图条。
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useI18n } from "../i18n/i18n.jsx";
 import {
   assignMentionToken,
   filterAtCandidates,
@@ -21,6 +22,7 @@ export function CanvasPromptField({
   onFocus,
   onBlur,
 }) {
+  const { t } = useI18n();
   const [menu, setMenu] = useState(null); // { start, end, query, activeIndex }
   const textareaRef = useRef(null);
   const wrapperRef = useRef(null);
@@ -47,15 +49,15 @@ export function CanvasPromptField({
     const images = (imageNodes || []).map((node, index) => ({
       kind: "image",
       node: { id: node.id },
-      label: node.title || node.asset?.name || basename(node.asset?.path || "") || `图片 ${index + 1}`,
-      hint: `图片 ${index + 1}`,
+      label: node.title || node.asset?.name || basename(node.asset?.path || "") || t("图片 {n}", { n: index + 1 }),
+      hint: t("图片 {n}", { n: index + 1 }),
       url: node.asset?.url || "",
     }));
     const texts = (textNodes || []).map((node, index) => ({
       kind: "text",
       node: { id: node.id },
-      label: String(node.text || "").trim().slice(0, 24) || `文本 ${index + 1}`,
-      hint: `文本 ${index + 1}`,
+      label: String(node.text || "").trim().slice(0, 24) || t("文本 {n}", { n: index + 1 }),
+      hint: t("文本 {n}", { n: index + 1 }),
       url: "",
     }));
     return [...images, ...texts];
@@ -150,7 +152,7 @@ export function CanvasPromptField({
       />
 
       {menu ? (
-        <div className="canvas-at-menu" role="listbox" aria-label="@ 引用上游资源" data-canvas-no-zoom>
+        <div className="canvas-at-menu" role="listbox" aria-label={t("@ 引用上游资源")} data-canvas-no-zoom>
           {filtered.length ? filtered.map((item, index) => (
             <button
               key={`${item.kind}-${item.node.id}`}
@@ -164,14 +166,14 @@ export function CanvasPromptField({
               {item.kind === "image" && item.url ? (
                 <img className="canvas-at-thumb" src={item.url} alt="" />
               ) : (
-                <span className="canvas-at-kind">{item.kind === "image" ? "图" : "文"}</span>
+                <span className="canvas-at-kind">{item.kind === "image" ? t("图片") : t("文本")}</span>
               )}
               <span className="canvas-at-label" title={item.label}>{item.label}</span>
               <span className="canvas-at-hint">{item.hint}</span>
             </button>
           )) : (
             <div className="canvas-at-empty">
-              {allCandidates.length ? "没有匹配的上游卡片" : "还没有可引用的上游卡片，请先连线"}
+              {allCandidates.length ? t("没有匹配的上游卡片") : t("还没有可引用的上游卡片，请先连线")}
             </div>
           )}
         </div>
@@ -184,13 +186,13 @@ export function CanvasPromptField({
             const isImage = entry.kind !== "text";
             const label = node
               ? (node.title || node.asset?.name || basename(node.asset?.path || "")) || entry.nodeId
-              : "已删除的卡片";
+              : t("已删除的卡片");
             const detached = !upstreamIds.has(entry.nodeId);
             return (
               <span
                 key={entry.token}
                 className={`canvas-at-chip${detached ? " detached" : ""}`}
-                title={detached ? `${entry.token} 已断开连线或卡片不存在，生成时会自动忽略` : label}
+                title={detached ? t("{token} 已断开连线或卡片不存在，生成时会自动忽略", { token: entry.token }) : label}
               >
                 {isImage && node?.asset?.url ? (
                   <img className="canvas-at-thumb" src={node.asset.url} alt="" />
@@ -200,7 +202,7 @@ export function CanvasPromptField({
                 <button
                   type="button"
                   className="canvas-at-chip-remove"
-                  aria-label={`移除引用 ${entry.token}`}
+                  aria-label={t("移除引用 {token}", { token: entry.token })}
                   onClick={() => removeMention(entry)}
                 >
                   ×
@@ -209,7 +211,7 @@ export function CanvasPromptField({
             );
           })}
           {activeMentions.length ? (
-            <span className="canvas-at-mentions-note">@ 的图片将按引用顺序参与生成</span>
+            <span className="canvas-at-mentions-note">{t("@ 的图片将按引用顺序参与生成")}</span>
           ) : null}
         </div>
       ) : null}
