@@ -23,6 +23,7 @@ import { WORKFLOWS, getWorkflow } from "./workflows.js";
 import { useCreatorUploads } from "./creatorUploads.js";
 import { CreatorStepPrompt } from "./CreatorStepPrompt.jsx";
 import { CreatorStepReview } from "./CreatorStepReview.jsx";
+import { useI18n } from "./i18n.jsx";
 
 import {
   AUDIO_LABELS,
@@ -46,6 +47,7 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
   refmods = [], onOpenRefModManager, onUseRefmod, step = 1, setStep,
   recipes = [], onSaveRecipe, onApplyRecipe, onDeleteRecipe, onImportRecipes, loading = false,
   promptLanguage = "zh", onPromptLanguageChange }) {
+  const { t } = useI18n();
   const hasLive = jobs.some((j) => ["queued", "running"].includes(j.status));
   const selectedLoraList = [...loras.entries()]
     .filter(([, value]) => value.checked)
@@ -313,12 +315,12 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
       <div className="creator-heading wizard-heading">
         <div>
           <span className="eyebrow">CREATE</span>
-          <h1>创作主控台</h1>
-          <span className="creator-workflow-label">{activeWorkflow.title}</span>
+          <h1>{t("创作主控台")}</h1>
+          <span className="creator-workflow-label">{t(activeWorkflow.title)}</span>
         </div>
         <div className="wizard-heading-actions">
-          <span className="wizard-progress-label">步骤 {step} / {wizardSteps.length}</span>
-          <button type="button" className="text-button" onClick={resetAll}>重置参数</button>
+          <span className="wizard-progress-label">{t("步骤 {step} / {total}", { step, total: wizardSteps.length })}</span>
+          <button type="button" className="text-button" onClick={resetAll}>{t("重置参数")}</button>
         </div>
       </div>
 
@@ -332,8 +334,8 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
           >
             <span className="wizard-step-index">{step > item.id ? "✓" : item.id}</span>
             <span className="wizard-step-copy">
-              <strong>{item.title}</strong>
-              <small>{item.hint}</small>
+              <strong>{t(item.title)}</strong>
+              <small>{t(item.hint)}</small>
             </span>
           </button>
         ))}
@@ -343,10 +345,10 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
         <div className="upload-progress" role="status" aria-live="polite">
           <div className="upload-progress-head">
             <strong>
-              {uploadState.count > 1 ? `上传中 ${uploadState.index}/${uploadState.count}：` : "上传中："}
+              {uploadState.count > 1 ? t("上传中 {i}/{n}：", { i: uploadState.index, n: uploadState.count }) : t("上传中：")}
               <span title={uploadState.name}>{uploadState.name}</span>
             </strong>
-            <button type="button" className="mini-button" onClick={cancelUpload}>取消上传</button>
+            <button type="button" className="mini-button" onClick={cancelUpload}>{t("取消上传")}</button>
           </div>
           <div className="upload-progress-track">
             <div
@@ -364,7 +366,7 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
       <div className="wizard-step-body" key={step}>
         {step === 1 && (
           <div className="wizard-pane">
-            <div className="workflow-grid" role="tablist" aria-label="创作工作流">
+            <div className="workflow-grid" role="tablist" aria-label={t("创作工作流")}>
               {WORKFLOWS.filter((flow) => !flow.hidden).map((flow) => (
                 <button
                   key={flow.id}
@@ -384,24 +386,24 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
                 >
                   <span className="workflow-icon" aria-hidden="true">{flow.icon}</span>
                   <span className="workflow-copy">
-                    <strong>{flow.title}</strong>
-                    <small>{flow.description}</small>
+                    <strong>{t(flow.title)}</strong>
+                    <small>{t(flow.description)}</small>
                   </span>
-                  {flow.storyboard || flow.extend || flow.edit ? <span className="workflow-badge">工作流</span> : null}
+                  {flow.storyboard || flow.extend || flow.edit ? <span className="workflow-badge">{t("工作流")}</span> : null}
                 </button>
               ))}
             </div>
             <div className="workflow-desc">
-              <strong>{activeWorkflow.title}</strong>
-              <span>{activeWorkflow.description}</span>
+              <strong>{t(activeWorkflow.title)}</strong>
+              <span>{t(activeWorkflow.description)}</span>
             </div>
 
             <WorkflowGuide workflow={activeWorkflow} />
 
             {showStoryboard && (
               <div className="wizard-info-card workflow-info">
-                <strong>分段故事板</strong>
-                <span>在「提示词与素材」的「分段故事板」编辑器里逐镜填写提示词、时长、承接关系、seed 与 RefMod；每镜会通过 <code>--shots</code> 连续渲染。</span>
+                <strong>{t("分段故事板")}</strong>
+                <span>{t("在「提示词与素材」的「分段故事板」编辑器里逐镜填写提示词、时长、承接关系、seed 与 RefMod；每镜会通过 --shots 连续渲染。")}</span>
               </div>
             )}
 
@@ -415,10 +417,10 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
                 <div className="section-card upscale-source-upload">
                   <div className="section-title-row">
                     <div>
-                      <h2>超分源文件</h2>
-                      <span className="section-meta">上传或从作品库选择图片 / 视频；不会加载 DiT 主模型</span>
+                      <h2>{t("超分源文件")}</h2>
+                      <span className="section-meta">{t("上传或从作品库选择图片 / 视频；不会加载 DiT 主模型")}</span>
                     </div>
-                    {creative.upscaleSource ? <span className="extension-badge">已添加</span> : null}
+                    {creative.upscaleSource ? <span className="extension-badge">{t("已添加")}</span> : null}
                   </div>
                   {creative.upscaleSource ? (
                     <div className="upscale-selected">
@@ -431,14 +433,14 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
                         <strong title={creative.upscaleSource}>
                           {creative.upscaleSourceName || basename(creative.upscaleSource)}
                         </strong>
-                        <span>{creative.upscaleSourceKind === "video" ? "视频 · 输出 MP4，保留 FPS / 音轨" : "图片 · 输出保持原图片格式"}</span>
+                        <span>{creative.upscaleSourceKind === "video" ? t("视频 · 输出 MP4，保留 FPS / 音轨") : t("图片 · 输出保持原图片格式")}</span>
                       </div>
                       <button
                         type="button"
                         className="frame-library-swap"
                         onClick={() => setUpscaleLibraryOpen(true)}
                       >
-                        从作品库选择
+                        {t("从作品库选择")}
                       </button>
                       <button
                         type="button"
@@ -451,7 +453,7 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
                           upscaleSourceSize: 0,
                         })}
                       >
-                        移除
+                        {t("移除")}
                       </button>
                     </div>
                   ) : (
@@ -465,8 +467,8 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
                       onClick={() => upscaleInputRef.current?.click()}
                     >
                       <span className="frame-empty-icon" aria-hidden="true">＋</span>
-                      <strong>添加要放大的图片或视频</strong>
-                      <span>拖拽或点击上传；支持 PNG / JPG / WEBP / BMP / MP4 / MOV / WEBM / MKV</span>
+                      <strong>{t("添加要放大的图片或视频")}</strong>
+                      <span>{t("拖拽或点击上传；支持 PNG / JPG / WEBP / BMP / MP4 / MOV / WEBM / MKV")}</span>
                       <input
                         ref={upscaleInputRef}
                         type="file"
@@ -482,12 +484,12 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
                         className="frame-library-link"
                         onClick={(event) => { event.stopPropagation(); setUpscaleLibraryOpen(true); }}
                       >
-                        从作品库选择
+                        {t("从作品库选择")}
                       </button>
                     </div>
                   )}
                   <small className="workflow-help">
-                    独立超分不需要提示词、checkpoint、步数或 CFG；视频会保留原 FPS 与音轨。
+                    {t("独立超分不需要提示词、checkpoint、步数或 CFG；视频会保留原 FPS 与音轨。")}
                   </small>
                 </div>
                 <UpscaleModelStep
@@ -522,31 +524,31 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
           <div className="wizard-pane">
             <div className="section-card">
               <div className="section-title-row">
-                <h2>输出规格</h2>
+                <h2>{t("输出规格")}</h2>
                 <span className="section-meta">{creative.mode === "image" ? "PNG · 1 FRAME" : "24 FPS"}</span>
               </div>
               <div className="output-grid">
                 <SelectField label="画面比例" value={creative.aspect} onChange={(v) => set({ aspect: v })} options={ASPECTS} />
                 <SelectField label="输出像素" value={creative.megapixels} onChange={(v) => set({ megapixels: v })} options={megapixelOptions} />
                 <div className="resolution-display">
-                  <span>输出分辨率</span>
+                  <span>{t("输出分辨率")}</span>
                   <strong>{resolution.width} × {resolution.height}</strong>
-                  <small>32 px 对齐</small>
+                  <small>{t("32 px 对齐")}</small>
                 </div>
               </div>
 
               <div className="custom-resolution-row">
                 <label className="switch-row inline">
-                  <span><strong>自定义分辨率</strong><small>直接指定宽高，自动按 32 px 对齐。</small></span>
+                  <span><strong>{t("自定义分辨率")}</strong><small>{t("直接指定宽高，自动按 32 px 对齐。")}</small></span>
                   <input type="checkbox" checked={creative.customRes} onChange={(e) => set({ customRes: e.target.checked })} />
                   <span className="switch-track" />
                 </label>
                 {creative.customRes && (
                   <div className="custom-resolution-inputs">
-                    <div className="form-field compact"><label>宽 (W)</label>
+                    <div className="form-field compact"><label>{t("宽 (W)")}</label>
                       <input type="number" min="64" step="32" value={creative.customWidth}
                         onChange={(e) => set({ customWidth: e.target.value })} /></div>
-                    <div className="form-field compact"><label>高 (H)</label>
+                    <div className="form-field compact"><label>{t("高 (H)")}</label>
                       <input type="number" min="64" step="32" value={creative.customHeight}
                         onChange={(e) => set({ customHeight: e.target.value })} /></div>
                   </div>
@@ -556,14 +558,14 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
               {creative.mode !== "image" && creative.storyboardEnabled && (
                 <div className="frames-row storyboard-total-row">
                   <div className="frame-length-control">
-                    <label>总长度</label>
-                    <strong className="storyboard-total-value">{alignedFrames} 帧</strong>
+                    <label>{t("总长度")}</label>
+                    <strong className="storyboard-total-value">{alignedFrames} {t("帧")}</strong>
                   </div>
-                  <div className="duration-box"><span>总时长</span><strong>{(alignedFrames / 24).toFixed(2)} 秒</strong></div>
+                  <div className="duration-box"><span>{t("总时长")}</span><strong>{(alignedFrames / 24).toFixed(2)} {t("秒")}</strong></div>
                   <div className="frame-note">
-                    <span>{creative.storyboard.length} 个分镜 · 每镜独立时长</span>
+                    <span>{t("{n} 个分镜 · 每镜独立时长", { n: creative.storyboard.length })}</span>
                     <small className="long-video-hint">
-                      故事板将通过 <code>--shots</code> 连续渲染，不再使用窗口分窗；总帧数由各镜时长相加。
+                      {t("故事板将通过 --shots 连续渲染，不再使用窗口分窗；总帧数由各镜时长相加。")}
                     </small>
                   </div>
                 </div>
@@ -572,16 +574,16 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
               {creative.mode !== "image" && !creative.storyboardEnabled && (
                 <div className="frames-row">
                   <div className="frame-length-control">
-                    <label>长度</label>
+                    <label>{t("长度")}</label>
                     <div className="stepper">
                       <button type="button" onClick={() => set({ frames: Math.max(5, Number(creative.frames) - 17) })}>−</button>
                       <input value={alignedFrames} onChange={(e) => set({ frames: e.target.value })} />
                       <button type="button" onClick={() => set({ frames: Number(creative.frames) + 17 })}>＋</button>
                     </div>
                   </div>
-                  <div className="duration-box"><span>时长</span><strong>{(alignedFrames / 24).toFixed(2)} 秒</strong></div>
+                  <div className="duration-box"><span>{t("时长")}</span><strong>{(alignedFrames / 24).toFixed(2)} {t("秒")}</strong></div>
                   <div className="frame-note">
-                    <span>{alignedFrames} 帧 · 17k + 5 对齐</span>
+                    <span>{t("{n} 帧 · 17k + 5 对齐", { n: alignedFrames })}</span>
                     <div>
                       {DURATION_PRESETS.map(([frames, label]) => {
                         const risk = durationRisk(Number(frames));
@@ -591,20 +593,20 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
                             key={frames}
                             className={`chip-button duration-chip${alignedFrames === Number(frames) ? " active" : ""}`}
                             onClick={() => set({ frames })}
-                            title={`${label} · 显存风险：${risk.label}（${risk.hint}）`}
+                            title={`${t(label)} · ${t("显存风险")}：${t(risk.label)}（${t(risk.hint)}）`}
                           >
-                            <span>{label}</span>
-                            <em className={`risk-${risk.level}`}>{risk.label}</em>
+                            <span>{t(label)}</span>
+                            <em className={`risk-${risk.level}`}>{t(risk.label)}</em>
                           </button>
                         );
                       })}
-                      <small className="duration-risk-hint">低 ≤9 秒 · 中 ≤15 秒 · 高 ≤20 秒 · 极高 &gt;20 秒；长视频建议拆镜。</small>
+                      <small className="duration-risk-hint">{t("低 ≤9 秒 · 中 ≤15 秒 · 高 ≤20 秒 · 极高 >20 秒；长视频建议拆镜。")}</small>
                     </div>
                     {isLongVideo && (
                       <small className={`long-video-hint${promptBeats < 2 ? " warn" : ""}`}>
                         {promptBeats < 2
-                          ? `超过约 22 秒需在提示词中用 || 拆分连续镜头；当前时长建议约 ${recommendedBeats} 段，例如“镜头一… || 镜头二…”。`
-                          : `检测到 ${promptBeats} 段提示词，提交时将自动设置长视频分窗；建议约 ${recommendedBeats} 段（每段 8–10 秒）。`}
+                          ? t("超过约 22 秒需在提示词中用 || 拆分连续镜头；当前建议约 {n} 段，例如“镜头一… || 镜头二…”。", { n: recommendedBeats })
+                          : t("检测到 {n} 段提示词，提交时将自动设置长视频分窗；建议约 {m} 段（每段 8–10 秒）。", { n: promptBeats, m: recommendedBeats })}
                       </small>
                     )}
                   </div>
@@ -613,18 +615,18 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
             </div>
 
             <div className="section-card sampling-card">
-              <div className="section-title-row"><h2>采样参数</h2><span className="section-meta">决定速度、稳定性与画面细节</span></div>
+              <div className="section-title-row"><h2>{t("采样参数")}</h2><span className="section-meta">{t("决定速度、稳定性与画面细节")}</span></div>
               {creative.mode === "image" && (
                 <small className="workflow-help">
-                  H3-Image 默认使用 checkpoint 内置的 6 步 PDD Euler；手动改成其他步数会覆盖内置调度，并可能影响速度与画质。
+                  {t("H3-Image 默认使用 checkpoint 内置的 6 步 PDD Euler；手动改成其他步数会覆盖内置调度，并可能影响速度与画质。")}
                 </small>
               )}
               <div className="sampling-grid">
                 <SelectField label="采样器" value={creative.sampler} onChange={(v) => set({ sampler: v })} options={SAMPLERS} />
                 <div className="form-field compact">
-                  <label>步数{creative.mode === "image" ? "（默认 6）" : ""}</label>
+                  <label>{t("步数")}{creative.mode === "image" ? t("（默认 6）") : ""}</label>
                   <input type="number" min="1" max="200" value={creative.steps} onChange={(e) => set({ steps: e.target.value })} />
-                  {creative.mode === "image" && <small>6 = 内置 PDD；其他值 = 自定义调度</small>}
+                  {creative.mode === "image" && <small>{t("6 = 内置 PDD；其他值 = 自定义调度")}</small>}
                 </div>
                 <div className="form-field compact"><label>CFG</label>
                   <input type="number" min="0" max="20" step="0.1" value={creative.cfg} onChange={(e) => set({ cfg: e.target.value })} /></div>
@@ -632,17 +634,17 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
                   <label>SEED</label>
                   <div className="input-with-button">
                     <input type="number" min="-1" value={creative.seed} onChange={(e) => set({ seed: e.target.value })} />
-                    <button type="button" className="inline-icon-button" onClick={() => set({ seed: -1 })} title="重新随机">↻</button>
+                    <button type="button" className="inline-icon-button" onClick={() => set({ seed: -1 })} title={t("重新随机")}>↻</button>
                   </div>
-                  <small>{Number(creative.seed) === -1 ? "−1 表示每次生成随机种子" : "固定种子，便于复现"}</small>
+                  <small>{Number(creative.seed) === -1 ? t("−1 表示每次生成随机种子") : t("固定种子，便于复现")}</small>
                 </div>
                 {activeWorkflow.mode !== "image" && !showDub && (
                   <div className="form-field compact" style={{ gridColumn: "span 2" }}>
-                    <label>音频模式</label>
+                    <label>{t("音频模式")}</label>
                     <Select value={creative.audio} onChange={(e) => set({ audio: e.target.value })}>
-                      <option value="generate">自动生成音频</option>
-                      <option value="forced">沿用参考音频</option>
-                      <option value="none">不生成音频</option>
+                      <option value="generate">{t("自动生成音频")}</option>
+                      <option value="forced">{t("沿用参考音频")}</option>
+                      <option value="none">{t("不生成音频")}</option>
                     </Select>
                   </div>
                 )}
@@ -653,18 +655,18 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
               <div className="section-card local-edit-card">
                 <div className="section-title-row">
                   <div>
-                    <h2>局部重绘素材</h2>
-                    <span className="section-meta">画布 + 遮罩 + 重绘强度；ControlNet 可在下方高级组接入</span>
+                    <h2>{t("局部重绘素材")}</h2>
+                    <span className="section-meta">{t("画布 + 遮罩 + 重绘强度；ControlNet 可在下方高级组接入")}</span>
                   </div>
                   <span className="workflow-badge">Canvas</span>
                 </div>
                 <div className="local-asset-grid">
                   <div className={`local-asset${creative.canvas ? " selected" : ""}`}>
                     <div className="local-asset-head">
-                      <strong>画布素材</strong>
+                      <strong>{t("画布素材")}</strong>
                       {creative.canvas ? (
                         <button type="button" className="mini-button danger-button"
-                          onClick={() => set({ canvas: "" })}>移除</button>
+                          onClick={() => set({ canvas: "" })}>{t("移除")}</button>
                       ) : null}
                     </div>
                     {creative.canvas ? (
@@ -679,8 +681,8 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
                         }}
                         onClick={() => canvasInputRef.current?.click()}
                       >
-                        <strong>添加原图或原视频</strong>
-                        <span>拖拽或点击上传</span>
+                        <strong>{t("添加原图或原视频")}</strong>
+                        <span>{t("拖拽或点击上传")}</span>
                         <input ref={canvasInputRef} type="file" accept="image/*,video/*" hidden
                           onChange={(event) => {
                             onLocalAsset(event.target.files?.[0], "canvas");
@@ -691,10 +693,10 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
                   </div>
                   <div className={`local-asset${creative.mask ? " selected" : ""}`}>
                     <div className="local-asset-head">
-                      <strong>遮罩</strong>
+                      <strong>{t("遮罩")}</strong>
                       {creative.mask ? (
                         <button type="button" className="mini-button danger-button"
-                          onClick={() => set({ mask: "" })}>移除</button>
+                          onClick={() => set({ mask: "" })}>{t("移除")}</button>
                       ) : null}
                     </div>
                     {creative.mask ? (
@@ -709,8 +711,8 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
                         }}
                         onClick={() => maskInputRef.current?.click()}
                       >
-                        <strong>添加黑白遮罩</strong>
-                        <span>白色区域会被重绘</span>
+                        <strong>{t("添加黑白遮罩")}</strong>
+                        <span>{t("白色区域会被重绘")}</span>
                         <input ref={maskInputRef} type="file" accept="image/*" hidden
                           onChange={(event) => {
                             onLocalAsset(event.target.files?.[0], "mask");
@@ -738,24 +740,24 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
       <div className="wizard-footer">
         <div className="wizard-footer-left">
           {step > 1 ? (
-            <button type="button" className="button secondary-button" onClick={() => goToStep(step - 1)}>← 上一步</button>
+            <button type="button" className="button secondary-button" onClick={() => goToStep(step - 1)}>{t("← 上一步")}</button>
           ) : (
-            <span className="wizard-footer-hint">按步骤完成配置，最后一步检查并生成。</span>
+            <span className="wizard-footer-hint">{t("按步骤完成配置，最后一步检查并生成。")}</span>
           )}
-          {step === finalStep ? <span className="queue-hint">任务会按顺序执行，避免多个渲染同时争抢显存。</span> : null}
+          {step === finalStep ? <span className="queue-hint">{t("任务会按顺序执行，避免多个渲染同时争抢显存。")}</span> : null}
         </div>
         <div className="wizard-footer-right">
           {step < finalStep ? (
-            <button type="button" className="button model-path-button" onClick={() => goToStep(step + 1)}>下一步 →</button>
+            <button type="button" className="button model-path-button" onClick={() => goToStep(step + 1)}>{t("下一步 →")}</button>
           ) : (
-            <button type="button" className="generate-button" onClick={onSubmit} disabled={submitting || Boolean(uploadState)} title={uploadState ? "素材上传中，请等待完成" : undefined}>
+            <button type="button" className="generate-button" onClick={onSubmit} disabled={submitting || Boolean(uploadState)} title={uploadState ? t("素材上传中，请等待完成") : undefined}>
               {submitting
-                ? "正在提交…"
+                ? t("正在提交…")
                 : hasLive
-                  ? "加入生成队列"
+                  ? t("加入生成队列")
                   : showUpscale
-                    ? "开始超分"
-                    : "开始生成"}
+                    ? t("开始超分")
+                    : t("开始生成")}
             </button>
           )}
         </div>
@@ -766,8 +768,8 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
         <div className="creator-submit-overlay" style={submitRect} role="status" aria-live="polite">
           <div className="creator-submit-card">
             <span className="drama-spinner" />
-            <strong>正在提交任务…</strong>
-            <span>提交成功后会立即返回，任务在后台排队执行。</span>
+            <strong>{t("正在提交任务…")}</strong>
+            <span>{t("提交成功后会立即返回，任务在后台排队执行。")}</span>
           </div>
         </div>,
         document.body
@@ -778,10 +780,10 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
         <div className="ref-preview-modal" onClick={(event) => event.stopPropagation()}>
           <div className="modal-header">
             <div>
-              <span className="eyebrow">参考素材预览</span>
+              <span className="eyebrow">{t("参考素材预览")}</span>
               <h2 title={previewRef.name}>{previewRef.name}</h2>
             </div>
-            <button type="button" className="icon-button" onClick={() => setPreviewRef(null)} aria-label="关闭预览">✕</button>
+            <button type="button" className="icon-button" onClick={() => setPreviewRef(null)} aria-label={t("关闭预览")}>✕</button>
           </div>
           <div className="ref-preview-modal-body">
             {previewRef.kind === "image" && previewRef.url ? (
@@ -791,11 +793,11 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
             ) : previewRef.kind === "audio" && previewRef.url ? (
               <audio src={previewRef.url} controls />
             ) : (
-              <span>该素材没有可预览的内容。</span>
+              <span>{t("该素材没有可预览的内容。")}</span>
             )}
           </div>
           <div className="ref-preview-modal-foot">
-            {previewRef.kind === "video" ? "视频参考 · 提供动作、镜头与背景" : previewRef.kind === "audio" ? "音频参考 · 提供声音" : "图片参考 · 提供人物外观与身份"}
+            {previewRef.kind === "video" ? t("视频参考 · 提供动作、镜头与背景") : previewRef.kind === "audio" ? t("音频参考 · 提供声音") : t("图片参考 · 提供人物外观与身份")}
           </div>
         </div>
       </div>
@@ -808,13 +810,13 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
       kinds={["image", "video"]}
       multiple={false}
       eyebrow="UPSCALE SOURCE FROM LIBRARY"
-      title="从作品库选择超分源文件"
-      description="选择已完成的图片或视频作品，采用后会保存为当前超分任务的源文件，原作品删除也不影响本次任务。"
-      emptyTitle="作品库里还没有可用作品"
-      emptyHint="先完成一次图片或视频生成，再回来选择要放大的源文件。"
-      footHint="单选；图片作品放大后仍为图片，视频作品放大后仍为视频。"
-      confirmLabel="用作超分源文件"
-      successMessage="已设为超分源文件。"
+      title={t("从作品库选择超分源文件")}
+      description={t("选择已完成的图片或视频作品，采用后会保存为当前超分任务的源文件，原作品删除也不影响本次任务。")}
+      emptyTitle={t("作品库里还没有可用作品")}
+      emptyHint={t("先完成一次图片或视频生成，再回来选择要放大的源文件。")}
+      footHint={t("单选；图片作品放大后仍为图片，视频作品放大后仍为视频。")}
+      confirmLabel={t("用作超分源文件")}
+      successMessage={t("已设为超分源文件。")}
       onClose={() => setUpscaleLibraryOpen(false)}
       onAdopted={(items) => {
         const item = items[0];
@@ -839,13 +841,13 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
       multiple={false}
       videoFramePosition={frameLibraryPosition}
       eyebrow="FRAMES FROM LIBRARY"
-      title={`从作品库选择${frameLibraryLabel}`}
-      description={`图片作品会直接用作${frameLibraryLabel}；视频作品会自动抽取${frameLibraryLabel}。采用后会复制到上传目录，原作品删除也不影响当前任务。`}
-      emptyTitle="作品库里还没有可用素材"
-      emptyHint="先完成一次图片或视频生成，再回来选帧。"
-      footHint={`单选；图片直接采用，视频自动抽取${frameLibraryLabel}。`}
-      confirmLabel={`用作${frameLibraryLabel}`}
-      successMessage={`已设为${frameLibraryLabel}。`}
+      title={t("从作品库选择{label}", { label: t(frameLibraryLabel) })}
+      description={t("图片作品会直接用作{label}；视频作品会自动抽取{label}。采用后会复制到上传目录，原作品删除也不影响当前任务。", { label: t(frameLibraryLabel) })}
+      emptyTitle={t("作品库里还没有可用素材")}
+      emptyHint={t("先完成一次图片或视频生成，再回来选帧。")}
+      footHint={t("单选；图片直接采用，视频自动抽取{label}。", { label: t(frameLibraryLabel) })}
+      confirmLabel={t("用作{label}", { label: t(frameLibraryLabel) })}
+      successMessage={t("已设为{label}。", { label: t(frameLibraryLabel) })}
       onClose={() => setFrameLibraryTarget(null)}
       onAdopted={(items) => {
         const item = items[0];
@@ -923,7 +925,7 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
       context={assistantContext}
       onApply={(value) => {
         set({ prompt: value });
-        toast("已用 AI 结果替换当前提示词。", "success", 3600);
+        toast(t("已用 AI 结果替换当前提示词。"), "success", 3600);
       }}
     />
     </Suspense>

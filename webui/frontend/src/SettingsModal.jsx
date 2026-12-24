@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { api, postJson, toast } from "./api.js";
 import { Select } from "./Select.jsx";
+import { useI18n } from "./i18n.jsx";
 
 const BUDGET_STEPS = [4, 6, 8, 12, 16, 24, 32];
 
@@ -17,6 +18,7 @@ function formatGib(value) {
 }
 
 function ServeSection({ settings, draft, setDraft }) {
+  const { t } = useI18n();
   const [status, setStatus] = useState(null);
   const [busy, setBusy] = useState(false);
   const running = Boolean(status?.running);
@@ -29,7 +31,7 @@ function ServeSection({ settings, draft, setDraft }) {
     try {
       const result = await postJson(`/api/serve/${path}`, {});
       setStatus(result);
-      toast(path === "start" ? "Tela Serve 已启动。" : "Tela Serve 已停止。", "success", 4000);
+      toast(path === "start" ? t("Tela Serve 已启动。") : t("Tela Serve 已停止。"), "success", 4000);
     } catch (error) {
       toast(error.message, "error", 6000);
     } finally {
@@ -39,49 +41,49 @@ function ServeSection({ settings, draft, setDraft }) {
 
   return (
     <div className="settings-section serve-section">
-      <h3>常驻引擎（tela serve）</h3>
-      <p className="serve-intro">可选：启动一个常驻 Tela HTTP 服务，供 ComfyUI 等 OpenAI 兼容客户端复用热权重。WebUI 自身的创作向导仍走 <code>tela render</code>，功能不受影响。</p>
+      <h3>{t("常驻引擎（tela serve）")}</h3>
+      <p className="serve-intro">{t("可选：启动一个常驻 Tela HTTP 服务，供 ComfyUI 等 OpenAI 兼容客户端复用热权重。WebUI 自身的创作向导仍走 tela render，功能不受影响。")}</p>
       <div className="settings-field split-field">
         <div>
-          <label>监听地址</label>
+          <label>{t("监听地址")}</label>
           <input value={draft.serve_listen} placeholder="127.0.0.1:8765" onChange={(e) => setDraft({ ...draft, serve_listen: e.target.value })} />
-          <small>非本机地址必须设置 API Key。</small>
+          <small>{t("非本机地址必须设置 API Key。")}</small>
         </div>
         <div>
-          <label>空闲卸载（秒）</label>
+          <label>{t("空闲卸载（秒）")}</label>
           <input type="number" min="0" max="31536000" value={draft.serve_idle_unload_seconds} onChange={(e) => setDraft({ ...draft, serve_idle_unload_seconds: e.target.value })} />
-          <small>0 表示常驻不卸载；空闲后自动释放显存，下次请求透明重载。</small>
+          <small>{t("0 表示常驻不卸载；空闲后自动释放显存，下次请求透明重载。")}</small>
         </div>
       </div>
       <label className="switch-row modal-switch">
-        <span><strong>零权重启动（--start-free）</strong><small>服务先启动，首次请求再加载权重。</small></span>
+        <span><strong>{t("零权重启动（--start-free）")}</strong><small>{t("服务先启动，首次请求再加载权重。")}</small></span>
         <input type="checkbox" checked={draft.serve_start_free} onChange={(e) => setDraft({ ...draft, serve_start_free: e.target.checked })} />
         <span className="switch-track" />
       </label>
       <label className="switch-row modal-switch">
-        <span><strong>本地模型用于常驻（--models）</strong><small>把上方「模型根目录」显式交给常驻服务，配方下载的模型可直接复用；关闭则用引擎默认位置。</small></span>
+        <span><strong>{t("本地模型用于常驻（--models）")}</strong><small>{t("把上方「模型根目录」显式交给常驻服务，配方下载的模型可直接复用；关闭则用引擎默认位置。")}</small></span>
         <input type="checkbox" checked={draft.serve_use_local_models} onChange={(e) => setDraft({ ...draft, serve_use_local_models: e.target.checked })} />
         <span className="switch-track" />
       </label>
       <label className="switch-row modal-switch">
-        <span><strong>允许本地路径（--allow-local-paths）</strong><small>允许客户端传本机文件路径；仅建议可信本地客户端开启。</small></span>
+        <span><strong>{t("允许本地路径（--allow-local-paths）")}</strong><small>{t("允许客户端传本机文件路径；仅建议可信本地客户端开启。")}</small></span>
         <input type="checkbox" checked={draft.serve_allow_local_paths} onChange={(e) => setDraft({ ...draft, serve_allow_local_paths: e.target.checked })} />
         <span className="switch-track" />
       </label>
       <div className="settings-field">
-        <label>API Key（可选）</label>
-        <input type="password" placeholder={settings?.serve_api_key_set ? "已设置，留空保持不变" : "留空则不校验"} value={draft.serve_api_key} onChange={(e) => setDraft({ ...draft, serve_api_key: e.target.value })} />
-        <small>加密保存；用于 /v1/* 等接口的 Bearer 鉴权。</small>
+        <label>{t("API Key（可选）")}</label>
+        <input type="password" placeholder={settings?.serve_api_key_set ? t("已设置，留空保持不变") : t("留空则不校验")} value={draft.serve_api_key} onChange={(e) => setDraft({ ...draft, serve_api_key: e.target.value })} />
+        <small>{t("加密保存；用于 /v1/* 等接口的 Bearer 鉴权。")}</small>
       </div>
       <div className="serve-status-row">
         <span className={`serve-dot${running ? " on" : ""}`} />
-        <span>{running ? `运行中 · ${status?.listen || ""} · PID ${status?.pid || "-"}` : "未运行"}</span>
-        <button type="button" className="mini-button" disabled={busy || running} onClick={() => act("start")}>启动</button>
-        <button type="button" className="mini-button" disabled={busy || !running} onClick={() => act("stop")}>停止</button>
+        <span>{running ? `${t("运行中")} · ${status?.listen || ""} · PID ${status?.pid || "-"}` : t("未运行")}</span>
+        <button type="button" className="mini-button" disabled={busy || running} onClick={() => act("start")}>{t("启动")}</button>
+        <button type="button" className="mini-button" disabled={busy || !running} onClick={() => act("stop")}>{t("停止")}</button>
       </div>
       {running && status?.health && (
         <div className="serve-metrics-hint">
-          <code>/health</code>: {String(status.health.status || "unknown")} · <code>/metrics</code>: {(status.metrics || "").split("\n").length} 行
+          <code>/health</code>: {String(status.health.status || "unknown")} · <code>/metrics</code>: {(status.metrics || "").split("\n").length} {t("行")}
         </div>
       )}
       {status?.error && <div className="serve-error">{status.error}</div>}
@@ -116,6 +118,7 @@ function recommendedBudget(gpu) {
 }
 
 function PathPicker({ kind, extensions, initial, onPick, onClose }) {
+  const { t } = useI18n();
   const [current, setCurrent] = useState("");
   const [parent, setParent] = useState("");
   const [address, setAddress] = useState(initial || "");
@@ -157,25 +160,25 @@ function PathPicker({ kind, extensions, initial, onPick, onClose }) {
         <div className="picker-header">
           <div>
             <span className="eyebrow">LOCAL PATH</span>
-            <h3>{kind === "file" ? "选择文件" : "选择目录"}</h3>
+            <h3>{kind === "file" ? t("选择文件") : t("选择目录")}</h3>
           </div>
-          <button type="button" className="icon-button" onClick={onClose}>✕</button>
+          <button type="button" className="icon-button" onClick={onClose} aria-label={t("关闭")}>✕</button>
         </div>
         <div className="picker-toolbar">
-          <button type="button" className="mini-button" onClick={() => load(parent)}>↑ 上级</button>
-          <button type="button" className="mini-button" onClick={() => load("")}>此电脑</button>
+          <button type="button" className="mini-button" onClick={() => load(parent)}>{t("↑ 上级")}</button>
+          <button type="button" className="mini-button" onClick={() => load("")}>{t("此电脑")}</button>
           <input
             value={address}
             onChange={(e) => setAddress(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter") load(address); }}
             spellCheck="false"
-            placeholder="输入路径后按回车"
+            placeholder={t("输入路径后按回车")}
           />
-          <button type="button" className="mini-button" onClick={() => load(address)} disabled={loading}>前往</button>
+          <button type="button" className="mini-button" onClick={() => load(address)} disabled={loading}>{t("前往")}</button>
         </div>
         <div className="picker-list">
           {entries.length === 0 && !loading ? (
-            <div className="picker-empty">没有可显示的项目</div>
+            <div className="picker-empty">{t("没有可显示的项目")}</div>
           ) : null}
           {entries.map((item) => (
             <button
@@ -192,16 +195,16 @@ function PathPicker({ kind, extensions, initial, onPick, onClose }) {
           ))}
         </div>
         <div className="picker-footer">
-          <span className="picker-current" title={current || "此电脑"}>{current || "此电脑"}</span>
+          <span className="picker-current" title={current || t("此电脑")}>{current || t("此电脑")}</span>
           <div className="picker-actions">
-            <button type="button" className="mini-button" onClick={onClose}>取消</button>
+            <button type="button" className="mini-button" onClick={onClose}>{t("取消")}</button>
             <button
               type="button"
               className="mini-button accent-outline"
               onClick={() => onPick(selected || current)}
               disabled={loading || (!selected && !current)}
             >
-              确定
+              {t("确定")}
             </button>
           </div>
         </div>
@@ -211,15 +214,16 @@ function PathPicker({ kind, extensions, initial, onPick, onClose }) {
 }
 
 function PathRow({ label, value, onChange, kind, extensions, hint, emphasized }) {
+  const { t } = useI18n();
   const [picking, setPicking] = useState(false);
   return (
     <div className={`settings-field${emphasized ? " emphasized" : ""}`}>
-      <label>{label}</label>
+      <label>{t(label)}</label>
       <div className="input-with-button">
         <input value={value} onChange={(e) => onChange(e.target.value)} spellCheck="false" />
-        <button type="button" className="mini-button" onClick={() => setPicking(true)}>选择</button>
+        <button type="button" className="mini-button" onClick={() => setPicking(true)}>{t("选择")}</button>
       </div>
-      {hint ? <small>{hint}</small> : null}
+      {hint ? <small>{typeof hint === "string" ? t(hint) : hint}</small> : null}
       {picking ? (
         <PathPicker
           kind={kind}
@@ -234,6 +238,7 @@ function PathRow({ label, value, onChange, kind, extensions, hint, emphasized })
 }
 
 function TelaPullEntry({ settings, onOpen }) {
+  const { t } = useI18n();
   const [summary, setSummary] = useState(null);
   useEffect(() => {
     let alive = true;
@@ -241,26 +246,32 @@ function TelaPullEntry({ settings, onOpen }) {
       .then((data) => {
         if (!alive) return;
         const running = data.status?.status === "running";
-        setSummary(running ? "下载进行中…" : `${data.recipes?.length || 0} 个官方配方可用`);
+        setSummary(running ? { running: true } : { count: data.recipes?.length || 0 });
       })
-      .catch(() => { if (alive) setSummary("点击打开模型下载"); });
+      .catch(() => { if (alive) setSummary({ error: true }); });
     return () => { alive = false; };
   }, []);
+  let summaryText = "";
+  if (summary?.running) summaryText = t("下载进行中…");
+  else if (summary && typeof summary.count === "number") summaryText = t("{n} 个官方配方可用", { n: summary.count });
+  else if (summary?.error) summaryText = t("点击打开模型下载");
+
   return (
     <div className="settings-field">
-      <label>模型下载与管理</label>
+      <label>{t("模型下载与管理")}</label>
       <button type="button" className="button model-download-open" onClick={onOpen}>
-        打开模型弹窗 · 要下哪些 / 本地有哪些 / 项目要用哪些
+        {t("打开模型弹窗 · 要下哪些 / 本地有哪些 / 项目要用哪些")}
       </button>
       <small>
-        从官方配方下载模型、核对本地已有文件与项目依赖；仅提供 INT8 / INT4 / 20g 档位，已隐藏 40g 大模型。
-        {summary ? ` ${summary}` : ""}
+        {t("从官方配方下载模型、核对本地已有文件与项目依赖；仅提供 INT8 / INT4 / 20g 档位，已隐藏 40g 大模型。")}
+        {summaryText ? ` ${summaryText}` : ""}
       </small>
     </div>
   );
 }
 
 export function SettingsModal({ settings, system, models, onClose, onSaved, onOpenModels }) {
+  const { t } = useI18n();
   const [draft, setDraft] = useState({
     models_dir: settings?.models_dir || "",
     tela_path: settings?.tela_path || "",
@@ -325,12 +336,12 @@ export function SettingsModal({ settings, system, models, onClose, onSaved, onOp
     ...(recommendedGb ? [recommendedGb] : []),
   ])].sort((a, b) => a - b);
   const deviceOptions = gpus.length
-    ? gpus.map((g) => [String(g.index), `显卡 ${g.index} · ${g.name}（${Math.round(g.vram_total_mb / 1024)} GB）`])
-    : [["0", "显卡 0（默认）"], ["1", "显卡 1"], ["2", "显卡 2"], ["3", "显卡 3"]];
+    ? gpus.map((g) => [String(g.index), t("显卡 {i} · {name}（{gb} GB）", { i: g.index, name: g.name, gb: Math.round(g.vram_total_mb / 1024) })])
+    : [["0", t("显卡 0（默认）")], ["1", t("显卡 1")], ["2", t("显卡 2")], ["3", t("显卡 3")]];
   if (String(draft.device) !== "auto" && !deviceOptions.some(([value]) => value === String(draft.device))) {
-    deviceOptions.push([String(draft.device), `显卡 ${draft.device}`]);
+    deviceOptions.push([String(draft.device), t("显卡 {i}", { i: draft.device })]);
   }
-  deviceOptions.push(["auto", "自动"]);
+  deviceOptions.push(["auto", t("自动")]);
   const GPU_SUPPORT_LABELS = {
     supported: "已支持",
     untested: "未测试",
@@ -339,9 +350,11 @@ export function SettingsModal({ settings, system, models, onClose, onSaved, onOp
     no_kernel_image: "缺少内核镜像",
   };
   const summary = [
-    `引擎：${system.version || "未检测到"}`,
-    `显卡：${gpus.map((g) => `${g.name}(${Math.round(g.vram_total_mb / 1024)}GB${g.support ? ` · ${GPU_SUPPORT_LABELS[g.support] || g.support}` : ""})`).join("、") || "无"}`,
-    `主模型：${models.checkpoints.length} · LoRA：${models.loras.length}`,
+    t("引擎：{v}", { v: system.version || t("未检测到") }),
+    t("显卡：{list}", {
+      list: gpus.map((g) => `${g.name}(${Math.round(g.vram_total_mb / 1024)}GB${g.support ? ` · ${GPU_SUPPORT_LABELS[g.support] ? t(GPU_SUPPORT_LABELS[g.support]) : g.support}` : ""})`).join("、") || t("无"),
+    }),
+    t("主模型：{a} · LoRA：{b}", { a: models.checkpoints.length, b: models.loras.length }),
   ].join("\n");
 
   return (
@@ -350,11 +363,11 @@ export function SettingsModal({ settings, system, models, onClose, onSaved, onOp
         <div className="modal-header">
           <div>
             <span className="eyebrow">CONFIGURATION</span>
-            <h2>设置</h2>
+            <h2>{t("设置")}</h2>
           </div>
-          <button type="button" className="icon-button" onClick={onClose}>✕</button>
+          <button type="button" className="icon-button" onClick={onClose} aria-label={t("关闭")}>✕</button>
         </div>
-        <div className="settings-tabs" role="tablist" aria-label="设置分类">
+        <div className="settings-tabs" role="tablist" aria-label={t("设置分类")}>
           {TABS.map((item) => (
             <button
               key={item.id}
@@ -364,7 +377,7 @@ export function SettingsModal({ settings, system, models, onClose, onSaved, onOp
               className={`settings-tab${tab === item.id ? " active" : ""}`}
               onClick={() => setTab(item.id)}
             >
-              {item.label}
+              {t(item.label)}
             </button>
           ))}
         </div>
@@ -376,7 +389,7 @@ export function SettingsModal({ settings, system, models, onClose, onSaved, onOp
               value={draft.models_dir}
               onChange={(value) => setDraft({ ...draft, models_dir: value })}
               kind="directory"
-              hint={<>对应 <code>TELA_MODELS</code>。Tela 会从 <code>diffusion_models</code>、<code>loras</code>、<code>text_encoders</code>、<code>vae</code> 等子目录读取。</>}
+              hint={<>{t("对应")} <code>TELA_MODELS</code>。{t("Tela 会从以下子目录读取")}：<code>diffusion_models</code>、<code>loras</code>、<code>text_encoders</code>、<code>vae</code>。</>}
             />
             <PathRow
               label="Tela 可执行文件"
@@ -392,11 +405,11 @@ export function SettingsModal({ settings, system, models, onClose, onSaved, onOp
               kind="directory"
             />
             <div className="settings-field">
-              <label>使用显卡</label>
+              <label>{t("使用显卡")}</label>
               <Select value={draft.device} onChange={(e) => setDraft({ ...draft, device: e.target.value })}>
                 {deviceOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </Select>
-              <small>多卡机器可指定渲染所用显卡。检测到的显卡见扫描摘要。</small>
+              <small>{t("多卡机器可指定渲染所用显卡。检测到的显卡见扫描摘要。")}</small>
             </div>
             <TelaPullEntry settings={settings} onOpen={onOpenModels} />
             <div className="scan-summary">{summary}</div>
@@ -405,32 +418,32 @@ export function SettingsModal({ settings, system, models, onClose, onSaved, onOp
           <div className="settings-tab-panel" role="tabpanel" hidden={tab !== "memory"}>
             <div className="settings-field split-field">
               <div>
-                <label>显存预算</label>
+                <label>{t("显存预算")}</label>
                 <Select value={draft.vram_budget} onChange={(e) => setDraft({ ...draft, vram_budget: e.target.value })}>
-                  <option value="">自动（按安全线护航）</option>
+                  <option value="">{t("自动（按安全线护航）")}</option>
                   {vramOptionValues.map((gb) => <option key={gb} value={`${gb}gb`}>{gb} GB</option>)}
                 </Select>
                 {recommended ? (
                   <small className="budget-hint">
-                    {selectedVramGb} GB 显存，建议安全线 {recommendedGb} GB（扣除桌面占用与安全余量）
+                    {t("{total} GB 显存，建议安全线 {gb} GB（扣除桌面占用与安全余量）", { total: selectedVramGb, gb: recommendedGb })}
                     {draft.vram_budget !== recommended ? (
-                      <button type="button" className="budget-apply" onClick={() => setDraft({ ...draft, vram_budget: recommended })}>应用</button>
+                      <button type="button" className="budget-apply" onClick={() => setDraft({ ...draft, vram_budget: recommended })}>{t("应用")}</button>
                     ) : null}
                   </small>
                 ) : null}
                 {budgetTooHigh ? (
                   <small className="budget-warning">
-                    预算接近或超过桌面安全线{recommendedGb ? `（建议不高于 ${recommendedGb} GB）` : ""}，浏览器/桌面占显存时可能触发换出或 OOM。
+                    {t("预算接近或超过桌面安全线")}{recommendedGb ? t("（建议不高于 {gb} GB）", { gb: recommendedGb }) : ""}{t("，浏览器/桌面占显存时可能触发换出或 OOM。")}
                   </small>
                 ) : null}
                 <small>
-                  「自动」会按所选显卡的实时显存扣除桌面占用后注入安全线；显存不超过 13.5 GB 时自动关闭编解码预载并启用 QKV 分块。
+                  {t("「自动」会按所选显卡的实时显存扣除桌面占用后注入安全线；显存不超过 13.5 GB 时自动关闭编解码预载并启用 QKV 分块。")}
                 </small>
               </div>
               <div>
-                <label>内存预算</label>
+                <label>{t("内存预算")}</label>
                 <Select value={draft.ram_budget} onChange={(e) => setDraft({ ...draft, ram_budget: e.target.value })}>
-                  <option value="">自动</option>
+                  <option value="">{t("自动")}</option>
                   <option value="3gb">3 GB</option>
                   <option value="6gb">6 GB</option>
                   <option value="8gb">8 GB</option>
@@ -442,51 +455,51 @@ export function SettingsModal({ settings, system, models, onClose, onSaved, onOp
                   <option value="64gb">64 GB</option>
                 </Select>
                 <small>
-                  物理内存不超过 32 GB 的机器建议把 Windows 虚拟内存（页面文件）设为 45–65 GB 并放到 SSD 上。
+                  {t("物理内存不超过 32 GB 的机器建议把 Windows 虚拟内存（页面文件）设为 45–65 GB 并放到 SSD 上。")}
                 </small>
               </div>
             </div>
             {memory?.available ? (
               <div className="settings-field memory-status">
-                <label>当前主机内存（解码安全余量）</label>
+                <label>{t("当前主机内存（解码安全余量）")}</label>
                 <div className="memory-status-grid">
-                  <span>物理内存 {formatGib(memory.physical_total_gib)} · 可用 {formatGib(memory.physical_available_gib)}</span>
-                  <span>提交余量 {formatGib(memory.commit_available_gib)} / 上限 {formatGib(memory.commit_limit_gib)}</span>
+                  <span>{t("物理内存")} {formatGib(memory.physical_total_gib)} · {t("可用")} {formatGib(memory.physical_available_gib)}</span>
+                  <span>{t("提交余量")} {formatGib(memory.commit_available_gib)} / {t("上限")} {formatGib(memory.commit_limit_gib)}</span>
                   <span>
-                    解码可用余量 ≈ {formatGib(memory.headroom_gib)}（内存预算{" "}
+                    {t("解码可用余量 ≈ {gb}", { gb: formatGib(memory.headroom_gib) })}（{t("内存预算")}{" "}
                     {memory.budget_source === "auto_tight"
-                      ? `自动护航 ${memory.budget_gib ? `${Math.round(memory.budget_gib)} GB` : ""}`
-                      : memory.budget_gib ? `手动 ${Math.round(memory.budget_gib)} GB` : "自动 · 未设上限"}）
+                      ? t("自动护航 {gb}", { gb: memory.budget_gib ? `${Math.round(memory.budget_gib)} GB` : "" })
+                      : memory.budget_gib ? t("手动 {gb}", { gb: `${Math.round(memory.budget_gib)} GB` }) : t("自动 · 未设上限")}）
                   </span>
                   {memory.vram && Number(memory.vram.total_gb) > 0 ? (
                     <span>
-                      显存 {memory.vram.name || `显卡 ${memory.vram.device ?? ""}`} {formatGib(memory.vram.total_gb)}
-                      {" · "}安全线 {formatGib(memory.vram.safe_gb)}
+                      {t("显存")} {memory.vram.name || t("显卡 {i}", { i: memory.vram.device ?? "" })} {formatGib(memory.vram.total_gb)}
+                      {" · "}{t("安全线")} {formatGib(memory.vram.safe_gb)}
                       {" · "}
                       {memory.vram.source === "explicit"
-                        ? `手动 ${memory.effective?.vram_budget || ""}`
+                        ? t("手动 {v}", { v: memory.effective?.vram_budget || "" })
                         : memory.vram.source === "auto_safe"
-                          ? `自动护航 ${memory.effective?.vram_budget || ""}`
-                          : "自动（引擎决定）"}
-                      {memory.vram.low_vram ? " · 低显存自动关闭编解码预载" : ""}
+                          ? t("自动护航 {v}", { v: memory.effective?.vram_budget || "" })
+                          : t("自动（引擎决定）")}
+                      {memory.vram.low_vram ? t(" · 低显存自动关闭编解码预载") : ""}
                     </span>
                   ) : null}
                   {Array.isArray(memory.pagefiles) && memory.pagefiles.length ? (
                     <span>
-                      页面文件：{memory.pagefiles.map((pf) => `${pf.path} ${pf.max_mb ? `上限 ${(pf.max_mb / 1024).toFixed(0)} GB` : "系统管理"}`).join("；")}
+                      {t("页面文件")}：{memory.pagefiles.map((pf) => `${pf.path} ${pf.max_mb ? t("上限 {gb} GB", { gb: (pf.max_mb / 1024).toFixed(0) }) : t("系统管理")}`).join("；")}
                     </span>
                   ) : null}
                 </div>
-                {memory.warning ? <small className="budget-warning">{memory.warning}</small> : null}
-                <small>启动渲染前 WebUI 会按引擎同一口径检查余量：不足时先暂停启动、等待内存释放，而不是采样完才在解码阶段失败。</small>
+                {memory.warning ? <small className="budget-warning">{t(memory.warning)}</small> : null}
+                <small>{t("启动渲染前 WebUI 会按引擎同一口径检查余量：不足时先暂停启动、等待内存释放，而不是采样完才在解码阶段失败。")}</small>
               </div>
             ) : null}
             <div className="settings-field">
-              <label>显存溢出目录</label>
+              <label>{t("显存溢出目录")}</label>
               <div className="input-with-button">
-                <input value={draft.spill_dir} onChange={(e) => setDraft({ ...draft, spill_dir: e.target.value })} spellCheck="false" placeholder="留空自动使用输出目录下的 spill 子目录" />
-                <button type="button" className="mini-button" onClick={() => setPickingSpill(true)}>选择</button>
-                <button type="button" className="mini-button" onClick={() => postJson("/api/open-spill", {}).catch((err) => toast(err.message, "error"))}>打开</button>
+                <input value={draft.spill_dir} onChange={(e) => setDraft({ ...draft, spill_dir: e.target.value })} spellCheck="false" placeholder={t("留空自动使用输出目录下的 spill 子目录")} />
+                <button type="button" className="mini-button" onClick={() => setPickingSpill(true)}>{t("选择")}</button>
+                <button type="button" className="mini-button" onClick={() => postJson("/api/open-spill", {}).catch((err) => toast(err.message, "error"))}>{t("打开")}</button>
               </div>
               {pickingSpill ? (
                 <PathPicker
@@ -496,23 +509,23 @@ export function SettingsModal({ settings, system, models, onClose, onSaved, onOp
                   onPick={(path) => { setDraft({ ...draft, spill_dir: path }); setPickingSpill(false); }}
                 />
               ) : null}
-              <small>显存不足时的换出目录（--spill-dir），请指向 NVMe/SSD 而不是内存盘。留空自动使用输出目录下的 spill 子目录。</small>
+              <small>{t("显存不足时的换出目录（--spill-dir），请指向 NVMe/SSD 而不是内存盘。留空自动使用输出目录下的 spill 子目录。")}</small>
             </div>
           </div>
 
           <div className="settings-tab-panel" role="tabpanel" hidden={tab !== "automation"}>
             <div className="settings-field split-field">
               <div>
-                <label>任务完成后自动关机</label>
+                <label>{t("任务完成后自动关机")}</label>
                 <Select value={draft.auto_shutdown} onChange={(e) => setDraft({ ...draft, auto_shutdown: e.target.value })}>
-                  <option value="">关闭</option>
-                  <option value="success">仅全部成功</option>
-                  <option value="always">任意结果</option>
+                  <option value="">{t("关闭")}</option>
+                  <option value="success">{t("仅全部成功")}</option>
+                  <option value="always">{t("任意结果")}</option>
                 </Select>
-                <small>队列清空后执行，默认倒计时 60 秒，可在顶部横幅取消。</small>
+                <small>{t("队列清空后执行，默认倒计时 60 秒，可在顶部横幅取消。")}</small>
               </div>
               <div>
-                <label>关机倒计时（秒）</label>
+                <label>{t("关机倒计时（秒）")}</label>
                 <input
                   type="number"
                   min="10"
@@ -521,22 +534,22 @@ export function SettingsModal({ settings, system, models, onClose, onSaved, onOp
                   disabled={!draft.auto_shutdown}
                   onChange={(e) => setDraft({ ...draft, shutdown_delay_s: e.target.value })}
                 />
-                <small>10–3600 秒；留出取消与保存时间。</small>
+                <small>{t("10–3600 秒；留出取消与保存时间。")}</small>
               </div>
             </div>
             <div className="modal-switch-group">
               <label className="switch-row modal-switch">
-                <span><strong>桌面通知</strong><small>任务完成/失败时发送浏览器通知（需授予通知权限）。</small></span>
+                <span><strong>{t("桌面通知")}</strong><small>{t("任务完成/失败时发送浏览器通知（需授予通知权限）。")}</small></span>
                 <input type="checkbox" checked={draft.desktop_notify} onChange={(e) => setDraft({ ...draft, desktop_notify: e.target.checked })} />
                 <span className="switch-track" />
               </label>
               <label className="switch-row modal-switch">
-                <span><strong>提示音</strong><small>任务完成或失败时播放提示音。</small></span>
+                <span><strong>{t("提示音")}</strong><small>{t("任务完成或失败时播放提示音。")}</small></span>
                 <input type="checkbox" checked={draft.notify_sound} onChange={(e) => setDraft({ ...draft, notify_sound: e.target.checked })} />
                 <span className="switch-track" />
               </label>
               <label className="switch-row modal-switch">
-                <span><strong>离线模式</strong><small>禁止 Tela 从网络下载缺失权重。模型已齐全时建议开启。</small></span>
+                <span><strong>{t("离线模式")}</strong><small>{t("禁止 Tela 从网络下载缺失权重。模型已齐全时建议开启。")}</small></span>
                 <input type="checkbox" checked={draft.offline} onChange={(e) => setDraft({ ...draft, offline: e.target.checked })} />
                 <span className="switch-track" />
               </label>
@@ -548,8 +561,8 @@ export function SettingsModal({ settings, system, models, onClose, onSaved, onOp
           </div>
 
           <div className="modal-actions">
-            <button type="button" className="button secondary-button" onClick={onClose}>取消</button>
-            <button type="submit" className="button model-path-button" disabled={saving}>{saving ? "正在扫描…" : "保存并重新扫描"}</button>
+            <button type="button" className="button secondary-button" onClick={onClose}>{t("取消")}</button>
+            <button type="submit" className="button model-path-button" disabled={saving}>{saving ? t("正在扫描…") : t("保存并重新扫描")}</button>
           </div>
         </form>
       </div>

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Select } from "./Select.jsx";
+import { useI18n } from "./i18n.jsx";
 
 export const PAGE_SIZES = [10, 20, 50, 100];
 export const DEFAULT_PAGE_SIZE = 20;
@@ -42,24 +43,25 @@ export function Pagination({
   onPageSizeChange,
   className = "",
 }) {
+  const { t } = useI18n();
   const totalPages = Math.max(1, Math.ceil(Number(total || 0) / Math.max(1, pageSize)));
   if (!total) return null;
   return (
-    <nav className={`library-pager${className ? ` ${className}` : ""}`} aria-label="分页">
+    <nav className={`library-pager${className ? ` ${className}` : ""}`} aria-label={t("分页")}>
       <span className="library-pager-summary">
-        共 {total} {unit} · 第 {page} / {totalPages} 页
+        {t("共 {total} {unit} · 第 {page} / {pages} 页", { total, unit: t(unit), page, pages: totalPages })}
       </span>
       <div className="library-pager-controls">
         {onPageSizeChange ? (
           <label className="library-pager-size">
-            <span>每页</span>
+            <span>{t("每页")}</span>
             <Select
               size="sm"
               value={String(pageSize)}
               disabled={disabled}
               onChange={(event) => onPageSizeChange(Number(event.target.value) || DEFAULT_PAGE_SIZE)}
             >
-              {PAGE_SIZES.map((size) => <option key={size} value={size}>{size} 个</option>)}
+              {PAGE_SIZES.map((size) => <option key={size} value={size}>{size} {t("个")}</option>)}
             </Select>
           </label>
         ) : null}
@@ -68,7 +70,7 @@ export function Pagination({
           className="mini-button"
           disabled={disabled || page <= 1}
           onClick={() => onPageChange?.(Math.max(1, page - 1))}
-        >上一页</button>
+        >{t("上一页")}</button>
         <div className="library-pager-pages">
           {pageNumbers(page, totalPages).map((value, index) => (value === 0 ? (
             <span key={`gap-${index}`} className="library-pager-gap" aria-hidden="true">…</span>
@@ -88,7 +90,7 @@ export function Pagination({
           className="mini-button"
           disabled={disabled || page >= totalPages}
           onClick={() => onPageChange?.(Math.min(totalPages, page + 1))}
-        >下一页</button>
+        >{t("下一页")}</button>
       </div>
     </nav>
   );

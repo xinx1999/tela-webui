@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { api, formatBytes, postJson, toast } from "./api.js";
 import { Select } from "./Select.jsx";
 import { useFocusTrap } from "./useFocusTrap.js";
+import { useI18n } from "./i18n.jsx";
 
 const TABS = [
   { key: "plan", label: "要下哪些", hint: "官方配方会拉下来的组件" },
@@ -16,6 +17,7 @@ const TABS = [
  * 项目实际用哪些。40g 档（BF16 / >32GB）由后端过滤，这里只展示可用档位。
  */
 export function ModelDownloadModal({ open, onClose, onRefresh, modelsDir = "" }) {
+  const { t } = useI18n();
   const [info, setInfo] = useState(null);
   const [tab, setTab] = useState("plan");
   const [recipe, setRecipe] = useState("");
@@ -122,21 +124,21 @@ export function ModelDownloadModal({ open, onClose, onRefresh, modelsDir = "" })
         className="modal-card model-download-modal"
         role="dialog"
         aria-modal="true"
-        aria-label="模型下载与管理"
+        aria-label={t("模型下载与管理")}
         tabIndex={-1}
       >
         <header className="modal-header">
           <div>
             <span className="eyebrow">MODELS</span>
-            <h2>模型下载与管理</h2>
+            <h2>{t("模型下载与管理")}</h2>
           </div>
-          <button type="button" className="icon-button" onClick={onClose} disabled={running} aria-label="关闭">×</button>
+          <button type="button" className="icon-button" onClick={onClose} disabled={running} aria-label={t("关闭")}>×</button>
         </header>
 
         <div className="model-download-path">
-          <span>模型根目录（下载位置）</span>
-          <code title={modelsDir || info?.models_dir || ""}>{modelsDir || info?.models_dir || "未配置"}</code>
-          <small>配方下载与本地模型共用此目录；如需更改，请在「模型路径」设置中修改模型根目录。</small>
+          <span>{t("模型根目录（下载位置）")}</span>
+          <code title={modelsDir || info?.models_dir || ""}>{modelsDir || info?.models_dir || t("未配置")}</code>
+          <small>{t("配方下载与本地模型共用此目录；如需更改，请在「模型路径」设置中修改模型根目录。")}</small>
         </div>
 
         <div className="model-download-tabs" role="tablist">
@@ -148,9 +150,9 @@ export function ModelDownloadModal({ open, onClose, onRefresh, modelsDir = "" })
               aria-selected={tab === item.key}
               className={`model-download-tab${tab === item.key ? " active" : ""}`}
               onClick={() => setTab(item.key)}
-              title={item.hint}
+              title={t(item.hint)}
             >
-              {item.label}
+              {t(item.label)}
               {item.key === "local" ? <span className="tab-count">{local.length}</span> : null}
             </button>
           ))}
@@ -158,14 +160,14 @@ export function ModelDownloadModal({ open, onClose, onRefresh, modelsDir = "" })
 
         <div className="model-download-body">
           {!info ? (
-            <div className="model-download-empty">正在读取模型信息…</div>
+            <div className="model-download-empty">{t("正在读取模型信息…")}</div>
           ) : !info.ok ? (
-            <div className="model-download-empty error-text">{info.error || "无法读取模型信息。"}</div>
+            <div className="model-download-empty error-text">{info.error || t("无法读取模型信息。")}</div>
           ) : tab === "plan" ? (
             <>
               <div className="model-download-controls">
                 <div className="model-download-control">
-                  <label>官方配方</label>
+                  <label>{t("官方配方")}</label>
                   <Select value={recipe} onChange={(event) => { setRecipe(event.target.value); setQuant({}); }} disabled={running}>
                     {recipes.map((item) => (
                       <option key={item.name} value={item.name}>{item.name}{item.description ? ` · ${item.description}` : ""}</option>
@@ -173,10 +175,10 @@ export function ModelDownloadModal({ open, onClose, onRefresh, modelsDir = "" })
                   </Select>
                 </div>
                 <div className="model-download-control narrow">
-                  <label>GPU 档位</label>
+                  <label>{t("GPU 档位")}</label>
                   <Select value={gpu} onChange={(event) => setGpu(event.target.value)} disabled={running}>
-                    <option value="auto">按架构自动</option>
-                    <option value="off">配方默认</option>
+                    <option value="auto">{t("按架构自动")}</option>
+                    <option value="off">{t("配方默认")}</option>
                     <option value="sm_120">sm_120</option>
                     <option value="sm_89">sm_89</option>
                     <option value="sm_86">sm_86</option>
@@ -186,24 +188,24 @@ export function ModelDownloadModal({ open, onClose, onRefresh, modelsDir = "" })
               </div>
 
               {selected?.license?.name ? (
-                <p className="model-download-license">许可：{selected.license.name}{selected.license.url ? <a href={selected.license.url} target="_blank" rel="noreferrer">查看条款</a> : null}</p>
+                <p className="model-download-license">{t("许可")}：{selected.license.name}{selected.license.url ? <a href={selected.license.url} target="_blank" rel="noreferrer">{t("查看条款")}</a> : null}</p>
               ) : null}
 
               <div className="model-download-components">
                 {plan.length === 0 ? (
-                  <div className="model-download-empty">该配方没有可下载的组件。</div>
+                  <div className="model-download-empty">{t("该配方没有可下载的组件。")}</div>
                 ) : plan.map(({ comp, format, variant }) => (
                   <div className="model-component" key={comp.name}>
                     <div className="model-component-head">
                       <div>
                         <strong>{comp.name}</strong>
-                        {variant?.installed ? <span className="model-installed-badge">本地已有</span> : null}
+                        {variant?.installed ? <span className="model-installed-badge">{t("本地已有")}</span> : null}
                       </div>
                       <span className="model-component-size">{variant ? formatBytes(variant.bytes) : "—"}</span>
                     </div>
                     {comp.purpose ? <p className="model-component-purpose">{comp.purpose}</p> : null}
                     <div className="model-component-formats">
-                      <span>档位</span>
+                      <span>{t("档位")}</span>
                       {(comp.variants || []).map((item) => (
                         <button
                           type="button"
@@ -222,22 +224,22 @@ export function ModelDownloadModal({ open, onClose, onRefresh, modelsDir = "" })
               </div>
 
               {selected?.components?.some((comp) => comp.hidden_formats?.length) ? (
-                <p className="model-download-note">已隐藏 40g 档（BF16 / 32GB 以上），仅保留 INT8 / INT4 / 20g 档位。</p>
+                <p className="model-download-note">{t("已隐藏 40g 档（BF16 / 32GB 以上），仅保留 INT8 / INT4 / 20g 档位。")}</p>
               ) : null}
 
               <div className="model-download-summary">
-                <span>共 {plan.length} 个组件 · 已安装 {installedCount} 个 · 预计下载 {formatBytes(totalBytes)}</span>
+                <span>{t("共 {n} 个组件 · 已安装 {i} 个 · 预计下载 {size}", { n: plan.length, i: installedCount, size: formatBytes(totalBytes) })}</span>
                 <button type="button" className="mini-button accent-button" disabled={running || starting || !recipe} onClick={start}>
-                  {running ? "下载中…" : "按配方下载"}
+                  {running ? t("下载中…") : t("按配方下载")}
                 </button>
-                {running ? <button type="button" className="mini-button" onClick={cancel}>取消</button> : null}
+                {running ? <button type="button" className="mini-button" onClick={cancel}>{t("取消")}</button> : null}
               </div>
 
               {status.status && status.status !== "idle" ? (
                 <div className="download-row" data-status={status.status === "done" ? "completed" : status.status === "error" ? "failed" : ""}>
                   <div className="download-row-head">
                     <div>
-                      <strong>{running ? "正在下载…" : status.status === "done" ? "下载完成" : "下载失败"}</strong>
+                      <strong>{running ? t("正在下载…") : status.status === "done" ? t("下载完成") : t("下载失败")}</strong>
                       <span>{status.error || status.message || ""}</span>
                     </div>
                     <span className="download-status">{percent}%</span>
@@ -245,19 +247,19 @@ export function ModelDownloadModal({ open, onClose, onRefresh, modelsDir = "" })
                   <div className="download-progress"><span style={{ width: `${percent}%` }} /></div>
                   <div className="download-row-foot">
                     <span>{formatBytes(downloadedBytes)} / {formatBytes(statusTotal)}</span>
-                    {status.status === "done" ? <button type="button" className="mini-button" onClick={onSaved}>重新扫描</button> : null}
+                    {status.status === "done" ? <button type="button" className="mini-button" onClick={onSaved}>{t("重新扫描")}</button> : null}
                   </div>
                 </div>
               ) : null}
             </>
           ) : tab === "local" ? (
             local.length === 0 ? (
-              <div className="model-download-empty">当前模型目录里没有扫描到 .safetensors 文件。</div>
+              <div className="model-download-empty">{t("当前模型目录里没有扫描到 .safetensors 文件。")}</div>
             ) : (
               <div className="model-inventory">
                 {local.map((item) => (
                   <div className="model-inventory-row" key={item.relative}>
-                    <span className="model-inventory-role">{item.role}</span>
+                    <span className="model-inventory-role">{t(item.role)}</span>
                     <span className="model-inventory-name" title={item.relative}>{item.name}</span>
                     <span className="model-inventory-size">{formatBytes(item.size)}</span>
                   </div>
@@ -266,17 +268,17 @@ export function ModelDownloadModal({ open, onClose, onRefresh, modelsDir = "" })
             )
           ) : (
             <div className="model-inventory">
-              <p className="model-download-note">以下为 WebUI 创作向导实际依赖的模型；已安装标记按文件名匹配，手动下载后也可在这里核对。</p>
+              <p className="model-download-note">{t("以下为 WebUI 创作向导实际依赖的模型；已安装标记按文件名匹配，手动下载后也可在这里核对。")}</p>
               {project.map((item) => (
                 <div className="model-project-row" key={item.key}>
                   <div className="model-project-head">
                     <strong>{item.name}</strong>
                     <span className={item.installed ? "model-installed-badge" : "model-missing-badge"}>
-                      {item.installed ? "已安装" : "未安装"}
+                      {item.installed ? t("已安装") : t("未安装")}
                     </span>
                   </div>
                   <p className="model-component-purpose">{item.purpose}</p>
-                  <small className="model-project-source">来源：{item.source}{item.local_names?.length ? ` · 匹配：${item.local_names.join("、")}` : ""}</small>
+                  <small className="model-project-source">{t("来源")}：{t(item.source)}{item.local_names?.length ? ` · ${t("匹配")}：${item.local_names.join("、")}` : ""}</small>
                 </div>
               ))}
             </div>
@@ -284,7 +286,7 @@ export function ModelDownloadModal({ open, onClose, onRefresh, modelsDir = "" })
         </div>
 
         <footer className="modal-actions">
-          <button type="button" className="button secondary-button" onClick={onClose} disabled={running}>关闭</button>
+          <button type="button" className="button secondary-button" onClick={onClose} disabled={running}>{t("关闭")}</button>
         </footer>
       </section>
     </div>

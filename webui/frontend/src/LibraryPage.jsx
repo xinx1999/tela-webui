@@ -8,6 +8,7 @@ import { ConfirmDialog } from "./ConfirmDialog.jsx";
 import { useFocusTrap } from "./useFocusTrap.js";
 import { comparePairForJob } from "./comparePair.js";
 import { ThumbImage } from "./ThumbImage.jsx";
+import { useI18n } from "./i18n.jsx";
 
 const CompareView = lazy(() => import("./CompareView.jsx").then((module) => ({ default: module.CompareView })));
 
@@ -143,12 +144,13 @@ function useLiveElapsed(job) {
 }
 
 function JobMeta({ job }) {
+  const { t } = useI18n();
   const params = job.params || {};
   const elapsedSeconds = useLiveElapsed(job);
   const details = [];
   const visible = [];
-  details.push(workflowLabel(workflowForParams(params)));
-  if (params.mode && params.mode !== "t2va") details.push(MODE_LABELS[params.mode] || params.mode);
+  details.push(t(workflowLabel(workflowForParams(params))));
+  if (params.mode && params.mode !== "t2va") details.push(t(MODE_LABELS[params.mode] || params.mode));
   if (params.kind === "upscale" || params.mode === "upscale") {
     if (params.upscaler) {
       details.push(params.upscaler);
@@ -160,8 +162,8 @@ function JobMeta({ job }) {
     details.push(size);
     visible.push(size);
   }
-  if (params.steps) details.push(`${params.steps}步`);
-  if (job.peak_vram_mb) details.push(`峰值 ${Math.round(job.peak_vram_mb / 1024 * 10) / 10}GB`);
+  if (params.steps) details.push(t("{n}步", { n: params.steps }));
+  if (job.peak_vram_mb) details.push(`${t("峰值")} ${Math.round(job.peak_vram_mb / 1024 * 10) / 10}GB`);
   const elapsed = formatElapsed(elapsedSeconds);
   if (elapsed) {
     details.push(elapsed);
@@ -181,6 +183,7 @@ function JobMeta({ job }) {
 }
 
 function JobThumb({ job }) {
+  const { t } = useI18n();
   const [hovered, setHovered] = useState(false);
   const [videoFailed, setVideoFailed] = useState(false);
   useEffect(() => {
@@ -196,13 +199,13 @@ function JobThumb({ job }) {
           <div className="loading-ring small" style={{ "--pct": pct }}>
             <strong>{job.status === "queued" ? "…" : `${pct}%`}</strong>
           </div>
-          <span>{job.status === "queued" ? "排队中" : "正在生成"}</span>
+          <span>{job.status === "queued" ? t("排队中") : t("正在生成")}</span>
         </div>
       );
     }
     return (
       <div className="library-placeholder">
-        <span>{STATUS_LABELS[job.status] || job.status}</span>
+        <span>{t(STATUS_LABELS[job.status] || job.status)}</span>
       </div>
     );
   }
@@ -257,13 +260,14 @@ function collectPrompts(job) {
 }
 
 function PromptBlock({ label, text, onCopy }) {
+  const { t } = useI18n();
   return (
     <div className="library-prompt-block">
       <div className="library-prompt-block-head">
-        <strong>{label}</strong>
-        <span>{text.length} 字符 · {text ? text.split("\n").length : 0} 行</span>
+        <strong>{t(label)}</strong>
+        <span>{text.length} {t("字符")} · {text ? text.split("\n").length : 0} {t("行")}</span>
         {text ? (
-          <button type="button" className="mini-button" onClick={() => onCopy(text)}>复制</button>
+          <button type="button" className="mini-button" onClick={() => onCopy(text)}>{t("复制")}</button>
         ) : null}
       </div>
       <pre className="library-prompt-text">{text}</pre>
@@ -272,6 +276,7 @@ function PromptBlock({ label, text, onCopy }) {
 }
 
 function LibraryPromptModal({ job, onClose }) {
+  const { t } = useI18n();
   const { prompt, negative, shots } = useMemo(() => collectPrompts(job), [job]);
   const hasAny = Boolean(prompt || negative || shots.length);
   const dialogRef = useFocusTrap(true, onClose);
@@ -280,22 +285,22 @@ function LibraryPromptModal({ job, onClose }) {
     if (!text) return;
     try {
       await navigator.clipboard.writeText(text);
-      toast(`${label}已复制。`, "success", 2200);
+      toast(t("{label}已复制。", { label: t(label) }), "success", 2200);
     } catch {
-      toast("复制失败，请手动选择文本复制。", "warning");
+      toast(t("复制失败，请手动选择文本复制。"), "warning");
     }
   };
 
   const copyAll = () => {
     const parts = [];
-    if (prompt) parts.push(`【正面提示词】\n${prompt}`);
-    if (negative) parts.push(`【负面提示词】\n${negative}`);
+    if (prompt) parts.push(`【${t("正面提示词")}】\n${prompt}`);
+    if (negative) parts.push(`【${t("负面提示词")}】\n${negative}`);
     if (shots.length) {
-      parts.push(`【分段故事板 · ${shots.length} 镜】\n${shots
-        .map((shot) => `${shot.index}. ${shot.seconds ? `（${Math.round(shot.seconds)} 秒）` : ""}\n${shot.prompt}${shot.negative ? `\n[负面] ${shot.negative}` : ""}`)
+      parts.push(`【${t("分段故事板")} · ${shots.length} ${t("镜")}】\n${shots
+        .map((shot) => `${shot.index}. ${shot.seconds ? `(${Math.round(shot.seconds)}s)` : ""}\n${shot.prompt}${shot.negative ? `\n[${t("负面")}] ${shot.negative}` : ""}`)
         .join("\n\n")}`);
     }
-    copy(parts.join("\n\n"), "全部提示词");
+    copy(parts.join("\n\n"), t("全部提示词"));
   };
 
   return (
@@ -305,38 +310,38 @@ function LibraryPromptModal({ job, onClose }) {
         className="library-modal library-prompt-modal"
         role="dialog"
         aria-modal="true"
-        aria-label="查看提示词"
+        aria-label={t("查看提示词")}
         tabIndex={-1}
         onClick={(event) => event.stopPropagation()}
       >
         <div className="library-modal-head">
           <div>
             <span className="eyebrow">PROMPT</span>
-            <h2 title={job.title || job.id}>查看提示词 · {job.title || job.id}</h2>
+            <h2 title={job.title || job.id}>{t("查看提示词")} · {job.title || job.id}</h2>
           </div>
-          <button type="button" className="icon-button" onClick={onClose} aria-label="关闭提示词">✕</button>
+          <button type="button" className="icon-button" onClick={onClose} aria-label={t("关闭提示词")}>✕</button>
         </div>
         <div className="library-prompt-body">
           {hasAny ? (
             <>
-              {prompt ? <PromptBlock label="正面提示词" text={prompt} onCopy={(text) => copy(text, "正面提示词")} /> : null}
-              {negative ? <PromptBlock label="负面提示词" text={negative} onCopy={(text) => copy(text, "负面提示词")} /> : null}
+              {prompt ? <PromptBlock label={t("正面提示词")} text={prompt} onCopy={(text) => copy(text, t("正面提示词"))} /> : null}
+              {negative ? <PromptBlock label={t("负面提示词")} text={negative} onCopy={(text) => copy(text, t("负面提示词"))} /> : null}
               {shots.length ? (
                 <div className="library-prompt-block">
                   <div className="library-prompt-block-head">
-                    <strong>分段故事板 · {shots.length} 镜</strong>
-                    <span>每镜独立提示词</span>
+                    <strong>{t("分段故事板")} · {shots.length} {t("镜")}</strong>
+                    <span>{t("每镜独立提示词")}</span>
                   </div>
                   {shots.map((shot) => (
                     <div className="library-prompt-shot" key={shot.index}>
                       <div className="library-prompt-shot-label">
-                        第 {shot.index} 镜{shot.seconds ? ` · ${Math.round(shot.seconds)} 秒` : ""}
-                        <button type="button" className="mini-button" onClick={() => copy(`${shot.prompt}${shot.negative ? `\n\n[负面] ${shot.negative}` : ""}`, `第 ${shot.index} 镜提示词`)}>复制</button>
+                        {t("第 {n} 镜", { n: shot.index })}{shot.seconds ? ` · ${Math.round(shot.seconds)}${t("秒")}` : ""}
+                        <button type="button" className="mini-button" onClick={() => copy(`${shot.prompt}${shot.negative ? `\n\n[${t("负面")}] ${shot.negative}` : ""}`, t("第 {n} 镜提示词", { n: shot.index }))}>{t("复制")}</button>
                       </div>
                       <pre className="library-prompt-text">{shot.prompt}</pre>
                       {shot.negative ? (
                         <div className="library-prompt-shot-negative">
-                          <span>负面</span>
+                          <span>{t("负面")}</span>
                           <pre className="library-prompt-text">{shot.negative}</pre>
                         </div>
                       ) : null}
@@ -346,16 +351,16 @@ function LibraryPromptModal({ job, onClose }) {
               ) : null}
             </>
           ) : (
-            <div className="library-prompt-empty">该任务没有提示词（例如独立超分任务）。</div>
+            <div className="library-prompt-empty">{t("该任务没有提示词（例如独立超分任务）。")}</div>
           )}
         </div>
         <div className="library-modal-foot">
           <span className="library-prompt-foot-meta">
-            {hasAny ? `正面 ${prompt.length} · 负面 ${negative.length} · 分镜 ${shots.length}` : "无提示词"}
+            {hasAny ? `${t("正面")} ${prompt.length} · ${t("负面")} ${negative.length} · ${t("分镜")} ${shots.length}` : t("无提示词")}
           </span>
           <div className="library-actions">
-            {hasAny ? <button type="button" className="mini-button" onClick={copyAll}>复制全部</button> : null}
-            <button type="button" className="mini-button accent-outline" onClick={onClose}>关闭</button>
+            {hasAny ? <button type="button" className="mini-button" onClick={copyAll}>{t("复制全部")}</button> : null}
+            <button type="button" className="mini-button accent-outline" onClick={onClose}>{t("关闭")}</button>
           </div>
         </div>
       </div>
@@ -364,8 +369,9 @@ function LibraryPromptModal({ job, onClose }) {
 }
 
 function SkeletonGrid() {
+  const { t } = useI18n();
   return (
-    <div className="library-grid library-skeleton-grid" aria-busy="true" aria-label="正在加载作品">
+    <div className="library-grid library-skeleton-grid" aria-busy="true" aria-label={t("正在加载作品")}>
       {Array.from({ length: 8 }, (_, index) => (
         <div className="library-skeleton-card" key={index}>
           <div className="library-skeleton-thumb shimmer" />
@@ -378,6 +384,7 @@ function SkeletonGrid() {
 }
 
 export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, onCancel, onRetry, onRefresh }) {
+  const { t } = useI18n();
   const initialStateRef = useRef(null);
   if (!initialStateRef.current) initialStateRef.current = readLibraryState();
   const initialState = initialStateRef.current;
@@ -694,9 +701,9 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
     onRefresh?.();
     setReloadTick((tick) => tick + 1);
     if (failed) {
-      toast(`已删除 ${deleted} 个作品，${failed} 个删除失败。`, "warning", 6000);
+      toast(t("已删除 {ok} 个作品，{fail} 个删除失败。", { ok: deleted, fail: failed }), "warning", 6000);
     } else {
-      toast(`已删除 ${deleted} 个作品。`, "success");
+      toast(t("已删除 {n} 个作品。", { n: deleted }), "success");
     }
   };
 
@@ -719,11 +726,11 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
         <div className="library-head">
           <div className="library-head-copy">
             <span className="eyebrow">LIBRARY</span>
-            <h1>作品库</h1>
-            <p>按来源分为「创作台」与「短剧」两类作品，可随时预览、复用参数或下载；排序选「手动排序」后可拖动卡片右上角的 ⠿ 调整当前页顺序。</p>
+            <h1>{t("作品库")}</h1>
+            <p>{t("按来源分为「创作台」「画布」与「短剧」三类作品，可随时预览、复用参数或下载；排序选「手动排序」后可拖动卡片右上角的 ⠿ 调整当前页顺序。")}</p>
           </div>
           <div className="library-head-tools">
-            <div className="library-filters library-origin-filters" role="tablist" aria-label="作品分类">
+            <div className="library-filters library-origin-filters" role="tablist" aria-label={t("作品分类")}>
               {originFilters.map(([key, label, count]) => (
                 <button
                   key={key}
@@ -733,7 +740,7 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
                   className={`library-filter${originFilter === key ? " active" : ""}`}
                   onClick={() => setOriginFilter(key)}
                 >
-                  {label}<span>{count}</span>
+                  {t(label)}<span>{count}</span>
                 </button>
               ))}
             </div>
@@ -743,26 +750,26 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
               aria-expanded={filtersOpen || hasAdvancedFilters}
               onClick={() => setFiltersOpen((open) => !open)}
             >
-              筛选{activeFilterCount ? <span>{activeFilterCount}</span> : null}
+              {t("筛选")}{activeFilterCount ? <span>{activeFilterCount}</span> : null}
               <em aria-hidden="true">{filtersOpen || hasAdvancedFilters ? "▴" : "▾"}</em>
             </button>
             <button
               type="button"
               className={`library-filter${selectMode ? " active" : ""}`}
               onClick={() => (selectMode ? exitSelectMode() : setSelectMode(true))}
-              title="批量选择作品"
+              title={t("批量选择作品")}
             >
-              批量
+              {t("批量")}
             </button>
             <button
               type="button"
               className={`library-filter library-refresh${refreshing ? " is-refreshing" : ""}`}
               onClick={handleRefresh}
               disabled={refreshing}
-              title="刷新作品库"
-              aria-label="刷新作品库"
+              title={t("刷新作品库")}
+              aria-label={t("刷新作品库")}
             >
-              <span className="library-refresh-icon" aria-hidden="true">↻</span>刷新
+              <span className="library-refresh-icon" aria-hidden="true">↻</span>{t("刷新")}
             </button>
           </div>
         </div>
@@ -775,8 +782,8 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
               type="search"
               value={queryInput}
               onChange={(event) => setQueryInput(event.target.value)}
-              placeholder="搜索标题 / 提示词 / 任务 ID（按 / 聚焦）"
-              aria-label="搜索作品"
+              placeholder={t("搜索标题 / 提示词 / 任务 ID（按 / 聚焦）")}
+              aria-label={t("搜索作品")}
             />
             {queryInput ? (
               <button
@@ -787,7 +794,7 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
                   setAppliedQuery("");
                   searchInputRef.current?.focus();
                 }}
-                aria-label="清除搜索"
+                aria-label={t("清除搜索")}
               >✕</button>
             ) : null}
           </div>
@@ -795,8 +802,8 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
             <Select
               size="sm"
               value={sort}
-              aria-label="排序方式"
-              title="排序方式"
+              aria-label={t("排序方式")}
+              title={t("排序方式")}
               onChange={(event) => setSort(event.target.value)}
             >
               {SORT_OPTIONS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
@@ -806,8 +813,8 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
             <Select
               size="sm"
               value={filter}
-              aria-label="作品类型"
-              title="作品类型"
+              aria-label={t("作品类型")}
+              title={t("作品类型")}
               onChange={(event) => setFilter(event.target.value)}
             >
               {filters.map(([key, label, count]) => (
@@ -817,17 +824,17 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
           </div>
           {selectMode ? (
             <div className="library-batch-actions">
-              <span className="library-batch-count">已选 {selectedCount} 个</span>
+              <span className="library-batch-count">{t("已选 {n} 个", { n: selectedCount })}</span>
               <button type="button" className="mini-button" onClick={toggleSelectPage}>
-                {allPageSelected ? "取消本页" : "全选本页"}
+                {allPageSelected ? t("取消本页") : t("全选本页")}
               </button>
               <button type="button" className="mini-button" disabled={!downloadableSelected.length} onClick={batchDownload}>
-                批量下载
+                {t("批量下载")}
               </button>
               <button type="button" className="mini-button danger-outline" disabled={!selectedCount} onClick={requestBatchDelete}>
-                批量删除
+                {t("批量删除")}
               </button>
-              <button type="button" className="mini-button" onClick={exitSelectMode}>退出批量</button>
+              <button type="button" className="mini-button" onClick={exitSelectMode}>{t("退出批量")}</button>
             </div>
           ) : null}
         </div>
@@ -835,34 +842,34 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
         {(filtersOpen || hasAdvancedFilters) && (
         <div className="library-filter-bar">
           <label>
-            <span>工作流</span>
+            <span>{t("工作流")}</span>
             <Select size="sm" value={workflowFilter} onChange={(event) => setWorkflowFilter(event.target.value)}>
-              <option value="">全部工作流</option>
+              <option value="">{t("全部工作流")}</option>
               {facets.workflows.map((item) => <option key={item} value={item}>{item}</option>)}
             </Select>
           </label>
           <label>
-            <span>主模型</span>
+            <span>{t("主模型")}</span>
             <Select size="sm" value={checkpointFilter} onChange={(event) => setCheckpointFilter(event.target.value)}>
-              <option value="">全部主模型</option>
+              <option value="">{t("全部主模型")}</option>
               {facets.checkpoints.map((item) => <option key={item} value={item} title={item}>{item}</option>)}
             </Select>
           </label>
           <label>
             <span>LoRA</span>
             <Select size="sm" value={loraFilter} onChange={(event) => setLoraFilter(event.target.value)}>
-              <option value="">全部 LoRA</option>
+              <option value="">{t("全部 LoRA")}</option>
               {facets.loras.map((item) => <option key={item} value={item} title={item}>{item}</option>)}
             </Select>
           </label>
           <label>
-            <span>状态</span>
+            <span>{t("状态")}</span>
             <Select size="sm" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
-              <option value="">全部状态</option>
-              <option value="active">排队 / 生成中</option>
-              <option value="success">成功</option>
-              <option value="failed">失败</option>
-              <option value="canceled">已取消 / 中断</option>
+              <option value="">{t("全部状态")}</option>
+              <option value="active">{t("排队 / 生成中")}</option>
+              <option value="success">{t("成功")}</option>
+              <option value="failed">{t("失败")}</option>
+              <option value="canceled">{t("已取消 / 中断")}</option>
             </Select>
           </label>
           {hasAdvancedFilters && (
@@ -876,7 +883,7 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
                 setStatusFilter("");
               }}
             >
-              清除筛选
+              {t("清除筛选")}
             </button>
           )}
         </div>
@@ -907,22 +914,22 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
                       }
                       if (job.output_available) setPreviewId(job.id);
                       else if (active) onOpen?.(job);
-                      else toast("该任务还没有可预览的输出。", "warning");
+                      else toast(t("该任务还没有可预览的输出。"), "warning");
                     }}
                   >
                     <JobThumb job={job} />
                     <div className="library-badges">
                       <span className="library-kind-badge" data-kind={imageJob ? "image" : "video"}>
-                        {imageJob ? "图片" : `视频${videoSeconds ? ` ${videoSeconds}` : ""}`}
+                        {imageJob ? t("图片") : `${t("视频")}${videoSeconds ? ` ${videoSeconds}` : ""}`}
                       </span>
-                      <span className="library-workflow-badge" data-workflow={workflow} title={`工作流：${workflowName}`}>
-                        {workflowName}
+                      <span className="library-workflow-badge" data-workflow={workflow} title={`${t("工作流")}：${t(workflowName)}`}>
+                        {t(workflowName)}
                       </span>
-                      <span className="library-origin-badge" data-origin={origin} title={`来源：${ORIGIN_META[origin].title}`}>
-                        {ORIGIN_META[origin].label}
+                      <span className="library-origin-badge" data-origin={origin} title={`${t("来源")}：${t(ORIGIN_META[origin].title)}`}>
+                        {t(ORIGIN_META[origin].label)}
                       </span>
                       <span className="library-status" data-status={job.status}>
-                        {STATUS_LABELS[job.status] || job.status}
+                        {t(STATUS_LABELS[job.status] || job.status)}
                       </span>
                     </div>
                     {selectMode ? (
@@ -934,10 +941,10 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
                           toggleSelectJob(job);
                         }}
                         aria-pressed={checked}
-                        aria-label={checked ? "取消选择" : "选择该作品"}
+                        aria-label={checked ? t("取消选择") : t("选择该作品")}
                       >{checked ? "✓" : ""}</button>
                     ) : dragEnabled ? (
-                      <span className="sort-handle library-sort-handle" aria-label="拖动排序" {...librarySort.handleProps(index)}>⠿</span>
+                      <span className="sort-handle library-sort-handle" aria-label={t("拖动排序")} {...librarySort.handleProps(index)}>⠿</span>
                     ) : null}
                     {job.output_available && !selectMode ? (
                       <span className="library-play" aria-hidden="true">{isVideo(job) ? "▶" : "⤢"}</span>
@@ -964,20 +971,20 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
                             }
                             if (job.output_available) setPreviewId(job.id);
                             else if (active) onOpen?.(job);
-                            else toast("该任务还没有可预览的输出。", "warning");
+                            else toast(t("该任务还没有可预览的输出。"), "warning");
                           }}
                         >
-                          {selectMode ? (checked ? "已选择" : "选择") : active ? "查看进度" : "预览"}
+                          {selectMode ? (checked ? t("已选择") : t("选择")) : active ? t("查看进度") : t("预览")}
                         </button>
                         {!selectMode && canQuickUpscale(job) && (
                           <button
                             type="button"
                             className="mini-button accent-outline library-upscale-action"
                             disabled={Boolean(upscalingId)}
-                            title="快速超分：RelayVSR x2，结果加入队列"
+                            title={t("快速超分：RelayVSR x2，结果加入队列")}
                             onClick={() => quickUpscale(job)}
                           >
-                            {upscalingId === job.id ? "提交中…" : "超分"}
+                            {upscalingId === job.id ? t("提交中…") : t("超分")}
                           </button>
                         )}
                       </div>
@@ -986,8 +993,8 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
                           <button
                             type="button"
                             className="library-icon-button accent"
-                            title="对比源文件与结果"
-                            aria-label="对比源文件与结果"
+                            title={t("对比源文件与结果")}
+                            aria-label={t("对比源文件与结果")}
                             onClick={() => setComparePair(comparePairForJob(job))}
                           >◐</button>
                         )}
@@ -995,8 +1002,8 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
                           <button
                             type="button"
                             className="library-icon-button"
-                            title="查看提示词"
-                            aria-label="查看提示词"
+                            title={t("查看提示词")}
+                            aria-label={t("查看提示词")}
                             onClick={() => setPromptId(job.id)}
                           >T</button>
                         )}
@@ -1004,8 +1011,8 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
                           <button
                             type="button"
                             className="library-icon-button"
-                            title="复用参数"
-                            aria-label="复用参数"
+                            title={t("复用参数")}
+                            aria-label={t("复用参数")}
                             onClick={() => onReuse?.(job)}
                           >⧉</button>
                         )}
@@ -1013,8 +1020,8 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
                           <button
                             type="button"
                             className="library-icon-button accent"
-                            title="重试"
-                            aria-label="重试"
+                            title={t("重试")}
+                            aria-label={t("重试")}
                             onClick={() => onRetry(job)}
                           >↻</button>
                         )}
@@ -1023,24 +1030,24 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
                             className="library-icon-button"
                             href={job.output_url}
                             download
-                            title="下载"
-                            aria-label="下载"
+                            title={t("下载")}
+                            aria-label={t("下载")}
                           >↓</a>
                         )}
                         {active ? (
                           <button
                             type="button"
                             className="library-icon-button"
-                            title="停止"
-                            aria-label="停止"
+                            title={t("停止")}
+                            aria-label={t("停止")}
                             onClick={() => onCancel?.(job.id)}
                           >■</button>
                         ) : onDelete && (
                           <button
                             type="button"
                             className="library-icon-button danger"
-                            title="删除"
-                            aria-label="删除"
+                            title={t("删除")}
+                            aria-label={t("删除")}
                             onClick={() => onDelete(job)}
                           >✕</button>
                         )}
@@ -1055,17 +1062,17 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
           <SkeletonGrid />
         ) : loadError ? (
           <div className="library-empty">
-            <strong>作品库加载失败</strong>
+            <strong>{t("作品库加载失败")}</strong>
             <span>{loadError}</span>
-            <button type="button" className="button model-path-button" onClick={() => setReloadTick((tick) => tick + 1)}>重试</button>
+            <button type="button" className="button model-path-button" onClick={() => setReloadTick((tick) => tick + 1)}>{t("重试")}</button>
           </div>
         ) : (
           <div className="library-empty">
-            <strong>{library.totalAll ? (hasAnyFilter ? "没有符合筛选条件的作品" : "这个分类下还没有作品") : "作品库还是空的"}</strong>
+            <strong>{library.totalAll ? (hasAnyFilter ? t("没有符合筛选条件的作品") : t("这个分类下还没有作品")) : t("作品库还是空的")}</strong>
             <span>
               {appliedQuery
-                ? `没有找到与「${appliedQuery}」匹配的作品，试试更换关键词或清除筛选。`
-                : "回到创作台生成第一个作品，完成后会自动收进作品库。"}
+                ? t("没有找到与「{q}」匹配的作品，试试更换关键词或清除筛选。", { q: appliedQuery })
+                : t("回到创作台生成第一个作品，完成后会自动收进作品库。")}
             </span>
             {hasAnyFilter ? (
               <button
@@ -1081,9 +1088,9 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
                   setQueryInput("");
                   setAppliedQuery("");
                 }}
-              >清除全部条件</button>
+              >{t("清除全部条件")}</button>
             ) : (
-              <button type="button" className="button model-path-button" onClick={() => onOpen?.(null)}>去创作</button>
+              <button type="button" className="button model-path-button" onClick={() => onOpen?.(null)}>{t("去创作")}</button>
             )}
           </div>
         )}
@@ -1093,7 +1100,7 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
           page={page}
           pageSize={pageSize}
           total={library.total}
-          unit="个作品"
+          unit={t("个作品")}
           disabled={loading}
           onPageChange={setPage}
           onPageSizeChange={(size) => setPageSize(size)}
@@ -1107,7 +1114,7 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
             className="library-modal"
             role="dialog"
             aria-modal="true"
-            aria-label={`预览 ${previewJob.title || previewJob.id}`}
+            aria-label={`${t("预览")} ${previewJob.title || previewJob.id}`}
             tabIndex={-1}
             onClick={(e) => e.stopPropagation()}
           >
@@ -1116,7 +1123,7 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
                 <span className="eyebrow">PREVIEW</span>
                 <h2 title={previewJob.title}>{previewJob.title || previewJob.id}</h2>
               </div>
-              <button type="button" className="icon-button" onClick={() => setPreviewId(null)} aria-label="关闭预览">✕</button>
+              <button type="button" className="icon-button" onClick={() => setPreviewId(null)} aria-label={t("关闭预览")}>✕</button>
             </div>
             <div className="library-modal-media">
               {previewJob.output_available ? (
@@ -1124,40 +1131,40 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
                   ? <video src={previewJob.output_url} controls autoPlay />
                   : <img src={previewJob.output_url} alt={previewJob.title} />
               ) : (
-                <div className="library-placeholder"><span>{STATUS_LABELS[previewJob.status] || previewJob.status}</span></div>
+                <div className="library-placeholder"><span>{t(STATUS_LABELS[previewJob.status] || previewJob.status)}</span></div>
               )}
             </div>
             <div className="library-modal-foot">
               <JobMeta job={previewJob} />
               <div className="library-actions">
                 {comparePairForJob(previewJob) && (
-                  <button type="button" className="mini-button accent-outline" onClick={() => setComparePair(comparePairForJob(previewJob))}>对比视图</button>
+                  <button type="button" className="mini-button accent-outline" onClick={() => setComparePair(comparePairForJob(previewJob))}>{t("对比视图")}</button>
                 )}
                 {previewJob.params && (
-                  <button type="button" className="mini-button" onClick={() => { setPreviewId(null); setPromptId(previewJob.id); }}>查看提示词</button>
+                  <button type="button" className="mini-button" onClick={() => { setPreviewId(null); setPromptId(previewJob.id); }}>{t("查看提示词")}</button>
                 )}
                 {previewJob.params && (
-                  <button type="button" className="mini-button" onClick={() => { setPreviewId(null); onReuse?.(previewJob); }}>复用参数</button>
+                  <button type="button" className="mini-button" onClick={() => { setPreviewId(null); onReuse?.(previewJob); }}>{t("复用参数")}</button>
                 )}
                 {previewJob.params && onRetry && (
-                  <button type="button" className="mini-button accent-outline" onClick={() => { setPreviewId(null); onRetry(previewJob); }}>重试</button>
+                  <button type="button" className="mini-button accent-outline" onClick={() => { setPreviewId(null); onRetry(previewJob); }}>{t("重试")}</button>
                 )}
                 {canQuickUpscale(previewJob) && (
                   <button
                     type="button"
                     className="mini-button accent-outline"
                     disabled={Boolean(upscalingId)}
-                    title="快速超分：RelayVSR x2，结果加入队列"
+                    title={t("快速超分：RelayVSR x2，结果加入队列")}
                     onClick={() => quickUpscale(previewJob)}
                   >
-                    {upscalingId === previewJob.id ? "提交中…" : "快速超分"}
+                    {upscalingId === previewJob.id ? t("提交中…") : t("快速超分")}
                   </button>
                 )}
                 {previewJob.output_available && (
-                  <a className="mini-button" href={previewJob.output_url} download>下载</a>
+                  <a className="mini-button" href={previewJob.output_url} download>{t("下载")}</a>
                 )}
                 <button type="button" className="mini-button accent-outline" onClick={() => { setPreviewId(null); onOpen?.(previewJob); }}>
-                  打开工作区
+                  {t("打开工作区")}
                 </button>
               </div>
             </div>
@@ -1175,10 +1182,10 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
 
       <ConfirmDialog
         open={batchConfirmOpen}
-        title="批量删除作品"
-        message={`确定要删除选中的 ${deletableSelected.length} 个作品吗？`}
-        detail="对应的输出文件、日志和参数快照也会一并删除，此操作不可恢复。"
-        confirmLabel={batchBusy ? "正在删除…" : "确认删除"}
+        title={t("批量删除作品")}
+        message={t("确定要删除选中的 {n} 个作品吗？", { n: deletableSelected.length })}
+        detail={t("对应的输出文件、日志和参数快照也会一并删除，此操作不可恢复。")}
+        confirmLabel={batchBusy ? t("正在删除…") : t("确认删除")}
         cancelLabel="取消"
         tone="danger"
         onConfirm={confirmBatchDelete}

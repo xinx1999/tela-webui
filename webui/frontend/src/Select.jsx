@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useI18n } from "./i18n.jsx";
 
 /**
  * App-wide dropdown.
@@ -53,7 +54,15 @@ export function Select({
   searchable,
   ...rest
 }) {
-  const options = useMemo(() => collectOptions(children), [children]);
+  const { t } = useI18n();
+  const options = useMemo(
+    () => collectOptions(children).map((option) => ({
+      ...option,
+      label: t(option.label),
+      title: option.title ? t(option.title) : option.title,
+    })),
+    [children, t],
+  );
   const shouldSearch = searchable === undefined ? options.length > 8 : Boolean(searchable);
   const current = String(value == null ? "" : value);
   const selectedIndex = options.findIndex((option) => option.value === current);
@@ -213,7 +222,7 @@ export function Select({
         onKeyDown={onTriggerKeyDown}
       >
         <span className={`ui-select-value${selected ? "" : " is-placeholder"}`}>
-          {selected ? selected.label : placeholder || ""}
+          {selected ? selected.label : (placeholder ? t(placeholder) : "")}
         </span>
         <svg className="ui-select-chevron" viewBox="0 0 12 12" aria-hidden="true">
           <path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
@@ -245,13 +254,13 @@ export function Select({
                 autoFocus
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
-                placeholder="搜索选项…"
-                aria-label="搜索选项"
+                placeholder={t("搜索选项…")}
+                aria-label={t("搜索选项")}
               />
             </div>
           )}
           <div className="ui-select-options" ref={listRef}>
-            {visible.length === 0 && <div className="ui-select-empty">没有匹配的选项</div>}
+            {visible.length === 0 && <div className="ui-select-empty">{t("没有匹配的选项")}</div>}
             {visible.map((option, visibleIndex) => {
               const isSelected = option.value === current;
               return (
@@ -284,9 +293,10 @@ export function Select({
 
 /** Shared labelled field used by the creation panel (and anywhere else). */
 export function SelectField({ label, value, onChange, options, placeholder, className = "" }) {
+  const { t } = useI18n();
   return (
     <div className={`form-field compact select-field ${className}`}>
-      {label && <label>{label}</label>}
+      {label && <label>{t(label)}</label>}
       <Select value={value} onChange={(event) => onChange(event.target.value)}>
         {placeholder !== undefined && <option value="">{placeholder}</option>}
         {options.map(([optionValue, labelText]) => (

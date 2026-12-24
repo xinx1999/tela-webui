@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api.js";
+import { useI18n } from "./i18n.jsx";
 
 const POLL_MS = 5000;
 const LIGHT_LABELS = { ok: "绿灯", warn: "黄灯", error: "红灯" };
@@ -23,6 +24,7 @@ export function PreflightMemory({
   onOpenSettings,
   onVerdict,
 }) {
+  const { t } = useI18n();
   const [memory, setMemory] = useState(null);
   const [error, setError] = useState("");
   const aliveRef = useRef(true);
@@ -58,11 +60,11 @@ export function PreflightMemory({
       setError("");
     } catch (err) {
       if (!aliveRef.current) return;
-      setError(err?.message || "读取失败");
+      setError(err?.message || t("读取失败"));
     } finally {
       busyRef.current = false;
     }
-  }, [query]);
+  }, [query, t]);
 
   useEffect(() => {
     aliveRef.current = true;
@@ -82,7 +84,7 @@ export function PreflightMemory({
   const available = Boolean(memory?.available);
   const light = available ? memory?.traffic_light : null;
   const level = light?.level || "";
-  const label = light?.label || LIGHT_LABELS[level] || "";
+  const rawLabel = light?.label || LIGHT_LABELS[level] || "";
   const loading = !memory && !error;
   const dataLevel = loading ? "checking" : (level || (error ? "unavailable" : "checking"));
 
@@ -92,19 +94,21 @@ export function PreflightMemory({
 
   const metrics = light
     ? [
-      ["提交余量", `${gibText(light.commit_available_gib)} / ${gibText(light.commit_limit_gib)}`],
-      ["建议提交", gibText(light.commit_required_gib)],
-      ["解码需求", gibText(light.need_gib)],
-      ["安全线", gibText(light.required_gib)],
-      ["当前余量", gibText(light.headroom_gib)],
+      [t("提交余量"), `${gibText(light.commit_available_gib)} / ${gibText(light.commit_limit_gib)}`],
+      [t("建议提交"), gibText(light.commit_required_gib)],
+      [t("解码需求"), gibText(light.need_gib)],
+      [t("安全线"), gibText(light.required_gib)],
+      [t("当前余量"), gibText(light.headroom_gib)],
     ]
     : [];
 
   const summary = loading
-    ? "正在读取主机提交内存与本次解码内存需求…"
+    ? t("正在读取主机提交内存与本次解码内存需求…")
     : error && !memory
-      ? `读取内存状态失败：${error}`
-      : light?.summary || (error ? `刷新失败：${error}` : "暂无提交内存体检结果。");
+      ? t("读取内存状态失败：{error}", { error })
+      : light?.summary
+        ? t(light.summary)
+        : error ? t("刷新失败：{error}", { error }) : t("暂无提交内存体检结果。");
   const showSettings = Boolean(onOpenSettings) && (level === "error" || level === "warn");
 
   return (
@@ -112,9 +116,9 @@ export function PreflightMemory({
       <span className="memory-light" aria-hidden="true" />
       <div className="memory-main">
         <div className="memory-title">
-          <strong>提交内存体检</strong>
+          <strong>{t("提交内存体检")}</strong>
           <span className="memory-verdict">
-            {loading ? "体检中…" : error && !memory ? "暂不可用" : (label || "体检中…")}
+            {loading ? t("体检中…") : error && !memory ? t("暂不可用") : (t(rawLabel) || t("体检中…"))}
           </span>
         </div>
         <p className="memory-summary">{summary}</p>
@@ -131,11 +135,11 @@ export function PreflightMemory({
       </div>
       <div className="memory-actions">
         <button type="button" className="mini-button" onClick={refresh}>
-          {loading ? "检测中" : "重新体检"}
+          {loading ? t("检测中") : t("重新体检")}
         </button>
         {showSettings ? (
           <button type="button" className="mini-button" onClick={onOpenSettings}>
-            内存设置
+            {t("内存设置")}
           </button>
         ) : null}
       </div>

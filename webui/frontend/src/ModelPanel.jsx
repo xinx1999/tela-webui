@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { toast, shortName, withDefaultVideoDecodeQuant } from "./api.js";
 import { Select } from "./Select.jsx";
+import { useI18n } from "./i18n.jsx";
 
 const QUICK_STEPS = [4, 6, 8];
 const QUICK_RECIPES = {
@@ -315,6 +316,7 @@ export function ModelStep({
   models, settings, creative, set, loras, setLoras,
   onOpenSettings,
 }) {
+  const { t } = useI18n();
   const [loraQuery, setLoraQuery] = useState("");
   const fields = modelFieldsFor(creative);
 
@@ -565,17 +567,17 @@ export function ModelStep({
         <div className="quick-preset-head">
           <div>
             <span className="eyebrow">QUICK START</span>
-            <h2>一键步数预设</h2>
+            <h2>{t("一键步数预设")}</h2>
           </div>
           <span className="quick-preset-mode">
             {creative.workflow === "character"
-              ? "视频换人"
-              : (QUICK_MODE_LABELS[creative.mode] || creative.mode)}
+              ? t("视频换人")
+              : t(QUICK_MODE_LABELS[creative.mode] || creative.mode)}
           </span>
         </div>
         <div className="precision-row">
-          <span className="precision-label">精度</span>
-          <div className="precision-segment" role="group" aria-label="模型精度">
+          <span className="precision-label">{t("精度")}</span>
+          <div className="precision-segment" role="group" aria-label={t("模型精度")}>
             {[
               ["int4", "INT4", "低显存"],
               ["int8", "INT8", "高画质"],
@@ -587,23 +589,23 @@ export function ModelStep({
                   type="button"
                   className={`precision-segment-button${creative.precision === value ? " active" : ""}`}
                   onClick={() => choosePrecision(value)}
-                  title={`切换到 ${short}（${hint}），并重新应用当前步数预设`}
+                  title={t("切换到 {short}（{hint}），并重新应用当前步数预设", { short, hint: t(hint) })}
                 >
                   <strong>{short}</strong>
-                  <small>{hint}</small>
+                  <small>{t(hint)}</small>
                 </button>
               ))}
           </div>
         </div>
         <div className="precision-hint">
           {ideogramActive
-            ? "Ideogram 4.6 官方配方：12 步 CFG-free Euler · Qwen3-VL-8B + Flux.2 VAE，不支持负向提示词与 CFG>1；单图编辑用 Snapback on 保留背景，多参考融合用 off。"
+            ? t("Ideogram 4.6 官方配方：12 步 CFG-free Euler · Qwen3-VL-8B + Flux.2 VAE，不支持负向提示词与 CFG>1；单图编辑用 Snapback on 保留背景，多参考融合用 off。")
             : creative.mode === "image"
-              ? "图片创作固定使用 INT8 主模型，不支持 INT4；H3-Image 默认 6 步 PDD，检测到 Ideogram 4.6 主模型时可一键切到 12 步官方配方。"
+              ? t("图片创作固定使用 INT8 主模型，不支持 INT4；H3-Image 默认 6 步 PDD，检测到 Ideogram 4.6 主模型时可一键切到 12 步官方配方。")
             : creative.workflow === "character"
-              ? "视频换人固定使用 H3 Ref2VA + Pika 6 步（官方唯一换人配方，4/8 步无官方换人方案）；可切 INT4，LoRA 会自动用 branch。切换会重新匹配主模型、文本编码器与量化参数。"
-              : "切换精度会重新匹配主模型、文本编码器与量化参数。文生视频/首尾帧默认 8 步 LightX2V（euler + shift 6/3，官方 FL2VA 稳态画质）；6 步 Pika 调度借用自官方 Ref2VA 配方，属实验性；4 步 AnyFlow2 为官方极速配方。INT4 下的 4 步改用 :branch LoRA 且不套预设，属非官方配对，需实测画质。"}
-          <span>当前 quant：{creative.quant || "自动"}</span>
+              ? t("视频换人固定使用 H3 Ref2VA + Pika 6 步（官方唯一换人配方，4/8 步无官方换人方案）；可切 INT4，LoRA 会自动用 branch。切换会重新匹配主模型、文本编码器与量化参数。")
+              : t("切换精度会重新匹配主模型、文本编码器与量化参数。文生视频/首尾帧默认 8 步 LightX2V（euler + shift 6/3，官方 FL2VA 稳态画质）；6 步 Pika 调度借用自官方 Ref2VA 配方，属实验性；4 步 AnyFlow2 为官方极速配方。INT4 下的 4 步改用 :branch LoRA 且不套预设，属非官方配对，需实测画质。")}
+          <span>{t("当前 quant")}：{creative.quant || t("自动")}</span>
         </div>
         <div className="quick-preset-grid">
           {quickPresets.map((preset) => (
@@ -614,11 +616,11 @@ export function ModelStep({
               onClick={() => preset.int4Branch ? applyInt4BranchPreset() : applyQuickPreset(preset.steps)}
               disabled={!preset.base || (preset.int4Branch && !preset.lora)}
               title={preset.base
-                ? `使用 ${preset.base.name}${preset.lora ? ` + ${preset.lora.name}${preset.int4Branch ? "（:branch）" : ""}` : ""}`
-                : "当前模式没有可用主模型"}
+                ? `${t("使用")} ${preset.base.name}${preset.lora ? ` + ${preset.lora.name}${preset.int4Branch ? "（:branch）" : ""}` : ""}`
+                : t("当前模式没有可用主模型")}
             >
-              <strong>{preset.steps}步</strong>
-              <span>{preset.recipe.label}{preset.experimental ? " · 实验性" : ""}</span>
+              <strong>{t("{n}步", { n: preset.steps })}</strong>
+              <span>{t(preset.recipe.label)}{preset.experimental ? ` · ${t("实验性")}` : ""}</span>
             </button>
           ))}
           {ideogramModel && (
@@ -628,34 +630,34 @@ export function ModelStep({
               onClick={applyIdeogramPreset}
               title={`Ideogram 4.6 官方配方：12 步 CFG-free Euler · 清晰排版 / 零掩码编辑 · ${ideogramModel.name}`}
             >
-              <strong>12步</strong>
+              <strong>{t("{n}步", { n: 12 })}</strong>
               <span>Ideogram</span>
             </button>
           )}
         </div>
         <div className="quick-preset-hint" title={ideogramActive ? ideogramModel.name : (activeQuick ? `${activeQuick.base.name}${activeQuick.lora ? ` + ${activeQuick.lora.name}` : ""}` : "")}>
           {ideogramActive
-            ? `当前：Ideogram 4.6 · ${shortName(ideogramModel.name, 36)}`
+            ? `${t("当前")}：Ideogram 4.6 · ${shortName(ideogramModel.name, 36)}`
             : activeQuick
-              ? `当前：${shortName(activeQuick.base.name, 36)}${activeQuick.lora ? ` + ${shortName(activeQuick.lora.name, 24)}` : ""}`
+              ? `${t("当前")}：${shortName(activeQuick.base.name, 36)}${activeQuick.lora ? ` + ${shortName(activeQuick.lora.name, 24)}` : ""}`
               : creative.workflow === "character"
-                ? "未找到可用换人模型。请安装 Singularity / H3 Ref2VA 主模型。"
-                : "点击自动选择当前模式的主模型、加速 LoRA 与采样参数。"}
+                ? t("未找到可用换人模型。请安装 Singularity / H3 Ref2VA 主模型。")
+                : t("点击自动选择当前模式的主模型、加速 LoRA 与采样参数。")}
         </div>
       </div>
 
       <div className="model-step-grid">
         <div className="model-step-main">
           <div className="step-subtitle-row">
-            <h3 className="step-subtitle">主模型与编码器</h3>
-            <span className="count-badge">{total} 项可用</span>
+            <h3 className="step-subtitle">{t("主模型与编码器")}</h3>
+            <span className="count-badge">{t("{n} 项可用", { n: total })}</span>
           </div>
 
           {fields.checkpoint && (
             <div className="form-field">
-              <label>DiT 主模型</label>
+              <label>{t("DiT 主模型")}</label>
               <Select value={creative.checkpoint} onChange={(e) => set({ checkpoint: e.target.value })}>
-                <option value="">{models.checkpoints.length ? "请选择主模型…" : "未发现模型，请配置模型路径"}</option>
+                <option value="">{models.checkpoints.length ? t("请选择主模型…") : t("未发现模型，请配置模型路径")}</option>
                 {models.checkpoints.map((item) => (
                   <option key={item.path} value={item.path} title={item.path}>{shortName(item.name)}</option>
                 ))}
@@ -665,9 +667,9 @@ export function ModelStep({
 
           {fields.textEncoder && (
             <div className="form-field">
-              <label>文本编码器</label>
+              <label>{t("文本编码器")}</label>
               <Select value={creative.textEncoder} onChange={(e) => set({ textEncoder: e.target.value })}>
-                <option value="">自动匹配（推荐）</option>
+                <option value="">{t("自动匹配（推荐）")}</option>
                 {models.text_encoders.map((item) => <option key={item.path} value={item.path} title={item.path}>{shortName(item.name)}</option>)}
               </Select>
             </div>
@@ -675,9 +677,9 @@ export function ModelStep({
 
           {fields.imageVae && (
             <div className="form-field">
-              <label>图像 VAE</label>
+              <label>{t("图像 VAE")}</label>
               <Select value={creative.imageVae} onChange={(e) => set({ imageVae: e.target.value })}>
-                <option value="">自动匹配（推荐）</option>
+                <option value="">{t("自动匹配（推荐）")}</option>
                 {imageVaes.map((item) => <option key={item.path} value={item.path} title={item.path}>{shortName(item.name)}</option>)}
               </Select>
             </div>
@@ -685,28 +687,28 @@ export function ModelStep({
 
           {isIdeogramModel(creative.checkpoint) && (
             <div className="form-field">
-              <label>背景保持（Snapback）</label>
+              <label>{t("背景保持（Snapback）")}</label>
               <Select
                 value={creative.snapback || ""}
                 onChange={(e) => set({ snapback: e.target.value })}
               >
-                <option value="">自动（按参考图数量）</option>
-                <option value="on">on · 单图局部编辑，保留未改区域</option>
-                <option value="off">off · 全局改图 / 多参考融合</option>
+                <option value="">{t("自动（按参考图数量）")}</option>
+                <option value="on">{t("on · 单图局部编辑，保留未改区域")}</option>
+                <option value="off">{t("off · 全局改图 / 多参考融合")}</option>
               </Select>
               <small>
-                on 时自动省略 <code>--size</code> 并匹配参考图尺寸，实现像素级背景保持；多参考默认 off，传 <code>--vae</code> 覆盖 Flux.2 VAE。
+                {t("on 时自动省略")} <code>--size</code> {t("并匹配参考图尺寸，实现像素级背景保持；多参考默认 off，传")} <code>--vae</code> {t("覆盖 Flux.2 VAE。")}
               </small>
             </div>
           )}
 
           <div className="model-root-card">
             <div className="model-root-copy">
-              <span>当前模型根目录</span>
-              <code>{settings?.models_dir || "未设置"}</code>
+              <span>{t("当前模型根目录")}</span>
+              <code>{settings?.models_dir || t("未设置")}</code>
             </div>
             <div className="model-root-actions">
-              <button type="button" className="mini-button accent-outline" onClick={onOpenSettings}>更改</button>
+              <button type="button" className="mini-button accent-outline" onClick={onOpenSettings}>{t("更改")}</button>
             </div>
           </div>
         </div>
@@ -714,22 +716,22 @@ export function ModelStep({
         <div className="model-step-lora">
           <div className="lora-heading">
             <div>
-              <h2>LoRA 挂载列表</h2>
+              <h2>{t("LoRA 挂载列表")}</h2>
               <span style={{ color: "var(--faint)", fontSize: 10 }}>
-                已选 {selectedLoras} 项
+                {t("已选 {n} 项", { n: selectedLoras })}
               </span>
             </div>
           </div>
           <div className="search-box">
             <span className="search-icon" />
-            <input value={loraQuery} onChange={(e) => setLoraQuery(e.target.value)} placeholder="搜索 LoRA 文件名…" />
+            <input value={loraQuery} onChange={(e) => setLoraQuery(e.target.value)} placeholder={t("搜索 LoRA 文件名…")} />
           </div>
           <div className="lora-list">
             {visibleLoras.length === 0 && (
-              <div className="lora-empty">当前工作流没有可用 LoRA。切换工作流后会显示对应配方。</div>
+              <div className="lora-empty">{t("当前工作流没有可用 LoRA。切换工作流后会显示对应配方。")}</div>
             )}
             {visibleLoras.length > 0 && filteredLoras.length === 0 && (
-              <div className="lora-empty">没有匹配的 LoRA。</div>
+              <div className="lora-empty">{t("没有匹配的 LoRA。")}</div>
             )}
             {filteredLoras.map((item) => {
               const entry = loras.get(item.path) || { checked: false, strength: 1, modifier: "" };
@@ -741,11 +743,11 @@ export function ModelStep({
                     onChange={(e) => updateLora(item.path, { checked: e.target.checked })}
                   />
                   <span className="lora-copy">
-                    <span className="lora-name" title={`${item.name}\n${loraUsageHint(item.name)}`}>
+                    <span className="lora-name" title={`${item.name}\n${t(loraUsageHint(item.name))}`}>
                       {shortName(item.name, 26)}
                     </span>
                     <span className="lora-tags">
-                      {loraTags(item.name).map((tag) => <em key={tag}>{tag}</em>)}
+                      {loraTags(item.name).map((tag) => <em key={tag}>{t(tag)}</em>)}
                     </span>
                   </span>
                   <input
@@ -767,19 +769,17 @@ export function ModelStep({
                     disabled={!entry.checked}
                     onChange={(e) => updateLora(item.path, { modifier: e.target.value })}
                   >
-                    <option value="">标准</option>
-                    <option value="fold">fold 折叠</option>
-                    <option value="branch">branch 旁路</option>
-                    <option value="ref">ref 参考</option>
+                    <option value="">{t("标准")}</option>
+                    <option value="fold">{t("fold 折叠")}</option>
+                    <option value="branch">{t("branch 旁路")}</option>
+                    <option value="ref">{t("ref 参考")}</option>
                   </Select>
                 </label>
               );
             })}
           </div>
           <div className="lora-modifier-hint">
-            fold 折叠 = 加载时并入主模型，仅 INT8/BF16 可用，零额外开销；
-            branch 旁路 = 运行时挂载，INT4 可用，有少量额外开销；
-            ref 参考 = 仅作用于参考 token，需 CodecOPSD LoRA 并配合 --ref-tokens codec。
+            {t("fold 折叠 = 加载时并入主模型，仅 INT8/BF16 可用，零额外开销；branch 旁路 = 运行时挂载，INT4 可用，有少量额外开销；ref 参考 = 仅作用于参考 token，需 CodecOPSD LoRA 并配合 --ref-tokens codec。")}
           </div>
         </div>
       </div>

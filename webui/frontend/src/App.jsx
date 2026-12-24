@@ -7,6 +7,7 @@ import {
 } from "./api.js";
 import { Topbar } from "./Topbar.jsx";
 import { CreatorPanel } from "./CreatorPanel.jsx";
+import { useI18n } from "./i18n.jsx";
 import { OutputPanel } from "./OutputPanel.jsx";
 import { RecentTasksPanel } from "./RecentTasksPanel.jsx";
 import { ConfirmDialog } from "./ConfirmDialog.jsx";
@@ -28,19 +29,21 @@ const RefModManager = lazy(() => import("./RefModManager.jsx").then((module) => 
 const ModelDownloadModal = lazy(() => import("./ModelDownloadModal.jsx").then((module) => ({ default: module.ModelDownloadModal })));
 
 function ViewLoading({ label = "正在加载工作区…" }) {
+  const { t } = useI18n();
   return (
     <div className="view-loading" role="status" aria-live="polite">
       <span className="view-loading-spinner" aria-hidden="true" />
-      <span>{label}</span>
+      <span>{t(label)}</span>
     </div>
   );
 }
 
 function ModalLoading({ label = "正在加载…" }) {
+  const { t } = useI18n();
   return (
     <div className="modal-loading" role="status" aria-live="polite">
       <span className="view-loading-spinner" aria-hidden="true" />
-      <span>{label}</span>
+      <span>{t(label)}</span>
     </div>
   );
 }
@@ -86,6 +89,7 @@ const DEFAULTS = {
 
 
 export default function App() {
+  const { t } = useI18n();
   const { data, loading, refresh, setData } = useBootstrap();
   const settings = data?.settings || null;
   const system = useMemo(
@@ -1054,8 +1058,8 @@ export default function App() {
       }
       return next;
     });
-    toast(`已应用修复：${conflict.fix_label || "参数已更新"}`, "success", 2600);
-  }, []);
+    toast(t("已应用修复：{label}", { label: t(conflict.fix_label || "参数已更新") }), "success", 2600);
+  }, [t]);
 
   const changeRamAutoClean = useCallback(async (enabled) => {
     try {
@@ -1482,11 +1486,11 @@ export default function App() {
         <div className="shutdown-banner" role="status">
           <span className="shutdown-banner-icon" aria-hidden="true">⏻</span>
           <span>
-            任务队列已结束，将在
+            {t("任务队列已结束，将在")}
             <strong>{Math.max(0, Math.round(Number(shutdownInfo.scheduled_at || 0) - shutdownNow))}</strong>
-            秒后自动关机
+            {t("秒后自动关机")}
           </span>
-          <button type="button" className="mini-button accent-outline" onClick={cancelShutdown}>取消关机</button>
+          <button type="button" className="mini-button accent-outline" onClick={cancelShutdown}>{t("取消关机")}</button>
         </div>
       ) : null}
       <Topbar system={system} models={models} settings={settings} view={view} onNavigate={setView} jobCount={jobTotal}

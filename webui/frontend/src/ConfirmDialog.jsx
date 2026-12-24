@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { useFocusTrap } from "./useFocusTrap.js";
+import { useI18n } from "./i18n.jsx";
 
 export function ConfirmDialog({
   open,
@@ -12,6 +13,7 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
 }) {
+  const { t } = useI18n();
   const [busy, setBusy] = useState(false);
   const trapRef = useFocusTrap(open, () => {
     if (!busy) onCancel?.();
@@ -53,11 +55,11 @@ export function ConfirmDialog({
           {tone === "danger" ? "!" : "?"}
         </div>
         <div className="confirm-content">
-          <h3 id="confirm-dialog-title">{title}</h3>
+          <h3 id="confirm-dialog-title">{t(title)}</h3>
           {(message || detail) && (
             <div id="confirm-dialog-desc" className="confirm-copy">
-              {message && <p className="confirm-message">{message}</p>}
-              {detail && <p className="confirm-detail">{detail}</p>}
+              {message && <p className="confirm-message">{t(message)}</p>}
+              {detail && <p className="confirm-detail">{t(detail)}</p>}
             </div>
           )}
         </div>
@@ -68,7 +70,7 @@ export function ConfirmDialog({
             onClick={() => onCancel?.()}
             disabled={busy}
           >
-            {cancelLabel}
+            {t(cancelLabel)}
           </button>
           <button
             type="button"
@@ -76,7 +78,7 @@ export function ConfirmDialog({
             onClick={handleConfirm}
             disabled={busy}
           >
-            {busy ? "处理中…" : confirmLabel}
+            {busy ? t("处理中…") : t(confirmLabel)}
           </button>
         </div>
       </div>

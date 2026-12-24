@@ -116,6 +116,16 @@ input, select, textarea { font-family: inherit; }
 }
 .topbar-free:hover:not(:disabled) { color: var(--accent); border-color: var(--accent-border); }
 .topbar-free:disabled { opacity: .6; cursor: default; }
+.lang-switch {
+  display: inline-flex; align-items: center; padding: 2px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--bg-soft);
+}
+.lang-switch button {
+  border: 0; background: transparent; color: var(--faint); font-size: 12px;
+  padding: 3px 8px; border-radius: 6px; cursor: pointer; line-height: 1.3;
+}
+.lang-switch button:hover { color: var(--text); }
+.lang-switch button.active { background: var(--accent-soft); color: var(--accent); }
 .topbar-menu-wrap { position: relative; }
 .topbar-gear {
   display: inline-flex; align-items: center; gap: 6px;

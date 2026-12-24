@@ -1,5 +1,9 @@
 # Tela WebUI
 
+[English README](README.en.md) · 简体中文
+
+> 界面语言：顶栏右侧 **中 / EN** 可切换简体中文与英文界面（记忆在浏览器本地，默认中文，详见 [English README](README.en.md)）。
+
 <p align="center">
   <img alt="Windows 10/11" src="https://img.shields.io/badge/platform-Windows%2010%2F11-0078D4?logo=windows&logoColor=white">
   <img alt="Python 3.10+" src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white">

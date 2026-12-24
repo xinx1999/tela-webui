@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { STATUS_LABELS } from "./api.js";
 import { workflowLabel, workflowForParams } from "./workflows.js";
 import { ThumbImage } from "./ThumbImage.jsx";
+import { useI18n } from "./i18n.jsx";
 
 const IMAGE_EXTS = [".png", ".jpg", ".jpeg", ".webp", ".bmp"];
 
@@ -47,8 +48,9 @@ function isVideo(job) {
 }
 
 function MiniThumb({ job }) {
+  const { t } = useI18n();
   if (!job.output_available) {
-    return <div className="recent-mini-empty">{STATUS_LABELS[job.status] || job.status}</div>;
+    return <div className="recent-mini-empty">{t(STATUS_LABELS[job.status] || job.status)}</div>;
   }
   return (
     <ThumbImage
@@ -65,6 +67,7 @@ const PAGE_STEP = 10;
 const SCROLL_LOAD_THRESHOLD = 80;
 
 function RecentTaskRow({ job, selected, onSelect }) {
+  const { t } = useI18n();
   const elapsedSeconds = useLiveElapsed(job);
   const duration = formatElapsed(elapsedSeconds);
   return (
@@ -78,7 +81,7 @@ function RecentTaskRow({ job, selected, onSelect }) {
       <span className="recent-task-copy">
         <strong title={job.title || job.id}>{job.title || job.id}</strong>
         <small>
-          {workflowLabel(workflowForParams(job.params))} · {STATUS_LABELS[job.status] || job.status}
+          {t(workflowLabel(workflowForParams(job.params)))} · {t(STATUS_LABELS[job.status] || job.status)}
           {formatDate(job.created_at) ? ` · ${formatDate(job.created_at)}` : ""}
         </small>
       </span>
@@ -95,6 +98,7 @@ function RecentTaskRow({ job, selected, onSelect }) {
 export function RecentTasksPanel({
   jobs = [], total = 0, selectedJobId, onSelect, onNavigate, collapsed = false, onToggleCollapsed,
 }) {
+  const { t } = useI18n();
   const jobCount = jobs.length;
   const [visibleCount, setVisibleCount] = useState(PAGE_STEP);
   const shownCount = Math.min(visibleCount, jobCount);
@@ -154,15 +158,15 @@ export function RecentTasksPanel({
 
   return (
     <aside className={`right-column recent-tasks-column${collapsed ? " is-collapsed" : ""}`}>
-      <button type="button" className="recent-collapse-toggle" onClick={onToggleCollapsed} title="展开最近任务">
-        <span>最近任务</span><span aria-hidden="true">‹</span>
+      <button type="button" className="recent-collapse-toggle" onClick={onToggleCollapsed} title={t("展开最近任务")}>
+        <span>{t("最近任务")}</span><span aria-hidden="true">‹</span>
       </button>
       <section className="panel recent-tasks-panel">
         <div className="panel-heading">
-          <div><span className="eyebrow">RECENT</span><h2>最近任务</h2></div>
+          <div><span className="eyebrow">RECENT</span><h2>{t("最近任务")}</h2></div>
           <div className="recent-heading-actions">
-            <button type="button" className="mini-button" onClick={() => onNavigate?.("library")}>全部</button>
-            <button type="button" className="mini-button" onClick={onToggleCollapsed} title="收起最近任务" aria-label="收起最近任务">›</button>
+            <button type="button" className="mini-button" onClick={() => onNavigate?.("library")}>{t("全部")}</button>
+            <button type="button" className="mini-button" onClick={onToggleCollapsed} title={t("收起最近任务")} aria-label={t("收起最近任务")}>›</button>
           </div>
         </div>
         <div className="recent-tasks-list" ref={listRef} onScroll={handleListScroll}>
@@ -174,21 +178,21 @@ export function RecentTasksPanel({
               onSelect={onSelect}
             />
           )) : (
-            <div className="recent-tasks-empty">还没有任务记录，生成后会显示在这里。</div>
+            <div className="recent-tasks-empty">{t("还没有任务记录，生成后会显示在这里。")}</div>
           )}
         </div>
         {jobCount > PAGE_STEP || remoteMore ? (
           <div className="recent-tasks-footer">
             {hasMore ? (
               <button type="button" className="mini-button recent-load-more" onClick={loadMore}>
-                加载更多（还有 {jobCount - shownCount} 条）
+                {t("加载更多（还有 {n} 条）", { n: jobCount - shownCount })}
               </button>
             ) : remoteMore ? (
               <button type="button" className="mini-button recent-load-more" onClick={() => onNavigate?.("library")}>
-                仅显示最近 {jobCount} 条，查看全部
+                {t("仅显示最近 {n} 条，查看全部", { n: jobCount })}
               </button>
             ) : (
-              <span className="recent-tasks-end">已显示全部 {jobCount} 条</span>
+              <span className="recent-tasks-end">{t("已显示全部 {n} 条", { n: jobCount })}</span>
             )}
           </div>
         ) : null}

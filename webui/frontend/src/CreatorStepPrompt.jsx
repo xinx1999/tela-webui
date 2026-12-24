@@ -6,10 +6,12 @@ import { UpscaleOptions } from "./UpscalePanel.jsx";
 import { basename } from "./api.js";
 import { WatermarkControls, normalizedRefKind } from "./creatorParts.jsx";
 import { storyboardSeconds } from "./storyboard.js";
+import { useI18n } from "./i18n.jsx";
 
 const StoryboardEditor = lazy(() => import("./StoryboardEditor.jsx").then((module) => ({ default: module.StoryboardEditor })));
 
 export function CreatorStepPrompt({ activeWorkflow, alignedFrames, applyPromptTemplate, availablePromptTemplates, changePromptLanguage, clearPrompt, creative, dubInputRef, extendInputRef, fileInputRef, firstFrame, frameTargetRef, lastFrame, onDubFile, onExtendFile, onFiles, onOpenRefModManager, onPromptLanguageChange, promptLanguage, refBadges, refSort, refmods, refs, resolution, selectedSwapModel, set, setFirstFrame, setFrameLibraryTarget, setLastFrame, setLibraryPickerOpen, setPreviewRef, setPromptAssistantOpen, setRefs, showCharacter, showDub, showExtend, showFrames, showPromptTemplates, showReferences, showStoryboard, showUpscale, watermarkMediaKind }) {
+  const { t } = useI18n();
   return (
     <>
           <div className="wizard-pane">
@@ -29,10 +31,10 @@ export function CreatorStepPrompt({ activeWorkflow, alignedFrames, applyPromptTe
               <div className="section-card extend-card">
                 <div className="section-title-row">
                   <div>
-                    <h2>视频续写</h2>
-                    <span className="section-meta">从上一段视频的结尾继续生成</span>
+                    <h2>{t("视频续写")}</h2>
+                    <span className="section-meta">{t("从上一段视频的结尾继续生成")}</span>
                   </div>
-                  {creative.extendClip ? <span className="extension-badge">已添加</span> : null}
+                  {creative.extendClip ? <span className="extension-badge">{t("已添加")}</span> : null}
                 </div>
                 {creative.extendClip ? (
                   <div className="extend-selected">
@@ -46,7 +48,7 @@ export function CreatorStepPrompt({ activeWorkflow, alignedFrames, applyPromptTe
                       <span>{creative.extendClip}</span>
                     </div>
                     <button type="button" className="mini-button danger-button"
-                      onClick={() => set({ extendClip: "", extendClipName: "", extendClipUrl: "" })}>移除</button>
+                      onClick={() => set({ extendClip: "", extendClipName: "", extendClipUrl: "" })}>{t("移除")}</button>
                   </div>
                 ) : (
                   <div
@@ -58,8 +60,8 @@ export function CreatorStepPrompt({ activeWorkflow, alignedFrames, applyPromptTe
                     }}
                     onClick={() => extendInputRef.current?.click()}
                   >
-                    <strong>添加前续视频</strong>
-                    <span>拖拽或点击上传 MP4 / MOV / WEBM / MKV</span>
+                    <strong>{t("添加前续视频")}</strong>
+                    <span>{t("拖拽或点击上传 MP4 / MOV / WEBM / MKV")}</span>
                     <input ref={extendInputRef} type="file" accept="video/*" hidden
                       onChange={(event) => {
                         onExtendFile(event.target.files?.[0]);
@@ -68,20 +70,20 @@ export function CreatorStepPrompt({ activeWorkflow, alignedFrames, applyPromptTe
                   </div>
                 )}
                 <div className="extend-options-grid workflow-extend-options">
-                  <label><span>续写帧数</span><input type="number" min="0" value={creative.extendFrames}
-                    placeholder="自动" onChange={(event) => set({ extendFrames: event.target.value })} /></label>
-                  <label><span>衔接帧索引</span><input type="number" min="0" value={creative.extendAt}
-                    placeholder="自动" onChange={(event) => set({ extendAt: event.target.value })} /></label>
-                  <label className="switch-row inline"><span><strong>不沿用音频</strong></span>
+                  <label><span>{t("续写帧数")}</span><input type="number" min="0" value={creative.extendFrames}
+                    placeholder={t("自动")} onChange={(event) => set({ extendFrames: event.target.value })} /></label>
+                  <label><span>{t("衔接帧索引")}</span><input type="number" min="0" value={creative.extendAt}
+                    placeholder={t("自动")} onChange={(event) => set({ extendAt: event.target.value })} /></label>
+                  <label className="switch-row inline"><span><strong>{t("不沿用音频")}</strong></span>
                     <input type="checkbox" checked={creative.extendNoAudio}
                       onChange={(event) => set({ extendNoAudio: event.target.checked })} />
                     <span className="switch-track" /></label>
-                  <label className="switch-row inline"><span><strong>软引导 :soft</strong></span>
+                  <label className="switch-row inline"><span><strong>{t("软引导 :soft")}</strong></span>
                     <input type="checkbox" checked={creative.extendSoft}
                       onChange={(event) => set({ extendSoft: event.target.checked })} />
                     <span className="switch-track" /></label>
                 </div>
-                <small className="workflow-help">故事板与续写不能同时使用；局部重绘与续写同时使用时需开启软引导。</small>
+                <small className="workflow-help">{t("故事板与续写不能同时使用；局部重绘与续写同时使用时需开启软引导。")}</small>
               </div>
             )}
 
@@ -89,10 +91,10 @@ export function CreatorStepPrompt({ activeWorkflow, alignedFrames, applyPromptTe
               <div className="section-card dub-card">
                 <div className="section-title-row">
                   <div>
-                    <h2>配音重制</h2>
-                    <span className="section-meta">锁定原视频画面，只生成新的音频轨</span>
+                    <h2>{t("配音重制")}</h2>
+                    <span className="section-meta">{t("锁定原视频画面，只生成新的音频轨")}</span>
                   </div>
-                  {creative.dub ? <span className="extension-badge">已添加</span> : null}
+                  {creative.dub ? <span className="extension-badge">{t("已添加")}</span> : null}
                 </div>
                 {creative.dub ? (
                   <div className="extend-selected">
@@ -106,7 +108,7 @@ export function CreatorStepPrompt({ activeWorkflow, alignedFrames, applyPromptTe
                       <span>{creative.dub}</span>
                     </div>
                     <button type="button" className="mini-button danger-button"
-                      onClick={() => set({ dub: "", dubName: "", dubUrl: "" })}>移除</button>
+                      onClick={() => set({ dub: "", dubName: "", dubUrl: "" })}>{t("移除")}</button>
                   </div>
                 ) : (
                   <div
@@ -118,8 +120,8 @@ export function CreatorStepPrompt({ activeWorkflow, alignedFrames, applyPromptTe
                     }}
                     onClick={() => dubInputRef.current?.click()}
                   >
-                    <strong>添加要配音的视频</strong>
-                    <span>拖拽或点击上传 MP4 / MOV / WEBM / MKV</span>
+                    <strong>{t("添加要配音的视频")}</strong>
+                    <span>{t("拖拽或点击上传 MP4 / MOV / WEBM / MKV")}</span>
                     <input ref={dubInputRef} type="file" accept="video/*" hidden
                       onChange={(event) => {
                         onDubFile(event.target.files?.[0]);
@@ -128,7 +130,7 @@ export function CreatorStepPrompt({ activeWorkflow, alignedFrames, applyPromptTe
                   </div>
                 )}
                 <small className="workflow-help">
-                  提示词描述对白、音效与环境声；Tela 会锁定源视频并重新生成音频。输出为带新音轨的视频，适合后期配音。
+                  {t("提示词描述对白、音效与环境声；Tela 会锁定源视频并重新生成音频。输出为带新音轨的视频，适合后期配音。")}
                 </small>
               </div>
             )}
@@ -142,10 +144,9 @@ export function CreatorStepPrompt({ activeWorkflow, alignedFrames, applyPromptTe
                   onClick={() => fileInputRef.current?.click()}
                 >
                   <span className="frame-empty-icon" aria-hidden="true">＋</span>
-                  <strong>{activeWorkflow.mode === "image" ? "添加参考图片" : showCharacter ? "添加角色参考素材" : "添加参考素材"}</strong>
+                  <strong>{t(activeWorkflow.mode === "image" ? "添加参考图片" : showCharacter ? "添加角色参考素材" : "添加参考素材")}</strong>
                   <span>
-                    拖拽到此处，或点击上传
-                    {activeWorkflow.mode === "image" ? "图片" : showCharacter ? "角色图片、视频或音频" : "图片、视频和音频"}
+                    {t("拖拽到此处，或点击上传")}{t(activeWorkflow.mode === "image" ? "图片" : showCharacter ? "角色图片、视频或音频" : "图片、视频和音频")}
                   </span>
                   <input ref={fileInputRef} type="file" multiple hidden
                     accept={activeWorkflow.mode === "image" ? "image/*" : "image/*,video/*,audio/*"}
@@ -155,24 +156,24 @@ export function CreatorStepPrompt({ activeWorkflow, alignedFrames, applyPromptTe
                     className="frame-library-link"
                     onClick={(e) => { e.stopPropagation(); setLibraryPickerOpen(true); }}
                   >
-                    从作品库选择
+                    {t("从作品库选择")}
                   </button>
                 </div>
                 {activeWorkflow.mode === "image" && (
                   <small className="workflow-help">
-                    人物换脸/换装建议上传两张图：第 1 张人物，第 2 张服装或造型；提示词中用 <code>&lt;Picture 1&gt;</code>、<code>&lt;Picture 2&gt;</code> 明确引用。
+                    {t("人物换脸/换装建议上传两张图：第 1 张人物，第 2 张服装或造型；提示词中用")} <code>&lt;Picture 1&gt;</code>、<code>&lt;Picture 2&gt;</code> {t("明确引用。")}
                   </small>
                 )}
                 {showCharacter && (
                   <small className="workflow-help">
-                    先放人物图或选择 RefMod，再上传一段表演视频。上传视频后会自动匹配横竖画幅、约 0.57 MP 输出与 24 FPS 帧数；不要再上传第二段视频。
+                    {t("先放人物图或选择 RefMod，再上传一段表演视频。上传视频后会自动匹配横竖画幅、约 0.57 MP 输出与 24 FPS 帧数；不要再上传第二段视频。")}
                   </small>
                 )}
 
                 {refs.length > 0 && (
                   <>
                     <small className="workflow-help">
-                      拖动素材卡片右下角的 ⠿ 可调整顺序；排列顺序就是 {"<Picture 1>"}、{"<Picture 2>"} 的编号。
+                      {t("拖动素材卡片右下角的 ⠿ 可调整顺序；排列顺序就是")} <code>{"<Picture 1>"}</code>、<code>{"<Picture 2>"}</code> {t("的编号。")}
                     </small>
                     <div className="ref-grid">
                       {refs.map((ref, idx) => {
@@ -181,13 +182,13 @@ export function CreatorStepPrompt({ activeWorkflow, alignedFrames, applyPromptTe
                         <div
                           key={ref.path || ref.name}
                           className={`ref-card${refSort.dragIndex === idx ? " sorting-dragging" : ""}${refSort.overIndex === idx ? " sorting-over" : ""}`}
-                          title={`点击预览 · ${ref.name}`}
+                          title={`${t("点击预览")} · ${ref.name}`}
                           {...refSort.dropProps(idx)}
                         >
                           <button
                             type="button"
                             className="ref-preview"
-                            title="点击预览大图 / 播放视频"
+                            title={t("点击预览大图 / 播放视频")}
                             onClick={() => setPreviewRef(ref)}
                           >
                             {ref.kind === "image" && ref.url ? (
@@ -200,16 +201,16 @@ export function CreatorStepPrompt({ activeWorkflow, alignedFrames, applyPromptTe
                             <span className={`ref-kind-badge ref-kind-${badge.kind}`}>
                               {badge.label}
                             </span>
-                            <span className="ref-preview-hint">点击预览</span>
+                            <span className="ref-preview-hint">{t("点击预览")}</span>
                           </button>
                           <div className="ref-card-foot">
                             <span className="ref-name">{ref.name}</span>
-                            <span className="sort-handle ref-sort-handle" aria-label="拖动排序" {...refSort.handleProps(idx)}>⠿</span>
+                            <span className="sort-handle ref-sort-handle" aria-label={t("拖动排序")} {...refSort.handleProps(idx)}>⠿</span>
                           </div>
                           <button
                             type="button"
                             className="ref-remove"
-                            title="移除素材"
+                            title={t("移除素材")}
                             onClick={() => setRefs((prev) => prev.filter((_, i) => i !== idx))}
                           >
                             ✕
@@ -227,8 +228,8 @@ export function CreatorStepPrompt({ activeWorkflow, alignedFrames, applyPromptTe
               <details className="section-card character-card">
                 <summary className="section-title-row character-card-summary">
                   <div>
-                    <h2>角色一致性</h2>
-                    <span className="section-meta">参考图负责外观，RefMod 负责可复用的角色身份</span>
+                    <h2>{t("角色一致性")}</h2>
+                    <span className="section-meta">{t("参考图负责外观，RefMod 负责可复用的角色身份")}</span>
                   </div>
                   <span className="character-card-summary-right">
                     <span className="workflow-badge">RefMod</span>
@@ -243,26 +244,25 @@ export function CreatorStepPrompt({ activeWorkflow, alignedFrames, applyPromptTe
                   onManage={onOpenRefModManager}
                 />
                 <div className="wizard-info-card workflow-info">
-                  <strong>外观完全参考人物图 / RefMod</strong>
-                  <span>脸、发型、体型与整套服装、鞋和配饰全部来自人物图或 RefMod，无需另写外观描述。套用提示词模板即可。</span>
+                  <strong>{t("外观完全参考人物图 / RefMod")}</strong>
+                  <span>{t("脸、发型、体型与整套服装、鞋和配饰全部来自人物图或 RefMod，无需另写外观描述。套用提示词模板即可。")}</span>
                 </div>
                 {selectedSwapModel ? (
                   <div className="wizard-info-card workflow-info">
-                    <strong>换人管线已就绪</strong>
+                    <strong>{t("换人管线已就绪")}</strong>
                     <span>
-                      当前将使用 H3 Ref2VA：{selectedSwapModel.name}。参考视频提供动作与镜头，
-                      脸、发型、体型和完整服装来自人物图或 RefMod。
+                      {t("当前将使用 H3 Ref2VA：{name}。参考视频提供动作与镜头，脸、发型、体型和完整服装来自人物图或 RefMod。", { name: selectedSwapModel.name })}
                     </span>
                   </div>
                 ) : (
                   <div className="wizard-info-card workflow-info swap-model-missing">
-                    <strong>缺少可用的换人主模型</strong>
-                    <span>请先安装 Singularity / H3 Ref2VA INT8 换人主模型。</span>
+                    <strong>{t("缺少可用的换人主模型")}</strong>
+                    <span>{t("请先安装 Singularity / H3 Ref2VA INT8 换人主模型。")}</span>
                   </div>
                 )}
                 <div className="character-recipe">
-                  <strong>推荐用法</strong>
-                  <span>换人时参考视频请选原片：人物图或 RefMod 负责身份，视频负责动作、机位与场景；输出画幅会按视频自动匹配到约 0.57 MP。</span>
+                  <strong>{t("推荐用法")}</strong>
+                  <span>{t("换人时参考视频请选原片：人物图或 RefMod 负责身份，视频负责动作、机位与场景；输出画幅会按视频自动匹配到约 0.57 MP。")}</span>
                 </div>
                 </div>
               </details>
@@ -282,28 +282,28 @@ export function CreatorStepPrompt({ activeWorkflow, alignedFrames, applyPromptTe
                     {current ? (
                       <>
                         <div className="frame-preview">
-                          {current.url ? <img src={current.url} alt={current.name} /> : <span>已上传</span>}
+                          {current.url ? <img src={current.url} alt={current.name} /> : <span>{t("已上传")}</span>}
                         </div>
                         <div className="frame-caption">
-                          <strong>{label}</strong>
+                          <strong>{t(label)}</strong>
                           <span title={current.name}>{current.name}</span>
                           <button type="button" className="frame-library-swap"
-                            title={`从作品库更换${label}`}
+                            title={t("从作品库更换{label}", { label: t(label) })}
                             onClick={(e) => { e.stopPropagation(); setFrameLibraryTarget(position); }}>
-                            作品库
+                            {t("作品库")}
                           </button>
                         </div>
-                        <button type="button" className="frame-remove" title="移除图片"
+                        <button type="button" className="frame-remove" title={t("移除图片")}
                           onClick={(e) => { e.stopPropagation(); setter(null); }}>✕</button>
                       </>
                     ) : (
                       <>
                         <span className="frame-empty-icon" aria-hidden="true">＋</span>
-                        <strong>{label}</strong>
-                        <span>拖拽或点击上传图片</span>
+                        <strong>{t(label)}</strong>
+                        <span>{t("拖拽或点击上传图片")}</span>
                         <button type="button" className="frame-library-link"
                           onClick={(e) => { e.stopPropagation(); setFrameLibraryTarget(position); }}>
-                          从作品库选择
+                          {t("从作品库选择")}
                         </button>
                       </>
                     )}
@@ -316,47 +316,46 @@ export function CreatorStepPrompt({ activeWorkflow, alignedFrames, applyPromptTe
             <div className="section-card">
               <div className="section-title-row">
                 <div>
-                  <h2>提示词</h2>
+                  <h2>{t("提示词")}</h2>
                   <span className="section-meta">
-                    {showDub
+                    {t(showDub
                       ? "描述新的对白、音色、环境声与配乐；画面来自已上传视频"
                       : creative.storyboardEnabled
                       ? "当前作为故事板统一风格说明，可留空后逐镜填写"
-                      : "描述主体、动作、镜头、环境、光线与声音"}
+                      : "描述主体、动作、镜头、环境、光线与声音")}
                   </span>
                 </div>
               </div>
               <div className="form-field">
                 <div className="prompt-field-head">
-                  <label>{showDub ? "音频/对白提示词" : creative.storyboardEnabled ? "统一风格提示词（可选）" : "正向提示词"}</label>
+                  <label>{t(showDub ? "音频/对白提示词" : creative.storyboardEnabled ? "统一风格提示词（可选）" : "正向提示词")}</label>
                   <div className="prompt-head-tools">
                     <button
                       type="button"
                       className="prompt-tool-button prompt-tool-ai"
                       onClick={() => setPromptAssistantOpen(true)}
-                      title="优化当前提示词，或根据一句话生成提示词"
+                      title={t("优化当前提示词，或根据一句话生成提示词")}
                     >
-                      AI 优化
+                      {t("AI 优化")}
                     </button>
                     <button
                       type="button"
                       className="prompt-tool-button"
                       onClick={() => clearPrompt("prompt", "提示词")}
                       disabled={!String(creative.prompt || "").trim()}
-                      title="清空正向提示词"
+                      title={t("清空正向提示词")}
                     >
-                      清空
-                    </button>
+                      {t("清空")}</button>
                     <PromptViewer
-                      label={showDub ? "音频/对白提示词" : creative.storyboardEnabled ? "统一风格提示词" : "正向提示词"}
+                      label={t(showDub ? "音频/对白提示词" : creative.storyboardEnabled ? "统一风格提示词" : "正向提示词")}
                       value={creative.prompt}
                       onChange={(value) => set({ prompt: value })}
-                      placeholder="描述主体、动作、镜头、环境、光线与声音…"
+                      placeholder={t("描述主体、动作、镜头、环境、光线与声音…")}
                     />
                   </div>
                 </div>
                 <textarea rows="4" value={creative.prompt} onChange={(e) => set({ prompt: e.target.value })}
-                  placeholder="描述主体、动作、镜头、环境、光线与声音…" />
+                  placeholder={t("描述主体、动作、镜头、环境、光线与声音…")} />
               </div>
               {showPromptTemplates && (
                 <PromptTemplatePicker
@@ -364,32 +363,31 @@ export function CreatorStepPrompt({ activeWorkflow, alignedFrames, applyPromptTe
                   onApply={applyPromptTemplate}
                   language={promptLanguage}
                   onLanguageChange={changePromptLanguage}
-                  hint="中文 / English 会切换实际写入的提示词语言；套用模板后切换语言，会直接把未手改的模板提示词重写为对应语言。点击模板会先清空当前提示词，再完整写入模板内容；【占位符】会自动换成可编辑的中性默认值，音频模式会按模板建议同步，时长、比例与采样参数不变。"
+                  hint={t("中文 / English 会切换实际写入的提示词语言；套用模板后切换语言，会直接把未手改的模板提示词重写为对应语言。点击模板会先清空当前提示词，再完整写入模板内容；【占位符】会自动换成可编辑的中性默认值，音频模式会按模板建议同步，时长、比例与采样参数不变。")}
                 />
               )}
               <div className="form-field">
                 <div className="prompt-field-head">
-                  <label>负向提示词</label>
+                  <label>{t("负向提示词")}</label>
                   <div className="prompt-head-tools">
                     <button
                       type="button"
                       className="prompt-tool-button"
                       onClick={() => clearPrompt("negativePrompt", "负向提示词")}
                       disabled={!String(creative.negativePrompt || "").trim()}
-                      title="清空负向提示词"
+                      title={t("清空负向提示词")}
                     >
-                      清空
-                    </button>
+                      {t("清空")}</button>
                     <PromptViewer
-                      label="负向提示词"
+                      label={t("负向提示词")}
                       value={creative.negativePrompt}
                       onChange={(value) => set({ negativePrompt: value })}
-                      placeholder="描述不希望出现的画面元素、文字或瑕疵…"
+                      placeholder={t("描述不希望出现的画面元素、文字或瑕疵…")}
                     />
                   </div>
                 </div>
                 <textarea rows="2" value={creative.negativePrompt} onChange={(e) => set({ negativePrompt: e.target.value })}
-                  placeholder="描述不希望出现的画面元素、文字或瑕疵…" />
+                  placeholder={t("描述不希望出现的画面元素、文字或瑕疵…")} />
               </div>
             </div>
 
@@ -400,7 +398,7 @@ export function CreatorStepPrompt({ activeWorkflow, alignedFrames, applyPromptTe
             />
 
             {showStoryboard && (
-              <Suspense fallback={<div className="lazy-block-loading">正在加载故事板编辑器…</div>}>
+              <Suspense fallback={<div className="lazy-block-loading">{t("正在加载故事板编辑器…")}</div>}>
                 <StoryboardEditor
                   creative={creative}
                   set={set}

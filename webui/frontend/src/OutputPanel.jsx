@@ -1,6 +1,7 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { STATUS_LABELS } from "./api.js";
 import { comparePairForJob } from "./comparePair.js";
+import { useI18n } from "./i18n.jsx";
 
 const CompareView = lazy(() => import("./CompareView.jsx").then((module) => ({ default: module.CompareView })));
 
@@ -98,6 +99,7 @@ export function OutputPanel({
   selectedJobId, setSelectedJobId, logs, logRef, selectedJob,
   onCancel, onReuse, onDelete, onRetry, onRetryStage2,
 }) {
+  const { t } = useI18n();
   const isRunning = selectedJob && ["queued", "running"].includes(selectedJob.status);
   const [compareOpen, setCompareOpen] = useState(false);
   const comparePair = useMemo(() => comparePairForJob(selectedJob), [selectedJob]);
@@ -142,7 +144,7 @@ export function OutputPanel({
   const timerText = !selectedJob
     ? "--:--"
     : selectedJob.status === "queued"
-      ? "等待中"
+      ? t("等待中")
       : (selectedJob.status === "running" || elapsed > 0 ? formatElapsed(elapsed) : "--:--");
   const percent = !selectedJob
     ? 0
@@ -165,10 +167,10 @@ export function OutputPanel({
     <aside className="monitor-column">
       <section className="panel stage-panel">
         <div className="panel-heading">
-          <div><span className="eyebrow">STAGE</span><h2>生成预览</h2></div>
+          <div><span className="eyebrow">STAGE</span><h2>{t("生成预览")}</h2></div>
           {selectedJob && (
-            <div className={`stage-timer${selectedJob.status === "running" ? " live" : ""}`} title="当前任务生成耗时">
-              <span>生成时间</span>
+            <div className={`stage-timer${selectedJob.status === "running" ? " live" : ""}`} title={t("当前任务生成耗时")}>
+              <span>{t("生成时间")}</span>
               <strong>{timerText}</strong>
             </div>
           )}
@@ -178,12 +180,12 @@ export function OutputPanel({
             (selectedJob.output_extension ? selectedJob.output_extension === ".mp4" : selectedJob.params?.mode !== "image") ? (
               <video src={selectedJob.output_url} controls />
             ) : (
-              <img src={selectedJob.output_url} alt="生成结果" />
+              <img src={selectedJob.output_url} alt={t("生成结果")} />
             )
           ) : isRunning && visibleHudLines.length ? (
             <div className="stage-hud-wrap">
               <div className="stage-hud-head">
-                <span>采样预览</span>
+                <span>{t("采样预览")}</span>
                 {hudStatus && <em title={hudStatus}>{hudStatus.slice(0, 90)}</em>}
               </div>
               <div className="stage-hud-frame" ref={hudFrameRef}>
@@ -195,17 +197,17 @@ export function OutputPanel({
           ) : isRunning ? (
             <div className="stage-empty">
               <div className="stage-sample-placeholder">
-                <span className="stage-sample-label">采样预览</span>
-                <strong>{selectedJob.status === "queued" ? "排队等待中…" : "等待 Tela 采样画面…"}</strong>
-                <p>采样画面由 Tela 实时返回，开始采样后会自动显示在这里。</p>
+                <span className="stage-sample-label">{t("采样预览")}</span>
+                <strong>{selectedJob.status === "queued" ? t("排队等待中…") : t("等待 Tela 采样画面…")}</strong>
+                <p>{t("采样画面由 Tela 实时返回，开始采样后会自动显示在这里。")}</p>
               </div>
             </div>
           ) : (
             <div className="stage-empty">
               <div className="stage-sample-placeholder">
-                <span className="stage-sample-label">采样预览</span>
-                <strong>准备开始创作</strong>
-                <p>生成时这里会显示 Tela 的实时采样画面；成片出来后自动切换为预览。</p>
+                <span className="stage-sample-label">{t("采样预览")}</span>
+                <strong>{t("准备开始创作")}</strong>
+                <p>{t("生成时这里会显示 Tela 的实时采样画面；成片出来后自动切换为预览。")}</p>
               </div>
             </div>
           )}
@@ -214,44 +216,44 @@ export function OutputPanel({
           <div className="stage-progress">
             <div className="progress-copy">
               <span className={`stage-status${selectedJob.status === "running" ? " live" : ""}`}>
-                {STATUS_LABELS[selectedJob.status] || selectedJob.status}
+                {t(STATUS_LABELS[selectedJob.status] || selectedJob.status)}
                 {selectedJob.stage_label ? <em className="stage-label"> · {selectedJob.stage_label}</em> : null}
               </span>
               <strong className="stage-percent">{percent}%</strong>
             </div>
             <div className="progress-track"><span style={{ width: `${percent}%` }} /></div>
             {selectedJob.peak_vram_mb > 0 ? (
-              <div className="stage-vram">峰值显存 {Math.round(selectedJob.peak_vram_mb / 1024 * 10) / 10} GB</div>
+              <div className="stage-vram">{t("峰值显存 {gb} GB", { gb: Math.round(selectedJob.peak_vram_mb / 1024 * 10) / 10 })}</div>
             ) : null}
           </div>
         )}
         {(isRunning || comparePair || selectedJob?.stage1_output_available || selectedJob?.stage2_retry_available || (selectedJob?.params && onReuse) || (selectedJob && onDelete && !isRunning) || (selectedJob && onRetry && !isRunning)) && (
           <div className="stage-actions">
-            {isRunning && <button className="mini-button" onClick={() => onCancel(selectedJob.id)}>停止任务</button>}
+            {isRunning && <button className="mini-button" onClick={() => onCancel(selectedJob.id)}>{t("停止任务")}</button>}
             {comparePair && !isRunning && (
-              <button className="mini-button accent-outline" onClick={() => setCompareOpen(true)}>对比视图</button>
+              <button className="mini-button accent-outline" onClick={() => setCompareOpen(true)}>{t("对比视图")}</button>
             )}
             {selectedJob?.stage1_output_available && (
-              <a className="mini-button" href={selectedJob.stage1_output_url} target="_blank" rel="noreferrer">查看第一阶段成片</a>
+              <a className="mini-button" href={selectedJob.stage1_output_url} target="_blank" rel="noreferrer">{t("查看第一阶段成片")}</a>
             )}
             {selectedJob?.stage2_retry_available && onRetryStage2 && !isRunning && (
-              <button type="button" className="mini-button accent-outline" onClick={() => onRetryStage2(selectedJob)}>只重跑阶段 2</button>
+              <button type="button" className="mini-button accent-outline" onClick={() => onRetryStage2(selectedJob)}>{t("只重跑阶段 2")}</button>
             )}
             {selectedJob?.params && onReuse && (
-              <button className="mini-button" onClick={() => onReuse(selectedJob)}>复用此任务参数</button>
+              <button className="mini-button" onClick={() => onReuse(selectedJob)}>{t("复用此任务参数")}</button>
             )}
             {selectedJob && onRetry && !isRunning && (
-              <button className="mini-button accent-outline" onClick={() => onRetry(selectedJob)}>一键重试</button>
+              <button className="mini-button accent-outline" onClick={() => onRetry(selectedJob)}>{t("一键重试")}</button>
             )}
             {selectedJob && onDelete && !isRunning && (
-              <button className="mini-button danger-button" onClick={() => onDelete(selectedJob)}>删除记录</button>
+              <button className="mini-button danger-button" onClick={() => onDelete(selectedJob)}>{t("删除记录")}</button>
             )}
           </div>
         )}
         {selectedJob?.diagnosis?.code && !isRunning ? (
           <div className="job-diagnosis" data-code={selectedJob.diagnosis.code}>
-            <strong>{selectedJob.diagnosis.label}</strong>
-            <span>{selectedJob.diagnosis.hint}</span>
+            <strong>{t(selectedJob.diagnosis.label)}</strong>
+            <span>{t(selectedJob.diagnosis.hint)}</span>
           </div>
         ) : null}
       </section>
@@ -260,8 +262,8 @@ export function OutputPanel({
         <div className="log-heading">
           <div className="log-title-group">
             <span className={`live-indicator${isRunning ? " live" : ""}`} />
-            <h2>实时日志</h2>
-            <span className="log-job-id">{selectedJob?.id || "尚无任务"}</span>
+            <h2>{t("实时日志")}</h2>
+            <span className="log-job-id">{selectedJob?.id || t("尚无任务")}</span>
           </div>
           <button
             type="button"
@@ -269,9 +271,9 @@ export function OutputPanel({
             onClick={toggleLogs}
             aria-expanded={logsOpen}
             aria-controls="live-log-output"
-            title={logsOpen ? "收起实时日志" : "打开实时日志"}
+            title={logsOpen ? t("收起实时日志") : t("打开实时日志")}
           >
-            {logsOpen ? "收起" : "打开"}
+            {logsOpen ? t("收起") : t("打开")}
             <span className="log-toggle-chevron" aria-hidden="true" />
           </button>
         </div>
@@ -281,7 +283,7 @@ export function OutputPanel({
           ref={logRef}
           hidden={!logsOpen}
         >
-          {logs.text || "等待任务启动…"}
+          {logs.text || t("等待任务启动…")}
         </pre>
       </section>
       {comparePair && compareOpen ? (

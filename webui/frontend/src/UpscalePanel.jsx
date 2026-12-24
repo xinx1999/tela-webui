@@ -1,6 +1,7 @@
 import React, { useMemo } from "react";
 import { UPSCALER_PRESETS, basename, formatBytes } from "./api.js";
 import { Select } from "./Select.jsx";
+import { useI18n } from "./i18n.jsx";
 
 export const DEFAULT_CHAINED_UPSCALE = {
   enabled: false,
@@ -44,6 +45,7 @@ function isSevenB(value) {
 }
 
 export function UpscaleModelStep({ creative, set, models, system, settings }) {
+  const { t } = useI18n();
   const items = models?.upscalers || [];
   const gpus = system?.gpus || [];
   const selectedGpu = gpus.find((gpu) => String(gpu.index) === String(settings?.device ?? "0")) || gpus[0];
@@ -63,8 +65,8 @@ export function UpscaleModelStep({ creative, set, models, system, settings }) {
     <div className="section-card upscale-model-card">
       <div className="section-title-row">
         <div>
-          <h2>超分模型</h2>
-          <span className="section-meta">独立超分只加载超分网络，不加载 DiT、文本编码器或主模型</span>
+          <h2>{t("超分模型")}</h2>
+          <span className="section-meta">{t("独立超分只加载超分网络，不加载 DiT、文本编码器或主模型")}</span>
         </div>
         <span className="workflow-badge">UPSCALE ONLY</span>
       </div>
@@ -82,15 +84,15 @@ export function UpscaleModelStep({ creative, set, models, system, settings }) {
                 upscaleScale: detectedScale(item.value) || "2",
               })}
             >
-              <strong>{item.label}</strong>
-              <span>{item.hint}</span>
+              <strong>{t(item.label)}</strong>
+              <span>{t(item.hint)}</span>
             </button>
           );
         })}
       </div>
 
       <div className="form-field">
-        <label>模型别名或模型文件名</label>
+        <label>{t("模型别名或模型文件名")}</label>
         <input
           value={selected}
           onChange={(event) => set({ upscaler: event.target.value })}
@@ -102,26 +104,25 @@ export function UpscaleModelStep({ creative, set, models, system, settings }) {
           spellCheck="false"
         />
         <small>
-          支持别名，也支持模型目录中的超分文件名。后端会保留
-          <code>:x2</code>、<code>:quant=int8</code> 等修饰符。
+          {t("支持别名，也支持模型目录中的超分文件名。后端会保留")} <code>:x2</code>、<code>:quant=int8</code> {t("等修饰符。")}
         </small>
       </div>
 
       {sevenB ? (
         <div className="upscale-warning" data-level={vramGb && vramGb <= 8 ? "danger" : "warning"}>
-          <strong>SeedVR2 7B 显存提醒</strong>
+          <strong>{t("SeedVR2 7B 显存提醒")}</strong>
           <span>
             {vramGb
-              ? `当前显卡约 ${vramGb} GB 显存。7B 模型只建议用于短片段或小图；长视频优先 RelayVSR。`
-              : "7B 模型显存压力较高，长视频建议先测试短片段，或改用 RelayVSR。"}
+              ? t("当前显卡约 {gb} GB 显存。7B 模型只建议用于短片段或小图；长视频优先 RelayVSR。", { gb: vramGb })
+              : t("7B 模型显存压力较高，长视频建议先测试短片段，或改用 RelayVSR。")}
           </span>
         </div>
       ) : null}
 
       {!items.length && family === "custom" && selected ? (
         <div className="upscale-warning">
-          <strong>没有扫描到本地超分文件</strong>
-          <span>别名仍可让 Tela 自动解析；如果使用自定义文件名，请确认它位于 upscale_models/、latent_upscale_models/ 或 diffusion_models/ 等目录。</span>
+          <strong>{t("没有扫描到本地超分文件")}</strong>
+          <span>{t("别名仍可让 Tela 自动解析；如果使用自定义文件名，请确认它位于 upscale_models/、latent_upscale_models/ 或 diffusion_models/ 等目录。")}</span>
         </div>
       ) : null}
     </div>
@@ -129,6 +130,7 @@ export function UpscaleModelStep({ creative, set, models, system, settings }) {
 }
 
 export function UpscaleOptions({ creative, set, resolution }) {
+  const { t } = useI18n();
   const family = selectedFamily(creative.upscaler);
   const isRelay = family === "relayvsr";
   const isSeed = family === "seedvr2";
@@ -147,8 +149,8 @@ export function UpscaleOptions({ creative, set, resolution }) {
     <>
       <div className="section-card upscale-source-card">
         <div className="section-title-row">
-          <h2>源文件</h2>
-          <span className="section-meta">{sourceKind === "video" ? "视频" : "图片"} · {outputLabel}</span>
+          <h2>{t("源文件")}</h2>
+          <span className="section-meta">{sourceKind === "video" ? t("视频") : t("图片")} · {t(outputLabel)}</span>
         </div>
         <div className="upscale-source-row">
           <div className="upscale-source-preview">
@@ -159,8 +161,8 @@ export function UpscaleOptions({ creative, set, resolution }) {
             ) : <span>{sourceKind === "video" ? "▶" : "▧"}</span>}
           </div>
           <div>
-            <strong title={creative.upscaleSource}>{sourceName || "尚未选择"}</strong>
-            <span>{creative.upscaleSource || "回到第 2 步上传或从作品库选择"}</span>
+            <strong title={creative.upscaleSource}>{sourceName || t("尚未选择")}</strong>
+            <span>{creative.upscaleSource || t("回到第 2 步上传或从作品库选择")}</span>
             <small>{creative.upscaleSourceSize ? formatBytes(creative.upscaleSourceSize) : ""}</small>
           </div>
         </div>
@@ -168,49 +170,49 @@ export function UpscaleOptions({ creative, set, resolution }) {
 
       <div className="section-card">
         <div className="section-title-row">
-          <h2>超分参数</h2>
-          <span className="section-meta">不需要提示词、步数、CFG 或主模型 checkpoint</span>
+          <h2>{t("超分参数")}</h2>
+          <span className="section-meta">{t("不需要提示词、步数、CFG 或主模型 checkpoint")}</span>
         </div>
         <div className="upscale-options-grid">
           <label className="settings-field">
-            <span>缩放倍数</span>
+            <span>{t("缩放倍数")}</span>
             <Select
               value={creative.upscaleScale || scaleFromUpscaler(creative.upscaler)}
               onChange={(event) => set({ upscaleScale: event.target.value })}
             >
               <option value="1">x1</option>
-              <option value="2">x2 · 默认</option>
-              <option value="4">x4 · 高倍</option>
+              <option value="2">{t("x2 · 默认")}</option>
+              <option value="4">{t("x4 · 高倍")}</option>
             </Select>
           </label>
           <label className="settings-field">
-            <span>量化</span>
+            <span>{t("量化")}</span>
             <Select
               value={creative.upscaleQuant || "auto"}
               onChange={(event) => set({ upscaleQuant: event.target.value })}
             >
-              <option value="auto">auto · 默认</option>
-              <option value="int8">int8 · 显存友好</option>
-              <option value="bf16">bf16 · 质量优先</option>
+              <option value="auto">{t("auto · 默认")}</option>
+              <option value="int8">{t("int8 · 显存友好")}</option>
+              <option value="bf16">{t("bf16 · 质量优先")}</option>
             </Select>
           </label>
           <label className="settings-field">
-            <span>种子</span>
+            <span>{t("种子")}</span>
             <input
               type="number"
               min="0"
               value={creative.upscaleSeed ?? ""}
-              placeholder="留空自动"
+              placeholder={t("留空自动")}
               onChange={(event) => set({ upscaleSeed: event.target.value })}
             />
-            <small>留空自动/随机；支持 0 或正整数（Tela 超分不支持 −1）。</small>
+            <small>{t("留空自动/随机；支持 0 或正整数（Tela 超分不支持 −1）。")}</small>
           </label>
           <label className="settings-field">
-            <span>显式 VAE / Flash decoder</span>
+            <span>{t("显式 VAE / Flash decoder")}</span>
             <input
               value={creative.upscaleVae || ""}
               onChange={(event) => set({ upscaleVae: event.target.value })}
-              placeholder="留空自动发现"
+              placeholder={t("留空自动发现")}
               spellCheck="false"
             />
           </label>
@@ -220,11 +222,11 @@ export function UpscaleOptions({ creative, set, resolution }) {
           <div className="upscale-family-block">
             <div className="section-title-row">
               <h3>RelayVSR</h3>
-              <span className="section-meta">快速、低显存；8 GB 显卡首选</span>
+              <span className="section-meta">{t("快速、低显存；8 GB 显卡首选")}</span>
             </div>
             <div className="upscale-options-grid">
               <label className="settings-field">
-                <span>细节强度 detail</span>
+                <span>{t("细节强度 detail")}</span>
                 <input
                   type="number"
                   min="0"
@@ -235,7 +237,7 @@ export function UpscaleOptions({ creative, set, resolution }) {
                 />
               </label>
               <label className="settings-field">
-                <span>关键帧间隔 interval</span>
+                <span>{t("关键帧间隔 interval")}</span>
                 <input
                   type="number"
                   min="1"
@@ -252,23 +254,23 @@ export function UpscaleOptions({ creative, set, resolution }) {
           <div className="upscale-family-block">
             <div className="section-title-row">
               <h3>SeedVR2</h3>
-              <span className="section-meta">纹理与皮肤细节更强；分块参数可缓解显存压力</span>
+              <span className="section-meta">{t("纹理与皮肤细节更强；分块参数可缓解显存压力")}</span>
             </div>
             <div className="upscale-options-grid">
               <label className="settings-field">
-                <span>校色 color-fix</span>
+                <span>{t("校色 color-fix")}</span>
                 <Select
                   value={creative.upscaleColorFix || "lab"}
                   onChange={(event) => set({ upscaleColorFix: event.target.value })}
                 >
-                  <option value="lab">lab · 默认</option>
+                  <option value="lab">{t("lab · 默认")}</option>
                   <option value="wavelet">wavelet</option>
                   <option value="adain">adain</option>
                   <option value="off">off</option>
                 </Select>
               </label>
               <label className="settings-field">
-                <span>时间批次 batch</span>
+                <span>{t("时间批次 batch")}</span>
                 <input
                   type="number"
                   min="0"
@@ -277,10 +279,10 @@ export function UpscaleOptions({ creative, set, resolution }) {
                   value={creative.upscaleBatch ?? "0"}
                   onChange={(event) => set({ upscaleBatch: event.target.value })}
                 />
-                <small>0 自动；手动值必须为 4k+1。</small>
+                <small>{t("0 自动；手动值必须为 4k+1。")}</small>
               </label>
               <label className="settings-field">
-                <span>时间重叠 overlap</span>
+                <span>{t("时间重叠 overlap")}</span>
                 <input
                   type="number"
                   min="0"
@@ -290,7 +292,7 @@ export function UpscaleOptions({ creative, set, resolution }) {
                 />
               </label>
               <label className="settings-field">
-                <span>空间分块 tile</span>
+                <span>{t("空间分块 tile")}</span>
                 <input
                   type="number"
                   min="0"
@@ -299,10 +301,10 @@ export function UpscaleOptions({ creative, set, resolution }) {
                   value={creative.upscaleTile ?? "0"}
                   onChange={(event) => set({ upscaleTile: event.target.value })}
                 />
-                <small>0 自动；显存不足时尝试 512/768。</small>
+                <small>{t("0 自动；显存不足时尝试 512/768。")}</small>
               </label>
               <label className="settings-field">
-                <span>分块重叠 tile-overlap</span>
+                <span>{t("分块重叠 tile-overlap")}</span>
                 <input
                   type="number"
                   min="0"
@@ -313,7 +315,7 @@ export function UpscaleOptions({ creative, set, resolution }) {
                 />
               </label>
               <label className="settings-field">
-                <span>噪声 noise</span>
+                <span>{t("噪声 noise")}</span>
                 <input
                   type="number"
                   min="0"
@@ -330,13 +332,13 @@ export function UpscaleOptions({ creative, set, resolution }) {
         {isRelay && sourceKind === "video" ? (
           <div className="upscale-family-block">
             <div className="section-title-row">
-              <h3>长视频自动分块</h3>
-              <span className="section-meta">RelayVSR 专用 · 逐段超分后无损拼接并保留原音轨</span>
+              <h3>{t("长视频自动分块")}</h3>
+              <span className="section-meta">{t("RelayVSR 专用 · 逐段超分后无损拼接并保留原音轨")}</span>
             </div>
             <label className="switch-row inline">
               <span>
-                <strong>超过阈值自动分块</strong>
-                <small>默认视频超过 45 秒时按 30 秒无损拆分，逐段超分后再无损拼接，避免长视频显存不足。</small>
+                <strong>{t("超过阈值自动分块")}</strong>
+                <small>{t("默认视频超过 45 秒时按 30 秒无损拆分，逐段超分后再无损拼接，避免长视频显存不足。")}</small>
               </span>
               <input
                 type="checkbox"
@@ -347,7 +349,7 @@ export function UpscaleOptions({ creative, set, resolution }) {
             </label>
             <div className="upscale-options-grid">
               <label className="settings-field">
-                <span>分块时长（秒）</span>
+                <span>{t("分块时长（秒）")}</span>
                 <input
                   type="number"
                   min="5"
@@ -356,10 +358,10 @@ export function UpscaleOptions({ creative, set, resolution }) {
                   disabled={creative.upscaleChunkEnabled === false}
                   onChange={(event) => set({ upscaleChunkSeconds: event.target.value })}
                 />
-                <small>5–600 秒，默认 30。</small>
+                <small>{t("5–600 秒，默认 30。")}</small>
               </label>
               <label className="settings-field">
-                <span>触发阈值（秒）</span>
+                <span>{t("触发阈值（秒）")}</span>
                 <input
                   type="number"
                   min="10"
@@ -368,18 +370,16 @@ export function UpscaleOptions({ creative, set, resolution }) {
                   disabled={creative.upscaleChunkEnabled === false}
                   onChange={(event) => set({ upscaleChunkThreshold: event.target.value })}
                 />
-                <small>超过该时长才分块，默认 45。</small>
+                <small>{t("超过该时长才分块，默认 45。")}</small>
               </label>
             </div>
           </div>
         ) : null}
 
         <div className="upscale-note">
-          <strong>参数只显示当前模型族</strong>
+          <strong>{t("参数只显示当前模型族")}</strong>
           <span>
-            RelayVSR 使用 <code>detail / interval</code>；SeedVR2 使用
-            <code>color-fix / batch / overlap / tile / tile-overlap / noise</code>。
-            独立超分不需要 checkpoint、prompt、steps 或 CFG。
+            RelayVSR {t("使用")} <code>detail / interval</code>；SeedVR2 {t("使用")} <code>color-fix / batch / overlap / tile / tile-overlap / noise</code>。{t("独立超分不需要 checkpoint、prompt、steps 或 CFG。")}
           </span>
         </div>
       </div>

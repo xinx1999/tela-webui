@@ -7,6 +7,7 @@ import { isCharacterSwapModel } from "./ModelPanel.jsx";
 import { PreflightMemory } from "./PreflightMemory.jsx";
 import { storyboardMaxShotFrames } from "./storyboard.js";
 import { WORKFLOW_GUIDES } from "./workflowGuides.js";
+import { useI18n } from "./i18n.jsx";
 
 export const WIZARD_STEPS = [
   { id: 1, title: "选择工作流", hint: "选择创作页面" },
@@ -127,6 +128,7 @@ export function WorkflowGuide({ workflow }) {
 }
 
 export function WatermarkControls({ creative, set, mediaKind, note = "" }) {
+  const { t } = useI18n();
   const enabled = creative.watermarkEnabled !== false;
   const text = String(creative.watermarkText || "xin").trim() || "xin";
   const currentEnabled = mediaKind === "image"
@@ -136,11 +138,11 @@ export function WatermarkControls({ creative, set, mediaKind, note = "" }) {
     <div className="section-card watermark-card">
       <div className="section-title-row">
         <div>
-          <h2>成片水印</h2>
-          <span className="section-meta">由 ffmpeg 在生成完成后叠加，不改写提示词</span>
+          <h2>{t("成片水印")}</h2>
+          <span className="section-meta">{t("由 ffmpeg 在生成完成后叠加，不改写提示词")}</span>
         </div>
         <label className="switch-row inline watermark-master">
-          <span><strong>{enabled ? "已开启" : "已关闭"}</strong></span>
+          <span><strong>{t(enabled ? "已开启" : "已关闭")}</strong></span>
           <input
             type="checkbox"
             checked={enabled}
@@ -153,25 +155,25 @@ export function WatermarkControls({ creative, set, mediaKind, note = "" }) {
       {enabled && (
         <div className="watermark-grid">
           <div className="form-field compact">
-            <label>水印文字</label>
+            <label>{t("水印文字")}</label>
             <input
               value={creative.watermarkText}
               maxLength="40"
               placeholder="xin"
               onChange={(event) => set({ watermarkText: event.target.value })}
             />
-            <small>默认 `xin`，支持中文；留空时使用 `xin`。</small>
+            <small>{t("默认 `xin`，支持中文；留空时使用 `xin`。")}</small>
           </div>
 
           <div className="watermark-targets">
-            <span>应用范围</span>
+            <span>{t("应用范围")}</span>
             <label className={`watermark-target${creative.watermarkImage !== false ? " active" : ""}`}>
               <input
                 type="checkbox"
                 checked={creative.watermarkImage !== false}
                 onChange={(event) => set({ watermarkImage: event.target.checked })}
               />
-              <span><strong>图片</strong><small>图片创作 / 图片超分</small></span>
+              <span><strong>{t("图片")}</strong><small>{t("图片创作 / 图片超分")}</small></span>
             </label>
             <label className={`watermark-target${creative.watermarkVideo !== false ? " active" : ""}`}>
               <input
@@ -179,16 +181,16 @@ export function WatermarkControls({ creative, set, mediaKind, note = "" }) {
                 checked={creative.watermarkVideo !== false}
                 onChange={(event) => set({ watermarkVideo: event.target.checked })}
               />
-              <span><strong>视频</strong><small>视频生成 / 视频超分</small></span>
+              <span><strong>{t("视频")}</strong><small>{t("视频生成 / 视频超分")}</small></span>
             </label>
           </div>
 
-          <div className="watermark-preview" aria-label="水印效果预览">
-            <span>右下角预览</span>
+          <div className="watermark-preview" aria-label={t("水印效果预览")}>
+            <span>{t("右下角预览")}</span>
             <div className="watermark-preview-stage">
               <em>{text}</em>
             </div>
-            <small>灰色 · 右下角{mediaKind === "image" ? " · 当前图片" : " · 当前视频"}</small>
+            <small>{t("灰色 · 右下角")}{mediaKind === "image" ? ` · ${t("当前图片")}` : ` · ${t("当前视频")}`}</small>
           </div>
         </div>
       )}
@@ -196,10 +198,10 @@ export function WatermarkControls({ creative, set, mediaKind, note = "" }) {
       <small className={`workflow-help watermark-help${enabled && !currentEnabled ? " warn" : ""}`}>
         {enabled
           ? currentEnabled
-            ? `当前${mediaKind === "image" ? "图片" : "视频"}任务会添加「${text}」水印。`
-            : `当前${mediaKind === "image" ? "图片" : "视频"}任务未勾选，不会添加水印。`
-          : "已关闭；输出将保持无水印原片。"}
-        {note ? ` ${note}` : ""}
+            ? t(mediaKind === "image" ? "当前图片任务会添加「{text}」水印。" : "当前视频任务会添加「{text}」水印。", { text })
+            : t(mediaKind === "image" ? "当前图片任务未勾选，不会添加水印。" : "当前视频任务未勾选，不会添加水印。")
+          : t("已关闭；输出将保持无水印原片。")}
+        {note ? ` ${t(note)}` : ""}
       </small>
     </div>
   );
@@ -298,6 +300,7 @@ export function PreflightPanel({
   modelReadiness, invalidModels, resolution, alignedFrames, onOpenSettings, onRamAutoCleanChange,
   previewMeta, loading = false, precheck = null, onApplyFix,
 }) {
+  const { t } = useI18n();
   const videoMode = creative?.mode !== "image";
   const [memoryLevel, setMemoryLevel] = useState("");
   useEffect(() => {
@@ -307,12 +310,12 @@ export function PreflightPanel({
     return (
       <div className="preflight-card" data-state="checking">
         <div className="preflight-head">
-          <div><span className="eyebrow">PRE-FLIGHT</span><h2>运行前检查</h2></div>
-          <span className="preflight-badge">检测中…</span>
+          <div><span className="eyebrow">PRE-FLIGHT</span><h2>{t("运行前检查")}</h2></div>
+          <span className="preflight-badge">{t("检测中…")}</span>
         </div>
         <div className="preflight-item checking">
           <span className="preflight-icon">…</span>
-          <span className="preflight-text">正在检测 Tela 引擎、显卡与本地模型，请稍候。</span>
+          <span className="preflight-text">{t("正在检测 Tela 引擎、显卡与本地模型，请稍候。")}</span>
         </div>
       </div>
     );
@@ -570,12 +573,12 @@ export function PreflightPanel({
   const blockingCount = errors.length + (memoryError ? 1 : 0);
   const cautionCount = warnings.length + (memoryWarning ? 1 : 0);
   const state = blockingCount ? "error" : cautionCount ? "warn" : "ok";
-  const badge = blockingCount ? `${blockingCount} 项阻塞` : cautionCount ? `${cautionCount} 项提示` : "全部通过";
+  const badge = blockingCount ? t("{n} 项阻塞", { n: blockingCount }) : cautionCount ? t("{n} 项提示", { n: cautionCount }) : t("全部通过");
 
   return (
     <div className="preflight-card" data-state={state}>
       <div className="preflight-head">
-        <div><span className="eyebrow">PRE-FLIGHT</span><h2>运行前检查</h2></div>
+        <div><span className="eyebrow">PRE-FLIGHT</span><h2>{t("运行前检查")}</h2></div>
         <span className="preflight-badge">{badge}</span>
       </div>
       {videoMode ? (
@@ -597,8 +600,8 @@ export function PreflightPanel({
             <span className="preflight-icon">✓</span>
             <span className="preflight-text">
               {videoMode
-                ? "引擎、模型、提示词、素材与提交内存检查通过，可以开始生成。"
-                : "引擎、模型、提示词与素材检查通过，可以开始生成。"}
+                ? t("引擎、模型、提示词、素材与提交内存检查通过，可以开始生成。")
+                : t("引擎、模型、提示词与素材检查通过，可以开始生成。")}
             </span>
           </div>
         ) : null
@@ -607,35 +610,35 @@ export function PreflightPanel({
           {issues.map((item, index) => (
             <div key={index} className={`preflight-item ${item.level}`}>
               <span className="preflight-icon">{item.level === "error" ? "×" : "!"}</span>
-              <span className="preflight-text">{item.text}</span>
-              {item.action ? <button type="button" className="mini-button" onClick={item.action.onClick}>{item.action.label}</button> : null}
+              <span className="preflight-text">{t(item.text)}</span>
+              {item.action ? <button type="button" className="mini-button" onClick={item.action.onClick}>{t(item.action.label)}</button> : null}
             </div>
           ))}
         </div>
       )}
       {estimate ? (
         <div className="preflight-estimate">
-          <div><span>预计窗口</span><strong>{estimate.windows} 个 · {estimate.window_seconds} 秒/窗</strong></div>
-          <div><span>预计显存</span><strong>{estimate.estimated_vram_gb} GB</strong></div>
+          <div><span>{t("预计窗口")}</span><strong>{t("{n} 个 · {s} 秒/窗", { n: estimate.windows, s: estimate.window_seconds })}</strong></div>
+          <div><span>{t("预计显存")}</span><strong>{estimate.estimated_vram_gb} GB</strong></div>
           <div>
-            <span>预计耗时{estimate.estimate_source === "history" ? "（历史均值）" : ""}</span>
-            <strong>{Math.max(1, Math.round(Number(estimate.estimated_seconds || 0) / 60))} 分钟</strong>
+            <span>{t("预计耗时")}{estimate.estimate_source === "history" ? t("（历史均值）") : ""}</span>
+            <strong>{t("{n} 分钟", { n: Math.max(1, Math.round(Number(estimate.estimated_seconds || 0) / 60)) })}</strong>
           </div>
-          <div><span>任务类型</span><strong>{estimate.storyboard ? "故事板" : estimate.extend ? "续写" : "标准"}</strong></div>
+          <div><span>{t("任务类型")}</span><strong>{estimate.storyboard ? t("故事板") : estimate.extend ? t("续写") : t("标准")}</strong></div>
         </div>
       ) : null}
       {previewMeta?.history?.total ? (
         <div className="preflight-history">
-          近期同类任务 {previewMeta.history.total} 个 · 成功 {previewMeta.history.completed} · 失败 {previewMeta.history.failed}
-          {previewMeta.history.average_elapsed_s ? ` · 平均耗时 ${Math.round(previewMeta.history.average_elapsed_s / 60 * 10) / 10} 分钟` : ""}
+          {t("近期同类任务 {total} 个 · 成功 {ok} · 失败 {fail}", { total: previewMeta.history.total, ok: previewMeta.history.completed, fail: previewMeta.history.failed })}
+          {previewMeta.history.average_elapsed_s ? t(" · 平均耗时 {n} 分钟", { n: Math.round(previewMeta.history.average_elapsed_s / 60 * 10) / 10 }) : ""}
         </div>
       ) : null}
       {creative?.mode !== "image" ? (
-        <label className="switch-row preflight-switch" title="低于安全线时自动释放 WebUI 可安全清理的主机内存">
+        <label className="switch-row preflight-switch" title={t("低于安全线时自动释放 WebUI 可安全清理的主机内存")}>
           <span>
-            <strong>低内存时自动清理</strong>
+            <strong>{t("低内存时自动清理")}</strong>
             <small>
-              渲染前余量低于安全线时，自动卸载本地 LLM 模型、清理残留溢出目录并修整本进程工作集；不会结束其它程序。关闭后只等待内存释放。
+              {t("渲染前余量低于安全线时，自动卸载本地 LLM 模型、清理残留溢出目录并修整本进程工作集；不会结束其它程序。关闭后只等待内存释放。")}
             </small>
           </span>
           <input

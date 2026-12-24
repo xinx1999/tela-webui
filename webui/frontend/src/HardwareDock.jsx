@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api.js";
+import { useI18n } from "./i18n.jsx";
 
 const POLL_MS = 5000;
 
@@ -11,9 +12,9 @@ function gibText(value) {
   return `${num.toFixed(2)} GB`;
 }
 
-function budgetFlagText(value) {
+function budgetFlagText(value, t) {
   const raw = String(value ?? "").trim();
-  if (!raw || raw.toLowerCase() === "auto") return "自动";
+  if (!raw || raw.toLowerCase() === "auto") return t("自动");
   const gb = raw.match(/^(\d+(?:\.\d+)?)gb$/i);
   if (gb) return `${Number(gb[1])} GB`;
   const mb = raw.match(/^(\d+(?:\.\d+)?)mb$/i);
@@ -24,48 +25,49 @@ function budgetFlagText(value) {
   return raw;
 }
 
-function ramBudgetLabel(memory) {
+function ramBudgetLabel(memory, t) {
   const effective = memory?.effective || {};
   const source = memory?.budget_source || effective.ram_budget_source || "";
   const flag = effective.ram_budget || memory?.budget || "";
-  if (source === "explicit") return `手动 ${budgetFlagText(flag)}`;
-  if (source === "auto_tight") return `自动护航 ${budgetFlagText(flag)}`;
-  return "自动（余量充足时不设上限）";
+  if (source === "explicit") return t("手动 {flag}", { flag: budgetFlagText(flag, t) });
+  if (source === "auto_tight") return t("自动护航 {flag}", { flag: budgetFlagText(flag, t) });
+  return t("自动（余量充足时不设上限）");
 }
 
-function vramBudgetLabel(memory) {
+function vramBudgetLabel(memory, t) {
   const value = String(memory?.effective?.vram_budget || "auto");
   const source = String(memory?.effective?.vram_budget_source || memory?.vram?.source || "auto");
-  if (value.toLowerCase() === "auto") return "自动（引擎决定）";
-  if (source === "auto_safe") return `自动护航 ${budgetFlagText(value)}（安全线）`;
-  if (source === "explicit") return `手动 ${budgetFlagText(value)}`;
-  return budgetFlagText(value);
+  if (value.toLowerCase() === "auto") return t("自动（引擎决定）");
+  if (source === "auto_safe") return t("{flag}（安全线）", { flag: t("自动护航 {value}", { value: budgetFlagText(value, t) }) });
+  if (source === "explicit") return t("手动 {value}", { value: budgetFlagText(value, t) });
+  return budgetFlagText(value, t);
 }
 
-function preloadLabel(memory) {
+function preloadLabel(memory, t) {
   const value = String(memory?.effective?.preload_codecs || "auto").toLowerCase();
-  if (value === "auto" || !value) return "默认（引擎决定）";
+  if (value === "auto" || !value) return t("默认（引擎决定）");
   return value;
 }
 
-function vaeDecodeLabel(memory) {
+function vaeDecodeLabel(memory, t) {
   const parts = Array.isArray(memory?.effective?.quant) ? memory.effective.quant : [];
   const vae = parts.find((part) => String(part).startsWith("vae-video-dec="));
-  return vae ? String(vae) : "默认";
+  return vae ? String(vae) : t("默认");
 }
 
-function pagefileLabel(pagefiles) {
+function pagefileLabel(pagefiles, t) {
   if (!Array.isArray(pagefiles) || !pagefiles.length) return "";
   return pagefiles
     .map((item) => {
       const path = String(item.path || "").split(/[\\/]/).filter(Boolean).pop() || String(item.path || "");
       const maxMb = Number(item.max_mb) || 0;
-      return `${path} ${maxMb > 0 ? `上限 ${(maxMb / 1024).toFixed(0)} GB` : "系统管理"}`;
+      return `${path} ${maxMb > 0 ? t("上限 {gb} GB", { gb: (maxMb / 1024).toFixed(0) }) : t("系统管理")}`;
     })
-    .join("；");
+    .join(t("；"));
 }
 
 export function HardwareDock({ payload, open = false, onToggle, onOpenSettings }) {
+  const { t } = useI18n();
   const [memory, setMemory] = useState(null);
   const [error, setError] = useState("");
   const busyRef = useRef(false);
@@ -105,11 +107,11 @@ export function HardwareDock({ payload, open = false, onToggle, onOpenSettings }
       setError("");
     } catch (err) {
       if (!aliveRef.current) return;
-      setError(err?.message || "读取失败");
+      setError(err?.message || t("读取失败"));
     } finally {
       busyRef.current = false;
     }
-  }, [query]);
+  }, [query, t]);
 
   useEffect(() => {
     aliveRef.current = true;
@@ -145,17 +147,17 @@ export function HardwareDock({ payload, open = false, onToggle, onOpenSettings }
   const needActive = Boolean(payload) && Number(payload?.frames) > 0
     && String(payload?.mode || "") !== "image";
   const chipText = !available
-    ? (error ? "内存状态不可用" : "内存检测中…")
+    ? (error ? t("内存状态不可用") : t("内存检测中…"))
     : lightLevel === "error" || safe === false
-      ? `内存偏紧 · 余 ${gibText(headroom)}`
+      ? t("内存偏紧 · 余 {gb}", { gb: gibText(headroom) })
       : lightLevel === "warn"
-        ? `内存余量 ${gibText(headroom)} · 偏紧`
-        : `内存余量 ${gibText(headroom)}`;
+        ? t("内存余量 {gb} · 偏紧", { gb: gibText(headroom) })
+        : t("内存余量 {gb}", { gb: gibText(headroom) });
 
   const frames = Number(payload?.frames) || 0;
   const width = Number(payload?.width) || 0;
   const height = Number(payload?.height) || 0;
-  const pagefileText = pagefileLabel(memory?.pagefiles);
+  const pagefileText = pagefileLabel(memory?.pagefiles, t);
 
   const handleToggle = () => {
     if (!open) refresh();
@@ -170,84 +172,84 @@ export function HardwareDock({ payload, open = false, onToggle, onOpenSettings }
         data-state={state}
         aria-expanded={open}
         aria-haspopup="true"
-        title={memory?.warning || "主机内存与生效预算；渲染前余量不足时会等待并可按设置自动清理"}
+        title={memory?.warning ? t(memory.warning) : t("主机内存与生效预算；渲染前余量不足时会等待并可按设置自动清理")}
         onClick={handleToggle}
       >
         <span className="chip-dot" />
         <span>{chipText}</span>
-        {available && needActive && need > 0 ? <em>需 {gibText(need)}</em> : null}
+        {available && needActive && need > 0 ? <em>{t("需 {gb}", { gb: gibText(need) })}</em> : null}
         <span className="caret" aria-hidden="true">▾</span>
       </button>
       {open ? (
-        <div className="topbar-popover status-popover hw-popover" role="dialog" aria-label="硬件与预算监控">
-          <div className="popover-title">硬件与预算</div>
-          {error ? <p className="hw-error">读取内存状态失败：{error}</p> : null}
+        <div className="topbar-popover status-popover hw-popover" role="dialog" aria-label={t("硬件与预算监控")}>
+          <div className="popover-title">{t("硬件与预算")}</div>
+          {error ? <p className="hw-error">{t("读取内存状态失败：{error}", { error })}</p> : null}
           <dl className="status-list">
             <div>
-              <dt>物理内存</dt>
+              <dt>{t("物理内存")}</dt>
               <dd>
                 {available
-                  ? `${gibText(memory.physical_available_gib)} 可用 / ${gibText(memory.physical_total_gib)}`
-                  : "读取中…"}
+                  ? `${gibText(memory.physical_available_gib)} ${t("可用")} / ${gibText(memory.physical_total_gib)}`
+                  : t("读取中…")}
               </dd>
             </div>
             <div>
-              <dt>提交内存</dt>
+              <dt>{t("提交内存")}</dt>
               <dd data-state={available && Number(memory.commit_available_gib) < 2 ? "warning" : undefined}>
                 {available
-                  ? `${gibText(memory.commit_available_gib)} 余量 / 上限 ${gibText(memory.commit_limit_gib)}`
-                  : "读取中…"}
+                  ? `${gibText(memory.commit_available_gib)} ${t("余量")} / ${t("上限")} ${gibText(memory.commit_limit_gib)}`
+                  : t("读取中…")}
               </dd>
             </div>
             <div>
-              <dt>本次解码</dt>
+              <dt>{t("本次解码")}</dt>
               <dd data-state={safe === false ? "error" : undefined}>
                 {available && needActive
-                  ? `${gibText(need)}（${frames} 帧 · ${width}×${height}）`
-                  : "当前参数无需解码检查"}
+                  ? `${gibText(need)}（${t("{frames} 帧", { frames })} · ${width}×${height}）`
+                  : t("当前参数无需解码检查")}
               </dd>
             </div>
             <div>
-              <dt>安全线</dt>
+              <dt>{t("安全线")}</dt>
               <dd data-state={!available || !needActive ? undefined : safe ? "ok" : "error"}>
                 {available && needActive
-                  ? `${gibText(required)} · ${safe ? "余量充足" : "余量不足，启动前会等待释放"}`
+                  ? `${gibText(required)} · ${safe ? t("余量充足") : t("余量不足，启动前会等待释放")}`
                   : "—"}
               </dd>
             </div>
             <div>
-              <dt>内存预算</dt>
-              <dd>{available ? ramBudgetLabel(memory) : "—"}</dd>
+              <dt>{t("内存预算")}</dt>
+              <dd>{available ? ramBudgetLabel(memory, t) : "—"}</dd>
             </div>
             <div>
-              <dt>显存预算</dt>
-              <dd>{available ? vramBudgetLabel(memory) : "—"}</dd>
+              <dt>{t("显存预算")}</dt>
+              <dd>{available ? vramBudgetLabel(memory, t) : "—"}</dd>
             </div>
             {available && Number(memory?.vram?.total_gb) > 0 ? (
               <div>
-                <dt>显存 / 安全线</dt>
-                <dd>{`${gibText(memory.vram.total_gb)} 总 · ${gibText(memory.vram.free_gb)} 空闲 · 安全线 ${gibText(memory.vram.safe_gb)}`}</dd>
+                <dt>{t("显存 / 安全线")}</dt>
+                <dd>{t("{total} 总 · {free} 空闲 · 安全线 {safe}", { total: gibText(memory.vram.total_gb), free: gibText(memory.vram.free_gb), safe: gibText(memory.vram.safe_gb) })}</dd>
               </div>
             ) : null}
             <div>
-              <dt>预加载编解码</dt>
-              <dd>{available ? preloadLabel(memory) : "—"}</dd>
+              <dt>{t("预加载编解码")}</dt>
+              <dd>{available ? preloadLabel(memory, t) : "—"}</dd>
             </div>
             <div>
-              <dt>VAE 解码</dt>
-              <dd>{available ? vaeDecodeLabel(memory) : "—"}</dd>
+              <dt>{t("VAE 解码")}</dt>
+              <dd>{available ? vaeDecodeLabel(memory, t) : "—"}</dd>
             </div>
             {pagefileText ? (
               <div>
-                <dt>页面文件</dt>
+                <dt>{t("页面文件")}</dt>
                 <dd>{pagefileText}</dd>
               </div>
             ) : null}
           </dl>
-          {available && memory.warning ? <p className="hw-warning">{memory.warning}</p> : null}
+          {available && memory.warning ? <p className="hw-warning">{t(memory.warning)}</p> : null}
           {onOpenSettings ? (
             <button type="button" className="popover-action" onClick={onOpenSettings}>
-              打开内存与预算设置
+              {t("打开内存与预算设置")}
             </button>
           ) : null}
         </div>
