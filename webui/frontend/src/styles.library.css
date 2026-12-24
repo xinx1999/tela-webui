@@ -48,6 +48,7 @@
 .library-thumb video { transition: transform .28s ease; }
 .library-thumb:hover video { transform: scale(1.02); }
 .library-origin-badge[data-origin="studio"] { color: var(--text-soft); border-color: var(--border); }
+.library-origin-badge[data-origin="canvas"] { color: #8ecbff; border-color: rgba(142,203,255,.45); }
 .library-origin-badge[data-origin="drama"] { color: #ffd479; border-color: rgba(255,212,121,.45); }
 
 /* 作品库：加载骨架屏 */

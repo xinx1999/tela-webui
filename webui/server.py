@@ -553,13 +553,8 @@ class JobManager:
                 {
                     "job": job,
                     "origin": job_origin,
-                    # 作品库只分「创作台/短剧」两类，画布作品归入创作台展示，
-                    # 但落盘仍用 canvas 分类目录。
-                    "display_origin": (
-                        job_origin
-                        if job_origin in {JOB_ORIGIN_STUDIO, JOB_ORIGIN_DRAMA}
-                        else JOB_ORIGIN_STUDIO
-                    ),
+                    # 作品库按「创作台/画布/短剧」三类展示，与落盘的来源目录一致。
+                    "display_origin": job_origin,
                     "image": _job_is_image(job),
                     "workflow": JOB_WORKFLOW_LABELS.get(_job_workflow_id(params), ""),
                     "checkpoint": _job_basename(params.get("checkpoint")),
@@ -577,7 +572,7 @@ class JobManager:
             )
 
         def match(record: dict[str, Any], skip: tuple[str, ...] = ()) -> bool:
-            if "origin" not in skip and origin in {JOB_ORIGIN_STUDIO, JOB_ORIGIN_DRAMA}:
+            if "origin" not in skip and origin in JOB_ORIGINS:
                 if record["display_origin"] != origin:
                     return False
             if "category" not in skip:
@@ -608,7 +603,12 @@ class JobManager:
 
         # 分类计数与筛选项基于全部任务，但会按其他已选条件收敛。
         counts = {"all": 0, "video": 0, "image": 0}
-        origin_counts = {"all": 0, JOB_ORIGIN_STUDIO: 0, JOB_ORIGIN_DRAMA: 0}
+        origin_counts = {
+            "all": 0,
+            JOB_ORIGIN_STUDIO: 0,
+            JOB_ORIGIN_CANVAS: 0,
+            JOB_ORIGIN_DRAMA: 0,
+        }
         workflows: set[str] = set()
         checkpoints: set[str] = set()
         loras: set[str] = set()

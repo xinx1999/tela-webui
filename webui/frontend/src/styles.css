@@ -1067,6 +1067,7 @@ input, select, textarea { font-family: inherit; }
   color: var(--text-soft); font-size: 10.5px; line-height: 1.4; white-space: nowrap;
 }
 .library-origin-badge[data-origin="drama"] { color: #ffd479; border-color: rgba(255,212,121,.45); }
+.library-origin-badge[data-origin="canvas"] { color: #8ecbff; border-color: rgba(142,203,255,.45); }
 .library-workflow-badge[data-workflow="upscale"] { color: #b9ed79; border-color: rgba(185,237,121,.45); }
 .library-status[data-status="completed"] { color: var(--accent); border-color: var(--accent-border); }
 .library-status[data-status="failed"] { color: var(--error); border-color: rgba(239,111,111,.45); }

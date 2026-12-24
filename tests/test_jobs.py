@@ -292,7 +292,7 @@ class JobListPaginationTests(unittest.TestCase):
         page = self.manager.list_jobs_page()
         self.assertEqual(
             page["origin_counts"],
-            {"all": 7, "studio": 5, "drama": 2},
+            {"all": 7, "studio": 5, "canvas": 0, "drama": 2},
         )
         self.assertEqual(page["total_all"], 7)
         self.assertEqual(page["jobs"][0]["origin"], "drama")
@@ -313,7 +313,7 @@ class JobListPaginationTests(unittest.TestCase):
         )
         self.assertEqual(drama["facets"]["loras"], [])
         # 来源计数不受当前来源筛选影响，方便直接切换分类。
-        self.assertEqual(drama["origin_counts"], {"all": 7, "studio": 5, "drama": 2})
+        self.assertEqual(drama["origin_counts"], {"all": 7, "studio": 5, "canvas": 0, "drama": 2})
 
         studio_video = self.manager.list_jobs_page(origin="studio", category="video")
         self.assertEqual([job["id"] for job in studio_video["jobs"]], ["job-5", "job-3", "job-1"])
@@ -342,7 +342,7 @@ class JobListPaginationTests(unittest.TestCase):
         search_image = self.manager.list_jobs_page(q="图片")
         self.assertEqual([job["id"] for job in search_image["jobs"]], ["job-2"])
         self.assertEqual(search_image["counts"], {"all": 1, "video": 0, "image": 1})
-        self.assertEqual(search_image["origin_counts"], {"all": 1, "studio": 1, "drama": 0})
+        self.assertEqual(search_image["origin_counts"], {"all": 1, "studio": 1, "canvas": 0, "drama": 0})
 
         # 搜索无结果时返回空列表而不是报错。
         empty = self.manager.list_jobs_page(q="不存在的关键词")
@@ -365,6 +365,56 @@ class JobListPaginationTests(unittest.TestCase):
             [job["id"] for job in fallback["jobs"]],
             ["job-5", "job-4", "job-3", "job-2", "job-1"],
         )
+
+    def test_canvas_origin_is_separate_in_library(self) -> None:
+        with self.manager.lock:
+            self.manager.jobs["job-canvas-1"] = {
+                "id": "job-canvas-1",
+                "title": "画布多图参考",
+                "origin": "canvas",
+                "status": "completed",
+                "created_at": "2026-01-09T00:00:00Z",
+                "output_extension": ".png",
+                "params": {
+                    "mode": "image",
+                    "origin": "canvas",
+                    "checkpoint": "C:/models/ckptB.safetensors",
+                },
+            }
+            # 早期画布任务只在 params 里记录 origin，顶层没有该字段。
+            self.manager.jobs["job-canvas-legacy"] = {
+                "id": "job-canvas-legacy",
+                "title": "画布早期视频",
+                "status": "completed",
+                "created_at": "2026-01-10T00:00:00Z",
+                "output_extension": ".mp4",
+                "params": {"mode": "t2va", "origin": "canvas", "prompt": "画布镜头"},
+            }
+
+        page = self.manager.list_jobs_page()
+        self.assertEqual(
+            page["origin_counts"],
+            {"all": 7, "studio": 5, "canvas": 2, "drama": 0},
+        )
+        self.assertEqual(page["total_all"], 7)
+
+        canvas = self.manager.list_jobs_page(origin="canvas")
+        self.assertEqual(
+            [job["id"] for job in canvas["jobs"]],
+            ["job-canvas-legacy", "job-canvas-1"],
+        )
+        self.assertTrue(all(job["origin"] == "canvas" for job in canvas["jobs"]))
+        self.assertEqual(canvas["total"], 2)
+        self.assertEqual(canvas["counts"], {"all": 2, "video": 1, "image": 1})
+        # 来源计数不受当前来源筛选影响。
+        self.assertEqual(
+            canvas["origin_counts"],
+            {"all": 7, "studio": 5, "canvas": 2, "drama": 0},
+        )
+
+        studio = self.manager.list_jobs_page(origin="studio")
+        self.assertEqual(studio["total"], 5)
+        self.assertNotIn("job-canvas-1", [job["id"] for job in studio["jobs"]])
 
     def test_drama_job_ids_ignore_library_source_references(self) -> None:
         projects = [

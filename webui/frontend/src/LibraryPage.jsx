@@ -20,7 +20,13 @@ const SORT_OPTIONS = [
   ["elapsed", "耗时最长"],
   ["manual", "手动排序"],
 ];
-const ORIGIN_FILTERS = ["all", "studio", "drama"];
+const ORIGIN_FILTERS = ["all", "studio", "canvas", "drama"];
+const ORIGIN_META = {
+  studio: { label: "创作台", title: "创作台" },
+  canvas: { label: "画布", title: "无限画布" },
+  drama: { label: "短剧", title: "短剧创作" },
+};
+const DEFAULT_ORIGIN_COUNTS = { all: 0, studio: 0, canvas: 0, drama: 0 };
 const MEDIA_FILTERS = ["all", "video", "image"];
 
 function readSavedOrder() {
@@ -406,7 +412,7 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
     total: 0,
     totalAll: 0,
     counts: { all: 0, video: 0, image: 0 },
-    originCounts: { all: 0, studio: 0, drama: 0 },
+    originCounts: { ...DEFAULT_ORIGIN_COUNTS },
     facets: { workflows: [], checkpoints: [], loras: [] },
   });
   const gridRef = useRef(null);
@@ -493,7 +499,7 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
           total: Number(payload?.total) || 0,
           totalAll: Number(payload?.total_all) || 0,
           counts: payload?.counts || { all: 0, video: 0, image: 0 },
-          originCounts: payload?.origin_counts || { all: 0, studio: 0, drama: 0 },
+          originCounts: { ...DEFAULT_ORIGIN_COUNTS, ...(payload?.origin_counts || {}) },
           facets: payload?.facets || { workflows: [], checkpoints: [], loras: [] },
         });
         setLoadError("");
@@ -697,6 +703,7 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
   const originFilters = [
     ["all", "全部作品", originCounts.all],
     ["studio", "创作台", originCounts.studio],
+    ["canvas", "画布", originCounts.canvas],
     ["drama", "短剧", originCounts.drama],
   ];
 
@@ -884,7 +891,7 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
               const workflow = workflowForParams(job.params || {});
               const workflowName = workflowLabel(workflow);
               const checked = Boolean(selectedJobs[job.id]);
-              const origin = job.origin === "drama" ? "drama" : "studio";
+              const origin = ORIGIN_META[job.origin] ? job.origin : "studio";
               return (
                 <article
                   key={job.id}
@@ -911,8 +918,8 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
                       <span className="library-workflow-badge" data-workflow={workflow} title={`工作流：${workflowName}`}>
                         {workflowName}
                       </span>
-                      <span className="library-origin-badge" data-origin={origin} title={`来源：${origin === "drama" ? "短剧创作" : "创作台"}`}>
-                        {origin === "drama" ? "短剧" : "创作台"}
+                      <span className="library-origin-badge" data-origin={origin} title={`来源：${ORIGIN_META[origin].title}`}>
+                        {ORIGIN_META[origin].label}
                       </span>
                       <span className="library-status" data-status={job.status}>
                         {STATUS_LABELS[job.status] || job.status}
