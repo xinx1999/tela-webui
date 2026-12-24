@@ -69,10 +69,10 @@ describe("PreflightMemory", () => {
     );
     await waitFor(() => {
       expect(screen.getByText("绿灯")).toBeTruthy();
+      expect(onVerdict).toHaveBeenCalledWith("ok");
     });
     expect(screen.getByText(/提交内存充足/)).toBeTruthy();
     expect(screen.getByText("0.50 GB")).toBeTruthy();
-    expect(onVerdict).toHaveBeenCalledWith("ok");
     const url = api.mock.calls[0][0];
     expect(url).toContain("/api/system/memory?");
     expect(url).toContain("mode=t2va");
@@ -99,10 +99,10 @@ describe("PreflightMemory", () => {
     );
     await waitFor(() => {
       expect(screen.getByText("红灯")).toBeTruthy();
+      expect(onVerdict).toHaveBeenCalledWith("error");
     });
     expect(screen.getByText(/提交内存不足/)).toBeTruthy();
     expect(screen.getByText("1.20 GB / 25.8 GB")).toBeTruthy();
-    expect(onVerdict).toHaveBeenCalledWith("error");
     fireEvent.click(screen.getByText("内存设置"));
     expect(onOpenSettings).toHaveBeenCalledTimes(1);
   });
@@ -115,8 +115,8 @@ describe("PreflightMemory", () => {
     );
     await waitFor(() => {
       expect(screen.getByText("暂不可用")).toBeTruthy();
+      expect(onVerdict).toHaveBeenCalledWith("");
     });
     expect(screen.getByText(/读取内存状态失败：boom/)).toBeTruthy();
-    expect(onVerdict).toHaveBeenCalledWith("");
   });
 });
