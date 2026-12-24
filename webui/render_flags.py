@@ -1804,7 +1804,7 @@ def _parse_preview_mode(value: Any) -> str:
         return ""
     if text not in PREVIEW_MODES:
         raise ApiError(
-            "采样预览仅支持 on、off、auto、taeh3_12、taeh3_24 或 linear。"
+            "采样预览仅支持 on、off、auto、linear 或 vae。"
         )
     return text
 
@@ -1862,35 +1862,58 @@ def _parse_crf(value: Any) -> str:
     return str(number)
 
 def _parse_guidance(value: Any) -> str:
+    """Validate ``--guidance``, including comma-separated stage combinations.
+
+    Engine grammar (tela 0.5.26): comma-separated stages from ``off`` (alone
+    only), ``linear``, ``tcfg``, ``zero-star[:zero-init]``,
+    ``apg[:eta[:norm_thresh[:momentum]]]``, ``norm=<f>[:pre|:post]``.
+    """
     if value is None:
         return ""
     text = str(value).strip().lower()
     if not text or text == "auto":
         return ""
-    tokens = text.split(":")
+    stages = [part.strip() for part in text.split(",")]
+    if any(not part for part in stages):
+        raise ApiError("组合引导存在空的阶段。")
+    if len(stages) > 1 and "off" in stages:
+        raise ApiError("off 不能与组合引导的其他阶段同时使用。")
+    for stage in stages:
+        _validate_guidance_stage(stage)
+    return ",".join(stages)
+
+
+def _validate_guidance_stage(stage: str) -> None:
+    tokens = stage.split(":")
     base = tokens[0]
     if base in {"off", "linear", "tcfg"}:
-        return text
+        if len(tokens) != 1:
+            raise ApiError(f"{base} 不支持附加参数。")
+        return
     if base == "zero-star":
-        if len(tokens) > 1 and tokens[1] != "zero-init":
+        if len(tokens) > 2 or (len(tokens) > 1 and tokens[1] != "zero-init"):
             raise ApiError("zero-star 仅支持 :zero-init 后缀。")
-        return text
+        return
     if base == "apg":
+        if len(tokens) > 4:
+            raise ApiError("apg 仅支持 :eta[:norm_thresh[:momentum]] 至多三个数值参数。")
         for token in tokens[1:]:
             try:
                 float(token)
             except ValueError as error:
                 raise ApiError("apg 的附加参数必须为数值。") from error
-        return text
+        return
     if base.startswith("norm="):
         try:
             float(base[5:])
         except ValueError as error:
             raise ApiError("norm= 后必须为数值。") from error
+        if len(tokens) > 2:
+            raise ApiError("norm 仅支持一个 :pre 或 :post 后缀。")
         for token in tokens[1:]:
             if token not in {"pre", "post"}:
                 raise ApiError("norm 仅支持 :pre 或 :post 后缀。")
-        return text
+        return
     raise ApiError("引导模式无效。")
 
 def _parse_slg(value: Any) -> str:
@@ -1916,6 +1939,12 @@ def _parse_slg(value: Any) -> str:
     return text
 
 def _parse_spectral(value: Any) -> str:
+    """Validate ``--spectral`` per the tela 0.5.26 grammar.
+
+    ``off``, ``on`` / ``speed`` with optional ``:<delta>[:<min_scale>]``
+    (``delta`` in ``(0, 0.25]``, ``min_scale`` in ``{0} U (0, 1]``) or a fixed
+    schedule ``:scale@step[,scale@step...]`` (e.g. ``on:0.65@0,1.0@8``).
+    """
     if value is None:
         return ""
     text = str(value).strip().lower()
@@ -1924,15 +1953,62 @@ def _parse_spectral(value: Any) -> str:
     if text == "off":
         return text
     tokens = text.split(":")
-    if tokens[0] in {"on", "speed"}:
-        for token in tokens[1:]:
-            _validate_number(token, "Spectral 参数")
+    if tokens[0] not in {"on", "speed"}:
+        raise ApiError("Spectral 取值无效（仅支持 off、on、speed；调度表请写成 on:0.65@0,1.0@8）。")
+    if len(tokens) == 1:
         return text
-    if tokens[0] == "fixed":
-        if len(tokens) < 2 or "@" not in tokens[1]:
-            raise ApiError("Spectral fixed 需要 @ 调度，如 fixed:0.65@0,1.0@2。")
+    if len(tokens) > 3:
+        raise ApiError("Spectral 参数格式为 on:<delta>[:<min_scale>] 或 on:<调度表>。")
+    if len(tokens) == 2 and "@" in tokens[1]:
+        _validate_spectral_schedule(tokens[1])
         return text
-    raise ApiError("Spectral 取值无效。")
+    for token in tokens[1:]:
+        _validate_number(token, "Spectral 参数")
+    delta = float(tokens[1])
+    if not 0 < delta <= 0.25:
+        raise ApiError("Spectral delta 需在 (0, 0.25] 之间（固定比例请用 on:0.65@0,1.0@8）。")
+    if len(tokens) == 3:
+        min_scale = float(tokens[2])
+        if not (min_scale == 0 or 0 < min_scale <= 1):
+            raise ApiError("Spectral min_scale 需为 0（自动）或 (0, 1] 之间。")
+    return text
+
+
+def _validate_spectral_schedule(spec: str) -> None:
+    items = spec.split(",")
+    if not items or any(not item for item in items):
+        raise ApiError("Spectral 调度表格式如 0.65@0,1.0@8（逗号分隔的 比例@步号）。")
+    steps: list[int] = []
+    for item in items:
+        if "@" not in item:
+            raise ApiError(f"Spectral 调度项缺少 @步号：{item}。")
+        size_part, _, step_part = item.partition("@")
+        try:
+            step = int(step_part)
+        except ValueError as error:
+            raise ApiError(f"Spectral 调度步号必须为整数：{step_part}。") from error
+        if step < 0:
+            raise ApiError("Spectral 调度步号不能为负数。")
+        steps.append(step)
+        if "x" in size_part:
+            h_text, _, w_text = size_part.partition("x")
+            try:
+                h_val, w_val = int(h_text), int(w_text)
+            except ValueError as error:
+                raise ApiError(f"Spectral 尺寸格式无效：{size_part}。") from error
+            if h_val <= 0 or w_val <= 0 or h_val % 2 or w_val % 2:
+                raise ApiError("Spectral 尺寸必须为正偶数。")
+        else:
+            try:
+                scale = float(size_part)
+            except ValueError as error:
+                raise ApiError(f"Spectral 调度比例无效：{size_part}。") from error
+            if not 0 < scale <= 1:
+                raise ApiError("Spectral 调度比例需在 (0, 1] 之间。")
+    if len(set(steps)) != len(steps):
+        raise ApiError("Spectral 调度表存在重复步号。")
+    if min(steps) != 0:
+        raise ApiError("Spectral 调度表必须从第 0 步开始。")
 
 def _parse_window_blend(value: Any) -> str:
     if value is None:
@@ -1969,16 +2045,41 @@ def _parse_window_number(value: Any, label: str) -> str:
     return str(number)
 
 def _parse_ref_tokens(value: Any) -> str:
+    """Validate ``--ref-tokens`` against the engine grammar.
+
+    Accepted: ``full``, ``codec[:drop|threshold]``, ``pcrg[:drop[:sigma]]``.
+    ``drop`` is a literal ratio in ``(0, 1)`` (default ``0.70``), not the
+    word "drop"; ``sigma`` is in ``[0, 1]`` (default ``0.40``).
+    """
     if value is None:
         return ""
     text = str(value).strip().lower()
     if not text or text == "auto":
         return ""
     tokens = text.split(":")
-    if tokens[0] not in {"full", "codec", "pcrg"}:
+    mode = tokens[0]
+    if mode not in {"full", "codec", "pcrg"}:
         raise ApiError("参考编码仅支持 full、codec 或 pcrg。")
-    for token in tokens[1:]:
-        _validate_number(token, "参考编码参数")
+    if mode == "full":
+        if len(tokens) > 1:
+            raise ApiError("full 模式不接受参数。")
+        return text
+    if len(tokens) > (2 if mode == "codec" else 3):
+        raise ApiError(f"{mode} 模式参数过多。")
+    if mode == "codec" and len(tokens) == 2 and tokens[1] == "threshold":
+        return text
+    for index, token in enumerate(tokens[1:]):
+        if not token:
+            continue
+        try:
+            number = float(token)
+        except ValueError as error:
+            raise ApiError("参考编码参数必须为数值（drop 为 0~1 小数，或 codec:threshold）。") from error
+        if mode == "codec" or index == 0:
+            if not 0 < number < 1:
+                raise ApiError("参考编码 drop 需大于 0 且小于 1。")
+        elif not 0 <= number <= 1:
+            raise ApiError("参考编码 sigma 需在 0 到 1 之间。")
     return text
 
 def _parse_ref_cache(value: Any) -> str:

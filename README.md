@@ -221,7 +221,7 @@ hf download Comfy-Org/MiniMax-H3 `
   --local-dir $MODELS
 ```
 
-> 注意 Turbo LoRA 的真实文件名是 `minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors`（**没有 `768p`**），复制命令时不要写错。
+> 注意 Turbo LoRA 上游当前文件名为 `minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors`（**不含 `768p`**）。若你本地已有带 `768p` 的旧版命名 `minimax_h3_fl2v_turbo_8step_v1.0_768p_comfyui_bf16.safetensors`，同样可以直接使用、自动配方也会识别，无需重下。
 
 #### 3.2 4 步 AnyFlow2 LoRA（可选，官方 4 步配方）
 

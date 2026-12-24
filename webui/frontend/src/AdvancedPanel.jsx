@@ -257,9 +257,9 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
 
         {isVideo && (
           <Group title="引导与扩散">
-            <Field label="引导模式 guidance" value={creative.guidance} onChange={(v) => set({ guidance: v })} placeholder="apg:0.5" hint="off/linear/apg/tcfg/zero-star/norm=。" disabled={!supports("--guidance")} />
+            <Field label="引导模式 guidance" value={creative.guidance} onChange={(v) => set({ guidance: v })} placeholder="apg:0.5" hint="off/linear/apg/tcfg/zero-star/norm=，逗号组合如 zero-star,tcfg,norm=1.0（需 CFG>1，分窗不可用）。" disabled={!supports("--guidance")} />
             <Field label="SLG 块" value={creative.slg} onChange={(v) => set({ slg: v })} placeholder="off" hint="off 或 blocks:scale=。" disabled={!supports("--slg")} />
-            <Field label="Spectral" value={creative.spectral} onChange={(v) => set({ spectral: v })} placeholder="on" hint="on / speed / off / fixed:0.65@0,1.0@2；speed 粗到细加速，会缩小密集参考。" disabled={!supports("--spectral")} />
+            <Field label="Spectral" value={creative.spectral} onChange={(v) => set({ spectral: v })} placeholder="on" hint="on / speed / off，或 on:<delta>(0~0.25]、on:0.65@0,1.0@8 调度表；speed 会缩小密集参考。" disabled={!supports("--spectral")} />
             <Choice label="差分扩散" value={creative.diffDiffusion} onChange={(v) => set({ diffDiffusion: v })} options={enumOptions("onoff_modes", [["on", "on"], ["off", "off"]])} disabled={!supports("--diff-diffusion")} />
             <Field label="方向调节 dial" value={creative.dials} onChange={(v) => set({ dials: v })} placeholder="name:1.0" hint="空格分隔多个。" disabled={!supports("--dial")} />
           </Group>
@@ -389,7 +389,7 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
                 onChange={(event) => toggleCodec(event.target.checked)} />
               <span className="switch-track" />
             </label>
-            <Field label="参考编码" value={creative.refTokens} onChange={(v) => set({ refTokens: v })} placeholder="full" hint="full / codec:drop / pcrg。" disabled={!supports("--ref-tokens")} />
+            <Field label="参考编码" value={creative.refTokens} onChange={(v) => set({ refTokens: v })} placeholder="full" hint="full / codec[:drop|threshold] / pcrg[:drop[:sigma]]；drop 为 0~1 小数（如 codec:0.7）。" disabled={!supports("--ref-tokens")} />
             <Field label="参考遮罩" value={creative.refMask} onChange={(v) => set({ refMask: v })} hint="路径或 off。" disabled={!supports("--ref-mask")} />
             <Choice label="VLM 丢弃" value={creative.refVlmDrop} onChange={(v) => set({ refVlmDrop: v })} options={enumOptions("onoff_modes", [["on", "on"], ["off", "off"]])} disabled={!supports("--ref-vlm-drop")} />
             <Field label="参考缓存" value={creative.refCache} onChange={(v) => set({ refCache: v })} placeholder="dna" hint="off / auto / dna。" disabled={!supports("--ref-cache")} />
@@ -406,7 +406,7 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
                 ? [["p1", "p1（最快）"], ["p2", "p2"], ["p3", "p3"], ["p4", "p4（推荐）"], ["p5", "p5"], ["p6", "p6"], ["p7", "p7（最慢）"]]
                 : [["ultrafast", "ultrafast"], ["superfast", "superfast"], ["veryfast", "veryfast"], ["faster", "faster"], ["fast", "fast"], ["medium", "medium（默认）"], ["slow", "slow"], ["slower", "slower"], ["veryslow", "veryslow"], ["placebo", "placebo"]]
             } disabled={!supports("--video-preset")} />
-            <Choice label="采样预览" value={creative.previewMode || ""} onChange={(v) => set({ previewMode: v })} options={enumOptions("preview_modes", [["on", "on（实时 HUD，默认）"], ["off", "off（关闭预览）"], ["auto", "auto"], ["taeh3_12", "taeh3_12"], ["taeh3_24", "taeh3_24"], ["linear", "linear"]])} disabled={!supports("--preview")} />
+            <Choice label="采样预览" value={creative.previewMode || ""} onChange={(v) => set({ previewMode: v })} options={enumOptions("preview_modes", [["on", "on（实时 HUD，默认）"], ["off", "off（关闭预览）"], ["auto", "auto"], ["linear", "linear"], ["vae", "vae（强制 VAE 解码预览）"]])} disabled={!supports("--preview")} />
             <ComboField label="视频 VAE" value={creative.videoVae || ""} onChange={(v) => set({ videoVae: v })} placeholder="自动" options={(models?.vaes || []).filter((item) => item.kind === "video" || item.kind === "unknown").map((item) => ({ value: item.path, label: item.name, title: item.path }))} hint="留空自动；显式路径会排在 --quant vae-video-dec 之前。" disabled={!supports("--video-vae")} />
             <ComboField label="视频解码 VAE" value={creative.videoVaeDecode || ""} onChange={(v) => set({ videoVaeDecode: v })} placeholder="自动" options={(models?.vaes || []).filter((item) => item.kind === "video" || item.kind === "unknown").map((item) => ({ value: item.path, label: item.name, title: item.path }))} hint="fp16 解码需对应权重；留空跟随 --quant vae-video-dec。" disabled={!supports("--video-vae-decode")} />
             <ComboField label="音频 VAE" value={creative.audioVae || ""} onChange={(v) => set({ audioVae: v })} placeholder="自动" options={(models?.vaes || []).filter((item) => item.kind === "audio" || item.kind === "unknown").map((item) => ({ value: item.path, label: item.name, title: item.path }))} hint="留空自动。" disabled={!supports("--audio-vae")} />

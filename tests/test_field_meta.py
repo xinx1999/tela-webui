@@ -23,11 +23,14 @@ from webui.field_meta import (
 from webui.render_flags import (
     _parse_color_match,
     _parse_decode,
+    _parse_guidance,
     _parse_metadata,
     _parse_pix_fmt,
     _parse_preview_mode,
+    _parse_ref_tokens,
     _parse_reuse_schedule,
     _parse_save_dtype,
+    _parse_spectral,
     _parse_step_cache,
     _parse_video_codec,
     build_latent_upscaler_spec,
@@ -107,7 +110,51 @@ class FieldMetaTests(unittest.TestCase):
         with self.assertRaises(ApiError):
             _parse_preview_mode("not-a-mode")
         with self.assertRaises(ApiError):
+            _parse_preview_mode("taeh3_12")
+        with self.assertRaises(ApiError):
+            _parse_preview_mode("taeh3_24")
+        self.assertEqual(_parse_preview_mode("vae"), "vae")
+        with self.assertRaises(ApiError):
             _parse_step_cache("not-a-mode")
+
+    def test_guidance_and_spectral_engine_grammar(self) -> None:
+        for valid in (
+            "zero-star,tcfg,norm=1.0", "norm=1.0:pre,tcfg", "apg:0.5,tcfg",
+            "linear,tcfg", "off", "zero-star:zero-init", "apg:0.1:0.5:0.2",
+        ):
+            self.assertEqual(_parse_guidance(valid), valid, valid)
+        for invalid in (
+            "bogus", "off,tcfg", "tcfg:1", "apg:0.1:0.2:0.3:0.4",
+            "norm=1.0:pre:post", "zero-star:bad",
+        ):
+            with self.assertRaises(ApiError, msg=invalid):
+                _parse_guidance(invalid)
+
+        for valid in (
+            "off", "on", "speed", "on:0.1", "on:0.1:0.5", "speed:0.12",
+            "on:0.65@0,1.0@8", "speed:0.65@0,1.0@8",
+        ):
+            self.assertEqual(_parse_spectral(valid), valid, valid)
+        for invalid in (
+            "fixed:0.65@0,1.0@2", "nope", "on:0.5", "on:0", "on:0.1:1.2",
+            "on:0.65@1,1.0@8", "on:0.65@0,1.0@0", "on:1.5@0",
+        ):
+            with self.assertRaises(ApiError, msg=invalid):
+                _parse_spectral(invalid)
+
+    def test_ref_tokens_matches_engine_grammar(self) -> None:
+        for valid in (
+            "full", "codec", "codec:threshold", "codec:0.7",
+            "pcrg", "pcrg:0.5", "pcrg:0.5:0.3",
+        ):
+            self.assertEqual(_parse_ref_tokens(valid), valid, valid)
+        for invalid in (
+            "bogus", "full:1", "codec:drop", "pcrg:drop:0.3",
+            "codec:2", "codec:0", "codec:1", "pcrg:0.5:1.2",
+            "codec:0.5:0.3", "pcrg:0.5:0.3:0.1",
+        ):
+            with self.assertRaises(ApiError, msg=invalid):
+                _parse_ref_tokens(invalid)
 
     def test_meta_latent_modes_compile(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

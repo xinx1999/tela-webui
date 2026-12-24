@@ -508,7 +508,7 @@ class RenderCommandTests(unittest.TestCase):
             "pix_fmt": "yuv420p",
             "metadata": "embed",
             "name": "job-{seed}",
-            "ref_tokens": "codec:2",
+            "ref_tokens": "codec:0.7",
             "ref_mask": "off",
             "ref_vlm_drop": "on",
             "ref_cache": "dna:4",
@@ -537,7 +537,7 @@ class RenderCommandTests(unittest.TestCase):
         self.assertEqual(argument_after(command, "--pix-fmt"), "yuv420p")
         self.assertEqual(argument_after(command, "--metadata"), "embed")
         self.assertEqual(argument_after(command, "--name"), "job-{seed}")
-        self.assertEqual(argument_after(command, "--ref-tokens"), "codec:2")
+        self.assertEqual(argument_after(command, "--ref-tokens"), "codec:0.7")
         self.assertEqual(argument_after(command, "--ref-mask"), "off")
         self.assertEqual(argument_after(command, "--ref-vlm-drop"), "on")
         self.assertEqual(argument_after(command, "--ref-cache"), "dna:4")

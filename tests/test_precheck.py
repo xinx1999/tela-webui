@@ -85,6 +85,64 @@ class PrecheckTests(unittest.TestCase):
         fixed = {**payload, **item["fix_patch"]}
         self.assertTrue(precheck_render_payload(fixed, self.settings, None)["ok"])
 
+    def test_guidance_cfg_and_window_guards(self) -> None:
+        combo = "zero-star,tcfg,norm=1.0"
+        result = precheck_render_payload(
+            self._payload(cfg=1.0, guidance=combo), self.settings, None
+        )
+        item = self._find(result, "guidance_requires_cfg_gt1")
+        self.assertEqual(item["fix_patch"], {"guidance": ""})
+        fixed = {**self._payload(cfg=1.0, guidance=combo), **item["fix_patch"]}
+        codes = self._codes(precheck_render_payload(fixed, self.settings, None))
+        self.assertNotIn("guidance_requires_cfg_gt1", codes)
+
+        # linear / off do not need CFG > 1
+        for neutral in ("linear", "off", ""):
+            codes = self._codes(precheck_render_payload(
+                self._payload(cfg=1.0, guidance=neutral), self.settings, None
+            ))
+            self.assertNotIn("guidance_requires_cfg_gt1", codes)
+
+        # SLG triggers window mutex; manual window-frames triggers windowed mode
+        manual = self._payload(
+            cfg=1.0, guidance="", slg="7,8,9:scale=2.5", window_frames="49", window_overlap="22"
+        )
+        result = precheck_render_payload(manual, self.settings, None)
+        mutex = self._find(result, "guidance_window_mutex")
+        self.assertEqual(mutex["fix_patch"], {"slg": ""})
+        fixed_manual = {**manual, **mutex["fix_patch"]}
+        self.assertNotIn(
+            "guidance_window_mutex",
+            self._codes(precheck_render_payload(fixed_manual, self.settings, None)),
+        )
+
+        # Long-video auto windowing also blocks guidance
+        long_payload = self._payload(
+            cfg=1.0, frames=700, prompt="Shot one. || Shot two. || Shot three.",
+            guidance="zero-star,tcfg",
+        )
+        long_result = precheck_render_payload(long_payload, self.settings, None)
+        self._find(long_result, "guidance_window_mutex")
+
+    def test_spectral_guidance_mutex(self) -> None:
+        payload = self._payload(
+            cfg=2.0, negative_prompt="bad", guidance="zero-star", spectral="on"
+        )
+        result = precheck_render_payload(payload, self.settings, None)
+        item = self._find(result, "spectral_guidance_mutex")
+        self.assertEqual(item["fix_patch"], {"guidance": ""})
+        fixed = {**payload, **item["fix_patch"]}
+        self.assertNotIn(
+            "spectral_guidance_mutex",
+            self._codes(precheck_render_payload(fixed, self.settings, None)),
+        )
+        # plain linear guidance / off do not collide with spectral
+        for neutral in ("linear", "off", ""):
+            codes = self._codes(precheck_render_payload(
+                self._payload(spectral="on", guidance=neutral), self.settings, None
+            ))
+            self.assertNotIn("spectral_guidance_mutex", codes)
+
     def test_facefix_and_denoise_fixes(self) -> None:
         payload = self._payload(facefix=True, denoise="0.5")
         result = precheck_render_payload(payload, self.settings, None)

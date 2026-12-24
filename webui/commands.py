@@ -2493,6 +2493,50 @@ def precheck_render_payload(
                     f"单个窗口不能超过约 22 秒（{H3_MAX_SINGLE_PASS_FRAMES} 帧）。",
                     "清空窗口参数（自动）", {"window_frames": "", "window_overlap": ""})
 
+    # --- Composable guidance / SLG engine constraints (tela 0.5.26) ---
+    guidance_raw = str(payload.get("guidance") or "").strip().lower()
+    slg_raw = str(payload.get("slg") or "").strip().lower()
+    # needs_cfg() is true for zero-star / apg / tcfg / norm stages, not off / linear.
+    guidance_needs_cfg = any(
+        stage.strip().split(":")[0] not in {"", "off", "linear"}
+        for stage in guidance_raw.split(",")
+    )
+    if guidance_needs_cfg and cfg <= 1.0:
+        add("error", "guidance_requires_cfg_gt1",
+            f"--guidance 的引导阶段（zero-star / apg / tcfg / norm）要求 CFG > 1.0（当前 CFG={cfg:g}）。",
+            "关闭组合引导", {"guidance": ""})
+    manual_window = str(payload.get("window_frames") or "").strip() not in {"", "0"}
+    windowed_mode = not storyboard_active and mode != "image" and (long_video or manual_window)
+    guidance_nonlinear = guidance_raw not in {"", "off", "linear"}
+    slg_active_pre = slg_raw not in {"", "off"}
+    if windowed_mode and (guidance_nonlinear or slg_active_pre):
+        patch: dict[str, Any] = {}
+        names: list[str] = []
+        if guidance_nonlinear:
+            patch["guidance"] = ""
+            names.append("组合引导")
+        if slg_active_pre:
+            patch["slg"] = ""
+            names.append("SLG")
+        add("error", "guidance_window_mutex",
+            "分窗（长视频分窗 / --window-frames）模式不支持组合引导与 SLG（引擎会直接拒绝）。",
+            "关闭分窗不支持的" + "、".join(names), patch)
+
+    spectral_raw_pre = str(payload.get("spectral") or "").strip().lower()
+    spectral_active_pre = spectral_raw_pre not in {"", "off", "auto"}
+    if spectral_active_pre and (guidance_needs_cfg or slg_active_pre):
+        patch = {}
+        names = []
+        if guidance_needs_cfg:
+            patch["guidance"] = ""
+            names.append("组合引导")
+        if slg_active_pre:
+            patch["slg"] = ""
+            names.append("SLG")
+        add("error", "spectral_guidance_mutex",
+            "Spectral 与组合引导 / SLG 互斥（引擎会直接拒绝 --spectral 与 --guidance / --slg 同用）。",
+            "关闭" + "、".join(names), patch)
+
     # --- Local edit / facefix ---
     denoise = _precheck_float(payload.get("denoise"), None)
     if denoise is not None and denoise < 1 and not canvas:

@@ -272,7 +272,7 @@ VIDEO_PRESET_X264 = (
     "placebo",
 )
 
-PREVIEW_MODES = ("on", "off", "auto", "taeh3_12", "taeh3_24", "linear")
+PREVIEW_MODES = ("on", "off", "auto", "linear", "vae")
 
 @dataclass(frozen=True)
 class RenderFlagSpec:

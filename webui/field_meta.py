@@ -77,9 +77,8 @@ def payload_meta() -> dict[str, Any]:
                 {"value": "on", "label": "on（实时 HUD，默认）"},
                 {"value": "off", "label": "off（关闭预览）"},
                 {"value": "auto", "label": "auto"},
-                {"value": "taeh3_12", "label": "taeh3_12"},
-                {"value": "taeh3_24", "label": "taeh3_24"},
                 {"value": "linear", "label": "linear"},
+                {"value": "vae", "label": "vae（强制 VAE 解码预览）"},
             ],
             "metadata_modes": [
                 {"value": "embed", "label": "embed"},
