@@ -805,3 +805,53 @@ describe("canvas JSON backup and restore", () => {
     expect(postJson).not.toHaveBeenCalled();
   });
 });
+
+describe("canvas help dialog (shortcuts and node manual)", () => {
+  it("工具栏与 ? 键可打开帮助浮层，默认显示快捷键，可切换节点手册并关闭", async () => {
+    const { container } = await renderCanvasDetail();
+    const helpBtn = [...container.querySelectorAll(".canvas-tool-btn")]
+      .find((btn) => btn.textContent.includes("帮助"));
+    expect(helpBtn).toBeTruthy();
+    fireEvent.click(helpBtn);
+
+    const dialog = document.querySelector(".canvas-help-dialog");
+    expect(dialog).toBeTruthy();
+    expect(dialog.getAttribute("aria-label")).toBe("画布快捷键与节点手册");
+    expect(dialog.textContent).toContain("快捷键");
+    expect(dialog.textContent).toContain("Ctrl/⌘");
+    expect(dialog.querySelectorAll("kbd").length).toBeGreaterThan(10);
+    expect(dialog.textContent).toContain("复制选中卡片（含内部连线与参考顺序）");
+
+    // 切到节点手册：四类节点与连线规则都可见
+    const manualTab = [...dialog.querySelectorAll('[role="tab"]')]
+      .find((tab) => tab.textContent === "节点手册");
+    fireEvent.click(manualTab);
+    expect(manualTab.getAttribute("aria-selected")).toBe("true");
+    expect(dialog.textContent).toContain("有效连线：文本 / 图片 / 分组 → 图片 / 视频");
+    expect(dialog.textContent).toContain("文本卡片");
+    expect(dialog.textContent).toContain("图片卡片");
+    expect(dialog.textContent).toContain("视频卡片");
+    expect(dialog.textContent).toContain("分组框");
+
+    // Esc 关闭浮层
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(document.querySelector(".canvas-help-dialog")).toBeNull();
+  });
+
+  it("按 ? 打开帮助，且帮助打开时不触发画布快捷键", async () => {
+    const { container } = await renderCanvasDetail();
+    expect(document.querySelector(".canvas-help-dialog")).toBeNull();
+    fireEvent.keyDown(window, { key: "?" });
+    expect(document.querySelector(".canvas-help-dialog")).toBeTruthy();
+
+    // 帮助打开时按 Ctrl+A 不应全选画布卡片
+    fireEvent.keyDown(window, { key: "a", ctrlKey: true });
+    expect(container.querySelectorAll(".canvas-node.selected").length).toBe(0);
+
+    // 点击关闭按钮关闭
+    const closeBtn = [...document.querySelectorAll(".canvas-help-dialog button")]
+      .find((btn) => btn.textContent === "关闭");
+    fireEvent.click(closeBtn);
+    expect(document.querySelector(".canvas-help-dialog")).toBeNull();
+  });
+});

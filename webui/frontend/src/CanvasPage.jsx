@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, basename, postJson, shortName, toast } from "./api.js";
+import { CanvasHelpDialog } from "./CanvasHelpDialog.jsx";
 import { CanvasImageLightbox } from "./CanvasImageLightbox.jsx";
 import { ConfirmDialog } from "./ConfirmDialog.jsx";
 import { LibraryAssetPicker } from "./LibraryAssetPicker.jsx";
@@ -474,6 +475,7 @@ export function CanvasPage({
   const [listRenameDraft, setListRenameDraft] = useState("");
   const [, setHistoryTick] = useState(0);
   const [failedMedia, setFailedMedia] = useState({});
+  const [helpOpen, setHelpOpen] = useState(false);
 
   const projectRef = useRef(null);
   const savedSnapshotRef = useRef(null);
@@ -2138,11 +2140,17 @@ export function CanvasPage({
         ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) || target.isContentEditable
       );
       if (typing) return;
+      if (helpOpen) return;
       // 列表模式（还没有进入某张画布）时，快捷键与选择操作都不生效。
       if (!projectRef.current) return;
       if (picker || confirmDelete || lightbox || promptPreview) return;
       const mod = event.ctrlKey || event.metaKey;
       const key = String(event.key || "").toLowerCase();
+      if ((event.key === "?" || key === "f1") && !mod) {
+        event.preventDefault();
+        setHelpOpen(true);
+        return;
+      }
       if (mod && key === "z") {
         event.preventDefault();
         if (event.shiftKey) redo();
@@ -2201,7 +2209,7 @@ export function CanvasPage({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [active, picker, confirmDelete, lightbox, promptPreview, undo, redo, duplicateSelection, copySelection, pasteClipboard, deleteSelection, groupSelection, dissolveSelection]);
+  }, [active, helpOpen, picker, confirmDelete, lightbox, promptPreview, undo, redo, duplicateSelection, copySelection, pasteClipboard, deleteSelection, groupSelection, dissolveSelection]);
 
   // ---------- 派生数据 ----------
   const viewport = project?.viewport || { x: 0, y: 0, zoom: 1 };
@@ -2456,6 +2464,14 @@ export function CanvasPage({
             title="从 JSON 备份导入为新画布"
           >
             导入 JSON
+          </button>
+          <button
+            type="button"
+            className="mini-button"
+            onClick={() => setHelpOpen(true)}
+            title="查看画布快捷键与节点手册 (?)"
+          >
+            ? 帮助
           </button>
           {project ? (
             <>
@@ -3189,11 +3205,20 @@ export function CanvasPage({
               >
                 导入
               </button>
+              <span className="canvas-tool-divider" aria-hidden="true" />
+              <button
+                type="button"
+                className="canvas-tool-btn"
+                onClick={() => setHelpOpen(true)}
+                title="快捷键与节点手册 (?)"
+              >
+                ? 帮助
+              </button>
             </div>
 
             {!genNode ? (
               <div className="canvas-hint" data-canvas-no-zoom>
-                拖动空白平移 · 滚轮缩放 · Ctrl/⌘+拖动框选 · 拖动右侧圆点连线 · Ctrl+C/V 复制粘贴（含连线） · Ctrl+G 打组 · Delete 删除 · Ctrl+Z 撤销
+                拖动空白平移 · 滚轮缩放 · Ctrl/⌘+拖动框选 · 拖动右侧圆点连线 · Ctrl+C/V 复制粘贴（含连线） · Ctrl+G 打组 · Delete 删除 · Ctrl+Z 撤销 · 按 ? 查看完整快捷键与节点手册
               </div>
             ) : null}
           </div>
@@ -3270,6 +3295,11 @@ export function CanvasPage({
         tone="danger"
         onConfirm={() => deleteListProject(confirmDeleteListId)}
         onCancel={() => setConfirmDeleteListId("")}
+      />
+
+      <CanvasHelpDialog
+        open={helpOpen}
+        onClose={() => setHelpOpen(false)}
       />
     </div>
   );
