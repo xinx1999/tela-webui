@@ -228,6 +228,73 @@ class CanvasProjectTests(unittest.TestCase):
             self.assertEqual(invalid["nodes"][0]["options"]["megapixels"], "1")
             self.assertEqual(invalid["nodes"][0]["options"]["ref_order"], [])
 
+    def test_normalize_preserves_mentions_and_gen_meta_with_safe_urls(self) -> None:
+        project = normalize_canvas_project(
+            {
+                "nodes": [
+                    {"id": "ref", "type": "image"},
+                    {
+                        "id": "gen",
+                        "type": "image",
+                        "options": {
+                            "mentions": [
+                                {"token": "@图1", "nodeId": "ref", "kind": "image"},
+                                {"token": "@图1", "nodeId": "other", "kind": "image"},
+                                {"token": "无at", "nodeId": "ref", "kind": "image"},
+                                {"token": "@文1", "nodeId": "t1", "kind": "text"},
+                            ]
+                        },
+                        "gen_meta": {
+                            "job_id": "job-9",
+                            "submitted_at": "2026-12-24T10:00:00Z",
+                            "prompt": "参考图1 的合成",
+                            "mode": "image",
+                            "checkpoint": "C:/m/int8.safetensors",
+                            "width": 1024,
+                            "height": 1024,
+                            "steps": 6,
+                            "payload": {"mode": "image", "prompt": "参考图1 的合成", "refs": [{"path": "D:/u/a.png"}]},
+                            "inputs": [
+                                {"node_id": "ref", "name": "a.png", "url": "/api/uploads/a.png", "path": "D:/u/a.png", "role": "参考 1"},
+                                {"node_id": "bad", "name": "evil.png", "url": "javascript:alert(1)", "path": "D:/u/e.png", "role": "参考 2"},
+                            ],
+                        },
+                    },
+                    {
+                        "id": "txt",
+                        "type": "text",
+                        "text": "提示",
+                        "gen_meta": {"payload": {"mode": "image"}},
+                    },
+                ]
+            }
+        )
+        by_id = {node["id"]: node for node in project["nodes"]}
+        mentions = by_id["gen"]["options"]["mentions"]
+        self.assertEqual(
+            mentions,
+            [
+                {"token": "@图1", "nodeId": "ref", "kind": "image"},
+                {"token": "@文1", "nodeId": "t1", "kind": "text"},
+            ],
+        )
+        meta = by_id["gen"]["gen_meta"]
+        self.assertEqual(meta["job_id"], "job-9")
+        self.assertEqual(meta["payload"]["prompt"], "参考图1 的合成")
+        self.assertEqual(len(meta["inputs"]), 2)
+        self.assertEqual(meta["inputs"][0]["url"], "/api/uploads/a.png")
+        self.assertEqual(meta["inputs"][1]["url"], "")
+        # 文本卡片不写生成快照。
+        self.assertNotIn("gen_meta", by_id["txt"])
+
+        # 保存再读取仍保留。
+        with tempfile.TemporaryDirectory() as temporary:
+            store = CanvasProjectStore(Path(temporary))
+            store.create(project)
+            loaded = store.get(project["id"])
+            self.assertEqual(loaded["nodes"][1]["options"]["mentions"], mentions)
+            self.assertEqual(loaded["nodes"][1]["gen_meta"]["job_id"], "job-9")
+
     def test_update_holds_store_lock_during_read_and_normalize(self) -> None:
         import time
 

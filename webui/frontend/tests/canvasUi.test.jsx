@@ -855,3 +855,180 @@ describe("canvas help dialog (shortcuts and node manual)", () => {
     expect(document.querySelector(".canvas-help-dialog")).toBeNull();
   });
 });
+
+describe("canvas @ mentions and generation snapshot retry", () => {
+  const makeUploadImg = (id, name) => createCanvasNode("image", 40, 60, {
+    id,
+    title: name,
+    asset: { kind: "upload", media: "image", url: `/api/uploads/${name}`, path: `D:/uploads/${name}`, name },
+  });
+
+  function makeRichProject() {
+    return {
+      ...createCanvasProject("@ 引用画布"),
+      id: "canvas-mention",
+      title: "@ 引用画布",
+      nodes: [
+        makeUploadImg("m-a", "a.png"),
+        makeUploadImg("m-b", "b.png"),
+        createCanvasNode("text", 40, 420, { id: "m-t", text: "暖色霓虹" }),
+        createCanvasNode("video", 520, 60, {
+          id: "m-v", prompt: "", options: { gen_mode: "fl2va", megapixels: "1", aspect: "16:9" },
+        }),
+      ],
+      edges: [
+        { id: "me-1", from: "m-a", to: "m-v" },
+        { id: "me-2", from: "m-b", to: "m-v" },
+        { id: "me-3", from: "m-t", to: "m-v" },
+      ],
+    };
+  }
+
+  const videoModels = {
+    ...MODELS,
+    checkpoints: [
+      ...MODELS.checkpoints,
+      { name: "minimax-h3-fl2va-int4.safetensors", path: "C:/models/minimax-h3-fl2va-int4.safetensors" },
+    ],
+  };
+
+  async function renderMentionPanel() {
+    const rich = makeRichProject();
+    api.mockImplementation(async (url) => (url === "/api/canvas/projects" ? { projects: [rich] } : {}));
+    localStorage.setItem("tela.canvas.lastVisit", rich.id);
+    const view = render(<CanvasPage models={videoModels} jobs={[]} active onReuseJob={() => {}} />);
+    await waitFor(() => expect(view.container.querySelector(".canvas-node-video")).toBeTruthy());
+    fireEvent.click(view.container.querySelector(".canvas-node-video .canvas-node-btn"));
+    return view;
+  }
+
+  it("在提示词输入 @ 选择上游图片与文本后，只按引用顺序发送被 @ 的资源并写入 gen_meta", async () => {
+    postJson.mockImplementation(async (url, body) => {
+      if (url === "/api/jobs") return { id: "job-mention-1", status: "queued" };
+      return body || {};
+    });
+    const { container } = await renderMentionPanel();
+    const textarea = container.querySelector(".canvas-gen-prompt");
+    fireEvent.change(textarea, { target: { value: "@b", selectionStart: 2, selectionEnd: 2 } });
+
+    let menu = container.querySelector(".canvas-at-menu");
+    expect(menu).toBeTruthy();
+    const optionB = [...menu.querySelectorAll(".canvas-at-option")].find((el) => el.textContent.includes("b.png"));
+    fireEvent.click(optionB);
+
+    await waitFor(() => expect(container.querySelector(".canvas-at-chip")).toBeTruthy());
+    const afterB = container.querySelector(".canvas-gen-prompt");
+    expect(afterB.value.trim()).toBe("@图1");
+
+    fireEvent.change(afterB, {
+      target: { value: `${afterB.value}风格@暖色`, selectionStart: afterB.value.length + 4, selectionEnd: afterB.value.length + 4 },
+    });
+    menu = container.querySelector(".canvas-at-menu");
+    expect(menu).toBeTruthy();
+    const textOption = [...menu.querySelectorAll(".canvas-at-option")].find((el) => el.textContent.includes("暖色霓虹"));
+    fireEvent.click(textOption);
+
+    await waitFor(() => {
+      expect(container.querySelectorAll(".canvas-at-chip").length).toBe(2);
+    });
+    expect(container.querySelector(".canvas-gen-prompt").value).toContain("@文1");
+
+    const submitBtn = [...container.querySelectorAll(".canvas-gen-panel button")]
+      .find((btn) => btn.textContent === "生成");
+    expect(submitBtn.disabled).toBe(false);
+    fireEvent.click(submitBtn);
+
+    await waitFor(() => {
+      expect(postJson).toHaveBeenCalledWith("/api/jobs", expect.objectContaining({ mode: "fl2va" }));
+    });
+    const sent = postJson.mock.calls.find(([url]) => url === "/api/jobs")[1];
+    expect(sent.first_frame).toBe("D:/uploads/b.png");
+    expect(sent.prompt).toContain("首帧");
+    expect(sent.prompt).toContain("暖色霓虹");
+    expect(sent.prompt).not.toContain("@图");
+    expect(sent.prompt).not.toContain("@文");
+
+    await waitFor(() => {
+      const saved = postJson.mock.calls.filter(([url]) => url.includes("/api/canvas/projects/"));
+      const latest = saved[saved.length - 1]?.[1];
+      const vnode = latest?.nodes?.find((n) => n.id === "m-v");
+      expect(vnode?.gen_meta?.job_id).toBe("job-mention-1");
+      expect(vnode?.options?.mentions?.length).toBe(2);
+    }, { timeout: 3000 });
+  });
+
+  function makeSnapshotProject() {
+    const metaProject = makeRichProject();
+    const vnode = metaProject.nodes.find((n) => n.id === "m-v");
+    vnode.job_id = "job-old";
+    vnode.job_status = "failed";
+    vnode.prompt = "上次提示词";
+    vnode.gen_meta = {
+      schema: 1,
+      job_id: "job-old",
+      submitted_at: "2026-12-24T09:00:00Z",
+      prompt: "上次提示词（快照）",
+      mode: "fl2va",
+      checkpoint: "C:/m/old.safetensors",
+      width: 1024,
+      height: 576,
+      steps: 4,
+      payload: { mode: "fl2va", prompt: "上次提示词（快照）", first_frame: "D:/u/old-a.png", steps: 4, seed: -1 },
+      inputs: [
+        { node_id: "m-a", name: "old-a.png", url: "/api/uploads/old-a.png", path: "D:/u/old-a.png", role: "首帧" },
+      ],
+    };
+    metaProject.edges = [];
+    return metaProject;
+  }
+
+  async function renderSnapshotPanel(metaProject) {
+    api.mockImplementation(async (url) => (url === "/api/canvas/projects" ? { projects: [metaProject] } : {}));
+    localStorage.setItem("tela.canvas.lastVisit", metaProject.id);
+    const view = render(<CanvasPage models={MODELS} jobs={[]} active onReuseJob={() => {}} />);
+    await waitFor(() => expect(view.container.querySelector(".canvas-node-video")).toBeTruthy());
+    fireEvent.click(view.container.querySelector(".canvas-node-video .canvas-node-btn"));
+    const retryBtn = [...view.container.querySelectorAll(".canvas-gen-meta button")]
+      .find((btn) => btn.textContent === "按上次重试");
+    return { ...view, retryBtn };
+  }
+
+  it("重试严格按上次快照提交，不受当前连线变化影响", async () => {
+    postJson.mockImplementation(async (url, body) => {
+      if (url === "/api/jobs") return { id: "job-retry-new", status: "queued" };
+      return body || {};
+    });
+    const fetchMock = vi.fn(async () => ({ ok: true }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const { container, retryBtn } = await renderSnapshotPanel(makeSnapshotProject());
+      expect(container.querySelector(".canvas-gen-meta").textContent).toContain("上次提交");
+      expect(container.querySelector(".canvas-gen-meta-stale")).toBeTruthy();
+      fireEvent.click(retryBtn);
+      await waitFor(() => {
+        expect(postJson).toHaveBeenCalledWith("/api/jobs", expect.objectContaining({
+          prompt: "上次提示词（快照）",
+          first_frame: "D:/u/old-a.png",
+        }));
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("重试时快照参考素材丢失则拒绝提交并明确提示，不降级生成", async () => {
+    postJson.mockImplementation(async (_url, body) => body || {});
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 404 })));
+    try {
+      const { retryBtn } = await renderSnapshotPanel(makeSnapshotProject());
+      expect(retryBtn.disabled).toBe(false);
+      fireEvent.click(retryBtn);
+      await waitFor(() => {
+        expect(toast).toHaveBeenCalledWith(expect.stringContaining("参考素材已丢失或不可用"), "error", 7000);
+      });
+      expect(postJson.mock.calls.filter(([url]) => url === "/api/jobs")).toHaveLength(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});

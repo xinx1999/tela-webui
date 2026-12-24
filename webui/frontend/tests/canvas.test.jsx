@@ -32,6 +32,21 @@ import {
   canvasExportPayload,
   parseCanvasImport,
 } from "../src/canvasExport.js";
+import {
+  assignMentionToken,
+  filterAtCandidates,
+  findAtTrigger,
+  insertMentionAt,
+  pruneMentions,
+  resolveCanvasMentions,
+} from "../src/canvasMentions.js";
+import {
+  buildGenMeta,
+  buildRetryPayload,
+  findMissingGenMetaInputs,
+  isGenMetaInputsStale,
+  snapshotInputsFromImages,
+} from "../src/canvasGenMeta.js";
 
 const MODELS = {
   checkpoints: [
@@ -582,13 +597,27 @@ describe("canvas duplicate subgraph with internal edges", () => {
   it("remaps explicit ref_order inside the copied subgraph", () => {
     const nodes = [
       node("A"), node("B"), node("X"),
-      node("V", { type: "video", options: { ref_order: ["B", "A", "X"] } }),
+      node("V", {
+        type: "video",
+        options: {
+          ref_order: ["B", "A", "X"],
+          mentions: [
+            { token: "@图1", nodeId: "B", kind: "image" },
+            { token: "@图2", nodeId: "X", kind: "image" },
+          ],
+        },
+      }),
     ];
     const edges = [edge("A", "V"), edge("B", "V"), edge("X", "V")];
     const { nodes: copies, idMap } = duplicateCanvasSubgraph(nodes, edges, ["A", "B", "V"], 0);
     const copiedVideo = copies.find((item) => item.id === idMap.get("V"));
     expect(copiedVideo.options.ref_order)
       .toEqual([idMap.get("B"), idMap.get("A")]);
+    // 副本内被引用的 B 重映射为新 id；副本外的 X 保持原绑定由提交时上游校验兜底。
+    expect(copiedVideo.options.mentions).toEqual([
+      { token: "@图1", nodeId: idMap.get("B"), kind: "image" },
+      { token: "@图2", nodeId: "X", kind: "image" },
+    ]);
   });
 
   it("returns empty when no copyable cards are selected", () => {
@@ -717,5 +746,141 @@ describe("canvas JSON export and import payload", () => {
     expect(parseCanvasImport("[]").ok).toBe(false);
     expect(parseCanvasImport('{"title":"无节点"}').ok).toBe(false);
     expect(parseCanvasImport('{"nodes":[],"edges":"bad"}').ok).toBe(false);
+  });
+});
+
+describe("canvas @ mentions", () => {
+  const img = (id, url = `/api/uploads/${id}.png`) => ({
+    id, type: "image", asset: { media: "image", url, path: `D:/uploads/${id}.png` },
+  });
+  const edge = (from, to) => ({ id: `e-${from}-${to}`, from, to });
+
+  it("detects @ trigger without misfiring on emails and prunes stale bindings", () => {
+    expect(findAtTrigger("你好 @参", 5)).toEqual({ start: 3, end: 5, query: "参" });
+    expect(findAtTrigger("contact a@b.com", 9)).toBeNull();
+    expect(pruneMentions("保留 @图1 和 @图10", [
+      { token: "@图1", nodeId: "A", kind: "image" },
+      { token: "@图2", nodeId: "B", kind: "image" },
+    ])).toEqual([{ token: "@图1", nodeId: "A", kind: "image" }]);
+  });
+
+  it("assigns unique tokens and inserts them at the @ trigger", () => {
+    const existing = [{ token: "@图1", nodeId: "A", kind: "image" }];
+    expect(assignMentionToken("image", "A", "@图1 场景", existing)).toBe("@图1");
+    expect(assignMentionToken("image", "B", "@图1 场景", existing)).toBe("@图2");
+    const inserted = insertMentionAt("参考 @参 完成", 5, "@图2");
+    expect(inserted.text).toBe("参考 @图2 完成");
+    expect(inserted.text.slice(0, inserted.caret)).toBe("参考 @图2");
+  });
+
+  it("resolves explicit @ images in mention order and rewrites prompt labels", () => {
+    const nodes = [img("A"), img("B"), img("C"), { id: "V", type: "video" }];
+    const edges = [edge("A", "V"), edge("B", "V"), edge("C", "V")];
+    // @ 顺序：B 然后 A（与连线顺序 A,B 不同），只发送这两张。
+    const resolved = resolveCanvasMentions({
+      prompt: "让@图2的角色在@图1的场景里奔跑",
+      mentions: [
+        { token: "@图1", nodeId: "A", kind: "image" },
+        { token: "@图2", nodeId: "B", kind: "image" },
+      ],
+      nodes,
+      edges,
+      nodeId: "V",
+      targetType: "video",
+      videoMode: "fl2va",
+    });
+    expect(resolved.hasExplicitImages).toBe(true);
+    expect(resolved.imageNodes.map((node) => node.id)).toEqual(["B", "A"]);
+    expect(resolved.prompt).toBe("让首帧的角色在尾帧的场景里奔跑");
+    expect(resolved.ignoredTokens).toEqual([]);
+  });
+
+  it("inlines text mentions and upgrades t2va to fl2va when an image is mentioned", () => {
+    const nodes = [
+      img("A"),
+      { id: "T", type: "text", text: "霓虹灯下的雨夜街道" },
+      { id: "V", type: "video" },
+    ];
+    const edges = [edge("A", "V"), edge("T", "V")];
+    const resolved = resolveCanvasMentions({
+      prompt: "@图1 配合 @文1 的镜头",
+      mentions: [
+        { token: "@图1", nodeId: "A", kind: "image" },
+        { token: "@文1", nodeId: "T", kind: "text" },
+      ],
+      nodes,
+      edges,
+      nodeId: "V",
+      targetType: "video",
+      videoMode: "t2va",
+    });
+    expect(resolved.videoMode).toBe("fl2va");
+    expect(resolved.upgradedMode).toBe(true);
+    expect(resolved.prompt).toBe("首帧 配合 霓虹灯下的雨夜街道 的镜头");
+  });
+
+  it("drops detached or unusable mentions and reports them instead of leaving raw tokens", () => {
+    const nodes = [img("A", ""), { id: "V", type: "video" }];
+    const edges = [edge("A", "V")];
+    const resolved = resolveCanvasMentions({
+      prompt: "@图1 和 @图2 参考",
+      mentions: [
+        { token: "@图1", nodeId: "A", kind: "image" },
+        { token: "@图2", nodeId: "GONE", kind: "image" },
+      ],
+      nodes,
+      edges,
+      nodeId: "V",
+      targetType: "video",
+      videoMode: "t2va",
+    });
+    expect(resolved.hasExplicitImages).toBe(false);
+    expect(resolved.prompt).not.toContain("@图");
+    expect(resolved.ignoredTokens.map((item) => item.token)).toEqual(["@图1", "@图2"]);
+  });
+
+  it("filters candidates by label or index hint", () => {
+    const items = [{ label: "红伞女孩", hint: "图片 1" }, { label: "雨夜街景", hint: "图片 2" }];
+    expect(filterAtCandidates(items, "红伞")).toHaveLength(1);
+    expect(filterAtCandidates(items, "2")).toEqual([items[1]]);
+    expect(filterAtCandidates(items, "")).toHaveLength(2);
+  });
+});
+
+describe("canvas gen_meta snapshot and retry", () => {
+  it("builds snapshot meta with role labels and rebuilds a faithful retry payload", () => {
+    const payload = {
+      mode: "fl2va", prompt: "首帧奔跑，尾帧停下", width: 1024, height: 576, steps: 4,
+      first_frame: "D:/u/b.png", last_frame: "D:/u/a.png", seed: -1,
+    };
+    const inputs = snapshotInputsFromImages(
+      [{ name: "b.png", url: "/api/uploads/b.png", path: "D:/u/b.png" }, { name: "a.png", url: "/api/uploads/a.png", path: "D:/u/a.png" }],
+      ["B", "A"],
+      "video",
+      "fl2va"
+    );
+    expect(inputs.map((item) => item.role)).toEqual(["首帧", "尾帧"]);
+    const meta = buildGenMeta({ payload, jobId: "job-1", inputs, submittedAt: "2026-12-24T10:00:00Z" });
+    expect(meta.job_id).toBe("job-1");
+    expect(meta.inputs[0].node_id).toBe("B");
+
+    const retry = buildRetryPayload(meta);
+    expect(retry).toEqual(payload);
+    expect(retry.first_frame).toBe("D:/u/b.png");
+    expect(isGenMetaInputsStale(meta, ["D:/u/b.png", "D:/u/a.png"])).toBe(false);
+    expect(isGenMetaInputsStale(meta, ["D:/u/c.png"])).toBe(true);
+  });
+
+  it("detects missing or unreachable snapshot assets via HEAD checks", async () => {
+    const meta = {
+      inputs: [
+        { name: "ok.png", path: "D:/u/ok.png", url: "/api/uploads/ok.png" },
+        { name: "gone.png", path: "D:/u/gone.png", url: "/api/uploads/gone.png" },
+        { name: "nopath.png", path: "", url: "/api/uploads/nopath.png" },
+      ],
+    };
+    const fakeFetch = async (url) => ({ ok: url.endsWith("ok.png") });
+    const missing = await findMissingGenMetaInputs(meta, fakeFetch);
+    expect(missing.sort()).toEqual(["gone.png", "nopath.png"]);
   });
 });

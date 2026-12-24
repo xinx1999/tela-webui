@@ -1,6 +1,7 @@
 """Infinite canvas project normalization and persistence."""
 from __future__ import annotations
 
+import json
 import math
 import re
 import secrets
@@ -26,6 +27,9 @@ CANVAS_MEGAPIXELS = {
     "video": {"1", "1.5", "2", "4", "8", "16"},
 }
 CANVAS_MAX_REF_ORDER = 16
+CANVAS_MAX_MENTIONS = 16
+CANVAS_GEN_META_MAX_INPUTS = 16
+CANVAS_GEN_META_MAX_PAYLOAD_CHARS = 65536
 CANVAS_MAX_NODES = 200
 CANVAS_MAX_EDGES = 400
 CANVAS_MAX_GROUP_MEMBERS = 100
@@ -90,6 +94,62 @@ def _normalize_canvas_asset(raw: Any) -> dict[str, Any]:
     }
 
 
+def _normalize_canvas_mentions(raw: Any) -> list[dict[str, str]]:
+    items: list[dict[str, str]] = []
+    seen_tokens: set[str] = set()
+    for entry in (raw if isinstance(raw, list) else [])[: CANVAS_MAX_MENTIONS * 2]:
+        if not isinstance(entry, dict):
+            continue
+        token = _canvas_text(entry.get("token"), 24)
+        node_id = _canvas_text(entry.get("nodeId"), 80)
+        kind = _canvas_text(entry.get("kind"), 10)
+        if not token.startswith("@") or not node_id or kind not in {"image", "text"}:
+            continue
+        if token in seen_tokens:
+            continue
+        seen_tokens.add(token)
+        items.append({"token": token, "nodeId": node_id, "kind": kind})
+        if len(items) >= CANVAS_MAX_MENTIONS:
+            break
+    return items
+
+
+def _normalize_canvas_gen_meta(raw: Any) -> dict[str, Any]:
+    if not isinstance(raw, dict) or not isinstance(raw.get("payload"), dict):
+        return {}
+    payload = raw.get("payload")
+    try:
+        if len(json.dumps(payload, ensure_ascii=False)) > CANVAS_GEN_META_MAX_PAYLOAD_CHARS:
+            return {}
+    except (TypeError, ValueError):
+        return {}
+    inputs: list[dict[str, str]] = []
+    raw_inputs = raw.get("inputs")
+    for item in (raw_inputs if isinstance(raw_inputs, list) else [])[:CANVAS_GEN_META_MAX_INPUTS]:
+        if not isinstance(item, dict):
+            continue
+        inputs.append({
+            "node_id": _canvas_text(item.get("node_id"), 80),
+            "name": _canvas_text(item.get("name"), 500),
+            "url": _canvas_url(item.get("url")),
+            "path": _canvas_text(item.get("path"), 2000),
+            "role": _canvas_text(item.get("role"), 40),
+        })
+    return {
+        "schema": 1,
+        "job_id": _canvas_text(raw.get("job_id"), 120),
+        "submitted_at": _canvas_text(raw.get("submitted_at"), 80),
+        "prompt": _canvas_text(raw.get("prompt"), 12000),
+        "mode": _canvas_text(raw.get("mode"), 40),
+        "checkpoint": _canvas_text(raw.get("checkpoint"), 2000),
+        "width": int(_canvas_clamp(_canvas_number(raw.get("width"), 0), 0, 32768)),
+        "height": int(_canvas_clamp(_canvas_number(raw.get("height"), 0), 0, 32768)),
+        "steps": int(_canvas_clamp(_canvas_number(raw.get("steps"), 0), 0, 1000)),
+        "payload": payload,
+        "inputs": inputs,
+    }
+
+
 def _normalize_canvas_options(raw: Any, node_type: str) -> dict[str, Any]:
     raw = raw if isinstance(raw, dict) else {}
     aspect = _canvas_text(raw.get("aspect"), 20)
@@ -124,6 +184,7 @@ def _normalize_canvas_options(raw: Any, node_type: str) -> dict[str, Any]:
         "gen_mode": gen_mode,
         "megapixels": megapixels,
         "ref_order": ref_order,
+        "mentions": _normalize_canvas_mentions(raw.get("mentions")),
     }
 
 
@@ -157,6 +218,9 @@ def _normalize_canvas_node(raw: Any, index: int) -> dict[str, Any] | None:
         if asset["url"] and asset["media"] != node_type:
             asset = _normalize_canvas_asset({})
         node["asset"] = asset
+        gen_meta = _normalize_canvas_gen_meta(raw.get("gen_meta"))
+        if gen_meta:
+            node["gen_meta"] = gen_meta
     if node_type == "group":
         raw_members = raw.get("group_members")
         members: list[str] = []

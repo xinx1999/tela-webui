@@ -236,11 +236,18 @@ export function duplicateCanvasSubgraph(nodes, edges, selectedIds, offset = 36) 
   });
   for (const copy of copies) {
     const order = copy.options?.ref_order;
+    const mentions = copy.options?.mentions;
+    const nextOptions = { ...(copy.options || {}) };
     if (Array.isArray(order) && order.length) {
-      copy.options = {
-        ...copy.options,
-        ref_order: order.map((id) => idMap.get(id)).filter(Boolean),
-      };
+      nextOptions.ref_order = order.map((id) => idMap.get(id)).filter(Boolean);
+    }
+    if (Array.isArray(mentions) && mentions.length) {
+      nextOptions.mentions = mentions.map((item) => (
+        item && idMap.has(item.nodeId) ? { ...item, nodeId: idMap.get(item.nodeId) } : item
+      ));
+    }
+    if (nextOptions.ref_order !== copy.options?.ref_order || nextOptions.mentions !== mentions) {
+      copy.options = nextOptions;
     }
   }
   const internalEdges = (edges || [])

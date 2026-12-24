@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { api, basename, postJson, shortName, toast } from "./api.js";
 import { CanvasHelpDialog } from "./CanvasHelpDialog.jsx";
 import { CanvasImageLightbox } from "./CanvasImageLightbox.jsx";
+import { CanvasPromptField } from "./CanvasPromptField.jsx";
 import { ConfirmDialog } from "./ConfirmDialog.jsx";
 import { LibraryAssetPicker } from "./LibraryAssetPicker.jsx";
 import { PromptViewer } from "./PromptViewer.jsx";
@@ -50,6 +51,16 @@ import {
   canvasExportPayload,
   parseCanvasImport,
 } from "./canvasExport.js";
+import {
+  resolveCanvasMentions,
+} from "./canvasMentions.js";
+import {
+  buildGenMeta,
+  buildRetryPayload,
+  findMissingGenMetaInputs,
+  isGenMetaInputsStale,
+  snapshotInputsFromImages,
+} from "./canvasGenMeta.js";
 import {
   CANVAS_DEFAULT_STEPS,
   CANVAS_MEGAPIXELS,
@@ -399,7 +410,12 @@ const CanvasNodeCard = React.memo(function CanvasNodeCard({
             <button
               type="button"
               className="mini-button"
-              onClick={(event) => { event.stopPropagation(); act().openGeneration?.(node.id); }}
+              title={node.gen_meta ? "按上次提交快照重试（沿用上次参考素材与参数）" : "打开生成面板重试"}
+              onClick={(event) => {
+                event.stopPropagation();
+                if (node.gen_meta) act().retryNode?.(node);
+                else act().openGeneration?.(node.id);
+              }}
             >
               重试
             </button>
@@ -1555,10 +1571,15 @@ export function CanvasPage({
     return { asset: next, nodeId, adopted: true };
   };
 
-  const updateGenPrompt = (nodeId, value) => {
+  const updateGenPrompt = (nodeId, value, nextMentions) => {
     mutateProject((previous) => (previous ? {
       ...previous,
-      nodes: patchCanvasNode(previous.nodes, nodeId, { prompt: value }),
+      nodes: patchCanvasNode(previous.nodes, nodeId, (node) => ({
+        prompt: value,
+        ...(nextMentions !== undefined ? {
+          options: { ...(node.options || {}), mentions: nextMentions },
+        } : {}),
+      })),
     } : previous), { record: false });
   };
 
@@ -1576,21 +1597,15 @@ export function CanvasPage({
     } : previous));
   };
 
-  const resolveUpstreamImages = async (current, nodeId, limit = 8) => {
-    const target = current.nodes.find((node) => node.id === nodeId);
-    // 与生成面板预览共用连线顺序 + 显式 ref_order，保证看到的顺序就是提交的顺序。
-    const imageNodes = orderedUpstreamImageNodes(
-      current.nodes,
-      current.edges,
-      nodeId,
-      target?.options?.ref_order
-    );
-    const results = [];
-    for (const node of imageNodes.slice(0, limit)) {
+  const resolveImageAssetsForNodes = async (imageNodes, limit = 8) => {
+    const assets = [];
+    const nodeIds = [];
+    for (const node of (imageNodes || []).slice(0, limit)) {
       const upgraded = await ensureUploadAsset(node.asset, node.id);
-      results.push(upgraded.asset);
+      assets.push(upgraded.asset);
+      nodeIds.push(node.id);
     }
-    return results;
+    return { assets, nodeIds };
   };
 
   const submitGeneration = async (nodeId) => {
@@ -1601,8 +1616,24 @@ export function CanvasPage({
       toast("这张卡片的任务还在运行中，完成或停止后再生成。", "warning", 3600);
       return;
     }
-    const promptText = String(target.prompt || "").trim()
-      || upstreamPrompt(current.nodes, current.edges, nodeId);
+    const upstreamImageNodes = orderedUpstreamImageNodes(
+      current.nodes,
+      current.edges,
+      nodeId,
+      target.options?.ref_order
+    );
+    const rawGenMode = target.options?.gen_mode || "";
+    const baseVideoMode = resolveCanvasVideoMode(rawGenMode, upstreamImageNodes.length);
+    const mentionResult = resolveCanvasMentions({
+      prompt: String(target.prompt || ""),
+      mentions: target.options?.mentions,
+      nodes: current.nodes,
+      edges: current.edges,
+      nodeId,
+      targetType: target.type,
+      videoMode: baseVideoMode,
+    });
+    const promptText = mentionResult.prompt || upstreamPrompt(current.nodes, current.edges, nodeId);
     if (!promptText) {
       toast("请先填写提示词，或连接一个上游文本卡片。", "warning", 3600);
       return;
@@ -1610,8 +1641,16 @@ export function CanvasPage({
     submittingRef.current = true;
     setBusyNodeId(nodeId);
     try {
+      if (mentionResult.ignoredTokens.length) {
+        const detail = mentionResult.ignoredTokens
+          .slice(0, 3)
+          .map((item) => `${item.token}（${item.reason}）`)
+          .join("、");
+        toast(`部分 @ 引用未参与本次生成，已忽略：${detail}`, "warning", 5200);
+      }
       if (target.type === "image") {
-        const images = await resolveUpstreamImages(projectRef.current, nodeId);
+        const imageNodes = mentionResult.hasExplicitImages ? mentionResult.imageNodes : upstreamImageNodes;
+        const { assets: images, nodeIds } = await resolveImageAssetsForNodes(imageNodes, 8);
         const refs = images.map((asset) => ({
           path: asset.path,
           name: asset.name || basename(asset.path),
@@ -1631,23 +1670,30 @@ export function CanvasPage({
           nodes: patchCanvasNode(previous.nodes, nodeId, { prompt: promptText, error: "" }),
         } : previous), { record: false });
         const job = await postJson("/api/jobs", payload);
+        const genMeta = buildGenMeta({
+          payload,
+          jobId: job.id,
+          inputs: snapshotInputsFromImages(images, nodeIds, "image", payload.mode),
+        });
         mutateProject((previous) => (previous ? {
           ...previous,
           nodes: patchCanvasNode(previous.nodes, nodeId, {
             job_id: job.id,
             job_status: job.status || "queued",
             error: "",
+            gen_meta: genMeta,
           }),
         } : previous), { record: false });
         toast(`图片任务 ${job.id} 已加入队列。`, "success", 4200);
       } else if (target.type === "video") {
-        const genMode = target.options?.gen_mode || "";
-        // 多图参考收集全部上游图片作 --ref；其余模式沿用首帧/首尾帧（只需前两张）。
-        const limit = genMode === "ref2va" ? CANVAS_VIDEO_REF_LIMIT : 2;
-        const images = await resolveUpstreamImages(projectRef.current, nodeId, limit);
+        const effectiveGenMode = mentionResult.hasExplicitImages ? mentionResult.videoMode : rawGenMode;
+        // 多图参考收集全部参与图片作 --ref；其余模式沿用首帧/首尾帧（只需前两张）。
+        const limit = effectiveGenMode === "ref2va" ? CANVAS_VIDEO_REF_LIMIT : 2;
+        const imageNodes = mentionResult.hasExplicitImages ? mentionResult.imageNodes : upstreamImageNodes;
+        const { assets: images, nodeIds } = await resolveImageAssetsForNodes(imageNodes, limit);
         const firstFrame = images[0]?.path || "";
         const lastFrame = images[1]?.path || "";
-        const refs = genMode === "ref2va"
+        const refs = effectiveGenMode === "ref2va"
           ? images.map((asset) => ({ path: asset.path, name: asset.name || basename(asset.path), kind: "image" }))
           : [];
         const payload = buildCanvasVideoPayload({
@@ -1656,7 +1702,7 @@ export function CanvasPage({
           firstFrame,
           lastFrame,
           refs,
-          genMode,
+          genMode: effectiveGenMode,
           aspect: target.options?.aspect || "16:9",
           megapixels: normalizeCanvasMegapixels("video", target.options?.megapixels),
           seconds: target.options?.seconds || 5,
@@ -1675,12 +1721,18 @@ export function CanvasPage({
           }),
         } : previous), { record: false });
         const job = await postJson("/api/jobs", payload);
+        const genMeta = buildGenMeta({
+          payload,
+          jobId: job.id,
+          inputs: snapshotInputsFromImages(images, nodeIds, "video", payload.mode),
+        });
         mutateProject((previous) => (previous ? {
           ...previous,
           nodes: patchCanvasNode(previous.nodes, nodeId, {
             job_id: job.id,
             job_status: job.status || "queued",
             error: "",
+            gen_meta: genMeta,
           }),
         } : previous), { record: false });
         toast(`视频任务 ${job.id} 已加入队列。`, "success", 4200);
@@ -1691,6 +1743,58 @@ export function CanvasPage({
         nodes: patchCanvasNode(previous.nodes, nodeId, { error: error.message }),
       } : previous), { record: false });
       toast(`提交失败：${error.message}`, "error", 7000);
+    } finally {
+      submittingRef.current = false;
+      setBusyNodeId("");
+    }
+  };
+
+  // 按上次提交快照重试：参考素材逐一确认仍可访问，绝不因当前连线变化而静默降级。
+  const retryGeneration = async (nodeOrId) => {
+    const current = projectRef.current;
+    const nodeId = typeof nodeOrId === "string" ? nodeOrId : nodeOrId?.id;
+    const target = current?.nodes.find((node) => node.id === nodeId);
+    const meta = target?.gen_meta;
+    if (!current || !target || !meta || submittingRef.current) {
+      if (target && !meta) toast("这张卡片还没有可重试的生成记录，请先正常生成一次。", "warning", 3200);
+      return;
+    }
+    if (isJobActive(target, jobById)) {
+      toast("这张卡片的任务还在运行中，完成或停止后再重试。", "warning", 3600);
+      return;
+    }
+    submittingRef.current = true;
+    setBusyNodeId(nodeId);
+    try {
+      const missing = await findMissingGenMetaInputs(meta);
+      if (missing.length) {
+        const detail = missing.slice(0, 3).join("、") + (missing.length > 3 ? ` 等 ${missing.length} 项` : "");
+        const message = `无法按上次快照重试：以下参考素材已丢失或不可用（${detail}）。请重新上传或连线后再生成。`;
+        mutateProject((previous) => (previous ? {
+          ...previous,
+          nodes: patchCanvasNode(previous.nodes, nodeId, { error: message }),
+        } : previous), { record: false });
+        toast(message, "error", 7000);
+        return;
+      }
+      const payload = buildRetryPayload(meta);
+      const job = await postJson("/api/jobs", payload);
+      mutateProject((previous) => (previous ? {
+        ...previous,
+        nodes: patchCanvasNode(previous.nodes, nodeId, {
+          job_id: job.id,
+          job_status: job.status || "queued",
+          error: "",
+          gen_meta: { ...meta, job_id: job.id, submitted_at: new Date().toISOString() },
+        }),
+      } : previous), { record: false });
+      toast(`已按上次提交快照重试，任务 ${job.id} 已加入队列。`, "success", 4200);
+    } catch (error) {
+      mutateProject((previous) => (previous ? {
+        ...previous,
+        nodes: patchCanvasNode(previous.nodes, nodeId, { error: error.message }),
+      } : previous), { record: false });
+      toast(`重试提交失败：${error.message}`, "error", 7000);
     } finally {
       submittingRef.current = false;
       setBusyNodeId("");
@@ -2229,22 +2333,45 @@ export function CanvasPage({
     [nodes, genNodeId]
   );
   const genUpstream = useMemo(() => {
-    if (!genNode || !project) return { images: [], imageNodes: [], textCount: 0 };
+    if (!genNode || !project) return { images: [], imageNodes: [], textNodes: [], textCount: 0 };
     const imageNodes = orderedUpstreamImageNodes(
       nodes,
       edges,
       genNode.id,
       genNode.options?.ref_order
     );
-    const textIds = new Set(upstreamNodeIds(edges, genNode.id, nodes));
-    const textCount = nodes.filter((node) => textIds.has(node.id)
-      && node.type === "text" && String(node.text || "").trim()).length;
+    const orderedIds = upstreamNodeIds(edges, genNode.id, nodes);
+    const byId = new Map(nodes.map((node) => [node.id, node]));
+    const textNodes = orderedIds
+      .map((id) => byId.get(id))
+      .filter((node) => node && node.type === "text" && String(node.text || "").trim());
     return {
       images: imageNodes.map((node) => node.asset),
       imageNodes,
-      textCount,
+      textNodes,
+      textCount: textNodes.length,
     };
   }, [genNode, project, nodes, edges]);
+
+  // @ 引用解析预览：用于在面板上提示失效引用，以及统计显式引用的图片数。
+  const genMentionInfo = useMemo(() => {
+    if (!genNode || (genNode.type !== "image" && genNode.type !== "video")) {
+      return { ignoredTokens: [], explicitCount: 0 };
+    }
+    const resolved = resolveCanvasMentions({
+      prompt: String(genNode.prompt || ""),
+      mentions: genNode.options?.mentions,
+      nodes,
+      edges,
+      nodeId: genNode.id,
+      targetType: genNode.type,
+      videoMode: resolveCanvasVideoMode(genNode.options?.gen_mode, genUpstream.imageNodes.length),
+    });
+    return {
+      ignoredTokens: resolved.ignoredTokens,
+      explicitCount: resolved.hasExplicitImages ? resolved.imageNodes.length : 0,
+    };
+  }, [genNode, nodes, edges, genUpstream.imageNodes.length]);
 
   // 显式覆盖上游图片顺序：存成完整的节点 id 数组，新增连线会自动追加在末尾。
   const setRefOrder = (nodeId, ids) => updateGenOption(nodeId, { ref_order: ids });
@@ -2381,6 +2508,7 @@ export function CanvasPage({
       if (node?.prompt) setPromptPreview(node.prompt);
     },
     runUpscale,
+    retryNode: retryGeneration,
     reuseNodeJob,
     cancelNodeJob,
     pickAsset: openPicker,
@@ -2913,14 +3041,17 @@ export function CanvasPage({
                     onChange={(value) => updateGenPrompt(genNode.id, value)}
                   />
                 </div>
-                <textarea
-                  className="canvas-gen-prompt"
+                <CanvasPromptField
                   value={genNode.prompt || ""}
+                  mentions={genNode.options?.mentions || []}
+                  nodes={nodes}
+                  imageNodes={genUpstream.imageNodes}
+                  textNodes={genUpstream.textNodes}
+                  targetType={genNode.type}
                   placeholder={genNode.type === "image"
-                    ? "描述要生成的图片；也可以连接上游文本卡片自动带入。"
-                    : "描述镜头、动作、对白与环境声；连接上游 1 张图作首帧、2 张图作首尾帧。"}
-                  spellCheck="false"
-                  onChange={(event) => updateGenPrompt(genNode.id, event.target.value)}
+                    ? "描述要生成的图片；连接上游卡片带入文本，或输入 @ 引用指定上游卡片。"
+                    : "描述镜头、动作、对白与环境声；可连接上游图片或输入 @ 引用指定首帧/参考图。"}
+                  onChange={(value, nextMentions) => updateGenPrompt(genNode.id, value, nextMentions)}
                   onFocus={beginTextEdit}
                   onBlur={endTextEdit}
                 />
@@ -2953,7 +3084,11 @@ export function CanvasPage({
                           </button>
                         </span>
                       ) : null}
-                      {genUpstream.textCount || genUpstream.images.length ? (
+                      {genMentionInfo.explicitCount ? (
+                        <span className="canvas-gen-upstream">
+                          {`已用 @ 指定 ${genMentionInfo.explicitCount} 张图片：按引用顺序参与生成，其余上游图片不发送`}
+                        </span>
+                      ) : genUpstream.textCount || genUpstream.images.length ? (
                         <span className="canvas-gen-upstream">
                           {genUpstream.textCount ? "上游文本会带入提示词" : ""}
                           {genUpstream.images.length
@@ -2979,8 +3114,13 @@ export function CanvasPage({
                             : "未连接上游卡片"}
                         </span>
                       )}
-                      {genNode.type === "video" && genVideoMode === "ref2va" && !genUpstream.images.length ? (
+                      {genNode.type === "video" && genVideoMode === "ref2va" && !genUpstream.images.length && !genMentionInfo.explicitCount ? (
                         <span className="canvas-gen-error">尚无参考图，请连接至少一张图片卡片</span>
+                      ) : null}
+                      {genMentionInfo.ignoredTokens.length ? (
+                        <span className="canvas-gen-error">
+                          {`有 @ 引用未生效（${genMentionInfo.ignoredTokens.map((item) => `${item.token}：${item.reason}`).join("；")}）`}
+                        </span>
                       ) : null}
                     </>
                   )}
@@ -3070,6 +3210,51 @@ export function CanvasPage({
                         </div>
                       ))}
                     </div>
+                  </div>
+                ) : null}
+                {genNode.gen_meta ? (
+                  <div className="canvas-gen-meta">
+                    <div className="canvas-gen-meta-head">
+                      <span className="canvas-gen-meta-title">
+                        上次提交 · {genNode.gen_meta.width}×{genNode.gen_meta.height} · {genNode.gen_meta.steps} 步
+                      </span>
+                      <span className="canvas-gen-spacer" />
+                      <button
+                        type="button"
+                        className="canvas-gen-reset-model"
+                        onClick={() => setPromptPreview(genNode.gen_meta.prompt || "")}
+                      >
+                        查看提示词
+                      </button>
+                      <button
+                        type="button"
+                        className="mini-button accent-outline"
+                        disabled={busyNodeId === genNode.id || Boolean(genJobState)}
+                        onClick={() => retryGeneration(genNode)}
+                        title="按上次提交的快照重新生成，沿用当时的参考素材与参数"
+                      >
+                        按上次重试
+                      </button>
+                    </div>
+                    {genNode.gen_meta.inputs?.length ? (
+                      <div className="canvas-gen-meta-inputs">
+                        {genNode.gen_meta.inputs.map((input, index) => (
+                          <span className="canvas-gen-meta-input" key={`${input.node_id || input.path}-${index}`}>
+                            {input.url ? <img className="canvas-gen-ref-thumb" src={input.url} alt="" /> : null}
+                            <em>{input.role || `图 ${index + 1}`}</em>
+                            <span title={input.name}>{input.name || `素材 ${index + 1}`}</span>
+                          </span>
+                        ))}
+                      </div>
+                    ) : null}
+                    {isGenMetaInputsStale(
+                      genNode.gen_meta,
+                      genUpstream.imageNodes.slice(0, 8).map((node) => node.asset?.path || "")
+                    ) ? (
+                      <span className="canvas-gen-meta-stale">
+                        当前连线/上游素材与上次不同；重试将沿用上次快照的参考素材，不受连线变动影响。
+                      </span>
+                    ) : null}
                   </div>
                 ) : null}
                 <div className="canvas-gen-row canvas-gen-model-row">
