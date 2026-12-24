@@ -1610,6 +1610,18 @@ def _parse_onoff(value: Any) -> str:
         raise ApiError("开关取值仅支持 on 或 off。")
     return text
 
+
+def _parse_cuda_graph(value: Any) -> str:
+    """对齐 H3-Studio 默认：--cuda-graph auto（由引擎自行决定是否捕获图）。"""
+    if value is None:
+        return "auto"
+    text = str(value).strip().lower()
+    if not text or text == "auto":
+        return "auto"
+    if text not in {"on", "off"}:
+        raise ApiError("CUDA Graph 取值仅支持 on、off 或 auto。")
+    return text
+
 def _parse_metadata(value: Any) -> str:
     if value is None:
         return ""

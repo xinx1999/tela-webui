@@ -95,6 +95,7 @@ from .render_flags import (
     _parse_mask,
     _parse_metadata,
     _parse_nonnegative_int,
+    _parse_cuda_graph,
     _parse_onoff,
     _parse_pins,
     _parse_pix_fmt,
@@ -1811,7 +1812,7 @@ def build_render_command(
     window_overlap = _parse_window_number(payload.get("window_overlap"), "窗口重叠")
     window_rope = _parse_window_rope(payload.get("window_rope"))
     window_blend = _parse_window_blend(payload.get("window_blend"))
-    cuda_graph = _parse_onoff(payload.get("cuda_graph"))
+    cuda_graph = _parse_cuda_graph(payload.get("cuda_graph"))
     swiglu = _parse_onoff(payload.get("swiglu_quant"))
     spark_reblock = _parse_onoff(payload.get("spark_reblock_reuse"))
     gpu_limit = _parse_gpu_limit(payload.get("gpu_limit"))

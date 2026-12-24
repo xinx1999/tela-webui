@@ -74,17 +74,12 @@ function numberText(value, fallback) {
   return Number.isFinite(parsed) ? String(parsed) : String(fallback);
 }
 
-export function quantForCheckpoint(checkpoint, textEncoder = "") {
+export function quantForCheckpoint(checkpoint) {
+  // 对齐 H3-Studio 默认：text 走引擎 auto，不显式发 text=（引擎按文本编码器文件自动判断）。
   const checkpointName = basename(checkpoint || "").toLowerCase();
-  const encoderName = basename(textEncoder || "").toLowerCase();
-  const textQuant = /nvfp4/.test(encoderName)
-    ? "nvfp4"
-    : /int4|w4a8|w4a4/.test(encoderName)
-      ? "w4a8"
-      : "int8";
-  if (/nvfp4/.test(checkpointName)) return `dit=nvfp4 text=${textQuant}`;
-  if (/int4|w4a4/.test(checkpointName)) return `dit=w4a8 text=${textQuant}`;
-  return `dit=int8 text=${textQuant}`;
+  if (/nvfp4/.test(checkpointName)) return "dit=nvfp4";
+  if (/int4|w4a4/.test(checkpointName)) return "dit=w4a8";
+  return "dit=int8";
 }
 
 export function alignDramaModelForCheckpoint(model, checkpoint) {

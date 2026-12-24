@@ -112,7 +112,7 @@ describe("canvas payload builders", () => {
       strength: 1,
       modifier: "branch",
     });
-    expect(payload.quant).toEqual(["dit=w4a8", "text=w4a8"]);
+    expect(payload.quant).toEqual(["dit=w4a8"]);
     expect(payload.first_frame).toBe("");
     expect(payload.frames).toBe(124);
     expect(payload.audio).toBe("generate");
@@ -152,7 +152,7 @@ describe("canvas payload builders", () => {
     expect(overridden.checkpoint).toBe(IMAGE_INT4.path);
     expect(overridden.precision).toBe("int4");
     expect(overridden.text_encoder).toBe(MODELS.text_encoders[1].path);
-    expect(overridden.quant).toEqual(["dit=w4a8", "text=w4a8"]);
+    expect(overridden.quant).toEqual(["dit=w4a8"]);
     expect(overridden.steps).toBe(6);
   });
 
@@ -180,7 +180,7 @@ describe("canvas payload builders", () => {
     expect(manual.loras).toEqual([]);
     expect(manual.preset).toBe("");
     expect(manual.text_encoder).toBe(MODELS.text_encoders[0].path);
-    expect(manual.quant).toEqual(["dit=int8", "text=int8"]);
+    expect(manual.quant).toEqual(["dit=int8"]);
   });
 
   it("filters checkpoints by generation mode and rejects mismatched manual picks", () => {

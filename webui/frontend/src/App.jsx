@@ -45,7 +45,7 @@ function ModalLoading({ label = "正在加载…" }) {
   );
 }
 import {
-  resolveQuickPreset, resolveInt4BranchPreset, QUICK_MODE_LABELS, loraVisibleFor,
+  resolveQuickPreset, QUICK_MODE_LABELS, loraVisibleFor,
   loraModifierForPrecision, isCharacterSwapModel,
 } from "./ModelPanel.jsx";
 import { storyboardFrameCount } from "./storyboard.js";
@@ -71,8 +71,8 @@ const DEFAULTS = {
   aspect: "16:9",
   megapixels: DEFAULT_VIDEO_MEGAPIXELS,
   frames: 209,
-  sampler: "lcm",
-  steps: 6,
+  sampler: "euler",
+  steps: 8,
   cfg: 1,
   seed: -1,
   audio: "generate",
@@ -127,7 +127,7 @@ export default function App() {
     crf: "", pixFmt: "", videoCodec: "", stepCache: "", metadata: "", name: "",
     refTokens: "", refMask: "", refVlmDrop: "", refCache: "",
     windowFrames: "", windowOverlap: "", windowRope: "", windowBlend: "",
-    cudaGraph: "", swiglu: "", sparkReblock: "", gpuLimit: "", qkvChunk: "", preloadCodecs: "",
+    cudaGraph: "auto", swiglu: "", sparkReblock: "", gpuLimit: "", qkvChunk: "", preloadCodecs: "",
     refinerResidency: "", dub: "", dubName: "", dubUrl: "", platoKey: "", dwdAdapter: "", extraArgs: "",
     fromPath: "", requestPath: "", saveRequest: "", decode: "", stopAfterStep: "", stopPreview: "",
     resumeStep: "", saveDtype: "", stepCacheThresh: "", stepCacheAlpha: "",
@@ -392,13 +392,14 @@ export default function App() {
       }
       return Boolean(patch.checkpoint);
     }
-    // 低显存默认：优先 INT4 4 步（branch LoRA，不套预设）；缺少对应模型时
-    // 回退到 INT4 6 步 Pika，避免被官方 4 步配方强制切回 INT8。
+    // 默认对齐 LightX2V 8 步官方 FL2VA 配方（euler + 8 步 + shift 6/3，不传 knots），
+    // 画质更稳；INT4 下 LoRA 自动用 :branch，INT8 下用 :fold。
+    // 缺少 8 步 Turbo LoRA 时回退到 INT4 6 步 Pika，避免空跑。
     let preset;
     if (isLowVramVideo) {
-      const branch = resolveInt4BranchPreset(mode, models);
-      preset = branch.base && branch.lora
-        ? branch
+      const lightx2v = resolveQuickPreset(mode, 8, models, "int4");
+      preset = lightx2v.base && lightx2v.lora
+        ? lightx2v
         : resolveQuickPreset(mode, 6, models, "int4");
     } else {
       preset = resolveQuickPreset(mode, mode === "image" ? 6 : 4, models, precision);
@@ -1268,8 +1269,8 @@ export default function App() {
       customWidth: width,
       customHeight: height,
       frames: mode === "image" ? 124 : (Number(params.frames) || 209),
-      sampler: params.sampler || "lcm",
-      steps: params.steps ?? 6,
+      sampler: params.sampler || "euler",
+      steps: params.steps ?? 8,
       cfg: params.cfg ?? 1,
       seed: params.seed ?? -1,
       spark: Boolean(params.spark),
@@ -1314,7 +1315,7 @@ export default function App() {
       windowOverlap: params.window_overlap || "",
       windowRope: params.window_rope || "",
       windowBlend: params.window_blend || "",
-      cudaGraph: params.cuda_graph || "",
+      cudaGraph: params.cuda_graph || "auto",
       swiglu: params.swiglu_quant || "",
       sparkReblock: params.spark_reblock_reuse || "",
       gpuLimit: params.gpu_limit || "",

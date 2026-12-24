@@ -69,7 +69,7 @@ Tela WebUI 是围绕 [Tela](https://github.com/sfumato-ai/tela) CLI 构建的本
 | **短剧跨集复用** | 新建分集继承上一集资产、剧情状态承接、AI 智能拆解剧本、关键帧试拍预检 |
 | **作品素材复用** | 参考素材、首尾帧和 RefMod 烘焙可直接选择作品库中已完成的图片或视频，并保存为独立 `asset-*` 副本 |
 | **本地模型管理** | 模型扫描、完整性检查、HTTPS 下载、缺失组件提示和引擎升级 |
-| **精度与加速配方** | INT4 / INT8 切换；4 步 AnyFlow2、6 步 Pika、8 步 Turbo；换人锁 6 步、图片固定 INT8 且默认 6 步可调；显存与内存预算提示 |
+| **精度与加速配方** | INT4 / INT8 切换；默认 8 步 LightX2V（画质稳态），另 4 步 AnyFlow2、6 步 Pika；换人锁 6 步、图片固定 INT8 且默认 6 步可调；显存与内存预算提示 |
 | **本地 LLM 显存释放** | 检测 Ollama / LM Studio 已加载模型，一键卸载释放显存；可选 AI 调用后自动卸载 |
 
 ## 支持的工作流
@@ -468,7 +468,7 @@ python3 webui/server.py --open
 ## 模型与显存策略
 
 - **速度与画质**：INT8 DiT 比 INT4（W4A8）更快（实测约快 20%）；INT4 的价值是省显存，不是提速。追求又快又好优先 INT8。
-- **步数与配方**：4 步用官方 AnyFlow2 preset（INT8 + `fold`，`euler` / `shift 12/3`）；6 步 Pika H3 Flex 是官方 Ref2VA / 换人配方（`lcm`），用于文生视频 / 首尾帧时属于**实验性**用法（该调度借自官方 Ref2VA，Tela 无对应官方 6 步配方），界面会标注；8 步用 LightX2V Turbo（FL2VA 文生视频，`euler` / `shift 6/3`）。**视频换人锁定 6 步 Pika**。
+- **步数与配方**：文生视频 / 首尾帧默认 8 步 LightX2V（FL2VA 官方稳态，`euler` / `shift 6/3` / 不传 knots，画质优先）；4 步用官方 AnyFlow2 preset（INT8 + `fold`，`euler` / `shift 12/3`，速度优先）；6 步 Pika H3 Flex 是官方 Ref2VA / 换人配方（`lcm`），用于文生视频 / 首尾帧时属于**实验性**用法（该调度借自官方 Ref2VA，Tela 无对应官方 6 步配方），界面会标注。**视频换人锁定 6 步 Pika**。
 - **图片创作固定 INT8**：H3-Image 默认用 checkpoint 内置的 6 步 PDD Euler 调度；可在采样参数里手动改步数，非 6 步会覆盖内置 PDD 调度。官方配方为 `--lora none`，因此图片模式不显示 INT4、也不挂载 LoRA。
 - **Ideogram 4.6 独立配方**：按主模型文件名自动识别（`ideogram_4.6_*`），默认 12 步 `euler`、CFG 1.0、无负向提示词、无 H3 预设/LoRA；用 `--vae` 指定 Flux.2 VAE、`--snapback on/off` 控制背景锁定。不支持 CFG>1、负向提示词或非 `euler` 采样器（会自动纠正并提示）。
 - **LoRA 与精度匹配**：INT8/BF16 主模型用 `:fold`，INT4/NVFP4 用 `:branch`；WebUI 自动处理，切换精度会重新匹配主模型、文本编码器和量化参数，不要混用。预量化 INT4 主模型不能挂 `:fold` LoRA（Tela 会拒绝），此时请用 8 步 / 6 步配方或切回 INT8。
@@ -486,11 +486,13 @@ python3 webui/server.py --open
 
 | 配方 | 主模型（INT8） | 主模型（INT4） | 文本编码器 | LoRA | 步数 | sampler | shift | knots | quant | LoRA 修饰符 |
 | --- | --- | --- | --- | --- | ---: | --- | --- | --- | --- | --- |
-| **4 步 AnyFlow2**<br>官方推荐 | `minimax_h3_fl2va_pruned_int8_convrot.safetensors` | ❌ 不支持（自动切 INT8） | `qwen3vl_32b_minimax_h3_int8_convrot.safetensors` | `anyflow2_h3_t2va_33b_4step_bf16.safetensors` | 4 | `euler` | `12/3` | — | `dit=int8 text=int8` | `:fold` |
-| **6 步 Pika**<br>⚠️ 实验性 | `minimax_h3_fl2va_pruned_int8_convrot.safetensors` | `minimax-h3-fl2va-int4.safetensors` | `qwen3vl_32b_minimax_h3_{int8_convrot,int4}.safetensors` | `pika_h3_flex_fl2va_v1_bf16.safetensors` | 6 | `lcm` | 默认 `12/3` | `1.0,0.972973,0.923077,0.8,0.571429,0.333333,0.0` | `dit=int8 text=int8` 或 `dit=w4a8 text=w4a8` | `:fold`（INT8）/ `:branch`（INT4） |
-| **8 步 Turbo**<br>官方推荐 | `minimax_h3_fl2va_pruned_int8_convrot.safetensors` | `minimax-h3-fl2va-int4.safetensors` | `qwen3vl_32b_minimax_h3_{int8_convrot,int4}.safetensors` | `minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors` | 8 | `euler` | `6/3` | `1.0,0.976744,0.947368,0.909091,0.857143,0.782609,0.666667,0.461538,0.0` | 同上 | 同上 |
+| **4 步 AnyFlow2**<br>官方推荐 | `minimax_h3_fl2va_pruned_int8_convrot.safetensors` | ❌ 不支持（自动切 INT8） | `qwen3vl_32b_minimax_h3_int8_convrot.safetensors` | `anyflow2_h3_t2va_33b_4step_bf16.safetensors` | 4 | `euler` | `12/3` | — | `dit=int8` | `:fold` |
+| **6 步 Pika**<br>⚠️ 实验性 | `minimax_h3_fl2va_pruned_int8_convrot.safetensors` | `minimax-h3-fl2va-int4.safetensors` | `qwen3vl_32b_minimax_h3_{int8_convrot,int4}.safetensors` | `pika_h3_flex_fl2va_v1_bf16.safetensors` | 6 | `lcm` | 默认 `12/3` | `1.0,0.972973,0.923077,0.8,0.571429,0.333333,0.0` | `dit=int8` 或 `dit=w4a8` | `:fold`（INT8）/ `:branch`（INT4） |
+| **8 步 LightX2V**<br>默认 / 官方推荐 | `minimax_h3_fl2va_pruned_int8_convrot.safetensors` | `minimax-h3-fl2va-int4.safetensors` | `qwen3vl_32b_minimax_h3_{int8_convrot,int4}.safetensors` | `minimax_h3_fl2v_turbo_8step_v1.0_{768p_}comfyui_bf16.safetensors` | 8 | `euler` | `6/3` | — | 同上 | 同上 |
 
-> **6 步 Pika 的实验性说明**：这组 `lcm` + knots 调度来自 Tela 官方 `default.txt`，是 **Ref2VA 换人**配方。Tela 官方只给 Ref2VA 背书 6 步 Pika，没有文生视频 / 首尾帧的 6 步官方配方。WebUI 借用它跑 T2VA / FL2VA，参数合法、引擎不会拒绝，但效果无官方保证，界面会标注「实验性」。追求稳定请用 4 步 AnyFlow2 或 8 步 Turbo。
+> **8 步 LightX2V 的默认说明**：文生视频 / 首尾帧默认走这条官方 FL2VA 稳态配方——`euler` + 8 步 + `shift 6/3` + LightX2V 8 步 LoRA，**不传 knots**（残留手动 Sigmas 会吞掉 `shift 6/3` 并错配步数）。INT4 下 LoRA 自动用 `:branch`，INT8 下用 `:fold`。
+>
+> **6 步 Pika 的实验性说明**：这组 `lcm` + knots 调度来自 Tela 官方 `default.txt`，是 **Ref2VA 换人**配方。Tela 官方只给 Ref2VA 背书 6 步 Pika，没有文生视频 / 首尾帧的 6 步官方配方。WebUI 借用它跑 T2VA / FL2VA，参数合法、引擎不会拒绝，但效果无官方保证，界面会标注「实验性」。追求稳定请用默认的 8 步 LightX2V 或 4 步 AnyFlow2。
 
 ### 参考视频 Ref2VA / 视频换人配方
 
@@ -531,7 +533,7 @@ python3 webui/server.py --open
 | `--checkpoint` | DiT 主模型 | 按工作流和精度自动匹配，见上表 |
 | `--text-encoder` | Qwen3-VL 文本编码器 | INT8 用 `qwen3vl_32b_..._int8_convrot`，INT4 用 `..._int4` |
 | `--lora <文件>:<强度>:<修饰符>` | 加速 LoRA | 路径 + `1.0` + 修饰符；INT8 用 `:fold`，INT4/NVFP4 用 `:branch` |
-| `--quant dit= text=` | 精度切换 | INT8：`dit=int8 text=int8`；INT4：`dit=w4a8 text=w4a8` |
+| `--quant dit=` | 精度切换 | INT8：`dit=int8`；INT4：`dit=w4a8`；`text=` 走引擎 `auto`（对齐 H3-Studio，引擎按文本编码器文件自动判断），默认不显式发 |
 | `--steps` | 去噪步数 | 4 / 6 / 8；与 `--knots` 互斥，填了 knots 就不传 steps |
 | `--sampler` | 采样器 | `euler`（4/8 步）、`lcm`（6 步） |
 | `--shift <视频/音频>` | 时间步偏移 | `12/3`、`6/3` 两段格式，不接受单值 |

@@ -430,7 +430,7 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
                 onChange={(e) => set({ spark: e.target.checked })} />
               <span className="switch-track" />
             </label>
-            <Choice label="CUDA Graph" value={creative.cudaGraph} onChange={(v) => set({ cudaGraph: v })} options={enumOptions("onoff_modes", [["on", "on"], ["off", "off"]])} disabled={!supports("--cuda-graph")} />
+            <Choice label="CUDA Graph" value={creative.cudaGraph} onChange={(v) => set({ cudaGraph: v })} options={enumOptions("cudagraph_modes", [["auto", "auto（默认）"], ["on", "on"], ["off", "off"]])} disabled={!supports("--cuda-graph")} />
             <Choice label="Step Cache" value={creative.stepCache} onChange={(v) => set({ stepCache: v })} options={enumOptions("step_cache_modes", [["auto", "auto（默认关）"], ["reuse", "reuse"], ["tea", "tea"], ["taylor", "taylor"], ["reuse+tea", "reuse+tea"], ["reuse+taylor", "reuse+taylor"], ["liteca", "liteca（≥10 步 euler）"]])} disabled={!supports("--step-cache")} />
             <Choice label="SwiGLU 量化" value={creative.swiglu} onChange={(v) => set({ swiglu: v })} options={enumOptions("onoff_modes", [["on", "on"], ["off", "off"]])} disabled={!supports("--swiglu-quant")} />
             <Choice label="Spark 重块复用" value={creative.sparkReblock} onChange={(v) => set({ sparkReblock: v })} options={enumOptions("onoff_modes", [["on", "on"], ["off", "off"]])} disabled={!supports("--spark-reblock-reuse")} />

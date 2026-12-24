@@ -68,6 +68,11 @@ def payload_meta() -> dict[str, Any]:
                 {"value": "on", "label": "on"},
                 {"value": "off", "label": "off"},
             ],
+            "cudagraph_modes": [
+                {"value": "auto", "label": "auto（默认，与 H3-Studio 一致）"},
+                {"value": "on", "label": "on"},
+                {"value": "off", "label": "off"},
+            ],
             "preview_modes": [
                 {"value": "on", "label": "on（实时 HUD，默认）"},
                 {"value": "off", "label": "off（关闭预览）"},

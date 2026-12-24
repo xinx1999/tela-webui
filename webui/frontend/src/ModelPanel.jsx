@@ -7,19 +7,22 @@ const QUICK_RECIPES = {
   4: { label: "极速", sampler: "euler", cfg: 1, shift: "12/3", knots: "" },
   6: { label: "均衡", sampler: "lcm", cfg: 1, shift: "", knots: "1.0,0.972973,0.923077,0.8,0.571429,0.333333,0.0" },
 };
+// LightX2V 8 步官方 FL2VA 配方：euler + 8 步 + shift 6/3，不传 knots
+// （残留手动 Sigmas 会吞掉 shift 6/3 并错配步数，见 H3-Studio solver_guards）。
 const FL2VA_8STEP_RECIPE = {
-  label: "画质",
+  label: "LightX2V",
   sampler: "euler",
   cfg: 1,
   shift: "6/3",
-  knots: "1.0,0.976744,0.947368,0.909091,0.857143,0.782609,0.666667,0.461538,0.0",
+  knots: "",
 };
 const IMAGE_RECIPE = { label: "PDD 默认", sampler: "euler", cfg: 1, shift: "", knots: "" };
 const IDEOGRAM_RECIPE = { label: "Ideogram 12步", sampler: "euler", cfg: 1, shift: "", knots: "" };
 const IDEOGRAM_STEPS = 12;
 const ANYFLOW2_RECIPE = { label: "AnyFlow2 4步", sampler: "euler", cfg: 1, shift: "12/3", knots: "" };
 const INT4_BRANCH_4STEP_RECIPE = { label: "INT4 4步·branch", sampler: "euler", cfg: 1, shift: "12/3", knots: "" };
-const REF2VA_8STEP_RECIPE = { label: "实验性·无官方配方", sampler: "euler", cfg: 1, shift: "12/3", knots: "" };
+// 对齐 H3-Studio：8 步 LightX2V 作用于 Ref2VA 时 shift 固定 6/3（lora_fam=lightx2v 自动填充）。
+const REF2VA_8STEP_RECIPE = { label: "实验性·无官方配方", sampler: "euler", cfg: 1, shift: "6/3", knots: "" };
 const ANYFLOW2_LORA_PATTERNS = {
   ref2va: /anyflow2_h3_ref2va.*4step/i,
   t2va: /anyflow2_h3_t2va.*4step/i,
@@ -51,7 +54,8 @@ const TEXT_ENCODER_PATTERNS = {
   int4: [/qwen3vl.*int4/i],
 };
 export function quantForPrecision(precision) {
-  return precision === "int4" ? "dit=w4a8 text=w4a8" : "dit=int8 text=int8";
+  // 对齐 H3-Studio 默认：text 走引擎 auto，不显式发 text=（引擎按文本编码器文件自动判断）。
+  return precision === "int4" ? "dit=w4a8" : "dit=int8";
 }
 export function loraModifierForPrecision(precision) {
   return precision === "int4" ? "branch" : "fold";
@@ -598,7 +602,7 @@ export function ModelStep({
               ? "图片创作固定使用 INT8 主模型，不支持 INT4；H3-Image 默认 6 步 PDD，检测到 Ideogram 4.6 主模型时可一键切到 12 步官方配方。"
             : creative.workflow === "character"
               ? "视频换人固定使用 H3 Ref2VA + Pika 6 步（官方唯一换人配方，4/8 步无官方换人方案）；可切 INT4，LoRA 会自动用 branch。切换会重新匹配主模型、文本编码器与量化参数。"
-              : "切换精度会重新匹配主模型、文本编码器与量化参数。文生视频/首尾帧的 6 步 Pika 调度借用自官方 Ref2VA 配方，属实验性；官方推荐 4 步 AnyFlow2 或 8 步 Turbo。INT4 下的 4 步改用 :branch LoRA 且不套预设，属非官方配对，需实测画质。"}
+              : "切换精度会重新匹配主模型、文本编码器与量化参数。文生视频/首尾帧默认 8 步 LightX2V（euler + shift 6/3，官方 FL2VA 稳态画质）；6 步 Pika 调度借用自官方 Ref2VA 配方，属实验性；4 步 AnyFlow2 为官方极速配方。INT4 下的 4 步改用 :branch LoRA 且不套预设，属非官方配对，需实测画质。"}
           <span>当前 quant：{creative.quant || "自动"}</span>
         </div>
         <div className="quick-preset-grid">
