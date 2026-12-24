@@ -204,18 +204,39 @@ describe("canvas payload builders", () => {
     expect(eight.loras).toEqual([]);
     expect(buildCanvasVideoPayload({ models: MODELS, prompt: "x", steps: "7" }).steps).toBe(7);
 
-    // 手选视频模型：不再自动挂 preset/LoRA，按模型文件名推断精度
+    // 手选视频模型：仍按步数挂 LoRA/预设配方，仅替换主模型与精度相关参数
     const manual = buildCanvasVideoPayload({
       models: MODELS,
       prompt: "x",
       checkpoint: VIDEO_INT8.path,
+      steps: "4",
     });
     expect(manual.checkpoint).toBe(VIDEO_INT8.path);
     expect(manual.precision).toBe("int8");
-    expect(manual.loras).toEqual([]);
-    expect(manual.preset).toBe("");
+    expect(manual.loras).toEqual([{
+      path: MODELS.loras[0].path,
+      strength: 1,
+      modifier: "fold",
+    }]);
+    expect(manual.preset).toBe("anyflow2-t2va");
+    expect(manual.steps).toBe(4);
     expect(manual.text_encoder).toBe(MODELS.text_encoders[0].path);
     expect(manual.quant).toEqual(["dit=int8"]);
+
+    // 手选 INT4 主模型时避开含 fold LoRA 的内置 preset，改用 :branch
+    const manualInt4 = buildCanvasVideoPayload({
+      models: MODELS,
+      prompt: "x",
+      checkpoint: VIDEO_INT4.path,
+      steps: "4",
+    });
+    expect(manualInt4.precision).toBe("int4");
+    expect(manualInt4.preset).toBe("");
+    expect(manualInt4.loras).toEqual([{
+      path: MODELS.loras[0].path,
+      strength: 1,
+      modifier: "branch",
+    }]);
   });
 
   it("filters checkpoints by generation mode and rejects mismatched manual picks", () => {
@@ -415,7 +436,7 @@ describe("canvas payload builders", () => {
       .toContain(VIDEO_INT4.path);
   });
 
-  it("shows effective config summary and warns when a manual checkpoint drops the auto LoRA", () => {
+  it("shows effective config summary and keeps step-based LoRA on manual checkpoints", () => {
     const auto = resolveCanvasVideoPreset(MODELS, "t2va");
     const autoSummary = canvasPresetSummary(MODELS, auto);
     expect(autoSummary.main).toContain("INT4");
@@ -423,14 +444,66 @@ describe("canvas payload builders", () => {
     expect(autoSummary.detail).toContain("dit=w4a8");
     expect(autoSummary.manualNote).toBe("");
 
-    const manual = resolveCanvasVideoPreset(MODELS, "t2va", { checkpoint: VIDEO_INT8.path });
+    const manual = resolveCanvasVideoPreset(MODELS, "t2va", {
+      checkpoint: VIDEO_INT8.path,
+      steps: "4",
+    });
     const manualSummary = canvasPresetSummary(MODELS, manual);
     expect(manualSummary.main).toContain("INT8");
-    expect(manualSummary.detail).toContain("无加速 LoRA");
-    expect(manualSummary.manualNote).toContain("不会自动挂载加速 LoRA");
+    expect(manualSummary.detail).toContain("AnyFlow2 4 步");
+    expect(manualSummary.detail).not.toContain("无加速 LoRA");
+    expect(manualSummary.manualNote).toBe("");
 
     const imageManual = resolveCanvasImagePreset(MODELS, { checkpoint: IMAGE_INT4.path });
     expect(imageManual.manualNote).toContain("不套用自动预设");
+  });
+
+  it("picks LoRA by 4/6/8 steps even when the main checkpoint is chosen manually", () => {
+    const singularity = {
+      name: "Minimax-h3_Singularity_ref2va_Pruned_v1.3_int8.safetensors",
+      path: "C:/models/diffusion_models/Minimax-h3_Singularity_ref2va_Pruned_v1.3_int8.safetensors",
+    };
+    const fullLoras = [
+      ...MODELS.loras,
+      { name: "anyflow2_h3_ref2va_33b_4step_bf16.safetensors", path: "C:/models/loras/anyflow2_h3_ref2va_33b_4step_bf16.safetensors" },
+      { name: "pika_h3_flex_fl2va_v1_bf16.safetensors", path: "C:/models/loras/pika_h3_flex_fl2va_v1_bf16.safetensors" },
+      { name: "pika_h3_flex_ref2va_v1_bf16.safetensors", path: "C:/models/loras/pika_h3_flex_ref2va_v1_bf16.safetensors" },
+      { name: "minimax_h3_fl2v_turbo_8step_v1.0_768p_comfyui_bf16.safetensors", path: "C:/models/loras/minimax_h3_fl2v_turbo_8step_v1.0_768p_comfyui_bf16.safetensors" },
+      { name: "minimax_h3_ref2v_turbo_8step_v1.0_768p_comfyui_bf16.safetensors", path: "C:/models/loras/minimax_h3_ref2v_turbo_8step_v1.0_768p_comfyui_bf16.safetensors" },
+    ];
+    const richModels = {
+      ...MODELS,
+      checkpoints: [...MODELS.checkpoints, singularity],
+      loras: fullLoras,
+    };
+
+    const expectedBySteps = {
+      "4": { mode: "fl2va", name: /anyflow2_h3_t2va.*4step/, preset: "anyflow2-t2va", sampler: "euler" },
+      "6": { mode: "fl2va", name: /pika_h3_flex_fl2va/, preset: "", sampler: "lcm" },
+      "8": { mode: "fl2va", name: /fl2v_turbo_8step/, preset: "", sampler: "euler" },
+      "4-ref": { mode: "ref2va", name: /anyflow2_h3_ref2va.*4step/, preset: "anyflow2-ref2va", sampler: "euler" },
+      "6-ref": { mode: "ref2va", name: /pika_h3_flex_ref2va/, preset: "", sampler: "lcm" },
+      "8-ref": { mode: "ref2va", name: /ref2v_turbo_8step/, preset: "", sampler: "euler" },
+    };
+    for (const [key, expected] of Object.entries(expectedBySteps)) {
+      const steps = key.slice(0, 1);
+      const payload = buildCanvasVideoPayload({
+        models: richModels,
+        prompt: "x",
+        genMode: expected.mode,
+        refs: expected.mode === "ref2va" ? [{ path: "D:/data/uploads/a.png" }] : [],
+        checkpoint: singularity.path,
+        steps,
+      });
+      expect(payload.checkpoint).toBe(singularity.path);
+      expect(payload.precision).toBe("int8");
+      expect(payload.steps).toBe(Number(steps));
+      expect(payload.sampler).toBe(expected.sampler);
+      expect(payload.preset).toBe(expected.preset);
+      expect(payload.loras).toHaveLength(1);
+      expect(payload.loras[0].path).toMatch(expected.name);
+      expect(payload.loras[0].modifier).toBe("fold");
+    }
   });
 
   it("supports ref2va multi-image reference mode on video nodes", () => {

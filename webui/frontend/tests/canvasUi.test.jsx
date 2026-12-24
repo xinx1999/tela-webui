@@ -369,6 +369,28 @@ describe("canvas prompt viewer and image lightbox", () => {
     expect(document.body.querySelector(".prompt-viewer-card")).toBeNull();
   });
 
+  it("重新进入画布时重新拉取项目数据并保留当前画布", async () => {
+    localStorage.setItem("tela.canvas.lastVisit", PROJECT_A.id);
+    const view = render(
+      <CanvasPage models={MODELS} jobs={[]} active onReuseJob={() => {}} refreshKey={0} />
+    );
+    await waitFor(() => {
+      expect(api).toHaveBeenCalledWith("/api/canvas/projects");
+      expect(view.container.querySelector(".canvas-node-image")).toBeTruthy();
+    });
+    const initialCalls = api.mock.calls.filter(([url]) => url === "/api/canvas/projects").length;
+
+    view.rerender(
+      <CanvasPage models={MODELS} jobs={[]} active onReuseJob={() => {}} refreshKey={1} />
+    );
+    await waitFor(() => {
+      expect(api.mock.calls.filter(([url]) => url === "/api/canvas/projects").length)
+        .toBe(initialCalls + 1);
+      expect(view.container.querySelector(".canvas-node-image")).toBeTruthy();
+    });
+    expect(postJson).not.toHaveBeenCalled();
+  });
+
   it("提交生成时把自定义步数与输出像素带入任务载荷", async () => {
     const { container } = await renderCanvasDetail();
     const panel = openImageGeneration(container);
@@ -487,6 +509,57 @@ describe("canvas prompt viewer and image lightbox", () => {
     });
     expect([...modelSelect.querySelectorAll("option")].some((el) => el.textContent.includes("H3 Ref2VA"))).toBe(true);
     expect([...modelSelect.querySelectorAll("option")].some((el) => el.textContent.includes("H3 FL2VA"))).toBe(false);
+  });
+
+  it("手选视频主模型后仍按步数挂载 LoRA，不再提示失去自动配方", async () => {
+    const singularity = {
+      name: "Minimax-h3_Singularity_ref2va_Pruned_v1.3_int8.safetensors",
+      path: "C:/models/Minimax-h3_Singularity_ref2va_Pruned_v1.3_int8.safetensors",
+      size: 20967647456,
+    };
+    const videoModels = {
+      ...MODELS,
+      checkpoints: [...MODELS.checkpoints, singularity],
+      loras: [
+        { name: "anyflow2_h3_t2va_33b_4step_bf16.safetensors", path: "C:/models/anyflow2_h3_t2va_33b_4step_bf16.safetensors" },
+        { name: "pika_h3_flex_fl2va_v1_bf16.safetensors", path: "C:/models/pika_h3_flex_fl2va_v1_bf16.safetensors" },
+      ],
+    };
+    const videoProject = {
+      ...createCanvasProject("视频卡片画布"),
+      id: "canvas-video-lora",
+      updated_at: "2026-12-24T10:00:00+08:00",
+      nodes: [createCanvasNode("video", 400, 60, { id: "vl-video", prompt: "夜色街道" })],
+      edges: [],
+    };
+    api.mockImplementation(async (url) => {
+      if (url === "/api/canvas/projects") return { projects: [videoProject] };
+      return {};
+    });
+    localStorage.setItem("tela.canvas.lastVisit", videoProject.id);
+    const view = render(<CanvasPage models={videoModels} jobs={[]} active onReuseJob={() => {}} />);
+    await waitFor(() => expect(view.container.querySelector(".canvas-node-video")).toBeTruthy());
+    fireEvent.click(view.container.querySelector(".canvas-node-video .canvas-node-btn"));
+    const panel = view.container.querySelector(".canvas-gen-panel");
+    expect(panel).toBeTruthy();
+
+    fireEvent.change(panel.querySelector("select[aria-label='生成模型']"), {
+      target: { value: singularity.path },
+    });
+    fireEvent.change(panel.querySelector("input[aria-label='生成步数']"), {
+      target: { value: "4" },
+    });
+    await waitFor(() => {
+      const config = panel.querySelector(".canvas-gen-config");
+      expect(config.textContent).toContain("AnyFlow2 4 步");
+      expect(config.textContent).toContain("fold");
+    });
+    expect(panel.querySelector(".canvas-gen-manual-note")).toBeNull();
+    const resetButton = panel.querySelector(".canvas-gen-reset-model");
+    expect(resetButton).toBeTruthy();
+    expect(resetButton.textContent).toBe("切回自动");
+    fireEvent.click(resetButton);
+    expect(panel.querySelector("select[aria-label='生成模型']").value).toBe("");
   });
 
   it("参考顺序按连线建立，可设为首帧并影响实际提交", async () => {

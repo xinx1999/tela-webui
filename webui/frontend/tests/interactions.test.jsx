@@ -428,6 +428,27 @@ describe("DramaStudio", () => {
       expect.objectContaining({ characters: [], scenes: [] })
     );
   });
+
+  it("reloads projects, series and library jobs whenever the view is re-entered", async () => {
+    mockDramaApi();
+    const view = render(<DramaStudio settings={{}} refreshKey={0} />);
+    await waitFor(() => {
+      expect(api).toHaveBeenCalledWith("/api/drama/projects");
+      expect(api).toHaveBeenCalledWith("/api/drama/series");
+    });
+    const initialProjects = api.mock.calls.filter(([path]) => path === "/api/drama/projects").length;
+    const initialJobs = api.mock.calls.filter(([path]) => path === "/api/jobs").length;
+
+    view.rerender(<DramaStudio settings={{}} refreshKey={1} />);
+    await waitFor(() => {
+      expect(api.mock.calls.filter(([path]) => path === "/api/drama/projects").length)
+        .toBe(initialProjects + 1);
+      expect(api.mock.calls.filter(([path]) => path === "/api/drama/series").length)
+        .toBeGreaterThanOrEqual(2);
+      expect(api.mock.calls.filter(([path]) => path === "/api/jobs").length)
+        .toBe(initialJobs + 1);
+    });
+  });
 });
 
 describe("appPayload", () => {

@@ -56,6 +56,7 @@ import {
 } from "./dramaParts.jsx";
 
 export function DramaStudio({
+  refreshKey = 0,
   models = { checkpoints: [], loras: [], text_encoders: [] },
   refmods = EMPTY_LIST,
   jobs = EMPTY_LIST,
@@ -381,9 +382,17 @@ export function DramaStudio({
     }
   }, []);
 
+  // 每次进入短剧页都重新拉项目、系列与作品库任务，避免作品库删除后仍显示旧图片。
   useEffect(() => {
+    let cancelled = false;
     loadProjects();
-  }, [loadProjects]);
+    api("/api/jobs")
+      .then((payload) => {
+        if (!cancelled && Array.isArray(payload.jobs)) setLibraryJobs(payload.jobs);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [loadProjects, refreshKey]);
 
   const checkProject = useCallback(async (snapshot = projectRef.current, { full = false } = {}) => {
     if (!snapshot?.id) return null;

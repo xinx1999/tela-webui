@@ -172,6 +172,15 @@ export default function App() {
     });
   }, [view]);
 
+  // 视图常驻保活，但每次进入短剧/画布都要重新拉取数据，避免作品库删除后仍显示旧图片。
+  const [viewRefresh, setViewRefresh] = useState({ drama: 0, canvas: 0 });
+  const navigate = useCallback((target) => {
+    setView(target);
+    if (target === "drama" || target === "canvas") {
+      setViewRefresh((previous) => ({ ...previous, [target]: previous[target] + 1 }));
+    }
+  }, []);
+
   // 首屏渲染完成后空闲时预取懒加载工作区，切换视图时无需等待下载。
   useEffect(() => {
     let idleId = null;
@@ -222,7 +231,7 @@ export default function App() {
         const targetView = { "1": "create", "2": "drama", "3": "library", "4": "examples", "5": "canvas" }[event.key];
         if (targetView) {
           event.preventDefault();
-          setView(targetView);
+          navigate(targetView);
         }
       }
     };
@@ -496,7 +505,7 @@ export default function App() {
         example,
         token: `example-${example.id || example.workflow}-${Date.now()}`,
       });
-      setView("drama");
+      navigate("drama");
       toast(
         `已在新短剧项目中导入「${example.title}」，可继续补充角色、场景与分镜。`,
         "success",
@@ -816,7 +825,7 @@ export default function App() {
         job,
         token: `job-${job.id}-${Date.now()}`,
       });
-      setView("drama");
+      navigate("drama");
       toast(
         params.extend_clip
           ? "已把续写任务导入短剧工作区。"
@@ -1146,7 +1155,7 @@ export default function App() {
           <button type="button" className="mini-button accent-outline" onClick={cancelShutdown}>{t("取消关机")}</button>
         </div>
       ) : null}
-      <Topbar system={system} models={models} settings={settings} view={view} onNavigate={setView} jobCount={jobTotal}
+      <Topbar system={system} models={models} settings={settings} view={view} onNavigate={navigate} jobCount={jobTotal}
         renderPayload={hardwarePayload}
         onRefresh={() => refresh(true)} onOpenSettings={() => setSettingsOpen(true)}
         onOpenAIConfig={() => setAiConfigOpen(true)} onCleanupUploads={cleanupUploads}
@@ -1173,7 +1182,7 @@ export default function App() {
                   job,
                   token: `job-open-${job.id}-${Date.now()}`,
                 });
-                setView("drama");
+                navigate("drama");
                 return;
               }
               setSelectedJobId(job.id);
@@ -1213,6 +1222,7 @@ export default function App() {
         >
           <Suspense fallback={<ViewLoading label="正在加载短剧工作区…" />}>
           <DramaStudio
+            refreshKey={viewRefresh.drama}
             models={models}
             refmods={refmods}
             jobs={jobs}
@@ -1238,6 +1248,7 @@ export default function App() {
         >
           <Suspense fallback={<ViewLoading label="正在加载画布…" />}>
           <CanvasPage
+            refreshKey={viewRefresh.canvas}
             jobs={jobs}
             models={models}
             onReuseJob={reuseJob}
@@ -1281,7 +1292,7 @@ export default function App() {
               selectedJob={selectedJob}
               onCancel={onCancel} onReuse={reuseJob} onDelete={onDeleteJob} onRetry={onRetry}
               onRetryStage2={onRetryStage2} />
-            <RecentTasksPanel jobs={jobs} total={jobTotal} selectedJobId={selectedJobId} onSelect={selectJob} onNavigate={setView}
+            <RecentTasksPanel jobs={jobs} total={jobTotal} selectedJobId={selectedJobId} onSelect={selectJob} onNavigate={navigate}
               collapsed={recentCollapsed} onToggleCollapsed={() => setRecentCollapsed((value) => !value)} />
           </div>
         </div>

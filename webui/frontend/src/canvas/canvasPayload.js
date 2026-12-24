@@ -317,9 +317,9 @@ export function resolveCanvasImagePreset(models, { checkpoint = "", steps = "" }
 }
 
 /**
- * 视频预设：自动模式优先 INT4 branch 4 步（有配套 LoRA 时），否则 6 步预设；
- * 指定 steps 时按 4/6/8 步预设选择；手选 checkpoint 时不再自动挂 preset/LoRA，避免配方错配，
- * 且图片模型（Ideogram / h3-image）会被拒绝。
+ * 视频预设：LoRA 与调度配方始终跟步数走（4 / 6 / 8，自动默认 INT4 branch 4 步或 6 步）；
+ * 手选 checkpoint 时只替换主模型、精度、文本编码器与量化，仍保留步数对应的 LoRA。
+ * 图片模型（Ideogram / h3-image）会被拒绝。
  */
 export function resolveCanvasVideoPreset(models, mode = "t2va", { checkpoint = "", steps = "" } = {}) {
   const videoMode = mode === "fl2va" || mode === "ref2va" ? mode : "t2va";
@@ -357,10 +357,10 @@ export function resolveCanvasVideoPreset(models, mode = "t2va", { checkpoint = "
       precision,
       textEncoder: pickTextEncoder(models, precision) || preset.textEncoder,
       quant: quantForPrecision(precision),
-      lora: null,
-      preset: "",
+      // 预量化 INT4 主模型不能挂含 fold LoRA 的内置 preset，改为显式 :branch LoRA；
+      // 调度参数已由 recipe 承担，因此预设名留空即可。
+      preset: precision === "int4" ? "" : (preset.preset || ""),
       steps: Number(requestedSteps || preset.steps || 6),
-      manualNote: "手选主模型不会自动挂载加速 LoRA / 预设配方，速度与画质可能不同于自动模式。",
     };
   }
   const checkpointPath = preset.base?.path || "";

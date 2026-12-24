@@ -559,7 +559,7 @@ class WebUIHandler(BaseHTTPRequestHandler):
         self._serve_path(
             cached,
             "image/jpeg",
-            cache_control="private, max-age=600",
+            cache_control="no-cache",
             head_only=head_only,
         )
 
@@ -844,7 +844,7 @@ class WebUIHandler(BaseHTTPRequestHandler):
                     raise ApiError("该任务没有可下载的输出。", 404)
                 output_path = Path(job["output_path"])
         self._serve_path(
-            output_path, cache_control="private, max-age=3600", head_only=ctx.head_only
+            output_path, cache_control="no-cache", head_only=ctx.head_only
         )
 
     def _get_output_file(self, ctx: "_RequestContext") -> None:
@@ -855,7 +855,7 @@ class WebUIHandler(BaseHTTPRequestHandler):
         directory = origin_output_dir(settings_output_root(self.app.settings.snapshot()), category)
         self._serve_path(
             directory / name,
-            cache_control="private, max-age=3600",
+            cache_control="no-cache",
             head_only=ctx.head_only,
         )
 
@@ -871,7 +871,7 @@ class WebUIHandler(BaseHTTPRequestHandler):
                     break
         self._serve_path(
             target,
-            cache_control="private, max-age=3600",
+            cache_control="no-cache",
             head_only=ctx.head_only,
         )
 

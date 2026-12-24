@@ -113,6 +113,7 @@ function adoptedToAsset(item, media) {
 }
 
 export function CanvasPage({
+  refreshKey = 0,
   jobs = [],
   models = {},
   onReuseJob,
@@ -345,7 +346,7 @@ export function CanvasPage({
     setMode("detail");
   }, [resetHistory]);
 
-  const loadProjects = useCallback(async () => {
+  const loadProjects = useCallback(async ({ refresh = false } = {}) => {
     setLoading(true);
     try {
       const payload = await api("/api/canvas/projects");
@@ -354,7 +355,16 @@ export function CanvasPage({
       // 最近使用过的画布还在列表里 → 直接进详情；否则先显示列表。
       const lastId = readLastVisit();
       const target = list.find((item) => item.id === lastId) || null;
-      if (target) {
+      if (refresh && target && projectRef.current?.id === target.id) {
+        // 保留选中节点与面板状态，只刷新项目数据并重置失效图片缓存。
+        const normalized = target.nodes ? { ...target, nodes: syncGroupGeometry(target.nodes) } : target;
+        projectRef.current = normalized;
+        savedSnapshotRef.current = normalized;
+        setFailedMedia({});
+        skipSaveRef.current = true;
+        setProject(normalized);
+        setTitleDraft(target.title || "未命名画布");
+      } else if (target) {
         selectProject(target);
       } else {
         selectProject(null, { clearVisit: false });
@@ -366,11 +376,17 @@ export function CanvasPage({
     }
   }, [selectProject]);
 
+  // 每次进入画布页重新拉取项目数据；先把尚未落盘的改动保存掉，避免覆盖本地编辑。
   useEffect(() => {
-    if (initializedRef.current) return;
-    initializedRef.current = true;
-    loadProjects();
-  }, [loadProjects]);
+    if (!initializedRef.current) {
+      initializedRef.current = true;
+      loadProjects();
+      return;
+    }
+    flushPendingSave().then((ok) => {
+      if (ok !== false) loadProjects({ refresh: true });
+    });
+  }, [loadProjects, flushPendingSave, refreshKey]);
 
   useEffect(() => {
     if (skipSaveRef.current) {
@@ -2680,6 +2696,14 @@ export function CanvasPage({
                             切回自动
                           </button>
                         </span>
+                      ) : genNode?.options?.checkpoint ? (
+                        <button
+                          type="button"
+                          className="canvas-gen-reset-model"
+                          onClick={() => updateGenOption(genNode.id, { checkpoint: "" })}
+                        >
+                          切回自动
+                        </button>
                       ) : null}
                       {genMentionInfo.explicitCount ? (
                         <span className="canvas-gen-upstream">
