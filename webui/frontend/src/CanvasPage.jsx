@@ -45,6 +45,11 @@ import {
   zoomViewportAt,
 } from "./canvasModel.js";
 import {
+  canvasExportFilename,
+  canvasExportPayload,
+  parseCanvasImport,
+} from "./canvasExport.js";
+import {
   CANVAS_DEFAULT_STEPS,
   CANVAS_MEGAPIXELS,
   CANVAS_VIDEO_MODES,
@@ -478,6 +483,7 @@ export function CanvasPage({
   const canvasRef = useRef(null);
   const minimapRef = useRef(null);
   const fileInputRef = useRef(null);
+  const importInputRef = useRef(null);
   const uploadTargetRef = useRef("");
   const textBaselineRef = useRef(null);
   const wheelBaselineRef = useRef(null);
@@ -1991,6 +1997,56 @@ export function CanvasPage({
     }
   };
 
+  const exportCanvas = useCallback(() => {
+    const current = projectRef.current;
+    if (!current) return;
+    const text = JSON.stringify(canvasExportPayload(current), null, 2);
+    const url = URL.createObjectURL(new Blob([text], { type: "application/json;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = canvasExportFilename(current.title);
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast(`已导出「${current.title || "未命名画布"}」的 JSON 备份。`, "success", 3600);
+  }, []);
+
+  const importCanvasText = useCallback(async (text) => {
+    const parsed = parseCanvasImport(text);
+    if (!parsed.ok) {
+      toast(`导入失败：${parsed.error}`, "error", 6000);
+      return null;
+    }
+    const flushed = await flushPendingSave();
+    if (!flushed) return null;
+    setCreating(true);
+    try {
+      const created = await postJson("/api/canvas/projects", parsed.project);
+      setProjects((previous) => [created, ...previous.filter((item) => item.id !== created.id)]);
+      selectProject(created);
+      toast(`已导入「${created.title || "导入的画布"}」为新画布。`, "success", 4200);
+      return created;
+    } catch (error) {
+      toast(`导入画布失败：${error.message}`, "error", 6500);
+      return null;
+    } finally {
+      setCreating(false);
+    }
+  }, [flushPendingSave, selectProject]);
+
+  const handleImportPicked = useCallback(async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    try {
+      const text = await file.text();
+      await importCanvasText(text);
+    } catch (error) {
+      toast(`读取导入文件失败：${error.message}`, "error", 6500);
+    }
+  }, [importCanvasText]);
+
   const onSwitchProject = async (event) => {
     const nextId = event.target.value;
     if (!nextId || nextId === projectId) return;
@@ -2391,6 +2447,15 @@ export function CanvasPage({
           ) : null}
           <button type="button" className="mini-button accent-outline" onClick={createProject} disabled={creating}>
             {creating ? "新建中…" : "＋ 新建画布"}
+          </button>
+          <button
+            type="button"
+            className="mini-button"
+            onClick={() => importInputRef.current?.click()}
+            disabled={creating}
+            title="从 JSON 备份导入为新画布"
+          >
+            导入 JSON
           </button>
           {project ? (
             <>
@@ -3113,6 +3178,17 @@ export function CanvasPage({
               <button type="button" className="canvas-tool-btn" onClick={pasteClipboard} disabled={!clipboardSize} title="粘贴已复制的卡片与连线 (Ctrl+V)">粘贴</button>
               <button type="button" className="canvas-tool-btn" onClick={fitAll}>适应</button>
               <button type="button" className="canvas-tool-btn" onClick={resetView}>重置视图</button>
+              <span className="canvas-tool-divider" aria-hidden="true" />
+              <button type="button" className="canvas-tool-btn" onClick={exportCanvas} title="导出当前画布为 JSON 备份">导出</button>
+              <button
+                type="button"
+                className="canvas-tool-btn"
+                onClick={() => importInputRef.current?.click()}
+                disabled={creating}
+                title="从 JSON 备份导入为新画布"
+              >
+                导入
+              </button>
             </div>
 
             {!genNode ? (
@@ -3131,6 +3207,14 @@ export function CanvasPage({
         multiple
         hidden
         onChange={handleFilesPicked}
+      />
+
+      <input
+        ref={importInputRef}
+        type="file"
+        accept=".json,application/json"
+        hidden
+        onChange={handleImportPicked}
       />
 
       <CanvasImageLightbox

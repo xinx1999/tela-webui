@@ -27,6 +27,11 @@ import {
   upstreamNodeIds,
   upstreamPrompt,
 } from "../src/canvasModel.js";
+import {
+  canvasExportFilename,
+  canvasExportPayload,
+  parseCanvasImport,
+} from "../src/canvasExport.js";
 
 const MODELS = {
   checkpoints: [
@@ -649,5 +654,68 @@ describe("canvas group as generation input", () => {
     const edges = [edge("G", "target"), edge("B", "target")];
     expect(orderedUpstreamImageNodes(nodes, edges, "target").map((item) => item.id))
       .toEqual(["A", "B"]);
+  });
+});
+
+describe("canvas JSON export and import payload", () => {
+  it("exports a safe filename and keeps options, ref_order and group edges", () => {
+    expect(canvasExportFilename("雨夜/分镜: v1?")).toBe("雨夜_分镜_ v1.json");
+    expect(canvasExportFilename("   ")).toBe("未命名画布.json");
+
+    const project = {
+      schema: 1,
+      id: "canvas-1",
+      title: "雨夜分镜",
+      viewport: { x: 12, y: -30, zoom: 0.8 },
+      created_at: "2026-12-24T00:00:00Z",
+      nodes: [
+        { id: "A", type: "image", asset: { media: "image", url: "/api/uploads/a.png" } },
+        { id: "G", type: "group", group_members: ["A"] },
+        {
+          id: "V",
+          type: "video",
+          options: { gen_mode: "ref2va", megapixels: "1.5", ref_order: ["A"] },
+        },
+      ],
+      edges: [{ id: "e1", from: "G", to: "V" }],
+    };
+    const exported = canvasExportPayload(project);
+    expect(exported.schema).toBe(1);
+    expect(exported.id).toBe("canvas-1");
+    expect(exported.viewport).toEqual(project.viewport);
+    expect(exported.created_at).toBe(project.created_at);
+    expect(exported.nodes[2].options).toEqual({ gen_mode: "ref2va", megapixels: "1.5", ref_order: ["A"] });
+    expect(exported.edges).toEqual([{ id: "e1", from: "G", to: "V" }]);
+    // 导出是浅拷贝，改动导出结构不会污染当前画布。
+    exported.nodes[0].id = "changed";
+    expect(project.nodes[0].id).toBe("A");
+  });
+
+  it("imports a backup as a new project without keeping its id", () => {
+    const text = JSON.stringify({
+      schema: 1,
+      id: "canvas-old",
+      title: "备份画布",
+      viewport: { x: 5, y: 6, zoom: 1.2 },
+      nodes: [
+        { id: "A", type: "image" },
+        { id: "V", type: "video", options: { gen_mode: "ref2va", megapixels: "1.5", ref_order: ["A"] } },
+      ],
+      edges: [{ from: "A", to: "V" }],
+    });
+    const parsed = parseCanvasImport(text);
+    expect(parsed.ok).toBe(true);
+    expect(parsed.project.id).toBe("");
+    expect(parsed.project.title).toBe("备份画布");
+    expect(parsed.project.viewport).toEqual({ x: 5, y: 6, zoom: 1.2 });
+    expect(parsed.project.nodes[1].options.ref_order).toEqual(["A"]);
+    expect(parsed.project.edges).toEqual([{ from: "A", to: "V" }]);
+  });
+
+  it("rejects malformed JSON and non-canvas structures", () => {
+    expect(parseCanvasImport("{not json").ok).toBe(false);
+    expect(parseCanvasImport("[]").ok).toBe(false);
+    expect(parseCanvasImport('{"title":"无节点"}').ok).toBe(false);
+    expect(parseCanvasImport('{"nodes":[],"edges":"bad"}').ok).toBe(false);
   });
 });

@@ -7,7 +7,7 @@ vi.mock("../src/api.js", async (importOriginal) => {
   return { ...actual, api: vi.fn(), postJson: vi.fn(), toast: vi.fn() };
 });
 
-import { alignedResolution, api, postJson } from "../src/api.js";
+import { alignedResolution, api, postJson, toast } from "../src/api.js";
 import { CanvasPage } from "../src/CanvasPage.jsx";
 import { createCanvasNode, createCanvasProject, genPanelPosition } from "../src/canvasModel.js";
 
@@ -716,5 +716,92 @@ describe("canvas prompt viewer and image lightbox", () => {
     expect(names()).toEqual(["b.png", "a.png"]);
     expect(view.container.querySelector(".canvas-gen-upstream").textContent)
       .toContain("上游图片 2 张");
+  });
+});
+
+describe("canvas JSON backup and restore", () => {
+  it("导出当前画布为 JSON 备份，包含连线与生成选项", async () => {
+    const blobs = [];
+    Object.defineProperty(URL, "createObjectURL", {
+      value: vi.fn((blob) => {
+        blobs.push(blob);
+        return "blob:canvas-export";
+      }),
+      configurable: true,
+    });
+    Object.defineProperty(URL, "revokeObjectURL", {
+      value: vi.fn(),
+      configurable: true,
+    });
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+
+    const { container } = await renderCanvasDetail();
+    const exportBtn = [...container.querySelectorAll(".canvas-tool-btn")]
+      .find((btn) => btn.textContent === "导出");
+    expect(exportBtn).toBeTruthy();
+    fireEvent.click(exportBtn);
+
+    expect(blobs.length).toBe(1);
+    const exported = JSON.parse(await blobs[0].text());
+    expect(exported.schema).toBe(1);
+    expect(exported.id).toBe(PROJECT_A.id);
+    expect(exported.title).toBe(PROJECT_A.title);
+    expect(exported.nodes.length).toBe(PROJECT_A.nodes.length);
+    expect(exported.edges).toEqual(PROJECT_A.edges);
+    clickSpy.mockRestore();
+  });
+
+  it("导入 JSON 备份时创建新画布并切换过去，不覆盖原画布", async () => {
+    const backup = {
+      schema: 1,
+      id: "canvas-old",
+      title: "恢复的画布",
+      viewport: { x: 3, y: 4, zoom: 1.1 },
+      nodes: [
+        { id: "img-1", type: "image", x: 40, y: 60, width: 320, height: 320 },
+        { id: "vid-1", type: "video", x: 420, y: 60, width: 320, height: 260, options: { gen_mode: "ref2va", megapixels: "1.5", ref_order: ["img-1"] } },
+      ],
+      edges: [{ id: "e1", from: "img-1", to: "vid-1" }],
+    };
+    const created = { ...backup, id: "canvas-new", updated_at: "2026-12-24T12:00:00+08:00" };
+    postJson.mockImplementation(async (url, body) => (
+      url === "/api/canvas/projects" ? created : body || {}
+    ));
+    api.mockImplementation(async (url) => {
+      if (url === "/api/canvas/projects") return { projects: [PROJECT_A, PROJECT_B, created] };
+      return {};
+    });
+
+    const { container } = await renderCanvasDetail();
+    expect([...container.querySelectorAll(".canvas-topbar-actions button")]
+      .some((btn) => btn.textContent.includes("导入 JSON"))).toBe(true);
+    const input = container.querySelector('input[accept=".json,application/json"]');
+    expect(input).toBeTruthy();
+    const file = new File([JSON.stringify(backup)], "backup.json", { type: "application/json" });
+    fireEvent.change(input, { target: { files: [file] } });
+
+    await waitFor(() => {
+      expect(postJson).toHaveBeenCalledWith("/api/canvas/projects", expect.objectContaining({
+        id: "",
+        title: "恢复的画布",
+      }));
+    });
+    const sent = postJson.mock.calls.find(([url]) => url === "/api/canvas/projects")[1];
+    expect(sent.nodes[1].options).toEqual({ gen_mode: "ref2va", megapixels: "1.5", ref_order: ["img-1"] });
+    expect(sent.edges).toEqual([{ id: "e1", from: "img-1", to: "vid-1" }]);
+    await waitFor(() => {
+      expect(container.querySelector(".canvas-viewport")).toBeTruthy();
+    });
+  });
+
+  it("导入非法 JSON 时给出报错且不调用创建接口", async () => {
+    const { container } = await renderCanvasDetail();
+    const input = container.querySelector('input[accept=".json,application/json"]');
+    const file = new File(["{broken"], "broken.json", { type: "application/json" });
+    fireEvent.change(input, { target: { files: [file] } });
+    await waitFor(() => {
+      expect(toast).toHaveBeenCalledWith(expect.stringContaining("导入失败"), "error", 6000);
+    });
+    expect(postJson).not.toHaveBeenCalled();
   });
 });
