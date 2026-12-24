@@ -689,6 +689,83 @@
 }
 .canvas-gen-mode-row { gap: 8px; margin-bottom: 2px; }
 .canvas-gen-mode-hint { color: var(--faint); font-size: 10.5px; }
+.canvas-gen-ref-order {
+  margin: 4px 0 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-soft);
+}
+.canvas-gen-ref-order-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 5px;
+  color: var(--faint);
+  font-size: 10.5px;
+}
+.canvas-gen-ref-order-source { color: var(--text-soft); }
+.canvas-gen-ref-order-head .canvas-gen-reset-model { margin-left: auto; }
+.canvas-gen-ref-order-head .canvas-gen-reset-model:disabled {
+  opacity: 0.45;
+  cursor: default;
+  text-decoration: none;
+}
+.canvas-gen-ref-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 168px;
+  overflow-y: auto;
+}
+.canvas-gen-ref-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  color: var(--text-soft);
+}
+.canvas-gen-ref-index {
+  flex: 0 0 16px;
+  height: 16px;
+  line-height: 16px;
+  text-align: center;
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--faint);
+  font-size: 10px;
+}
+.canvas-gen-ref-thumb {
+  flex: 0 0 24px;
+  width: 24px;
+  height: 24px;
+  object-fit: cover;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+}
+.canvas-gen-ref-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.canvas-gen-ref-role { flex: 0 0 auto; color: var(--accent); font-size: 10px; white-space: nowrap; }
+.canvas-gen-ref-actions { flex: 0 0 auto; display: inline-flex; gap: 2px; }
+.canvas-gen-ref-actions button {
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-soft);
+  border-radius: 3px;
+  min-width: 20px;
+  height: 20px;
+  line-height: 1;
+  font-size: 11px;
+  padding: 0;
+  cursor: pointer;
+}
+.canvas-gen-ref-actions button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.canvas-gen-ref-actions button:disabled { opacity: 0.35; cursor: default; }
 .canvas-gen-model-row { gap: 8px; }
 .canvas-gen-model-row .canvas-gen-model-field { min-width: 0; }
 .canvas-gen-model-row .canvas-gen-model-field select { max-width: 300px; }

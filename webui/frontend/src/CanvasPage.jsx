@@ -13,6 +13,7 @@ import {
   addEdge,
   applyGroupExit,
   buildGroup,
+  canvasRefRole,
   clampNumber,
   createCanvasNode,
   dissolveGroups,
@@ -30,10 +31,12 @@ import {
   nodeAnchor,
   nodesInRect,
   normalizeRect,
+  orderedUpstreamImageNodes,
   patchCanvasNode,
   removeNodes,
   screenToWorld,
   syncGroupGeometry,
+  upstreamNodeIds,
   upstreamPrompt,
   viewportForCenter,
   viewportWorldRect,
@@ -1562,29 +1565,16 @@ export function CanvasPage({
   };
 
   const resolveUpstreamImages = async (current, nodeId, limit = 8) => {
+    const target = current.nodes.find((node) => node.id === nodeId);
+    // 与生成面板预览共用连线顺序 + 显式 ref_order，保证看到的顺序就是提交的顺序。
+    const imageNodes = orderedUpstreamImageNodes(
+      current.nodes,
+      current.edges,
+      nodeId,
+      target?.options?.ref_order
+    );
     const results = [];
-    const assetNodes = [];
-    const byId = new Map(current.nodes.map((node) => [node.id, node]));
-    const upstreamIds = new Set();
-    const visited = new Set([nodeId]);
-    const directSources = current.edges.filter((edge) => edge.to === nodeId).map((edge) => edge.from);
-    // 不只直接上游：收集所有上游节点里的图片卡片，保留卡片在列表中的稳定顺序。
-    const visit = (id) => {
-      if (visited.has(id)) return;
-      visited.add(id);
-      const node = byId.get(id);
-      if (node && node.type === "image" && node.asset && node.asset.media === "image") {
-        upstreamIds.add(id);
-      }
-      for (const edge of current.edges) {
-        if (edge.to === id) visit(edge.from);
-      }
-    };
-    for (const id of directSources) visit(id);
-    for (const node of current.nodes) {
-      if (upstreamIds.has(node.id) && node.asset?.url) assetNodes.push(node);
-    }
-    for (const node of assetNodes.slice(0, limit)) {
+    for (const node of imageNodes.slice(0, limit)) {
       const upgraded = await ensureUploadAsset(node.asset, node.id);
       results.push(upgraded.asset);
     }
@@ -2116,29 +2106,42 @@ export function CanvasPage({
     [nodes, genNodeId]
   );
   const genUpstream = useMemo(() => {
-    if (!genNode || !project) return { images: [], textCount: 0 };
-    const imageIds = new Set();
-    const textIds = new Set();
-    const byId = new Map(nodes.map((node) => [node.id, node]));
-    const visited = new Set();
-    const visit = (id) => {
-      if (visited.has(id)) return;
-      visited.add(id);
-      for (const edge of edges) {
-        if (edge.to !== id) continue;
-        const source = byId.get(edge.from);
-        if (!source) continue;
-        if (source.type === "image" && source.asset?.media === "image") imageIds.add(source.id);
-        if (source.type === "text" && String(source.text || "").trim()) textIds.add(source.id);
-        visit(source.id);
-      }
-    };
-    visit(genNode.id);
+    if (!genNode || !project) return { images: [], imageNodes: [], textCount: 0 };
+    const imageNodes = orderedUpstreamImageNodes(
+      nodes,
+      edges,
+      genNode.id,
+      genNode.options?.ref_order
+    );
+    const textIds = new Set(upstreamNodeIds(edges, genNode.id));
+    const textCount = nodes.filter((node) => textIds.has(node.id)
+      && node.type === "text" && String(node.text || "").trim()).length;
     return {
-      images: nodes.filter((node) => imageIds.has(node.id)).map((node) => node.asset),
-      textCount: textIds.size,
+      images: imageNodes.map((node) => node.asset),
+      imageNodes,
+      textCount,
     };
   }, [genNode, project, nodes, edges]);
+
+  // 显式覆盖上游图片顺序：存成完整的节点 id 数组，新增连线会自动追加在末尾。
+  const setRefOrder = (nodeId, ids) => updateGenOption(nodeId, { ref_order: ids });
+  const moveRefImage = (nodeId, delta) => {
+    if (!genNode) return;
+    const ids = genUpstream.imageNodes.map((node) => node.id);
+    const index = ids.indexOf(nodeId);
+    const target = index + delta;
+    if (index < 0 || target < 0 || target >= ids.length) return;
+    const next = [...ids];
+    next.splice(index, 1);
+    next.splice(target, 0, nodeId);
+    setRefOrder(genNode.id, next);
+  };
+  const setFirstRefImage = (nodeId) => {
+    if (!genNode) return;
+    const ids = genUpstream.imageNodes.map((node) => node.id);
+    if (!ids.includes(nodeId) || ids[0] === nodeId) return;
+    setRefOrder(genNode.id, [nodeId, ...ids.filter((id) => id !== nodeId)]);
+  };
 
   const genVideoMode = resolveCanvasVideoMode(genNode?.options?.gen_mode, genUpstream.images.length);
   const genMeta = useMemo(() => {
@@ -2857,6 +2860,70 @@ export function CanvasPage({
                           ? "上游图片作首帧 / 首尾帧"
                           : "仅用提示词生成"}
                     </span>
+                  </div>
+                ) : null}
+                {genUpstream.imageNodes.length >= 2 ? (
+                  <div className="canvas-gen-ref-order">
+                    <div className="canvas-gen-ref-order-head">
+                      <span>参考顺序</span>
+                      <span className="canvas-gen-ref-order-source">
+                        {Array.isArray(genNode.options?.ref_order) && genNode.options.ref_order.length
+                          ? "已手动调整"
+                          : "按连线顺序"}
+                      </span>
+                      <button
+                        type="button"
+                        className="canvas-gen-reset-model"
+                        onClick={() => setRefOrder(genNode.id, [])}
+                        disabled={!Array.isArray(genNode.options?.ref_order)
+                          || !genNode.options.ref_order.length}
+                      >
+                        按连线重置
+                      </button>
+                    </div>
+                    <div className="canvas-gen-ref-list">
+                      {genUpstream.imageNodes.map((node, index) => (
+                        <div className="canvas-gen-ref-item" key={node.id}>
+                          <span className="canvas-gen-ref-index">{index + 1}</span>
+                          {node.asset?.url ? (
+                            <img className="canvas-gen-ref-thumb" src={node.asset.url} alt="" />
+                          ) : null}
+                          <span
+                            className="canvas-gen-ref-name"
+                            title={node.title || node.asset?.name || ""}
+                          >
+                            {node.title || node.asset?.name
+                              || basename(node.asset?.path || "") || `图片 ${index + 1}`}
+                          </span>
+                          <span className="canvas-gen-ref-role">
+                            {canvasRefRole(index, genNode.type, genVideoMode)}
+                          </span>
+                          <div className="canvas-gen-ref-actions">
+                            <button
+                              type="button"
+                              aria-label={`将第 ${index + 1} 张${genNode.type === "video" && genVideoMode === "fl2va" ? "设为首帧" : "排到第一"}`}
+                              title={genNode.type === "video" && genVideoMode === "fl2va" ? "设为首帧" : "排到第一"}
+                              onClick={() => setFirstRefImage(node.id)}
+                              disabled={index === 0}
+                            >⇤</button>
+                            <button
+                              type="button"
+                              aria-label={`上移第 ${index + 1} 张`}
+                              title="上移"
+                              onClick={() => moveRefImage(node.id, -1)}
+                              disabled={index === 0}
+                            >↑</button>
+                            <button
+                              type="button"
+                              aria-label={`下移第 ${index + 1} 张`}
+                              title="下移"
+                              onClick={() => moveRefImage(node.id, 1)}
+                              disabled={index === genUpstream.imageNodes.length - 1}
+                            >↓</button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 ) : null}
                 <div className="canvas-gen-row canvas-gen-model-row">

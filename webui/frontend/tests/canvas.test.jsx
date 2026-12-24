@@ -20,6 +20,7 @@ import {
   resolveCanvasVideoPreset,
   resolveRememberedOptions,
 } from "../src/canvasPayload.js";
+import { canvasRefRole, orderedUpstreamImageNodes } from "../src/canvasModel.js";
 
 const MODELS = {
   checkpoints: [
@@ -481,5 +482,65 @@ describe("canvas payload builders", () => {
     expect(canUpscaleAsset({ url: "/api/uploads/a.png", name: "a.png", media: "image" })).toBe(true);
     expect(canUpscaleAsset({ url: "/api/uploads/a.mp3", name: "a.mp3", media: "image" })).toBe(false);
     expect(canUpscaleAsset({ url: "", name: "a.png", media: "image" })).toBe(false);
+  });
+});
+
+describe("canvas upstream image order", () => {
+  const imgNode = (id) => ({
+    id,
+    type: "image",
+    title: id,
+    asset: {
+      media: "image",
+      url: `/api/uploads/${id}.png`,
+      path: `D:/uploads/${id}.png`,
+      name: `${id}.png`,
+    },
+  });
+  const edge = (from, to) => ({ id: `edge-${from}-${to}`, from, to });
+  const target = { id: "target", type: "video" };
+
+  it("follows edge creation order instead of node array order", () => {
+    const nodes = [imgNode("A"), imgNode("B"), imgNode("C"), target];
+    const edges = [edge("C", "target"), edge("A", "target"), edge("B", "target")];
+    expect(orderedUpstreamImageNodes(nodes, edges, "target").map((node) => node.id))
+      .toEqual(["C", "A", "B"]);
+  });
+
+  it("applies explicit ref_order and appends newly connected cards", () => {
+    const nodes = [imgNode("A"), imgNode("B"), imgNode("C"), target];
+    const edges = [edge("C", "target"), edge("A", "target"), edge("B", "target")];
+    expect(orderedUpstreamImageNodes(nodes, edges, "target", ["B", "C"]).map((node) => node.id))
+      .toEqual(["B", "C", "A"]);
+  });
+
+  it("ignores stale ids from removed edges and assets without url", () => {
+    const nodes = [
+      imgNode("A"),
+      imgNode("B"),
+      { ...imgNode("C"), asset: { media: "image", url: "", path: "", name: "" } },
+      target,
+    ];
+    const edges = [edge("A", "target"), edge("B", "target")];
+    expect(orderedUpstreamImageNodes(nodes, edges, "target", ["B", "C", "A"]).map((node) => node.id))
+      .toEqual(["B", "A"]);
+  });
+
+  it("walks multi-hop upstream along edges and labels roles", () => {
+    const nodes = [
+      imgNode("A"), imgNode("B"), imgNode("D"),
+      { id: "mid", type: "image" }, target,
+    ];
+    const edges = [
+      edge("mid", "target"), edge("B", "target"),
+      edge("D", "mid"), edge("A", "mid"),
+    ];
+    expect(orderedUpstreamImageNodes(nodes, edges, "target").map((node) => node.id))
+      .toEqual(["B", "D", "A"]);
+    expect([0, 1, 2].map((index) => canvasRefRole(index, "video", "fl2va")))
+      .toEqual(["首帧", "尾帧", "忽略"]);
+    expect(canvasRefRole(2, "video", "ref2va")).toBe("参考 3");
+    expect(canvasRefRole(0, "video", "t2va")).toBe("不使用");
+    expect(canvasRefRole(1, "image")).toBe("参考 2");
   });
 });

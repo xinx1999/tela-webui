@@ -287,6 +287,38 @@ export function upstreamImageAssets(nodes, edges, nodeId) {
     .map((node) => node.asset);
 }
 
+/**
+ * 上游图片卡片按「连线顺序」排列：由近到远、同层按连线建立顺序。
+ * 若传入显式顺序 refOrder（节点 id 数组），其中仍属于上游的卡片优先按该顺序排布，
+ * 其余（包括之后新连入的卡片）按连线顺序追加在末尾；已删除的连线会自动失效。
+ * 生成面板预览与实际提交共用此函数，避免顺序在两处不一致。
+ */
+export function orderedUpstreamImageNodes(nodes, edges, nodeId, refOrder = []) {
+  const byId = new Map((nodes || []).map((node) => [node.id, node]));
+  const defaultOrder = upstreamNodeIds(edges || [], nodeId).filter((id) => {
+    const node = byId.get(id);
+    return node && node.type === "image" && node.asset
+      && node.asset.media === "image" && node.asset.url;
+  });
+  const allowed = new Set(defaultOrder);
+  const explicit = (Array.isArray(refOrder) ? refOrder : []).filter((id) => allowed.has(id));
+  const seen = new Set(explicit);
+  const orderedIds = [...explicit, ...defaultOrder.filter((id) => !seen.has(id))];
+  return orderedIds.map((id) => byId.get(id));
+}
+
+/** 上游图片在生成中的角色标签，供顺序列表展示。 */
+export function canvasRefRole(index, nodeType, videoMode = "") {
+  if (nodeType === "video") {
+    if (videoMode === "ref2va") return `参考 ${index + 1}`;
+    if (videoMode === "t2va") return "不使用";
+    if (index === 0) return "首帧";
+    if (index === 1) return "尾帧";
+    return "忽略";
+  }
+  return `参考 ${index + 1}`;
+}
+
 export function patchCanvasNode(nodes, nodeId, patch) {
   return (nodes || []).map((node) => (
     node.id === nodeId

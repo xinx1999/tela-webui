@@ -489,6 +489,89 @@ describe("canvas prompt viewer and image lightbox", () => {
     expect([...modelSelect.querySelectorAll("option")].some((el) => el.textContent.includes("H3 FL2VA"))).toBe(false);
   });
 
+  it("参考顺序按连线建立，可设为首帧并影响实际提交", async () => {
+    const videoModels = {
+      ...MODELS,
+      checkpoints: [
+        ...MODELS.checkpoints,
+        {
+          name: "minimax-h3-fl2va-int4.safetensors",
+          path: "C:/models/minimax-h3-fl2va-int4.safetensors",
+          size: 11773628456,
+        },
+      ],
+    };
+    const makeImg = (id, name) => createCanvasNode("image", 40, 60, {
+      id,
+      title: name,
+      asset: {
+        kind: "upload",
+        media: "image",
+        url: `/api/uploads/${name}`,
+        path: `D:/uploads/${name}`,
+        name,
+      },
+    });
+    const orderProject = {
+      ...createCanvasProject("连线顺序画布"),
+      id: "canvas-order",
+      updated_at: "2026-12-24T10:00:00+08:00",
+      nodes: [
+        makeImg("ord-a", "a.png"),
+        makeImg("ord-b", "b.png"),
+        makeImg("ord-c", "c.png"),
+        createCanvasNode("video", 400, 60, { id: "ord-video", prompt: "镜头" }),
+      ],
+      // 连线建立顺序 C → A → B，与 nodes 数组顺序 A、B、C 不同
+      edges: [
+        { id: "e1", from: "ord-c", to: "ord-video" },
+        { id: "e2", from: "ord-a", to: "ord-video" },
+        { id: "e3", from: "ord-b", to: "ord-video" },
+      ],
+    };
+    api.mockImplementation(async (url) => {
+      if (url === "/api/canvas/projects") return { projects: [orderProject] };
+      return {};
+    });
+    postJson.mockImplementation(async (url, body) => (
+      url === "/api/jobs" ? { id: 42, status: "queued" } : (body || {})
+    ));
+    localStorage.setItem("tela.canvas.lastVisit", orderProject.id);
+    const view = render(<CanvasPage models={videoModels} jobs={[]} active onReuseJob={() => {}} />);
+    await waitFor(() => {
+      expect(view.container.querySelector(".canvas-node-video")).toBeTruthy();
+    });
+    fireEvent.click(view.container.querySelector(".canvas-node-video .canvas-node-btn"));
+    const names = () => [...view.container.querySelectorAll(".canvas-gen-ref-name")]
+      .map((el) => el.textContent);
+    expect(names()).toEqual(["c.png", "a.png", "b.png"]);
+    expect(view.container.querySelector(".canvas-gen-ref-order-source").textContent)
+      .toBe("按连线顺序");
+    expect([...view.container.querySelectorAll(".canvas-gen-ref-role")].map((el) => el.textContent))
+      .toEqual(["首帧", "尾帧", "忽略"]);
+
+    // 把第 2 张 a.png 设为首帧
+    fireEvent.click(view.container.querySelector("button[aria-label='将第 2 张设为首帧']"));
+    expect(names()).toEqual(["a.png", "c.png", "b.png"]);
+    expect(view.container.querySelector(".canvas-gen-ref-order-source").textContent)
+      .toBe("已手动调整");
+
+    // 提交实际生成的首帧 / 尾帧与面板顺序一致
+    fireEvent.click(view.container.querySelector(".canvas-gen-panel .accent-button"));
+    await waitFor(() => {
+      expect(postJson).toHaveBeenCalledWith("/api/jobs", expect.objectContaining({
+        first_frame: "D:/uploads/a.png",
+        last_frame: "D:/uploads/c.png",
+      }));
+    });
+
+    // 按连线重置恢复初始顺序
+    fireEvent.click(view.container.querySelector(".canvas-gen-ref-order-head .canvas-gen-reset-model"));
+    expect(names()).toEqual(["c.png", "a.png", "b.png"]);
+    expect(view.container.querySelector(".canvas-gen-ref-order-source").textContent)
+      .toBe("按连线顺序");
+  });
+
   it("点击卡片图片弹出大图，滚轮可缩放", async () => {
     const withImage = {
       ...PROJECT_A,
