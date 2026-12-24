@@ -139,6 +139,33 @@ class VramCommandIntegrationTests(unittest.TestCase):
         self.assertEqual(normalized["preload_codecs"], "")
         self.assertEqual(normalized["qkv_chunk"], "")
 
+    def test_ideogram_never_emits_qkv_chunk_even_on_low_vram(self) -> None:
+        # Ideogram 4.6 rejects --qkv-chunk (allowed: vae, snapback, canvas, mask,
+        # denoise, diff-diffusion, facefix); both auto VRAM override and explicit
+        # payload values must be stripped before assembling the command.
+        ideogram_checkpoint = self.root / "ideogram_4.6_int8_convrot.safetensors"
+        ideogram_checkpoint.write_bytes(b"checkpoint")
+        text_encoder = self.root / "qwen3vl_8b_int8_convrot.safetensors"
+        text_encoder.write_bytes(b"encoder")
+        gpu = {"index": 0, "name": "RTX 5060", "total_gb": 8.0, "free_gb": 7.2}
+        base = {
+            **self.payload,
+            "mode": "image",
+            "checkpoint": str(ideogram_checkpoint),
+            "text_encoder": str(text_encoder),
+            "width": 512,
+            "height": 512,
+            "frames": 1,
+            "steps": 12,
+        }
+        for extra in ({}, {"qkv_chunk": "auto"}, {"qkv_chunk": "256"}):
+            with self.subTest(extra=extra), patch("webui.vram_guard.gpu_memory_snapshot", return_value=gpu):
+                command, normalized = build_render_command(
+                    {**base, **extra}, self.settings, self.output_dir / "ideogram.png"
+                )
+            self.assertNotIn("--qkv-chunk", command)
+            self.assertEqual(normalized["qkv_chunk"], "")
+
     def test_upscale_auto_uses_same_safe_line(self) -> None:
         gpu = {"index": 0, "name": "RTX 5060", "total_gb": 8.0, "free_gb": 7.2}
         payload = {

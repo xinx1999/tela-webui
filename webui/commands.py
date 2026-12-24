@@ -1332,6 +1332,12 @@ def _assemble_render_command(
             decode_need = 0
     vram_plan = vram_guard.resolve_vram_plan(settings.get("vram_budget"), device)
     _apply_vram_auto_overrides(normalized, vram_plan)
+    # Ideogram 4.6 rejects --qkv-chunk (allowed family options: vae, snapback,
+    # canvas, mask, denoise, diff-diffusion, facefix). Real tela 0.5.26 fails with
+    # "qkv-chunk=auto: unsupported Ideogram 4.6 option" if auto VRAM overrides or
+    # an explicit payload injects it. H3-only QKV chunking never applies to Ideogram.
+    if is_ideogram:
+        normalized["qkv_chunk"] = ""
     for flag, setting_key in (
         ("--vram-budget", "vram_budget"),
         ("--ram-budget", "ram_budget"),
