@@ -649,8 +649,8 @@ def report(
     """JSON-friendly summary for ``GET /api/system/memory``.
 
     ``budget_source`` describes why the effective budget flag is set:
-    ``explicit`` (user setting), ``auto`` (no cap) or ``auto_tight`` (auto
-    fallback injected because headroom was below the safety line).
+    ``explicit`` (user setting) or ``auto`` (no cap; legacy ``auto_tight``
+    is no longer injected).
     """
     pagefiles = pagefile_settings()
     if snapshot is None:

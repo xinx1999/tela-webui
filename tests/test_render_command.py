@@ -197,7 +197,7 @@ class RenderCommandTests(unittest.TestCase):
             normalized["warnings"],
         )
 
-    def test_auto_ram_budget_is_dynamic_and_only_caps_when_tight(self) -> None:
+    def test_auto_ram_budget_never_caps_and_explicit_is_respected(self) -> None:
         from webui.commands import _effective_ram_budget, resolve_ram_budget
         from webui.memory_guard import GIB, HostMemory
 
@@ -205,21 +205,16 @@ class RenderCommandTests(unittest.TestCase):
         self.assertEqual(resolve_ram_budget("4gb"), ("4gb", "explicit"))
         healthy = HostMemory(16 * GIB, 8 * GIB, 40 * GIB, 20 * GIB, 2 * GIB, 6 * GIB, None)
         tight = HostMemory(16 * GIB, 1 * GIB, 26 * GIB, 1 * GIB, 2 * GIB, 0, None)
-        with patch("webui.commands._physical_memory_gb", return_value=15.73), patch(
-            "webui.memory_guard.host_memory_snapshot", return_value=healthy
-        ):
+        # Auto never injects a budget even when headroom is tight: a cap would
+        # clamp Tela to "budget - own committed memory" and fail final decode.
+        with patch("webui.memory_guard.host_memory_snapshot", return_value=healthy):
             self.assertEqual(_effective_ram_budget(""), "")
             self.assertEqual(_effective_ram_budget("auto"), "")
             self.assertEqual(resolve_ram_budget(""), ("", "auto"))
-        with patch("webui.commands._physical_memory_gb", return_value=15.73), patch(
-            "webui.memory_guard.host_memory_snapshot", return_value=tight
-        ):
-            self.assertEqual(_effective_ram_budget(""), "8gb")
-            self.assertEqual(resolve_ram_budget("auto"), ("8gb", "auto_tight"))
-        with patch("webui.commands._physical_memory_gb", return_value=31.8), patch(
-            "webui.memory_guard.host_memory_snapshot", return_value=tight
-        ):
-            self.assertEqual(_effective_ram_budget(""), "24gb")
+        with patch("webui.memory_guard.host_memory_snapshot", return_value=tight):
+            self.assertEqual(_effective_ram_budget(""), "")
+            self.assertEqual(_effective_ram_budget("auto"), "")
+            self.assertEqual(resolve_ram_budget("auto"), ("", "auto"))
 
         payload = {
             "mode": "t2va",
@@ -233,20 +228,16 @@ class RenderCommandTests(unittest.TestCase):
             "cfg": 1.0,
             "seed": -1,
         }
-        with patch("webui.commands._physical_memory_gb", return_value=15.73), patch(
-            "webui.memory_guard.host_memory_snapshot", return_value=healthy
-        ):
-            command, _normalized = build_render_command(
-                payload, self.settings, self.output_dir / "ram_healthy.mp4"
-            )
-        self.assertNotIn("--ram-budget", command)
-        with patch("webui.commands._physical_memory_gb", return_value=15.73), patch(
-            "webui.memory_guard.host_memory_snapshot", return_value=tight
-        ):
+        with patch("webui.memory_guard.host_memory_snapshot", return_value=tight):
             command, _normalized = build_render_command(
                 payload, self.settings, self.output_dir / "ram_tight.mp4"
             )
-        self.assertEqual(argument_after(command, "--ram-budget"), "8gb")
+        self.assertNotIn("--ram-budget", command)
+        explicit_settings = dict(self.settings, ram_budget="12gb")
+        command, _normalized = build_render_command(
+            payload, explicit_settings, self.output_dir / "ram_explicit.mp4"
+        )
+        self.assertEqual(argument_after(command, "--ram-budget"), "12gb")
 
     def test_host_ram_error_is_diagnosed_and_ram_budget_defaults_to_auto(self) -> None:
         diagnosis = diagnose_job_error(

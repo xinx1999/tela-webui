@@ -304,68 +304,34 @@ def _physical_memory_gb() -> float:
         return 0.0
 
 
-#: Conservative desktop tiers for the ``auto`` RAM budget fallback.  They are
-#: only injected when real host headroom is below the decode safety line:
-#: a smaller budget lowers Tela's reserve (budget/8) and asks it to limit its
-#: own host pinning.  When memory is healthy no flag is passed at all, matching
-#: Tela-H3-Studio ("auto" = let the engine see real RAM, no artificial cap).
-_RAM_BUDGET_TIERS: tuple[tuple[float, str], ...] = (
-    (4.5, "3gb"),
-    (8.5, "6gb"),
-    (16.5, "8gb"),
-    (24.5, "16gb"),
-    (34.0, "24gb"),
-    (68.0, "48gb"),
-)
-
-
-def _ram_budget_tier(total_gb: float) -> str:
-    for limit_gb, budget in _RAM_BUDGET_TIERS:
-        if total_gb <= limit_gb:
-            return budget
-    return "64gb"
-
-
 def resolve_ram_budget(value: str, need_bytes: int = 0) -> tuple[str, str]:
     """Resolve a RAM budget setting into ``(flag_value, source)``.
 
-    ``source`` is ``explicit`` for a user-provided value, ``auto`` when auto
-    leaves the budget unset (healthy headroom), or ``auto_tight`` when the
-    auto fallback tier is injected because headroom is below the decode line.
+    ``auto``/blank never injects ``--ram-budget`` (matches Tela-H3-Studio:
+    let the engine see real host RAM); only an explicit user value sets a cap.
     """
     cleaned = str(value or "").strip()
     if cleaned and cleaned.lower() != "auto":
         return cleaned, "explicit"
-    resolved = _effective_ram_budget(cleaned, need_bytes)
-    if resolved:
-        return resolved, "auto_tight"
     return "", "auto"
 
 
 def _effective_ram_budget(value: str, need_bytes: int = 0) -> str:
     """Translate an auto/blank RAM budget into the flag to pass to Tela.
 
-    Auto is dynamic (aligned with Tela-H3-Studio's "auto = no cap"):
-
-    * Healthy host memory: return ``""`` so ``--ram-budget`` is not passed.
-      Tela then sees the real available/commit memory and is not exposed to
-      the ``budget - own committed memory`` clamp, which could otherwise turn
-      a healthy machine into "only 0.00 GiB headroom".
-    * Tight host memory (headroom below the decode safety line): fall back to
-      the conservative desktop tier for the physical RAM size, reducing
-      Tela's reserve and capping its host pinning while the render runs.
+    Auto never passes ``--ram-budget`` (aligned with Tela-H3-Studio's
+    ``ram_budget_mode=auto``).  Passing a cap makes Tela clamp available
+    memory to ``budget - own committed memory``; as the render process commits
+    several GiB of host memory while loading weights, that clamp collapses
+    decode-time headroom to ~0 GiB and fails the final VAE decode with
+    "needs X GiB host RAM, but only Y GiB headroom".  Letting Tela see the
+    real available/commit memory avoids this; pre-launch waiting and cleanup
+    in ``server._wait_for_host_memory`` remain the memory guard.
     """
     cleaned = str(value or "").strip()
     if cleaned and cleaned.lower() != "auto":
         return cleaned
-    total_gb = _physical_memory_gb()
-    if total_gb <= 0:
-        return ""
-    snapshot = memory_guard.host_memory_snapshot("")
-    required = memory_guard.required_headroom_bytes(need_bytes)
-    if snapshot is not None and snapshot.headroom_bytes >= required:
-        return ""
-    return _ram_budget_tier(total_gb)
+    return ""
 
 
 # Windows ffmpeg mux passes metadata on its command line; keep well below the

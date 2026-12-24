@@ -430,7 +430,7 @@ export function SettingsModal({ settings, system, models, onClose, onSaved, onOp
               <div>
                 <label>内存预算</label>
                 <Select value={draft.ram_budget} onChange={(e) => setDraft({ ...draft, ram_budget: e.target.value })}>
-                  <option value="">自动（动态，余量不足时才护航）</option>
+                  <option value="">自动（不设上限，与 Tela-H3-Studio 一致）</option>
                   <option value="3gb">3 GB</option>
                   <option value="6gb">6 GB</option>
                   <option value="8gb">8 GB</option>
@@ -442,8 +442,8 @@ export function SettingsModal({ settings, system, models, onClose, onSaved, onOp
                   <option value="64gb">64 GB</option>
                 </Select>
                 <small>
-                  「自动」平时不设上限，让 Tela 看到真实可用内存，避免把可用提交量钳在「预算 − 进程自身占用」内；
-                  只有渲染前余量低于解码安全线时，才按物理内存落到保守档位并配合等待/清理。
+                  「自动」始终不设上限，让 Tela 看到真实可用提交内存，避免把可用量钳在「预算 − 进程自身占用」内导致解码阶段内存不足；
+                  渲染前余量不足时由等待/自动清理护航，而不是注入预算上限。
                   物理内存不超过 32 GB 的机器建议把 Windows 虚拟内存（页面文件）设为 45–65 GB 并放到 SSD 上。
                 </small>
               </div>
