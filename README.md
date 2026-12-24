@@ -63,7 +63,7 @@ Tela WebUI 是围绕 [Tela](https://github.com/sfumato-ai/tela) CLI 构建的本
 | **中英双语提示词模板** | 每个工作流提供对应模板，可切换中文或 English；占位符会自动转成中性描述 |
 | **AI 提示词助手** | 连接 OpenAI 兼容接口，读取 `/models` 列表，可优化当前提示词或从一句描述生成完整提示词 |
 | **成片水印** | 图片和视频独立开关，自定义文字，默认右下角灰色 `xin`，由 ffmpeg 后处理 |
-| **分类输出目录** | 任务输出按来源分到 `output/studio`、`output/drama`、`output/canvas`，预检与预览临时文件也落在对应分类 |
+| **分类输出目录** | 任务输出默认按来源分到 `webui/data/output/` 下的 `studio`、`drama`、`canvas`（根目录可在「设置 → 模型路径」中修改），预检与预览临时文件也落在对应分类 |
 | **作品库删除联动** | 删除作品会同步清理任务输出、日志、参数快照、采纳素材、首尾帧、短剧成片状态与画布节点引用 |
 | **清理素材缓存** | 顶栏「清理素材缓存」只删除未被任何任务或项目引用的 `asset-*` 素材，按分类逐项核对后给出明细 |
 | **短剧整集按序入队** | 点「生成短剧成片」一次性把整集所有镜头按镜号排队，任务标题标明「剧名·第几集 · 第 N/M 镜」，无需逐个等待 |
@@ -193,7 +193,7 @@ bin\tela.exe doctor
 
 弹窗分三个标签页：**要下哪些**（配方的每个组件、用途、可选档位与大小，标注本地是否已有）、**本地已有**（模型根目录里扫描到的文件及角色）、**项目要用**（创作向导实际依赖的模型及安装状态）。档位只展示 INT8 / INT4(w4a8) / NVFP4 等约 20 GB 及以下的版本，**40 GB 的 BF16 档已隐藏且在下载计划与命令行参数中都会拒绝**。
 
-下载目录就是设置里的「模型根目录」（本机为项目内的 `TELA/models`）。设置中的「本地模型用于常驻（--models）」开关默认开启，会把这个目录显式交给常驻引擎复用；关闭则让 `tela serve` 使用引擎自己的默认位置。
+下载目录就是设置里的「模型根目录」（默认 `~/.tela/models`，可在「模型路径」中修改，例如改为项目内的 `TELA/models`）。设置中的「本地模型用于常驻（--models）」开关默认开启，会把这个目录显式交给常驻引擎复用；关闭则让 `tela serve` 使用引擎自己的默认位置。
 
 **方式 B：手动 `hf download`**
 
@@ -412,7 +412,7 @@ python3 webui/server.py --open
 顶栏“AI 模型”用于连接 OpenAI 兼容的 Chat Completions 接口：
 
 - **接口地址**：例如 `http://127.0.0.1:3425/v1`，也支持完整 `/v1/chat/completions`；WebUI 会自动推导 `/models` 地址。
-- **API Key**：仅保存在本机 `webui/data/settings.json`；无鉴权接口可留空。
+- **API Key**：Windows 下经 DPAPI 加密后保存在本机 `webui/data/settings.json`（其他平台优先系统钥匙串，均不可用时退回明文保存）；无鉴权接口可留空。
 - **模型名称**：可点“读取可用模型”从接口列表中选择，也可切换到“自定义模型 ID”手动填写。
 - **连接检查**：点“测试连接”可验证地址、密钥、模型和响应延迟。
 
@@ -450,13 +450,13 @@ python3 webui/server.py --open
 
 ### 分类输出目录
 
-生成结果统一落在 `webui/data/output/`，按任务来源分三类：
+生成结果默认落在 `webui/data/output/`，按任务来源分三类。根目录可在「设置 → 模型路径」的 **作品输出目录**（`output_dir`）中自定义；修改后下表中的 `output/` 均指你设置的根目录，旧目录里的历史任务不会自动迁移。
 
-| 目录 | 来源 | 典型内容 |
+| 目录（相对于作品输出目录） | 来源 | 典型内容 |
 | --- | --- | --- |
-| `output/studio/` | 创作台 | 单次视频 / 图片任务、独立超分、预检与预览临时文件 |
-| `output/drama/` | 短剧 | 逐镜单镜 mp4、整集 final mp4、短剧采纳素材 |
-| `output/canvas/` | 无限画布 | 画布节点内生成的图片 / 视频 |
+| `studio/` | 创作台 | 单次视频 / 图片任务、独立超分、预检与预览临时文件 |
+| `drama/` | 短剧 | 逐镜单镜 mp4、整集 final mp4、短剧采纳素材 |
+| `canvas/` | 无限画布 | 画布节点内生成的图片 / 视频 |
 
 每个任务还会在同一分类目录保存 `.log` 日志、`.meta.json` 参数快照与 `.storyboard.json`，两阶段超分的 `*_stage1` 临时文件也放在这里。媒体通过 `/api/output/<分类>/<文件名>` 预览，旧的 `/api/uploads/<文件名>` 对历史素材保持兼容。手动上传的素材仍放在 `webui/data/uploads/`，与生成输出互不混淆。作品库按「全部作品 / 创作台 / 画布 / 短剧」归类展示，与各来源的落盘目录一一对应。
 
@@ -533,14 +533,15 @@ Tela 的 BUSL 许可**只覆盖软件本身，不授予任何第三方预训练�
 tela-webui/
 ├─ README.md
 ├─ LICENSE                  # 本仓库代码采用 MIT 许可
-├─ 启动Tela-WebUI.bat / .sh # Windows / Linux 启动脚本
+├─ 启动Tela-WebUI.bat / .sh   # Windows / Linux 启动脚本
 ├─ start-webui.bat             # 英文名 Windows 启动脚本（行为同启动Tela-WebUI.bat）
+├─ .github/workflows/ci.yml    # 后端 unittest、前端 lint/test/build、构建产物一致性校验
 ├─ docs/                       # 参数说明、模型配方速查与界面截图
-├─ .github/workflows/ci.yml # 后端 unittest、前端 lint/test/build、构建产物一致性校验
-├─ docs/screenshots/        # 界面截图
-├─ tests/                   # Python 后端单元测试
+├─ tests/                      # Python 后端单元测试
 └─ webui/
-   ├─ server.py                # 唯一保留在根目录的 py：启动入口、HTTP 服务、串行任务队列、请求处理与删除联动
+   ├─ server.py                # 启动入口、串行任务队列、请求处理与删除联动
+   ├─ server_parts/            # 从 server.py 拆出的 HTTP 层
+   │  └─ http.py               # 路由表、WebUIHandler、TelaHTTPServer
    ├─ base/                    # 基础配置与通用工具
    │  ├─ core.py               # 常量、错误类型、JSON/路径工具、输出分类目录
    │  ├─ settings.py           # 配置读写与校验
@@ -549,7 +550,8 @@ tela-webui/
    │  ├─ events.py             # SSE EventBus 与帧编码
    │  └─ instance_guard.py     # 单实例端口锁与占用保护
    ├─ engine/                  # 渲染编译、参数规则与 Tela 运行时
-   │  ├─ commands.py           # 渲染 / 超分命令构建、预检规则
+   │  ├─ commands.py           # 渲染 / 超分命令构建、共享规则与预检兼容导出
+   │  ├─ precheck.py           # 渲染 / 超分提交前冲突预检
    │  ├─ render_flags.py       # 声明式 CLI 参数表、超分/续写/步数等归一化
    │  ├─ render_features.py    # 高级渲染特性参数组装
    │  ├─ memory_guard.py / vram_guard.py / llm_vram.py  # 内存/显存护栏与本地 LLM 显存卸载
@@ -591,7 +593,7 @@ tela-webui/
    └─ data/                    # 运行时数据（.gitignore，不入库）
       ├─ jobs.json / settings.json
       ├─ uploads/              # 手动上传素材
-      ├─ output/
+      ├─ output/               # 默认作品输出目录，可在设置中修改
       │  ├─ studio/            # 创作台输出
       │  ├─ drama/             # 短剧逐镜成片与整集成片
       │  └─ canvas/            # 画布节点生成结果
@@ -611,13 +613,13 @@ tela-webui/
 └─ refmods/                   # 烘焙的角色 RefMod（含 .thumb.png 缩略图）
 ```
 
-后端只使用 Python 标准库，不需要数据库。任务记录写入 `webui/data/jobs.json`，输出位于 `webui/data/output/<分类>/`，每个任务还会保存 `.log` 日志与 `.meta.json` 参数快照；短剧的逐镜单镜 mp4 和整集 final mp4 都落在 `output/drama/`。服务端用单 worker 的 FIFO 队列串行执行任务，避免多个 Tela 进程争抢显存。
+后端只使用 Python 标准库，不需要数据库。任务记录写入 `webui/data/jobs.json`，输出默认位于 `webui/data/output/<分类>/`（以设置中的「作品输出目录」为准），每个任务还会保存 `.log` 日志与 `.meta.json` 参数快照；短剧的逐镜单镜 mp4 和整集 final mp4 都落在 `<作品输出目录>/drama/`。服务端用单 worker 的 FIFO 队列串行执行任务，避免多个 Tela 进程争抢显存。
 
 WebUI 的创作向导直接调用 `tela render`，不依赖 `tela serve`，因此失败时可以看到完整 CLI 输出；代价是每个任务由 Tela 重新加载模型，不会长期保留热权重。
 
 ### 可选：常驻引擎（tela serve）
 
-「设置 → 常驻引擎」可单独启动一个 `tela serve` 进程（默认 `127.0.0.1:8765`、`--start-free`、空闲 300 秒自动卸载显存），供 ComfyUI 等 OpenAI 兼容客户端复用热权重。WebUI 自身仍走 `tela render`，功能不受影响。API Key 用 DPAPI / keyring 加密保存，不会明文写入设置文件；监听非本机地址时强制要求 API Key。
+「设置 → 常驻引擎」可单独启动一个 `tela serve` 进程（默认 `127.0.0.1:8765`、`--start-free`、空闲 300 秒自动卸载显存），供 ComfyUI 等 OpenAI 兼容客户端复用热权重。WebUI 自身仍走 `tela render`，功能不受影响。API Key 在 Windows 下用 DPAPI、其他平台优先 keyring 加密保存，不会明文写入设置文件（两者均不可用时退回明文保存）；监听非本机地址时强制要求 API Key。
 
 WebUI 暴露以下管理接口（均带 `/api/` 前缀）：
 - `GET /api/serve/status`：进程、health 与 `/metrics` 摘要。
@@ -676,7 +678,11 @@ npm run build
 
 **生成的文件在哪里**
 
-`webui/data/output/` 下按 `studio/`（创作台）、`drama/`（短剧）、`canvas/`（画布）分类。手动上传素材在 `webui/data/uploads/`。顶栏「清理素材缓存」只删未被引用的 `asset-*` 素材，不会动任务成片。
+默认在 `webui/data/output/` 下按 `studio/`（创作台）、`drama/`（短剧）、`canvas/`（画布）分类；如果改过「设置 → 模型路径」里的**作品输出目录**，则以该目录为准。手动上传素材在 `webui/data/uploads/`。顶栏「清理素材缓存」只删未被引用的 `asset-*` 素材，不会动任务成片。
+
+**网页里能看到模型，但 `tela doctor` 显示 0 checkpoints**
+
+`tela doctor` 只检查引擎默认模型目录（`~/.tela/models`），而 WebUI 使用设置中的「模型根目录」（可用 `TELA_MODELS` 或页面「模型路径」修改），两者不同时会出现这个差异。以 WebUI 顶栏的状态弹层为准即可；若要让 `doctor` 也看到模型，可把模型放到默认目录，或在该目录建立指向实际模型目录的链接。
 
 **中文路径或中文提示词**
 

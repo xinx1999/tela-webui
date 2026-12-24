@@ -147,7 +147,7 @@ First-run checklist:
 
 ## Outputs, Library, and Memory Guard
 
-- Generated files are stored under `webui/data/output/` by origin: `studio/`, `drama/`, and `canvas/`. Uploads go to `webui/data/uploads/`, and job history is recorded in `webui/data/jobs.json` with `.log` and `.meta.json` files per job.
+- Generated files are stored by origin under `webui/data/output/` by default: `studio/`, `drama/`, and `canvas/`. The output root is configurable via **Output Directory** (`output_dir`) in Settings → Model Paths; the subfolders above are relative to that root. Uploads go to `webui/data/uploads/`, and job history is recorded in `webui/data/jobs.json` with `.log` and `.meta.json` files per job.
 - Jobs run on a **single-worker FIFO queue** so multiple Tela processes do not compete for VRAM. Studio calls `tela render` directly (not `tela serve`) so you see full CLI logs on failure.
 - **Library deletion** cleans up associated task outputs, logs, parameter snapshots, adopted assets, and canvas node references. **Clean asset cache** removes only unreferenced `asset-*` uploads/copies after a confirmation breakdown.
 - **Commit-memory guard:** preflight shows red/yellow/green summaries based on Windows commit headroom vs. the VAE decode requirement. On 16 GB RAM machines, setting a Windows page file of 45–65 GB on an SSD (or explicit RAM budget around `6gb` for small renders) avoids decode-time OOM failures.
@@ -155,6 +155,7 @@ First-run checklist:
 ## Privacy & Security
 
 - Binds to `127.0.0.1` by default; listening on other interfaces requires an explicit `--host` flag (and an API key is forced for `tela serve` bound to non-loopback addresses).
+- API keys are encrypted with DPAPI on Windows or the system keyring on other platforms before being written to `webui/data/settings.json` (falling back to plaintext only when neither is available).
 - Invokes local `tela.exe` with argument arrays — user input is never interpolated into a shell command string.
 - Static files, uploads, and media outputs have directory-boundary checks and sanitized filenames.
 - Model downloads only accept HTTPS URLs and known model file extensions.
