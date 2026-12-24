@@ -125,7 +125,7 @@ class CanvasProjectTests(unittest.TestCase):
         self.assertEqual(project["edges"][0]["from"], "a")
         self.assertEqual(project["edges"][0]["to"], "b")
 
-    def test_normalize_groups_keeps_valid_members_and_rejects_group_edges(self) -> None:
+    def test_normalize_groups_keeps_valid_members_and_group_input_edges(self) -> None:
         project = normalize_canvas_project(
             {
                 "title": "分组测试",
@@ -154,8 +154,79 @@ class CanvasProjectTests(unittest.TestCase):
         group = project["nodes"][2]
         self.assertEqual(group["type"], "group")
         self.assertEqual(group["group_members"], ["a", "b"])
-        # 成员全失效的分组、只包住分组的分组都应被丢掉。
-        self.assertEqual([edge for edge in project["edges"]], [{"id": project["edges"][0]["id"], "from": "a", "to": "b"}])
+        # 成员全失效的分组、只包住分组的分组都应被丢掉；分组作输入连线保留，作目标连线丢弃。
+        self.assertEqual(
+            [(edge["from"], edge["to"]) for edge in project["edges"]],
+            [("a", "b"), ("g1", "b")],
+        )
+
+    def test_normalize_preserves_gen_mode_megapixels_and_ref_order(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            store = CanvasProjectStore(Path(temporary))
+            created = store.create(
+                {
+                    "title": "导入导出往返",
+                    "nodes": [
+                        {"id": "img-a", "type": "image", "asset": {"media": "image", "url": "/api/uploads/a.png"}},
+                        {"id": "img-b", "type": "image", "asset": {"media": "image", "url": "/api/uploads/b.png"}},
+                        {
+                            "id": "vid-1",
+                            "type": "video",
+                            "options": {
+                                "gen_mode": "ref2va",
+                                "megapixels": "1.5",
+                                "ref_order": ["img-b", "img-a", "missing", "img-b"],
+                                "aspect": "16:9",
+                                "seconds": 5,
+                            },
+                        },
+                        {
+                            "id": "img-2",
+                            "type": "image",
+                            "options": {"gen_mode": "ref2va", "megapixels": "8"},
+                        },
+                    ],
+                    "edges": [
+                        {"from": "img-a", "to": "vid-1"},
+                        {"from": "img-b", "to": "vid-1"},
+                    ],
+                }
+            )
+            video = next(node for node in created["nodes"] if node["id"] == "vid-1")
+            self.assertEqual(video["options"]["gen_mode"], "ref2va")
+            self.assertEqual(video["options"]["megapixels"], "1.5")
+            self.assertEqual(video["options"]["ref_order"], ["img-b", "img-a"])
+            image = next(node for node in created["nodes"] if node["id"] == "img-2")
+            self.assertEqual(image["options"]["gen_mode"], "")
+            self.assertEqual(image["options"]["megapixels"], "8")
+
+            # 导出 JSON 再作为新项目保存（模拟导入），关键字段与连线不丢失。
+            imported = store.create({**created, "id": ""})
+            self.assertNotEqual(imported["id"], created["id"])
+            imported_video = next(node for node in imported["nodes"] if node["id"] == "vid-1")
+            self.assertEqual(imported_video["options"]["gen_mode"], "ref2va")
+            self.assertEqual(imported_video["options"]["megapixels"], "1.5")
+            self.assertEqual(imported_video["options"]["ref_order"], ["img-b", "img-a"])
+            self.assertEqual(
+                [(edge["from"], edge["to"]) for edge in imported["edges"]],
+                [("img-a", "vid-1"), ("img-b", "vid-1")],
+            )
+
+            # 非法选项回退为安全默认值。
+            invalid = normalize_canvas_project(
+                {
+                    "nodes": [
+                        {
+                            "id": "v",
+                            "type": "video",
+                            "options": {"gen_mode": "bogus", "megapixels": "999", "ref_order": ["nope"]},
+                        }
+                    ]
+                }
+            )
+            self.assertEqual(invalid["nodes"][0]["options"]["gen_mode"], "")
+            self.assertEqual(invalid["nodes"][0]["options"]["megapixels"], "1")
+            self.assertEqual(invalid["nodes"][0]["options"]["ref_order"], [])
 
     def test_update_holds_store_lock_during_read_and_normalize(self) -> None:
         import time

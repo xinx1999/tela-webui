@@ -19,6 +19,13 @@ from .core import (
 CANVAS_NODE_TYPES = {"text", "image", "video", "group"}
 CANVAS_ASPECTS = {"9:16", "16:9", "1:1", "4:3", "3:4", "3:2", "2:3", "21:9"}
 CANVAS_STEP_VALUES = {"4", "6", "8"}
+CANVAS_GEN_MODES = {"", "t2va", "fl2va", "ref2va"}
+# 与前端 canvasPayload.js 的 CANVAS_MEGAPIXELS 保持一致。
+CANVAS_MEGAPIXELS = {
+    "image": {"2", "4", "8", "16"},
+    "video": {"1", "1.5", "2", "4", "8", "16"},
+}
+CANVAS_MAX_REF_ORDER = 16
 CANVAS_MAX_NODES = 200
 CANVAS_MAX_EDGES = 400
 CANVAS_MAX_GROUP_MEMBERS = 100
@@ -93,6 +100,20 @@ def _normalize_canvas_options(raw: Any, node_type: str) -> dict[str, Any]:
     steps = _canvas_text(raw.get("steps"), 8)
     if steps not in CANVAS_STEP_VALUES:
         steps = ""
+    gen_mode = _canvas_text(raw.get("gen_mode"), 20) if node_type == "video" else ""
+    if gen_mode not in CANVAS_GEN_MODES:
+        gen_mode = ""
+    megapixels_options = CANVAS_MEGAPIXELS["image" if node_type == "image" else "video"]
+    megapixels = _canvas_text(raw.get("megapixels"), 20)
+    if megapixels not in megapixels_options:
+        megapixels = "4" if node_type == "image" else "1"
+    raw_ref_order = raw.get("ref_order")
+    ref_order: list[str] = []
+    if isinstance(raw_ref_order, list):
+        for item in raw_ref_order[:CANVAS_MAX_REF_ORDER]:
+            member_id = _canvas_text(item, 80)
+            if member_id and member_id not in ref_order:
+                ref_order.append(member_id)
     return {
         "aspect": aspect,
         "seconds": round(seconds, 2),
@@ -100,6 +121,9 @@ def _normalize_canvas_options(raw: Any, node_type: str) -> dict[str, Any]:
         # 生成面板的手动模型/步数覆盖：留空表示走自动预设。
         "checkpoint": _canvas_text(raw.get("checkpoint"), 2000),
         "steps": steps,
+        "gen_mode": gen_mode,
+        "megapixels": megapixels,
+        "ref_order": ref_order,
     }
 
 
@@ -185,7 +209,14 @@ def normalize_canvas_project(payload: dict[str, Any], project_id: str = "") -> d
             node["group_members"] = members
         resolved_nodes.append(node)
     nodes = resolved_nodes
-    valid_ids = {node["id"] for node in nodes}
+    final_node_types = {node["id"]: node["type"] for node in nodes}
+    valid_ids = set(final_node_types)
+
+    # 显式参考顺序只保留真实存在的节点 id，避免保存/导入后残留失效引用。
+    for node in nodes:
+        order = node["options"].get("ref_order")
+        if order:
+            node["options"]["ref_order"] = [member_id for member_id in order if member_id in valid_ids]
 
     raw_edges = payload.get("edges")
     edges: list[dict[str, Any]] = []
@@ -197,8 +228,9 @@ def normalize_canvas_project(payload: dict[str, Any], project_id: str = "") -> d
         target = _canvas_text(raw.get("to"), 80)
         if source not in valid_ids or target not in valid_ids or source == target:
             continue
-        # 分组是容器，不参与连线；连线只表达具体卡片之间的关系。
-        if node_types.get(source) == "group" or node_types.get(target) == "group":
+        # 与前端 isEffectiveEdge 对齐：分组可作为输入连到图片/视频卡片，
+        # 但不能作为生成目标，也不允许 group → group。
+        if final_node_types.get(target) == "group":
             continue
         if (source, target) in seen_pairs:
             continue
