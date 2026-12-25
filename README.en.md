@@ -161,6 +161,8 @@ First-run checklist:
 - Invokes local `tela.exe` with argument arrays — user input is never interpolated into a shell command string.
 - Static files, uploads, and media outputs have directory-boundary checks and sanitized filenames.
 - Model downloads only accept HTTPS URLs and known model file extensions.
+- Prompts are sent to your configured AI endpoint only when you actively use the AI prompt assistant (optimize, generate from brief, canvas/drama shot assistant, or script splitting) or click "Test Connection" / "Load Models".
+- "Import from GitHub" in the prompt skills panel is the only feature that contacts `github.com` / `raw.githubusercontent.com` (HTTPS only, 8s timeout, 200 KB limit).
 
 ## Licenses
 
