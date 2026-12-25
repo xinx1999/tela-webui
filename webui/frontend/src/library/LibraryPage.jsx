@@ -10,7 +10,7 @@ import { comparePairForJob } from "../ui/comparePair.js";
 import Thumb from "../ui/Thumb.jsx";
 import { useI18n } from "../i18n/i18n.jsx";
 import { formatDate, formatElapsed, useLiveElapsed } from "../shared/format.js";
-import { useJobsRevision } from "../shared/jobStore.js";
+import { useJobProgress, useJobsRevision } from "../shared/jobStore.js";
 
 const CompareView = lazy(() => import("../ui/CompareView.jsx").then((module) => ({ default: module.CompareView })));
 
@@ -148,6 +148,27 @@ function JobMeta({ job }) {
   );
 }
 
+// 排队/生成中的卡片单独订阅 jobStore 的实时进度：作品库分页数据不会随 SSE
+// progress 帧重新请求，若直接读快照里的 job.progress 会一直停在进入页面时的值。
+function ActiveJobThumb({ job }) {
+  const { t } = useI18n();
+  const live = useJobProgress(job.id);
+  const status = live.status || job.status;
+  const queued = status === "queued";
+  const pct = Math.max(
+    0,
+    Math.min(100, Math.round(Number(live.progress ?? job.progress) || 0)),
+  );
+  return (
+    <div className="library-loading">
+      <div className="loading-ring small" style={{ "--pct": pct }}>
+        <strong>{queued ? "…" : `${pct}%`}</strong>
+      </div>
+      <span>{queued ? t("排队中") : t("正在生成")}</span>
+    </div>
+  );
+}
+
 function JobThumb({ job }) {
   const { t } = useI18n();
   const [hovered, setHovered] = useState(false);
@@ -159,15 +180,7 @@ function JobThumb({ job }) {
   if (!job.output_available) {
     const active = ["queued", "running"].includes(job.status);
     if (active) {
-      const pct = Math.max(0, Math.min(100, Math.round(Number(job.progress) || 0)));
-      return (
-        <div className="library-loading">
-          <div className="loading-ring small" style={{ "--pct": pct }}>
-            <strong>{job.status === "queued" ? "…" : `${pct}%`}</strong>
-          </div>
-          <span>{job.status === "queued" ? t("排队中") : t("正在生成")}</span>
-        </div>
-      );
+      return <ActiveJobThumb job={job} />;
     }
     return (
       <Thumb

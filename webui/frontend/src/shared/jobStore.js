@@ -1,4 +1,4 @@
-import { useMemo, useSyncExternalStore } from "react";
+import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { useLiveTick } from "./useLiveElapsed.js";
 
 /**
@@ -213,8 +213,12 @@ export function useProgressMap() {
 }
 
 export function useJobProgress(jobId) {
-  const map = useSyncExternalStore(subscribeProgress, getProgressMap, getProgressMap);
-  return (jobId && map.get(jobId)) || EMPTY_PROGRESS;
+  // 只订阅该任务自己的进度条目：其它任务的 progress 帧不会让本组件重渲染。
+  const getSnapshot = useCallback(
+    () => (jobId ? state.progressMap.get(jobId) || EMPTY_PROGRESS : EMPTY_PROGRESS),
+    [jobId],
+  );
+  return useSyncExternalStore(subscribeProgress, getSnapshot, getSnapshot);
 }
 
 export function useLogsState() {
