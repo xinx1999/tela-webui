@@ -3770,7 +3770,8 @@ def auto_cleanup_for_memory(settings: dict[str, Any]) -> list[str]:
 
     Never kills user processes or deletes outputs.  It only releases what
     the WebUI and its helper runtimes hold: Python garbage and own working
-    set, stale spill folders left by dead renders, and models loaded inside
+    set, stale spill folders left by dead renders, warm weights inside the
+    optional persistent ``tela serve`` daemon, and models loaded inside
     local LLM servers (Ollama / LM Studio), which reload on next use.
     Set ``TELA_WEBUI_RAM_AUTO_CLEAN=0`` to disable.
     """
@@ -3787,6 +3788,13 @@ def auto_cleanup_for_memory(settings: dict[str, Any]) -> list[str]:
     else:
         if removed:
             notes.append(f"清理残留溢出目录 {len(removed)} 个")
+    try:
+        serve_result = ServeManager(settings).free_if_listening()
+    except Exception as error:  # noqa: BLE001 - cleanup must never fail the job
+        notes.append(f"释放 Tela 常驻服务失败：{error}")
+    else:
+        if isinstance(serve_result, dict):
+            notes.append("已释放 Tela 常驻服务（tela serve）驻留权重")
     try:
         result = unload_local_llms(settings)
     except Exception as error:  # noqa: BLE001 - cleanup must never fail the job

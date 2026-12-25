@@ -362,16 +362,36 @@ class LocalLlmVramTests(unittest.TestCase):
             "webui.server.cleanup_orphan_spill_dirs", return_value=[]
         ) as cleanup, patch(
             "webui.server.memory_guard.trim_process_working_set", return_value=True
-        ) as trim:
+        ) as trim, patch(
+            "webui.server.ServeManager.free_if_listening", return_value=None
+        ) as serve_free:
             with patch.dict("os.environ", {"TELA_WEBUI_RAM_AUTO_CLEAN": "1"}):
                 self.assertEqual(auto_cleanup_for_memory({"ram_auto_clean": False}), [])
                 unload.assert_not_called()
                 cleanup.assert_not_called()
                 trim.assert_not_called()
+                serve_free.assert_not_called()
                 notes = auto_cleanup_for_memory({"ram_auto_clean": True})
             self.assertEqual(notes, ["已修整 WebUI 工作集"])
             unload.assert_called_once()
             cleanup.assert_called_once()
+            serve_free.assert_called_once()
+
+    def test_auto_cleanup_frees_warm_tela_serve(self) -> None:
+        from webui.server import auto_cleanup_for_memory
+
+        with patch(
+            "webui.server.unload_local_llms", return_value={"unloaded_count": 0}
+        ), patch(
+            "webui.server.cleanup_orphan_spill_dirs", return_value=[]
+        ), patch(
+            "webui.server.memory_guard.trim_process_working_set", return_value=False
+        ), patch(
+            "webui.server.ServeManager.free_if_listening", return_value={"ok": True}
+        ) as serve_free, patch.dict("os.environ", {"TELA_WEBUI_RAM_AUTO_CLEAN": "1"}):
+            notes = auto_cleanup_for_memory({"ram_auto_clean": True})
+        serve_free.assert_called_once()
+        self.assertIn("已释放 Tela 常驻服务（tela serve）驻留权重", notes)
 
 
 
