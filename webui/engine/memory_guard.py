@@ -395,6 +395,146 @@ def trim_process_working_set() -> bool:
         return False
 
 
+#: System-critical/shell processes whose working set must never be trimmed.
+MEMORY_TRIM_SKIP_NAMES = frozenset({
+    "system", "idle", "registry", "memory compression", "secure system",
+    "smss.exe", "csrss.exe", "wininit.exe", "winlogon.exe", "services.exe",
+    "lsass.exe", "lsaiso.exe", "svchost.exe", "dwm.exe", "fontdrvhost.exe",
+    "audiodg.exe", "sihost.exe", "taskhostw.exe", "ctfmon.exe",
+    "explorer.exe", "shellexperiencehost.exe", "startmenuexperiencehost.exe",
+    "searchhost.exe", "textinputhost.exe", "shellhost.exe",
+    "applicationframehost.exe", "msmpeng.exe", "tela.exe",
+})
+
+
+def should_trim_process(
+    name: str,
+    pid: int,
+    *,
+    own_pid: int = 0,
+    exclude_pids: set[int] | None = None,
+) -> bool:
+    """Whether a process is a safe target for PC-manager style working-set trim."""
+    if pid <= 0 or (own_pid and pid == own_pid):
+        return False
+    if exclude_pids and pid in exclude_pids:
+        return False
+    lowered = str(name or "").strip().lower()
+    if not lowered:
+        return False
+    if lowered in MEMORY_TRIM_SKIP_NAMES:
+        return False
+    if lowered.startswith("tela") and lowered.endswith(".exe"):
+        return False
+    return True
+
+
+def trim_other_processes_working_set(
+    exclude_pids: set[int] | None = None,
+    *,
+    min_working_set_bytes: int = 30 * MIB,
+) -> tuple[int, int]:
+    """PC-manager style tidy: trim other user processes' working sets (Windows only).
+
+    Calls ``EmptyWorkingSet`` on accessible non-critical processes so their
+    idle pages return to the OS available lists and ``available`` physical RAM
+    rises for Tela's decode check.  Skips system-critical/shell processes, this
+    WebUI process, ``tela.exe`` (active render or warm ``tela serve``) and any
+    PIDs in ``exclude_pids``.  Returns ``(trimmed_count, freed_bytes_estimate)``.
+    """
+    if os.name != "nt":
+        return 0, 0
+    try:
+        import ctypes
+        from ctypes import wintypes
+    except ImportError:
+        return 0, 0
+
+    class PROCESS_MEMORY_COUNTERS_EX(ctypes.Structure):
+        _fields_ = [
+            ("cb", wintypes.DWORD),
+            ("PageFaultCount", wintypes.DWORD),
+            ("PeakWorkingSetSize", ctypes.c_size_t),
+            ("WorkingSetSize", ctypes.c_size_t),
+            ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+            ("PagefileUsage", ctypes.c_size_t),
+            ("PeakPagefileUsage", ctypes.c_size_t),
+            ("PrivateUsage", ctypes.c_size_t),
+        ]
+
+    PROCESS_QUERY_INFORMATION = 0x0400
+    PROCESS_SET_QUOTA = 0x0100
+    PROCESS_VM_READ = 0x0010
+    access = PROCESS_QUERY_INFORMATION | PROCESS_SET_QUOTA | PROCESS_VM_READ
+    kernel32 = ctypes.windll.kernel32
+    psapi = ctypes.windll.psapi
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    psapi.EnumProcesses.argtypes = [ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
+    psapi.EnumProcesses.restype = wintypes.BOOL
+    psapi.GetModuleBaseNameW.argtypes = [wintypes.HANDLE, wintypes.HMODULE, wintypes.LPWSTR, wintypes.DWORD]
+    psapi.GetModuleBaseNameW.restype = wintypes.DWORD
+    psapi.GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD]
+    psapi.GetProcessMemoryInfo.restype = wintypes.BOOL
+    psapi.EmptyWorkingSet.argtypes = [wintypes.HANDLE]
+    psapi.EmptyWorkingSet.restype = wintypes.BOOL
+    own_pid = os.getpid()
+    excluded = set(exclude_pids or ())
+
+    size = 2048
+    pid_list: list[int] = []
+    while True:
+        buffer = (wintypes.DWORD * size)()
+        needed = wintypes.DWORD()
+        if not psapi.EnumProcesses(ctypes.byref(buffer), ctypes.sizeof(buffer), ctypes.byref(needed)):
+            return 0, 0
+        count = int(needed.value) // ctypes.sizeof(wintypes.DWORD)
+        if count < size:
+            pid_list = [int(buffer[i]) for i in range(count)]
+            break
+        size = count + 256
+
+    trimmed = 0
+    freed_total = 0
+    for pid in pid_list:
+        if pid <= 0 or pid == own_pid or pid in excluded:
+            continue
+        handle = kernel32.OpenProcess(access, False, pid)
+        if not handle:
+            continue
+        try:
+            name_buf = ctypes.create_unicode_buffer(260)
+            psapi.GetModuleBaseNameW(handle, None, name_buf, 260)
+            if not should_trim_process(name_buf.value, pid, own_pid=own_pid, exclude_pids=excluded):
+                continue
+            counters = PROCESS_MEMORY_COUNTERS_EX()
+            counters.cb = ctypes.sizeof(PROCESS_MEMORY_COUNTERS_EX)
+            if not psapi.GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb):
+                continue
+            before = int(counters.WorkingSetSize)
+            if before < min_working_set_bytes:
+                continue
+            if not psapi.EmptyWorkingSet(handle):
+                continue
+            after = before
+            after_counters = PROCESS_MEMORY_COUNTERS_EX()
+            after_counters.cb = ctypes.sizeof(PROCESS_MEMORY_COUNTERS_EX)
+            if psapi.GetProcessMemoryInfo(handle, ctypes.byref(after_counters), after_counters.cb):
+                after = int(after_counters.WorkingSetSize)
+            trimmed += 1
+            freed_total += max(0, before - after)
+        except (AttributeError, OSError, ValueError):
+            continue
+        finally:
+            kernel32.CloseHandle(handle)
+    return trimmed, freed_total
+
+
 def describe_cleanup(notes: list[str]) -> str:
     if not notes:
         return (

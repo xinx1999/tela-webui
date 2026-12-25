@@ -1798,7 +1798,10 @@ class JobManager:
                     and snapshot.physical_available_bytes < pre_clean_floor
                 ):
                     before_clean = snapshot
-                    notes = auto_cleanup_for_memory(settings)
+                    notes = auto_cleanup_for_memory(
+                        settings,
+                        exclude_pids={int(job["pid"])} if job.get("pid") else None,
+                    )
                     if notes:
                         refreshed = memory_guard.host_memory_snapshot(budget)
                         if refreshed is not None:
@@ -1829,7 +1832,10 @@ class JobManager:
             if not cleanup_done:
                 cleanup_done = True
                 if memory_guard.auto_cleanup_enabled(settings.get("ram_auto_clean", True)):
-                    notes = auto_cleanup_for_memory(settings)
+                    notes = auto_cleanup_for_memory(
+                        settings,
+                        exclude_pids={int(job["pid"])} if job.get("pid") else None,
+                    )
                     if notes:
                         with self.lock:
                             self._append_log(job, memory_guard.describe_cleanup(notes))
@@ -1917,7 +1923,10 @@ class JobManager:
         def cleanup_notes() -> list[str]:
             if not memory_guard.auto_cleanup_enabled(settings.get("ram_auto_clean", True)):
                 return []
-            return auto_cleanup_for_memory(settings)
+            return auto_cleanup_for_memory(
+                settings,
+                exclude_pids={int(job["pid"])} if job.get("pid") else None,
+            )
 
         while not stop_event.is_set():
             if sampling_done is not None and not decode_cleaned:
@@ -3765,13 +3774,20 @@ class App:
 _SPILL_RUN_RE = re.compile(r"^run_(\d+)_")
 
 
-def auto_cleanup_for_memory(settings: dict[str, Any]) -> list[str]:
+def auto_cleanup_for_memory(
+    settings: dict[str, Any],
+    *,
+    exclude_pids: set[int] | None = None,
+) -> list[str]:
     """Best-effort, reversible cleanup when host headroom is below the line.
 
-    Never kills user processes or deletes outputs.  It only releases what
-    the WebUI and its helper runtimes hold: Python garbage and own working
-    set, stale spill folders left by dead renders, and models loaded inside
-    local LLM servers (Ollama / LM Studio), which reload on next use.
+    Never kills user processes or deletes outputs.  It releases what the WebUI
+    and helper runtimes hold plus PC-manager style working-set trimming of
+    other user processes: Python garbage and own working set, idle working
+    sets of other non-critical apps (browser/Electron/etc., never ``tela.exe``,
+    system-critical processes or the active render PID), stale spill folders
+    left by dead renders, and models loaded inside local LLM servers
+    (Ollama / LM Studio), which reload on next use.
     The optional ``tela serve`` daemon is intentionally left untouched so its
     warm weights/cache stay resident while it is enabled.
     Set ``TELA_WEBUI_RAM_AUTO_CLEAN=0`` to disable.
@@ -3782,6 +3798,15 @@ def auto_cleanup_for_memory(settings: dict[str, Any]) -> list[str]:
     gc.collect()
     if memory_guard.trim_process_working_set():
         notes.append("已修整 WebUI 工作集")
+    try:
+        trimmed, freed = memory_guard.trim_other_processes_working_set(exclude_pids)
+    except Exception as error:  # noqa: BLE001 - cleanup must never fail the job
+        notes.append(f"整理其它程序内存失败：{error}")
+    else:
+        if trimmed > 0:
+            notes.append(
+                f"已整理其它程序内存：{trimmed} 个进程，释放约 {memory_guard.mib_text(freed)}"
+            )
     try:
         removed = cleanup_orphan_spill_dirs(settings)
     except Exception as error:  # noqa: BLE001 - cleanup must never fail the job

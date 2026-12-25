@@ -362,16 +362,53 @@ class LocalLlmVramTests(unittest.TestCase):
             "webui.server.cleanup_orphan_spill_dirs", return_value=[]
         ) as cleanup, patch(
             "webui.server.memory_guard.trim_process_working_set", return_value=True
-        ) as trim:
+        ) as trim, patch(
+            "webui.server.memory_guard.trim_other_processes_working_set",
+            return_value=(0, 0),
+        ) as trim_others:
             with patch.dict("os.environ", {"TELA_WEBUI_RAM_AUTO_CLEAN": "1"}):
                 self.assertEqual(auto_cleanup_for_memory({"ram_auto_clean": False}), [])
                 unload.assert_not_called()
                 cleanup.assert_not_called()
                 trim.assert_not_called()
+                trim_others.assert_not_called()
                 notes = auto_cleanup_for_memory({"ram_auto_clean": True})
             self.assertEqual(notes, ["已修整 WebUI 工作集"])
             unload.assert_called_once()
             cleanup.assert_called_once()
+            trim_others.assert_called_once()
+
+    def test_auto_cleanup_trims_other_processes_like_pc_manager(self) -> None:
+        from webui.server import auto_cleanup_for_memory
+
+        gib = 1 << 30
+        with patch(
+            "webui.server.unload_local_llms", return_value={"unloaded_count": 0}
+        ), patch(
+            "webui.server.cleanup_orphan_spill_dirs", return_value=[]
+        ), patch(
+            "webui.server.memory_guard.trim_process_working_set", return_value=False
+        ), patch(
+            "webui.server.memory_guard.trim_other_processes_working_set",
+            return_value=(3, int(0.5 * gib)),
+        ) as trim_others, patch.dict("os.environ", {"TELA_WEBUI_RAM_AUTO_CLEAN": "1"}):
+            notes = auto_cleanup_for_memory({"ram_auto_clean": True}, exclude_pids={1234})
+        trim_others.assert_called_once_with({1234})
+        self.assertIn("已整理其它程序内存：3 个进程，释放约 512 MiB", notes)
+
+    def test_should_trim_process_skips_system_and_tela(self) -> None:
+        from webui.engine import memory_guard
+
+        self.assertFalse(memory_guard.should_trim_process("System", 4))
+        self.assertFalse(memory_guard.should_trim_process("dwm.exe", 100))
+        self.assertFalse(memory_guard.should_trim_process("explorer.exe", 101))
+        self.assertFalse(memory_guard.should_trim_process("tela.exe", 102))
+        self.assertFalse(memory_guard.should_trim_process("tela-serve.exe", 103))
+        self.assertFalse(memory_guard.should_trim_process("chrome.exe", 200, own_pid=200))
+        self.assertFalse(memory_guard.should_trim_process("chrome.exe", 201, exclude_pids={201}))
+        self.assertFalse(memory_guard.should_trim_process("", 202))
+        self.assertTrue(memory_guard.should_trim_process("chrome.exe", 203))
+        self.assertTrue(memory_guard.should_trim_process("WorkBuddyAI-app.exe", 204))
 
     def test_auto_cleanup_leaves_tela_serve_untouched(self) -> None:
         from webui.server import auto_cleanup_for_memory
