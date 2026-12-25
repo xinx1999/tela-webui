@@ -24,6 +24,7 @@ from webui.workspaces.prompt_skills import (
     CRAFT_ISSUE_KEYS,
     DIALOGUE_ISSUE_KEYS,
     FRAME_ALIGNMENT_MISSING_KEYS,
+    PHASE_ISSUE_KEYS,
     SCHEMA_ISSUE_KEYS,
     TIMELINE_ISSUE_KEYS,
     PromptContext,
@@ -379,6 +380,12 @@ _AI_META_LEAK_PATTERN = re.compile(
 
 _AI_SENTENCE_SPLIT_PATTERN = re.compile(r"(?<=[.!?。！？])\s+")
 
+_AI_NEGATIVE_CLAUSE_PATTERN = re.compile(
+    r"不要|禁止|避免|不得|切勿|别(?:要|让|把)?|"
+    r"\b(?:do\s+not|don't|never|avoid|refrain\s+from|without)\b",
+    re.IGNORECASE,
+)
+
 _AI_REFERENCE_WORKFLOWS = frozenset({"character", "reference"})
 
 def split_ai_prompt_beats(value: Any) -> list[str]:
@@ -709,6 +716,21 @@ def _ai_craft_issues(
     return [item for item in issues if item]
 
 
+def _ai_phase_issues(
+    text: str,
+    messages: dict[str, str] | None = None,
+) -> list[str]:
+    """Flag negative-constraint pileups that should be positive phase boundaries."""
+    messages = REGISTRY.issue_messages() if messages is None else messages
+    if not (PHASE_ISSUE_KEYS & messages.keys()):
+        return []
+    count = len(_AI_NEGATIVE_CLAUSE_PATTERN.findall(text))
+    if count < 3:
+        return []
+    issue = _issue(messages, "negative_constraint_pileup", count=count)
+    return [issue] if issue else []
+
+
 def _ai_frame_alignment_instruction(
     *,
     language: str,
@@ -967,6 +989,12 @@ def ai_prompt_validation_issues(
         issues.extend(
             f"{prefix}：{issue}" if prefix else issue
             for issue in craft_issues
+            if issue
+        )
+        phase_issues = _ai_phase_issues(beat, messages)
+        issues.extend(
+            f"{prefix}：{issue}" if prefix else issue
+            for issue in phase_issues
             if issue
         )
     if mode == "optimize" and source_names:

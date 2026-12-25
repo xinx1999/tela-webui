@@ -133,6 +133,7 @@ ISSUE_MESSAGE_KEYS = frozenset(
         "visual_tier_mixed",
         "meta_prompt_leak",
         "soundscape_duplication",
+        "negative_constraint_pileup",
     }
 )
 CRAFT_ISSUE_KEYS = frozenset(
@@ -146,6 +147,7 @@ CRAFT_ISSUE_KEYS = frozenset(
         "soundscape_duplication",
     }
 )
+PHASE_ISSUE_KEYS = frozenset({"negative_constraint_pileup"})
 TIMELINE_ISSUE_KEYS = frozenset(
     key for key in ISSUE_MESSAGE_KEYS if key.startswith("timeline_")
 )
