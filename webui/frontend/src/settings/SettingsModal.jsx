@@ -111,21 +111,16 @@ function ServeSection({ settings, draft, setDraft }) {
   );
 }
 
-// Mirrors Tela-H3-Studio compute_safe_vram_gb: leave room for Windows
-// desktop / browser composition plus a safety cushion instead of recommending
-// the card's full VRAM.
+// Hardware-scaled auto rule (mirrors vram_guard.compute_safe_vram_gb):
+// reserve 1 GB for desktop/system, give the rest to Tela (8G -> 7gb, 16G -> 15gb).
 function computeSafeVramGb(totalGb, freeGb = 0) {
   if (!(totalGb > 0)) return 0;
-  let desktopReserve = 1.1;
-  let safetyPad = 0.4;
-  if (totalGb >= 28) { desktopReserve = 3.2; safetyPad = 0.8; }
-  else if (totalGb >= 20) { desktopReserve = 2.8; safetyPad = 0.8; }
-  else if (totalGb >= 14) { desktopReserve = 2.2; safetyPad = 0.8; }
-  else if (totalGb >= 9.5) { desktopReserve = 1.8; safetyPad = 0.6; }
-  else if (totalGb > 7) { desktopReserve = 1.2; safetyPad = 0.5; }
-  const idleAvail = Math.max(3.5, totalGb - desktopReserve);
-  const usable = freeGb > 0 && freeGb >= totalGb * 0.45 ? Math.min(idleAvail, freeGb) : idleAvail;
-  return Math.max(3.5, Math.round((usable - safetyPad) * 10) / 10);
+  const idleAvail = Math.max(3.5, totalGb - 1);
+  const jitterBand = Math.max(0.8, idleAvail * 0.2);
+  if (freeGb > 0 && freeGb >= totalGb * 0.45 && freeGb < idleAvail - jitterBand) {
+    return Math.max(3.5, Math.round((freeGb - 0.4) * 10) / 10);
+  }
+  return Math.round(idleAvail * 10) / 10;
 }
 
 function recommendedBudget(gpu) {
@@ -133,8 +128,12 @@ function recommendedBudget(gpu) {
   const totalGb = gpu.vram_total_mb / 1024;
   const freeGb = gpu.vram_free_mb ? gpu.vram_free_mb / 1024 : 0;
   const safe = computeSafeVramGb(totalGb, freeGb);
-  const floor = Math.max(4, Math.floor(safe));
-  return `${floor}gb`;
+  if (totalGb <= 7) {
+    return safe >= 4.5 ? "4600mb" : `${Math.max(4, Math.floor(safe + 0.5))}gb`;
+  }
+  const rounded = Math.max(4, Math.floor(safe + 0.5));
+  const capped = Math.min(rounded, Math.max(4, Math.floor(totalGb - 0.5)));
+  return `${capped}gb`;
 }
 
 function PathPicker({ kind, extensions, initial, onPick, onClose }) {
@@ -511,12 +510,12 @@ export function SettingsModal({ settings, system, models, onClose, onSaved, onOp
                   aria-describedby={budgetTooHigh ? `${vramId}-warning` : undefined}
                   onChange={(e) => setDraft({ ...draft, vram_budget: e.target.value })}
                 >
-                  <option value="">{t("自动（按安全线护航）")}</option>
+                  <option value="">{t("自动（按显卡推荐 {v}）", { v: recommended || "…" })}</option>
                   {vramOptionValues.map((gb) => <option key={gb} value={`${gb}gb`}>{gb} GB</option>)}
                 </Select>
                 {recommended ? (
                   <small className="budget-hint">
-                    {t("{total} GB 显存，建议安全线 {gb} GB（扣除桌面占用与安全余量）", { total: selectedVramGb, gb: recommendedGb })}
+                    {t("{total} GB 显存，推荐预算 {gb} GB（已预留约 1 GB 给桌面与系统）", { total: selectedVramGb, gb: recommendedGb })}
                     {draft.vram_budget !== recommended ? (
                       <button type="button" className="budget-apply" onClick={() => setDraft({ ...draft, vram_budget: recommended })}>{t("应用")}</button>
                     ) : null}
@@ -528,7 +527,7 @@ export function SettingsModal({ settings, system, models, onClose, onSaved, onOp
                   </small>
                 ) : null}
                 <small>
-                  {t("「自动」会按所选显卡的实时显存扣除桌面占用后注入安全线；显存不超过 13.5 GB 时自动关闭编解码预载并启用 QKV 分块。")}
+                  {t("「自动」按显卡总显存预留约 1 GB 给桌面与系统，其余交给 Tela 规划（8 GB→7 GB、16 GB→15 GB），遇到其它程序大量占显存时自动下调；显存不超过 13.5 GB 时自动关闭编解码预载并启用 QKV 分块。")}
                 </small>
               </div>
               <div>

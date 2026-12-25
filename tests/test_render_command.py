@@ -249,7 +249,10 @@ class RenderCommandTests(unittest.TestCase):
         )
         self.assertEqual(diagnosis["code"], "host_ram")
         self.assertIn("一键重试", diagnosis["hint"])
-        self.assertIn("调低", diagnosis["hint"])
+        # New Tela enforces require_host_ram before decode; advice must point at
+        # freeing physical RAM / raising VRAM budget, never lowering ram budget.
+        self.assertIn("显存预算", diagnosis["hint"])
+        self.assertNotIn("调低到", diagnosis["hint"])
 
         with patch("webui.server.read_json", return_value={"ram_budget": ""}):
             migrated = SettingsStore()

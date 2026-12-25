@@ -209,11 +209,11 @@ class ApiEndpointTests(unittest.TestCase):
                     "/api/system/memory?mode=t2va&frames=73&width=736&height=1312&vram_budget=",
                 ) as response:
                     vram_payload = json.loads(response.read().decode("utf-8"))
-            self.assertEqual(vram_payload["effective"]["vram_budget"], "6gb")
+            self.assertEqual(vram_payload["effective"]["vram_budget"], "7gb")
             self.assertEqual(vram_payload["effective"]["vram_budget_source"], "auto_safe")
             self.assertEqual(vram_payload["effective"]["preload_codecs"], "off")
             self.assertTrue(vram_payload["vram"]["low_vram"])
-            self.assertEqual(vram_payload["vram"]["safe_gb"], 6.3)
+            self.assertEqual(vram_payload["vram"]["safe_gb"], 7.0)
         finally:
             server.shutdown()
             server.server_close()

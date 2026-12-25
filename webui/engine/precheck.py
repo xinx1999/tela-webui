@@ -561,6 +561,48 @@ def precheck_render_payload(
                 add("error", "window_frames_too_big",
                     f"单个窗口不能超过约 22 秒（{H3_MAX_SINGLE_PASS_FRAMES} 帧）。",
                     "清空窗口参数（自动）", {"window_frames": "", "window_overlap": ""})
+    elif mode != "image" and not storyboard_active:
+        # Short clips with `||` beats: Tela drops trailing beats whenever the
+        # actual/auto context windows are fewer than the number of segments.
+        beat_count = count_prompt_window_beats(prompt)
+        if beat_count >= 2:
+            sug_frames, sug_overlap = compute_window_for_beats(frames_value, beat_count)
+            sug_patch = {"window_frames": str(sug_frames), "window_overlap": str(sug_overlap)}
+            raw_frames = str(payload.get("window_frames") or "").strip()
+            raw_overlap = str(payload.get("window_overlap") or "").strip()
+            frames_auto = raw_frames in {"", "0"}
+            overlap_auto = raw_overlap in {"", "0"}
+            if frames_auto != overlap_auto:
+                add("error", "window_half_filled",
+                    "分窗需要将窗口帧数与窗口重叠同时留空，或同时填写手动值。",
+                    "清空窗口参数（自动）", {"window_frames": "", "window_overlap": ""})
+            elif frames_auto:
+                add("warning", "short_video_beats_auto_window",
+                    f"提示词含 {beat_count} 段 ||，但窗口帧数留空：Tela 会按显存预算自动决定窗口数，"
+                    "若自动窗口数少于段数，末尾几段提示词/台词会被丢弃。"
+                    f"想逐段对应可设窗口 {sug_frames} 帧 / 重叠 {sug_overlap} 帧；"
+                    "若想单窗口整段生成，请去掉提示词中的 || 并将显存预算设为 7gb/8gb。",
+                    f"设为 {sug_frames} 帧/窗匹配 {beat_count} 段", sug_patch)
+            else:
+                try:
+                    wf_value = int(raw_frames)
+                    wo_value = int(raw_overlap)
+                except ValueError:
+                    wf_value, wo_value = 0, 0
+                if wf_value and wo_value >= wf_value:
+                    add("error", "window_overlap_too_big", "窗口重叠必须小于窗口帧数。",
+                        "清空窗口参数（自动）", {"window_frames": "", "window_overlap": ""})
+                elif wf_value > 0 and wo_value > 0:
+                    actual_windows = count_h3_windows(frames_value, wf_value, wo_value)
+                    if actual_windows != beat_count:
+                        drop_note = (
+                            f"Tela 会直接丢弃后 {beat_count - actual_windows} 段提示词/台词。"
+                            if actual_windows < beat_count
+                            else "超出的窗口会重复使用最后一段提示词。"
+                        )
+                        add("error", "window_beats_mismatch",
+                            f"提示词有 {beat_count} 段 ||，但当前手动分窗会生成 {actual_windows} 个窗口：{drop_note}",
+                            f"窗口设为 {sug_frames}/{sug_overlap}", sug_patch)
 
     # --- Composable guidance / SLG engine constraints (tela 0.5.26) ---
     guidance_raw = str(payload.get("guidance") or "").strip().lower()

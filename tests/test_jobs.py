@@ -926,3 +926,85 @@ class SpillCleanupTests(unittest.TestCase):
     def test_no_spill_dir_returns_empty(self) -> None:
         with patch.dict("os.environ", {"TELA_CACHE": str(Path(self.temporary.name) / "missing")}):
             self.assertEqual(cleanup_orphan_spill_dirs({"spill_dir": ""}), [])
+
+
+class RenderHostMemoryWatchTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        self.settings = MemorySettings({
+            "models_dir": str(self.root / "models"),
+            "output_dir": str(self.root / "output"),
+            "offline": True,
+        })
+        self.manager = JobManager(self.settings, jobs_file=self.root / "jobs.json")
+        self.job = {"id": "watch-job", "log_path": str(self.root / "watch.log")}
+        self.need = int(0.56 * (1 << 30))
+
+    def tearDown(self) -> None:
+        self.manager.shutdown()
+        self.temporary.cleanup()
+
+    def _snapshot(self, headroom_gib: float):
+        from webui.engine import memory_guard
+
+        gib = 1 << 30
+        return memory_guard.HostMemory(
+            physical_total_bytes=int(15.8 * gib),
+            physical_available_bytes=int(2.0 * gib),
+            commit_limit_bytes=int(90 * gib),
+            commit_available_bytes=int(78 * gib),
+            reserve_bytes=int(1.97 * gib),
+            headroom_bytes=int(headroom_gib * gib),
+            budget_bytes=None,
+        )
+
+    def test_low_headroom_triggers_cleanup_and_recovery_log(self) -> None:
+        stop = threading.Event()
+        snapshots = [self._snapshot(0.34), self._snapshot(2.5)]
+        with patch("webui.server.memory_guard.host_memory_snapshot", side_effect=snapshots), \
+                patch("webui.server.auto_cleanup_for_memory", return_value=["卸载本地 LLM 模型 1 个"]):
+            thread = threading.Thread(
+                target=self.manager._watch_render_host_memory,
+                args=(self.job, self.settings.snapshot(), {"command": []}, self.need, stop),
+                kwargs={"interval": 0.01},
+            )
+            thread.start()
+            deadline = time.monotonic() + 3.0
+            text = ""
+            while time.monotonic() < deadline:
+                log = Path(self.job["log_path"])
+                if log.is_file():
+                    text = log.read_text(encoding="utf-8", errors="replace")
+                    if "恢复至" in text:
+                        break
+                time.sleep(0.02)
+            stop.set()
+            thread.join(timeout=3.0)
+        self.assertIn("已自动清理", text)
+        self.assertIn("卸载本地 LLM 模型 1 个", text)
+        self.assertIn("恢复至", text)
+
+    def test_unrecoverable_low_headroom_logs_early_warning(self) -> None:
+        stop = threading.Event()
+        with patch("webui.server.memory_guard.host_memory_snapshot", return_value=self._snapshot(0.34)), \
+                patch("webui.server.auto_cleanup_for_memory", return_value=[]):
+            thread = threading.Thread(
+                target=self.manager._watch_render_host_memory,
+                args=(self.job, self.settings.snapshot(), {"command": []}, self.need, stop),
+                kwargs={"interval": 0.01},
+            )
+            thread.start()
+            deadline = time.monotonic() + 3.0
+            text = ""
+            while time.monotonic() < deadline:
+                log = Path(self.job["log_path"])
+                if log.is_file():
+                    text = log.read_text(encoding="utf-8", errors="replace")
+                    if "警告" in text:
+                        break
+                time.sleep(0.02)
+            stop.set()
+            thread.join(timeout=3.0)
+        self.assertIn("[mem] 警告", text)
+        self.assertIn("解码阶段失败", text)

@@ -134,6 +134,7 @@ from webui.base.core import (
 from webui.workspaces.ai_prompts import (
     call_ai_chat,
     fetch_ai_models,
+    scan_ai_models,
     clean_ai_prompt,
     ai_prompt_section_names,
     requested_ai_segment_count,
@@ -1835,6 +1836,75 @@ class JobManager:
                     return True
                 time.sleep(0.25)
 
+    def _watch_render_host_memory(
+        self,
+        job: dict[str, Any],
+        settings: dict[str, Any],
+        stage: dict[str, Any],
+        need: int,
+        stop_event: threading.Event,
+        *,
+        interval: float = 15.0,
+    ) -> None:
+        """Watch host headroom while Tela samples; warn/clean before decode fails.
+
+        Newer Tela builds enforce ``os::require_host_ram()`` right before VAE
+        decode, but Tela itself keeps large weights/streaming buffers resident
+        in host RAM during sampling.  The pre-launch check cannot see that
+        drop, so poll at a low frequency: if headroom falls below the decode
+        safety line, try the existing reversible cleanup once and log a clear
+        early warning so the user can free physical memory before sampling ends.
+        """
+        required = memory_guard.required_headroom_bytes(need)
+        budget = ""
+        stage_command = stage.get("command") or []
+        if "--ram-budget" in stage_command:
+            index = stage_command.index("--ram-budget")
+            if index + 1 < len(stage_command):
+                budget = str(stage_command[index + 1])
+        warned = False
+        cleaned = False
+        while not stop_event.wait(interval):
+            snapshot = memory_guard.host_memory_snapshot(budget)
+            if snapshot is None:
+                return
+            if snapshot.headroom_bytes >= required:
+                continue
+            notes: list[str] = []
+            if not cleaned:
+                cleaned = True
+                if memory_guard.auto_cleanup_enabled(settings.get("ram_auto_clean", True)):
+                    notes = auto_cleanup_for_memory(settings)
+                    if notes:
+                        refreshed = memory_guard.host_memory_snapshot(budget)
+                        if refreshed is not None:
+                            snapshot = refreshed
+                        if snapshot.headroom_bytes >= required:
+                            with self.lock:
+                                self._append_log(
+                                    job,
+                                    "[mem] 采样期间内存余量一度低于解码安全线，已自动清理："
+                                    + "；".join(notes)
+                                    + f"。当前余量恢复至 {memory_guard.gib_text(snapshot.headroom_bytes)}，"
+                                    "可继续解码。",
+                                )
+                                self._emit_progress(job, force=True)
+                            return
+            if warned:
+                continue
+            warned = True
+            suffix = ("已自动清理：" + "；".join(notes) + "。") if notes else ""
+            with self.lock:
+                self._append_log(
+                    job,
+                    "[mem] 警告：渲染过程中主机内存余量降至 "
+                    f"{memory_guard.gib_text(snapshot.headroom_bytes)}，低于解码安全线 "
+                    f"{memory_guard.mib_text(required)}（解码需 {memory_guard.mib_text(need)}）。"
+                    f"{suffix}Tela 采样结束后可能在 VAE 解码阶段失败；"
+                    "请立即关闭浏览器、本地 LLM 等占内存程序释放物理内存。",
+                )
+                self._emit_progress(job, force=True)
+
     def _run_tela_stage(
         self,
         job: dict[str, Any],
@@ -1925,6 +1995,15 @@ class JobManager:
         return_code = 1
         output_error = ""
         canceled = False
+        memory_need = memory_guard.decode_need_bytes_for_job(job.get("params") or {})
+        memory_stop = threading.Event()
+        if memory_need > 0:
+            threading.Thread(
+                target=self._watch_render_host_memory,
+                args=(job, settings, stage, memory_need, memory_stop),
+                name="tela-host-memory-watch",
+                daemon=True,
+            ).start()
         try:
             if process.stdout is not None:
                 reader = process.stdout
@@ -1943,6 +2022,7 @@ class JobManager:
                 except OSError as error:
                     output_error = str(error)
         finally:
+            memory_stop.set()
             try:
                 if process.stdout is not None:
                     process.stdout.close()
@@ -3049,6 +3129,14 @@ class App:
                 "model": candidate["ai_model"],
                 "latency_ms": latency,
             }
+
+    def scan_ai_models(self, payload: dict[str, Any]) -> dict[str, Any]:
+        fallback = self.settings.snapshot()
+        try:
+            candidate = _ai_settings_from_payload(payload, fallback)
+        except ApiError:
+            candidate = fallback
+        return scan_ai_models(candidate)
 
     def list_ai_models(self, payload: dict[str, Any]) -> dict[str, Any]:
         fallback = self.settings.snapshot()

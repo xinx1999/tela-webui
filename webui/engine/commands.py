@@ -954,10 +954,53 @@ def _plan_long_video_windows(
 ) -> tuple[str, str, str, str, list[str]]:
     """Validate / auto-plan long-video windowing; returns updated fields + warnings."""
     warnings: list[str] = []
-    if mode == "image" or storyboard or frames <= H3_MAX_SINGLE_PASS_FRAMES:
+    if mode == "image" or storyboard:
         return window_frames, window_overlap, window_rope, window_blend, warnings
 
     beat_count = count_prompt_window_beats(prompt)
+    if frames <= H3_MAX_SINGLE_PASS_FRAMES:
+        # Short clips are usually single-pass, but Tela still auto-windows when
+        # single-pass activations exceed the effective --vram-budget.  Tela maps
+        # `||` beats to context windows and drops trailing beats when there are
+        # more beats than windows, so guard that explicitly here.
+        if beat_count >= 2:
+            suggested_frames, suggested_overlap = compute_window_for_beats(
+                frames, beat_count
+            )
+            frames_auto = window_frames in {"", "0"}
+            overlap_auto = window_overlap in {"", "0"}
+            if frames_auto != overlap_auto:
+                raise ApiError(
+                    "分窗需要将“窗口帧数”和“窗口重叠”同时留空，或同时填写手动值。"
+                )
+            if frames_auto:
+                warnings.append(
+                    f"提示词含 {beat_count} 段 ||，但窗口帧数留空：Tela 会按显存预算自动决定窗口数，"
+                    "若自动窗口数少于段数，末尾几段提示词/台词会被直接丢弃。"
+                    f"想逐段一一对应请把窗口帧数设为 {suggested_frames}、重叠设为 {suggested_overlap}；"
+                    "若想单窗口整段生成，请去掉提示词中的 ||，并把显存预算设为 7gb/8gb。"
+                )
+            else:
+                window_frames_value = int(window_frames)
+                window_overlap_value = int(window_overlap)
+                if window_overlap_value >= window_frames_value:
+                    raise ApiError("窗口重叠必须小于窗口帧数。")
+                actual_windows = count_h3_windows(
+                    frames, window_frames_value, window_overlap_value
+                )
+                if actual_windows != beat_count:
+                    detail = (
+                        f"Tela 会直接丢弃后 {beat_count - actual_windows} 段提示词/台词。"
+                        if actual_windows < beat_count
+                        else "超出的窗口会重复使用最后一段提示词。"
+                    )
+                    raise ApiError(
+                        f"提示词有 {beat_count} 段 ||，但当前手动分窗会生成 {actual_windows} 个窗口："
+                        f"{detail}建议窗口帧数设为 {suggested_frames}、重叠设为 {suggested_overlap}，"
+                        "或去掉提示词中的 || 按整段提示词渲染。"
+                    )
+        return window_frames, window_overlap, window_rope, window_blend, warnings
+
     recommended_beats = recommend_long_video_beats(frames)
     if beat_count < 2:
         raise ApiError(

@@ -1,11 +1,11 @@
-"""Auto VRAM safety line mirroring Tela-H3-Studio.
+"""Hardware-scaled auto VRAM budget and low-VRAM flag policy.
 
-``vram-budget = auto`` leaves the budget to the engine by default.  On small
-to mid GPUs that lets Tela plan around the card's full VRAM, so the desktop
-compositor's share can trigger WDDM eviction or OOM near the end of sampling.
-This module derives a conservative safety line from the selected GPU's real
-total/free memory (same formula as Studio) and, on low-VRAM cards (<=13.5 GB),
-recommends disabling codec preloading so the VAE codecs stay out of VRAM.
+When ``vram_budget`` is blank / ``auto``, this module derives a budget from the
+selected GPU's total VRAM by reserving ~1 GB for the desktop and OS (8 GB ->
+7gb, 16 GB -> 15gb), scaling down only when another compute workload holds a
+large share of VRAM.  On low-VRAM cards (<=13.5 GB) it also recommends
+disabling codec preloading and enabling QKV chunking so VAE codecs stay out
+of the way.
 
 All probing is cached for a few seconds and degrades to ``None`` when
 ``nvidia-smi`` is unavailable, in which case auto simply passes no cap.
@@ -126,10 +126,19 @@ def gpu_memory_snapshot(
 
 
 def compute_safe_vram_gb(total_gb: float, free_gb: float = 0.0) -> float:
-    """Safe VRAM ceiling after desktop reserve and safety cushion.
+    """Auto VRAM budget scaled to the card: total VRAM minus 1 GB reserve.
 
-    Mirrors ``studio/compilers/solver_guards.py:compute_safe_vram_gb`` so the
-    SettingsModal recommendation and the actual injected flag agree.
+    Simple hardware-scaled rule (shared verbatim with SettingsModal's
+    ``computeSafeVramGb`` so recommendation and injected flag always agree):
+    8 GB -> 7gb, 12 GB -> 11gb, 16 GB -> 15gb, 24 GB -> 23gb.  Tela treats
+    ``--vram-budget`` as an activation planning budget and offloads weights
+    itself, so reserving ~1 GB for the desktop/compositor gives Tela enough
+    single-pass headroom while avoiding WDDM contention.
+
+    Ordinary desktop/browser VRAM churn (already excluded from ``free``) must
+    not push the budget down a second time; only pull down when free VRAM drops
+    well below the 1 GB-reserved target because another compute workload (such
+    as a local LLM) is actively holding memory.
     """
     try:
         total = float(total_gb or 0.0)
@@ -138,24 +147,11 @@ def compute_safe_vram_gb(total_gb: float, free_gb: float = 0.0) -> float:
         return 0.0
     if total <= 0:
         return 0.0
-    if total >= 28.0:
-        desktop_reserve, safety_pad = 3.2, 0.8
-    elif total >= 20.0:
-        desktop_reserve, safety_pad = 2.8, 0.8
-    elif total >= 14.0:
-        desktop_reserve, safety_pad = 2.2, 0.8
-    elif total >= 9.5:
-        desktop_reserve, safety_pad = 1.8, 0.6
-    elif total > 7.0:
-        desktop_reserve, safety_pad = 1.2, 0.5
-    else:
-        desktop_reserve, safety_pad = 1.1, 0.4
-    idle_avail = max(3.5, total - desktop_reserve)
-    if free > 0 and free >= total * 0.45:
-        usable = min(idle_avail, free)
-    else:
-        usable = idle_avail
-    return round(max(3.5, usable - safety_pad), 1)
+    idle_avail = max(3.5, total - 1.0)
+    jitter_band = max(0.8, idle_avail * 0.2)
+    if free > 0 and free >= total * 0.45 and free < idle_avail - jitter_band:
+        return round(max(3.5, free - 0.4), 1)
+    return round(idle_avail, 1)
 
 
 def format_vram_budget_gb(safe_gb: float, total_gb: float) -> str:
@@ -172,7 +168,9 @@ def format_vram_budget_gb(safe_gb: float, total_gb: float) -> str:
         if safe >= 4.5:
             return "4600mb"
         return f"{max(4, int(math.floor(safe + 1e-6)))}gb"
-    cap_gb = max(4, int(math.floor(safe + 1e-6)))
+    # Round to the nearest whole GB rather than flooring: flooring turns 5.9
+    # into "5gb" and throws away nearly a whole GiB of planning budget.
+    cap_gb = max(4, int(math.floor(safe + 0.5)))
     if total > 0:
         cap_gb = min(cap_gb, max(4, int(math.floor(total - 0.5))))
     return f"{cap_gb}gb"
