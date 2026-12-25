@@ -1597,12 +1597,12 @@ def build_render_command(
         raise ApiError("CFG 应在 0 到 20 之间。")
     if seed < -1 or seed > 4294967295:
         raise ApiError("种子应为 -1 或 0 到 4294967295。")
-    # 故事板每镜自带 cfg / prompt_neg（写入 storyboard.json），不能用顶层负向提示词
-    # 去套每镜；这里按镜校验，顶层校验只覆盖单次渲染。
+    # 故事板每镜自带 cfg / prompt_neg（写入 storyboard.json）；--shots 模式下
+    # 顶层负向提示词不会传给 Tela，因此必须逐镜校验，顶层校验只覆盖单次渲染。
     if storyboard:
         for index, shot in enumerate(storyboard, 1):
             shot_cfg = shot.get("cfg", cfg)
-            if shot_cfg > 1.0 and not shot.get("prompt_neg") and not negative_prompt:
+            if shot_cfg > 1.0 and not shot.get("prompt_neg"):
                 raise ApiError(
                     f"第 {index} 镜 CFG 大于 1.0 时必须填写该镜负向提示词（Tela 要求）。"
                 )

@@ -767,6 +767,43 @@ class RenderCommandTests(unittest.TestCase):
                 missing_neg, self.settings, self.output_dir / "bad.mp4"
             )
 
+    def test_storyboard_cfg_guard_ignores_top_level_negative_prompt(self) -> None:
+        """--shots never forwards top-level negative_prompt, so it cannot satisfy
+        the per-shot CFG > 1.0 requirement."""
+        base = {
+            "mode": "t2va",
+            "prompt": "shot1 || shot2",
+            "negative_prompt": "blurry",
+            "checkpoint": str(self.checkpoint),
+            "width": 1280,
+            "height": 736,
+            "frames": 240,
+            "sampler": "euler",
+            "steps": 25,
+            "cfg": 4.5,
+        }
+        missing_neg = {
+            **base,
+            "storyboard": [
+                {"prompt": "shot1", "seconds": 5, "prompt_neg": "blurry"},
+                {"prompt": "shot2", "seconds": 5, "cfg": 2.5},
+            ],
+        }
+        with self.assertRaisesRegex(ApiError, "第 2 镜"):
+            build_render_command(
+                missing_neg, self.settings, self.output_dir / "bad.mp4"
+            )
+        with_neg = {
+            **base,
+            "storyboard": [
+                {"prompt": "shot1", "seconds": 5, "prompt_neg": "blurry"},
+                {"prompt": "shot2", "seconds": 5, "cfg": 2.5, "prompt_neg": "blurry"},
+            ],
+        }
+        build_render_command(
+            with_neg, self.settings, self.output_dir / "ok.mp4"
+        )
+
     def test_extension_uses_source_clip_and_anchor_frames(self) -> None:
         source = self.root / "previous.mp4"
         source.write_bytes(b"video")
