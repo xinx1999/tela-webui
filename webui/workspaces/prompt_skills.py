@@ -1,9 +1,10 @@
 """Declarative, file-backed prompt skills for the AI prompt assistant.
 
 Skills are Markdown files with a small YAML-like frontmatter subset. Built-in
-skills live in ``webui/skills/builtin`` and are read-only; user skills live in
-``webui/data/skills`` and may be created/edited from the WebUI. An online skill
-with the same ``id`` overrides a built-in one.
+skills live in ``webui/skills/builtin`` (organized into layer subfolders) and are
+read-only; user skills live in ``webui/data/skills`` and may be created/edited
+from the WebUI. An online skill with the same ``id`` overrides a built-in one.
+Discovery is recursive, so both directories may contain nested folders.
 """
 from __future__ import annotations
 
@@ -736,27 +737,40 @@ class SkillRegistry:
         self._skills: dict[str, Skill] = {}
         self._builtin_issue_messages: dict[str, str] | None = None
 
+    @staticmethod
+    def _iter_skill_files(directory: Path) -> list[Path]:
+        """Recursively collect Markdown skill files in deterministic order."""
+        if not directory.is_dir():
+            return []
+        try:
+            entries = [
+                entry for entry in directory.rglob("*.md") if entry.is_file()
+            ]
+        except OSError:
+            return []
+        return sorted(
+            entries,
+            key=lambda entry: entry.relative_to(directory).as_posix(),
+        )
+
     def _dir_signature(self, directory: Path) -> tuple[Any, ...]:
         if not directory.is_dir():
             return ()
         try:
             return tuple(
-                sorted(
-                    (entry.name, entry.stat().st_mtime_ns, entry.stat().st_size)
-                    for entry in directory.glob("*.md")
-                    if entry.is_file()
+                (
+                    entry.relative_to(directory).as_posix(),
+                    entry.stat().st_mtime_ns,
+                    entry.stat().st_size,
                 )
+                for entry in self._iter_skill_files(directory)
             )
         except OSError:
             return ()
 
     def _load_builtin(self) -> dict[str, Skill]:
         combined: dict[str, Skill] = {}
-        if not self.builtin_dir.is_dir():
-            return combined
-        for entry in sorted(self.builtin_dir.glob("*.md")):
-            if not entry.is_file():
-                continue
+        for entry in self._iter_skill_files(self.builtin_dir):
             try:
                 raw = entry.read_text(encoding="utf-8")
                 skill = parse_skill_doc(raw, source="builtin", path=str(entry))
@@ -769,9 +783,7 @@ class SkillRegistry:
         combined = self._load_builtin()
         if not self.user_dir.is_dir():
             return combined
-        for entry in sorted(self.user_dir.glob("*.md")):
-            if not entry.is_file():
-                continue
+        for entry in self._iter_skill_files(self.user_dir):
             try:
                 raw = entry.read_text(encoding="utf-8")
                 skill = parse_skill_doc(raw, source="user", path=str(entry))

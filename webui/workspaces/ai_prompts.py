@@ -263,6 +263,20 @@ _AI_DIALOGUE_TAG_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
+# Technical tokens that must stay in ASCII even in Chinese prompts (H3 fields,
+# retention keywords, reference tags, shot markers, timecodes, N/A, dialogue glue).
+_AI_TECHNICAL_TOKEN_PATTERN = re.compile(
+    r"<(?:Picture|Subject|Audio|Video)\s+\d+>"
+    r"|\[(?:Shot|Segment)\s+\d+\]"
+    r"|\[reference generation\]"
+    r"|\b(?:integrated_multimodal_description|overall_soundscape|non_diegetic_music|"
+    r"subject_definitions|summary|retention_analysis|detailed_description|"
+    r"fully_preserved|partially_preserved|attribute_transfer|weak_reference|"
+    r"N/A|Keyframe alignment|from)\b",
+    re.IGNORECASE,
+)
+_AI_NON_CHINESE_WORD_PATTERN = re.compile(r"[A-Za-z]{3,}")
+
 _AI_SEGMENT_COUNT_WORDS = {
     "一": 1,
     "二": 2,
@@ -470,7 +484,8 @@ def ai_output_language_ok(value: Any, language: str) -> bool:
     visible = _AI_DIALOGUE_TAG_PATTERN.sub("", text)
     if language == "en":
         return not _CJK_PATTERN.search(visible)
-    return bool(_CJK_PATTERN.search(visible))
+    prose = _AI_TECHNICAL_TOKEN_PATTERN.sub(" ", visible)
+    return bool(_CJK_PATTERN.search(prose)) and not _AI_NON_CHINESE_WORD_PATTERN.search(prose)
 
 def ai_prompt_invalid_retention_words(
     value: Any,
@@ -1016,40 +1031,31 @@ def ai_prompt_validation_issues(
 _CANVAS_MENTION_PATTERN = re.compile(r"[@＠](?:图|文)\d{1,3}(?!\d)")
 
 
-def restore_canvas_mentions(text: str, tokens: list[str], original: str = "") -> str:
+def restore_canvas_mentions(text: str, tokens: list[str]) -> str:
     """Deterministically restore canvas @mention tokens in their original order.
 
     Small models sometimes rewrite or drop @图N/@文N tokens even when the skill
-    forbids it. The backend guarantees the canvas contract so the token-to-node
-    bindings (and reference-image order) never drift.
+    forbids it. Rewrite tokens in place (rather than re-inserting by text offset)
+    so the surrounding sentence stays natural, then append any missing tokens.
     """
     ordered = [str(token) for token in dict.fromkeys(tokens or []) if str(token)][:16]
     if not ordered:
         return text
-    source = str(original or "")
-    positions: dict[str, int] = {}
-    seen: set[str] = set()
+    matches = list(_CANVAS_MENTION_PATTERN.finditer(text))
+    if not matches:
+        return f"{' '.join(ordered)} {text.strip()}".strip()
+    parts: list[str] = []
     cursor = 0
-    plain_before = 0
-    for match in _CANVAS_MENTION_PATTERN.finditer(source):
-        token = match.group(0)
-        plain_before += len(source[cursor:match.start()])
-        if token in ordered and token not in seen:
-            seen.add(token)
-            positions[token] = plain_before
+    for index, match in enumerate(matches):
+        parts.append(text[cursor:match.start()])
+        if index < len(ordered):
+            parts.append(ordered[index])
         cursor = match.end()
-    total_plain = max(1, plain_before + len(source[cursor:]))
-    cleaned = re.sub(
-        r"[ \t]{2,}", " ", _CANVAS_MENTION_PATTERN.sub(" ", text)
-    ).strip()
-    cut_from = 0
-    result = ""
-    for token in ordered:
-        cut = min(len(cleaned), int((positions.get(token, total_plain) / total_plain) * len(cleaned)))
-        segment = cleaned[cut_from:cut].strip()
-        result = f"{result}{' ' if result and segment else ''}{segment}{' ' if result or segment else ''}{token} "
-        cut_from = cut
-    return f"{result}{cleaned[cut_from:]}".replace("  ", " ").strip()
+    parts.append(text[cursor:])
+    result = "".join(parts)
+    if len(matches) < len(ordered):
+        result = f"{result.strip()} {' '.join(ordered[len(matches):])}".strip()
+    return re.sub(r"[ \t]{2,}", " ", result).strip()
 
 
 def normalize_explicit_ai_segments(value: Any, count: int | None) -> str:

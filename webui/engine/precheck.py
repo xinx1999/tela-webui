@@ -496,6 +496,28 @@ def precheck_render_payload(
         add("error", "cfg_requires_negative",
             "CFG 大于 1.0 时必须填写负向提示词（Tela 要求）。",
             "将 CFG 设为 1.0", {"cfg": 1.0, "guidance": "", "slg": ""})
+    if storyboard_active:
+        # --shots 模式下顶层负向提示词不会传给 Tela，必须逐镜检查 cfg / prompt_neg。
+        storyboard_key = "storyboard" if isinstance(payload.get("storyboard"), list) else "shots"
+        for index, shot in enumerate(raw_storyboard, 1):
+            if not isinstance(shot, dict):
+                continue
+            shot_cfg = _precheck_float(shot.get("cfg"), cfg)
+            if shot_cfg is None:
+                shot_cfg = cfg
+            if shot_cfg > 1.0 and not _precheck_clean(shot.get("prompt_neg")):
+                patched = [
+                    dict(item) if isinstance(item, dict) else item
+                    for item in raw_storyboard
+                ]
+                patched[index - 1] = {**patched[index - 1], "cfg": 1.0}
+                add(
+                    "error",
+                    "storyboard_shot_cfg_requires_negative",
+                    f"第 {index} 镜 CFG 大于 1.0 时必须填写该镜负向提示词（Tela 要求）。",
+                    f"将第 {index} 镜 CFG 设为 1.0",
+                    {storyboard_key: patched},
+                )
 
     # --- Long video windowing ---
     try:

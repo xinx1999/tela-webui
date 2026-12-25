@@ -279,8 +279,6 @@ export const FIX_PATCH_FIELD_MAP = {
   mask_invert: "maskInvert",
   mask_grow: "maskGrow",
   mask_feather: "maskFeather",
-  lora2: "lora2",
-  lora2_strength: "lora2Strength",
   lora_mode: "loraMode",
   extra_loras: "extraLoras",
   batch_count: "batchCount",

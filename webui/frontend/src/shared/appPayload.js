@@ -398,7 +398,13 @@ export function validateCreative({ settings, creative, refs, firstFrame, lastFra
     const cfg = Number(creative.cfg) || 1;
     if (steps < 1 || steps > 200) throw new Error("采样步数应在 1 到 200 之间。");
     if (cfg < 0 || cfg > 20) throw new Error("CFG 应在 0 到 20 之间。");
-    if (effectiveFrames > 5000) throw new Error("故事板总帧数过大，请控制在 5000 帧以内。");
+    if (effectiveFrames > 5000) {
+      throw new Error(
+        creative.storyboardEnabled
+          ? "故事板总帧数过大，请控制在 5000 帧以内。"
+          : "帧数过大，请控制在 5000 帧以内。"
+      );
+    }
     const hasExtendClip = Boolean(creative.extendClip.trim());
     const hasDub = Boolean(creative.dub.trim());
     if (hasExtendClip && creative.storyboardEnabled) {

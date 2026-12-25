@@ -57,6 +57,45 @@ class PromptSkillsTests(unittest.TestCase):
             self.assertEqual(parsed.constraints, skill.constraints)
             self.assertEqual(parsed.issue_messages, skill.issue_messages)
 
+    def test_builtin_skills_discovered_in_subfolders(self) -> None:
+        builtin_dir = BUILTIN_SKILLS_DIR
+        self.assertEqual(list(builtin_dir.glob("*.md")), [])
+        for skill_id, rel_path in (
+            ("base.quality", "base/quality.md"),
+            ("constraint.semantic-lock", "constraint/semantic-lock.md"),
+            ("schema.h3-video-basic.general", "schema/h3-video-basic-general.md"),
+            ("task.generate.video", "task/generate/video.md"),
+            ("task.optimize.base", "task/optimize/base.md"),
+            ("task.storyboard-split", "task/storyboard/split.md"),
+            ("repair.craft", "repair/craft.md"),
+        ):
+            skill = self.registry.get(skill_id)
+            self.assertIsNotNone(skill, skill_id)
+            self.assertEqual(
+                Path(skill.path).relative_to(builtin_dir).as_posix(),
+                rel_path,
+            )
+
+    def test_registry_cache_invalidates_when_skill_moves_folder(self) -> None:
+        builtin_dir = self.temp / "builtin"
+        builtin_dir.mkdir()
+        skill_path = builtin_dir / "custom.test.md"
+        skill_path.write_text(
+            "---\nid: custom.test\nlayer: task\npriority: 50\n---\n原始正文。\n",
+            encoding="utf-8",
+        )
+        registry = SkillRegistry(builtin_dir, self.user_dir)
+        self.assertIsNotNone(registry.get("custom.test"))
+        before_version = registry.version()
+
+        target = builtin_dir / "task" / "generate" / "custom-test.md"
+        target.parent.mkdir(parents=True)
+        skill_path.rename(target)
+        self.assertNotEqual(registry.version(), before_version)
+        moved = registry.get("custom.test")
+        self.assertIsNotNone(moved)
+        self.assertEqual(Path(moved.path).resolve(), target.resolve())
+
     def test_selection_and_constraints_by_workflow(self) -> None:
         ctx = PromptContext.from_payload(
             {
@@ -704,7 +743,44 @@ class PromptSkillsTests(unittest.TestCase):
         self.assertIn("@图1", result["prompt"])
         self.assertIn("@文1", result["prompt"])
         self.assertNotIn("@图2", result["prompt"])
+        self.assertIn("@图1 女孩撑伞缓缓回头", result["prompt"])
         self.assertLess(result["prompt"].index("@图1"), result["prompt"].index("@文1"))
+
+    def test_ai_prompt_502_message_follows_skill_issue_wording(self) -> None:
+        try:
+            from webui.support import MemorySettings
+        except ImportError:
+            from support import MemorySettings
+        from webui.base.core import ApiError
+        from webui.server import App
+        from webui.workspaces.prompt_skills import REGISTRY
+
+        REGISTRY.save_user_skill({
+            "id": "base.language",
+            "issue_messages": {"output_language_wrong": "自定义语言错误：必须用 {language_label}"},
+        })
+        try:
+            app = App.__new__(App)
+            app.settings = MemorySettings({"ai_model": "test-model"})
+            english_h3 = (
+                "integrated_multimodal_description: [Shot 1] A cat sits by a rainy window.\n\n"
+                "overall_soundscape: Steady rain and soft room tone.\n\n"
+                "non_diegetic_music: N/A"
+            )
+            with patch("webui.server.call_ai_chat", return_value=(english_h3, {}, "stop")):
+                with self.assertRaises(ApiError) as context:
+                    app.ai_prompt({
+                        "mode": "generate",
+                        "instruction": "雨夜窗边的猫",
+                        "language": "zh",
+                        "workflow": "text",
+                    })
+            self.assertEqual(context.exception.status, 502)
+            self.assertIn("未按要求输出目标语言", str(context.exception))
+            self.assertNotIn("自定义语言错误", str(context.exception))
+        finally:
+            REGISTRY.delete_user_skill("base.language")
+            REGISTRY.refresh(force=True)
 
     def test_invalid_skill_inputs_rejected(self) -> None:
         with self.assertRaises(ApiError):

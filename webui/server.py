@@ -3174,7 +3174,6 @@ class App:
                 candidate = restore_canvas_mentions(
                     candidate,
                     canvas_mention_tokens,
-                    ctx.prompt or ctx.instruction,
                 )
             if mode == "generate":
                 if explicit_segments:
@@ -3229,14 +3228,20 @@ class App:
             )
             if remaining_issues:
                 detail = "；".join(remaining_issues[:8])
-                if len(remaining_issues) == 1 and remaining_issues[0].startswith(
-                    "输出语言错误"
+                language_prefix = issue_messages.get("output_language_wrong", "").split("{", 1)[0]
+                segments_prefix = issue_messages.get("explicit_segments_mismatch", "").split("{", 1)[0]
+                if (
+                    len(remaining_issues) == 1
+                    and language_prefix
+                    and remaining_issues[0].startswith(language_prefix)
                 ):
                     message = (
                         "AI 连续两次未按要求输出目标语言，请重试或更换模型。"
                     )
-                elif len(remaining_issues) == 1 and remaining_issues[0].startswith(
-                    "没有按要求输出"
+                elif (
+                    len(remaining_issues) == 1
+                    and segments_prefix
+                    and remaining_issues[0].startswith(segments_prefix)
                 ):
                     message = (
                         f"AI 连续两次未按请求生成 {explicit_segments} 个 || 分段，"

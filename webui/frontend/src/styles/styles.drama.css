@@ -2216,6 +2216,9 @@
   font-size: 11px;
 }
 .prompt-skills-body { font-family: var(--mono, monospace); line-height: 1.5; resize: vertical; }
+.prompt-skills-advanced { margin: 10px 0; padding: 8px 0; border-top: 1px solid var(--border-soft); }
+.prompt-skills-advanced > summary { cursor: pointer; font-size: 11px; color: var(--faint); margin-bottom: 8px; }
+.prompt-skills-advanced .settings-field small { display: block; margin-top: 4px; color: var(--faint); font-size: 10px; line-height: 1.45; }
 .prompt-skills-error {
   margin: 6px 0;
   padding: 6px 8px;

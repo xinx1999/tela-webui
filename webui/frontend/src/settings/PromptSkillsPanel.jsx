@@ -19,6 +19,21 @@ function parseList(value) {
     .filter(Boolean);
 }
 
+function parseJsonObject(value, label) {
+  const raw = String(value || "").trim();
+  if (!raw) return {};
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error(`${label} 不是有效的 JSON。`);
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error(`${label} 必须是 JSON 对象。`);
+  }
+  return parsed;
+}
+
 function toDraft(skill) {
   return {
     id: skill.id,
@@ -32,6 +47,8 @@ function toDraft(skill) {
     languages: (skill.languages || []).join(", "),
     when_all: (skill.when_all || []).join(", "),
     when_any: (skill.when_any || []).join(", "),
+    constraints: JSON.stringify(skill.constraints || {}, null, 2),
+    issue_messages: JSON.stringify(skill.issue_messages || {}, null, 2),
     body: skill.body || "",
   };
 }
@@ -49,6 +66,8 @@ function newDraft() {
     languages: "",
     when_all: "",
     when_any: "",
+    constraints: "{}",
+    issue_messages: "{}",
     body: "在这里写要追加到系统提示词中的规则。",
   };
 }
@@ -108,6 +127,17 @@ export function PromptSkillsPanel({ onChanged }) {
     if (!draft) return;
     setSaving(true);
     setError("");
+    let constraints;
+    let issueMessages;
+    try {
+      constraints = parseJsonObject(draft.constraints, "技能约束");
+      issueMessages = parseJsonObject(draft.issue_messages, "校验文案");
+    } catch (parseError) {
+      setError(parseError.message);
+      toast(parseError.message, "error", 6000);
+      setSaving(false);
+      return;
+    }
     try {
       const payload = {
         id: draft.id.trim(),
@@ -121,6 +151,8 @@ export function PromptSkillsPanel({ onChanged }) {
         languages: parseList(draft.languages),
         when_all: parseList(draft.when_all),
         when_any: parseList(draft.when_any),
+        constraints,
+        issue_messages: issueMessages,
         body: draft.body,
       };
       const data = await postJson("/api/prompt/skills/save", payload);
@@ -389,6 +421,46 @@ export function PromptSkillsPanel({ onChanged }) {
                   has_explicit_segments、source_has_sections 及其 not_ 取反。
                 </small>
               </div>
+
+              <details
+                className="prompt-skills-advanced"
+                open={Boolean(error && (error.includes("技能约束") || error.includes("校验文案")))}
+              >
+                <summary>守卫约束与校验文案（JSON）</summary>
+                <div className="prompt-skills-row">
+                  <div className="settings-field">
+                    <label htmlFor="skill-constraints">约束（constraints）</label>
+                    <textarea
+                      id="skill-constraints"
+                      className="prompt-skills-body"
+                      rows={5}
+                      value={draft.constraints}
+                      onChange={(event) => update("constraints", event.target.value)}
+                      spellCheck="false"
+                    />
+                    <small>
+                      支持 max_chars、retention_tokens、required_sections、required_schema、
+                      require_sections、forbid_sections、require_nondiegetic_na、
+                      forbid_reference_tags、require_frame_alignment。
+                    </small>
+                  </div>
+                  <div className="settings-field">
+                    <label htmlFor="skill-issue-messages">校验文案（issue_messages）</label>
+                    <textarea
+                      id="skill-issue-messages"
+                      className="prompt-skills-body"
+                      rows={5}
+                      value={draft.issue_messages}
+                      onChange={(event) => update("issue_messages", event.target.value)}
+                      spellCheck="false"
+                    />
+                    <small>
+                      按 key 覆盖 Guard 报错文案，如 empty_prompt、max_chars_exceeded、
+                      output_language_wrong、timeline_duplicate_number；支持 {"{max_chars}"} 等变量。
+                    </small>
+                  </div>
+                </div>
+              </details>
 
               {error ? <div className="prompt-skills-error" role="alert">{error}</div> : null}
 

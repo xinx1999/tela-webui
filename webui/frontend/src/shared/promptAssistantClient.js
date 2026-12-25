@@ -11,40 +11,29 @@ export function extractMentionTokens(text) {
 }
 
 /**
- * 保证 AI 输出中的画布 @ 引用 token 与原文完全一致（写法、顺序、数量），
- * 并尽量保持它们在文本中的相对位置；先剥离 AI 改写过的 token，再按原骨架插回。
+ * 保证 AI 输出中的画布 @ 引用 token 与原文完全一致（写法、顺序、数量）。
+ * 原位改写（而非按字符偏移插回），避免把 token 塞进句子空缺产生「以 为参考」；
+ * 数量不足时按原顺序补到末尾。
  */
 export function protectCanvasMentions(original, optimized) {
-  const source = String(original || "");
-  const tokens = extractMentionTokens(source);
+  const tokens = extractMentionTokens(original);
   if (!tokens.length) return String(optimized || "").trim();
-
-  const markers = [];
-  let cursor = 0;
-  let plainBefore = 0;
-  for (const match of source.matchAll(MENTION_TOKEN_PATTERN)) {
-    plainBefore += source.slice(cursor, match.index).length;
-    const token = match[0];
-    if (!markers.some((item) => item.token === token)) {
-      markers.push({ token, before: plainBefore });
-    }
-    cursor = match.index + token.length;
-  }
-  const totalPlain = Math.max(1, plainBefore + source.slice(cursor).length);
-  const cleaned = String(optimized || "")
-    .replace(MENTION_TOKEN_PATTERN, " ")
-    .replace(/[ \t]{2,}/g, " ")
-    .trim();
-
-  let cutFrom = 0;
+  const text = String(optimized || "").trim();
+  const matches = [...text.matchAll(MENTION_TOKEN_PATTERN)];
+  if (!matches.length) return `${tokens.join(" ")} ${text}`.trim();
   let result = "";
-  for (const { token, before } of markers) {
-    const cut = Math.min(cleaned.length, Math.floor((before / totalPlain) * cleaned.length));
-    const segment = cleaned.slice(cutFrom, cut).trim();
-    result = `${result}${result && segment ? " " : ""}${segment}${result || segment ? " " : ""}${token} `;
-    cutFrom = cut;
+  let cursor = 0;
+  for (let index = 0; index < matches.length; index += 1) {
+    const match = matches[index];
+    result += text.slice(cursor, match.index);
+    if (index < tokens.length) result += tokens[index];
+    cursor = match.index + match[0].length;
   }
-  return `${result}${cleaned.slice(cutFrom)}`.replace(/[ \t]{2,}/g, " ").trim();
+  result += text.slice(cursor);
+  if (matches.length < tokens.length) {
+    result = `${result.trim()} ${tokens.slice(matches.length).join(" ")}`.trim();
+  }
+  return result.replace(/[ \t]{2,}/g, " ").trim();
 }
 
 export async function requestPromptAssistant(payload, { signal } = {}) {

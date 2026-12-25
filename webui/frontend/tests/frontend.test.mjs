@@ -627,5 +627,12 @@ test("canvas mention tokens survive AI rewriting in original order", () => {
   assert.ok(protectedText.indexOf("@图1") < protectedText.indexOf("@文1"));
   assert.ok(protectedText.includes("女孩撑伞缓缓回头"));
   assert.ok(protectedText.includes("冷暖对比的灯光氛围"));
+  assert.equal(
+    protectCanvasMentions("@图1 女孩回头，@文1 灯光氛围", "@图1 女孩撑伞缓缓回头，@图2 冷暖对比的灯光氛围。"),
+    "@图1 女孩撑伞缓缓回头，@文1 冷暖对比的灯光氛围。"
+  );
   assert.equal(protectCanvasMentions("雨夜女孩回头", "雨夜霓虹街头，女孩撑伞回头。"), "雨夜霓虹街头，女孩撑伞回头。");
+  const missing = protectCanvasMentions("@图1 女孩回头，@文1 灯光氛围", "雨夜霓虹街头，女孩撑伞缓缓回头。");
+  assert.deepEqual(extractMentionTokens(missing), ["@图1", "@文1"]);
+  assert.ok(!missing.includes("以 为参考"));
 });

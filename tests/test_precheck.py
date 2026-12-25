@@ -570,3 +570,25 @@ class PrecheckDecodeOffTests(unittest.TestCase):
             }
         )
         self.assertIn("decode_off_postprocess", codes)
+
+    def test_storyboard_shot_cfg_requires_per_shot_negative(self) -> None:
+        board = [
+            {"prompt": "A cat sits.", "seconds": 5, "cfg": 2.5},
+            {"prompt": "The cat jumps.", "seconds": 5, "cfg": 1.0},
+        ]
+        result = precheck_render_payload(
+            {"mode": "t2va", "prompt": "a || b", "cfg": 1.0, "storyboard": board},
+            self.settings,
+        )
+        conflict = next(
+            item for item in result["conflicts"]
+            if item["code"] == "storyboard_shot_cfg_requires_negative"
+        )
+        self.assertIn("第 1 镜", conflict["message"])
+        self.assertEqual(conflict["fix_patch"]["storyboard"][0]["cfg"], 1.0)
+        self.assertEqual(conflict["fix_patch"]["storyboard"][1]["cfg"], 1.0)
+
+        board[0]["prompt_neg"] = "blurry"
+        self.assertNotIn("storyboard_shot_cfg_requires_negative", self._codes(
+            {"mode": "t2va", "prompt": "a || b", "cfg": 1.0, "storyboard": board}
+        ))

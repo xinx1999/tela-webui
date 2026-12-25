@@ -1256,14 +1256,22 @@ class AIWorkflowComplianceTests(unittest.TestCase):
         proper = self.BASIC_PROMPT.replace(
             "A cat sits by a rainy window.",
             "一只猫坐在雨窗前，(S1) 说：<d>[Chinese]你好</d>",
-        )
+        ).replace("Steady rain and soft room tone.", "持续的雨声与室内底噪。")
         self.assertEqual(ai_prompt_validation_issues(proper, language="zh"), [])
 
         fullwidth = self.BASIC_PROMPT.replace(
             "A cat sits by a rainy window.",
             "猫（S1）说：<d>[Chinese]你好</d>",
-        )
+        ).replace("Steady rain and soft room tone.", "持续的雨声与室内底噪。")
         self.assertEqual(ai_prompt_validation_issues(fullwidth, language="zh"), [])
+
+        mixed = self.BASIC_PROMPT.replace(
+            "A cat sits by a rainy window.",
+            "16:9 widescreen，一只猫坐在雨窗前，through 00:08.000。",
+        ).replace("Steady rain and soft room tone.", "持续的雨声与室内底噪。")
+        self.assertTrue(
+            any("输出语言错误" in item for item in ai_prompt_validation_issues(mixed, language="zh"))
+        )
 
     def test_frames_generate_includes_and_requires_keyframe_alignment(self) -> None:
         messages = build_ai_prompt_messages(

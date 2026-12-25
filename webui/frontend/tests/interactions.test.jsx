@@ -586,4 +586,21 @@ describe("appPayload", () => {
       models: { checkpoints: [] },
     })).toThrow("请先填写正向提示词。");
   });
+
+  it("5000 帧上限按故事板开关给出对应文案", () => {
+    const base = {
+      settings: { tela_exists: true },
+      creative: { ...CREATIVE, prompt: "雨夜街头", checkpoint: "C:/models/a.safetensors" },
+      refs: [],
+      firstFrame: null,
+      lastFrame: null,
+      effectiveFrames: 5001,
+      models: { checkpoints: [{ path: "C:/models/a.safetensors" }] },
+    };
+    expect(() => validateCreative(base)).toThrow("帧数过大，请控制在 5000 帧以内。");
+    expect(() => validateCreative({
+      ...base,
+      creative: { ...base.creative, storyboardEnabled: true, storyboard: [{ prompt: "a", seconds: 500 }] },
+    })).toThrow("故事板总帧数过大，请控制在 5000 帧以内。");
+  });
 });
