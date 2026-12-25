@@ -1,5 +1,7 @@
 import React from "react";
 import { Select } from "../ui/Select.jsx";
+import { Icon } from "../ui/icons.jsx";
+import { useI18n } from "../i18n/i18n.jsx";
 
 function parseRows(value) {
   return String(value || "")
@@ -28,6 +30,7 @@ function serialize(rows) {
 }
 
 export function RefModPicker({ value, onChange, refmods = [], onManage }) {
+  const { t } = useI18n();
   const rows = parseRows(value);
   const available = refmods.filter((item) => item.valid);
   const names = available.map((item) => item.name);
@@ -61,20 +64,22 @@ export function RefModPicker({ value, onChange, refmods = [], onManage }) {
         <div className="refmod-picker-list">
           {rows.map((row, index) => (
             <div className="refmod-picker-row" key={`${index}-${row.name}`}>
-              <label>
-                <span>RefMod</span>
+              <label htmlFor={`refmod-name-${index}`}>
+                <span>{t("RefMod")}</span>
                 <Select
+                  id={`refmod-name-${index}`}
                   value={row.name}
                   onChange={(event) => patchRow(index, { name: event.target.value })}
                 >
-                  {!names.includes(row.name) && row.name ? <option value={row.name}>{row.name}（自定义）</option> : null}
+                  {!names.includes(row.name) && row.name ? <option value={row.name}>{t("{name}（自定义）", { name: row.name })}</option> : null}
                   {available.map((item) => <option key={item.name} value={item.name} title={item.name}>{item.label || item.name}</option>)}
-                  {!names.length && !row.name ? <option value="">暂无已安装 RefMod</option> : null}
+                  {!names.length && !row.name ? <option value="">{t("暂无已安装 RefMod")}</option> : null}
                 </Select>
               </label>
-              <label>
-                <span>渲染强度</span>
+              <label htmlFor={`refmod-strength-${index}`}>
+                <span>{t("渲染强度")}</span>
                 <input
+                  id={`refmod-strength-${index}`}
                   type="number"
                   min="0"
                   max="1"
@@ -89,13 +94,15 @@ export function RefModPicker({ value, onChange, refmods = [], onManage }) {
                   max="1"
                   step="0.05"
                   value={row.strength}
-                  title="拖动调节：1.0 完整换人 / 0.95 严格 / 0.85 均衡 / 0.6 柔和"
+                  aria-label={t("拖动调节 RefMod 渲染强度")}
+                  title={t("拖动调节：1.0 完整换人 / 0.95 严格 / 0.85 均衡 / 0.6 柔和")}
                   onChange={(event) => patchRow(index, { strength: event.target.value })}
                 />
               </label>
-              <label>
+              <label htmlFor={`refmod-copies-${index}`}>
                 <span>copies</span>
                 <input
+                  id={`refmod-copies-${index}`}
                   type="number"
                   min="1"
                   max="10"
@@ -107,10 +114,11 @@ export function RefModPicker({ value, onChange, refmods = [], onManage }) {
               <button
                 type="button"
                 className="icon-button danger-text"
-                title="移除"
+                title={t("移除")}
+                aria-label={t("移除 RefMod {name}", { name: row.name })}
                 onClick={() => onChange(serialize(rows.filter((_, current) => current !== index)))}
               >
-                ✕
+                <Icon name="close" size={14} />
               </button>
             </div>
           ))}

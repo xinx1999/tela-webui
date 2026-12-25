@@ -1,4 +1,5 @@
 import React from "react";
+import { useI18n } from "../i18n/i18n.jsx";
 
 export function PromptTemplatePicker({
   templates,
@@ -9,23 +10,24 @@ export function PromptTemplatePicker({
   language = "zh",
   onLanguageChange,
 }) {
+  const { t } = useI18n();
   if (!templates.length) return null;
   const english = language === "en";
-  const countLabel = `${templates.length} 种写法`;
-  const languageLabel = english ? "写入 English" : "写入中文";
+  const countLabel = t("{n} 种写法", { n: templates.length });
+  const languageLabel = english ? t("写入 English") : t("写入中文");
 
   return (
     <div className={`prompt-template-picker${compact ? " compact" : ""}`}>
       <div className="prompt-template-head">
         <div>
           <span className="eyebrow">PROMPT TEMPLATES</span>
-          <h3>{title}</h3>
+          <h3>{t(title)}</h3>
         </div>
         <div className="prompt-template-head-tools">
           <span>{countLabel}</span>
           <span>{languageLabel}</span>
-          <div className="prompt-template-language" role="group" aria-label="提示词语言">
-            <button type="button" className={!english ? "active" : ""} onClick={() => onLanguageChange?.("zh")}>中文</button>
+          <div className="prompt-template-language" role="group" aria-label={t("提示词语言")}>
+            <button type="button" className={!english ? "active" : ""} onClick={() => onLanguageChange?.("zh")}>{t("中文")}</button>
             <button type="button" className={english ? "active" : ""} onClick={() => onLanguageChange?.("en")}>English</button>
           </div>
         </div>
@@ -45,11 +47,11 @@ export function PromptTemplatePicker({
               )}
             </span>
             <small>{template.hint}</small>
-            <span className="prompt-template-action">替换提示词 <b aria-hidden="true">→</b></span>
+            <span className="prompt-template-action">{t("替换提示词")} <b aria-hidden="true">→</b></span>
           </button>
         ))}
       </div>
-      {hint && <p className="prompt-template-note">{hint}</p>}
+      {hint && <p className="prompt-template-note">{t(hint)}</p>}
     </div>
   );
 }

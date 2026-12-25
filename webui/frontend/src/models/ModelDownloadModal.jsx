@@ -2,11 +2,12 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { api, formatBytes, postJson, toast } from "../shared/api.js";
 import { Select } from "../ui/Select.jsx";
 import { ConfirmDialog } from "../ui/ConfirmDialog.jsx";
-import { useFocusTrap } from "../shared/useFocusTrap.js";
+import Modal from "../ui/Modal.jsx";
 import { useI18n } from "../i18n/i18n.jsx";
 
 const GROUP_ORDER = ["主模型", "文本编码器", "VAE", "LoRA", "超分"];
 const ACTIVE_STATES = new Set(["queued", "downloading", "verifying"]);
+const EMPTY_LIST = [];
 const MIRROR_OPTIONS = [
   { value: "", label: "官方源（huggingface.co）" },
   { value: "https://hf-mirror.com", label: "HF 镜像（hf-mirror.com）" },
@@ -54,7 +55,6 @@ export function ModelDownloadModal({ open, onClose, onRefresh, modelsDir = "", s
   const [mirrorSaving, setMirrorSaving] = useState(false);
   const [pendingDelete, setPendingDelete] = useState(null);
   const hadActiveRef = useRef(false);
-  const trapRef = useFocusTrap(open, onClose);
 
   const load = async () => {
     try {
@@ -156,7 +156,7 @@ export function ModelDownloadModal({ open, onClose, onRefresh, modelsDir = "", s
     }
   };
 
-  const items = data?.items || [];
+  const items = useMemo(() => data?.items || EMPTY_LIST, [data?.items]);
   const optional = data?.optional || [];
   const optionalVisible = onlyMissing ? optional.filter((item) => !item.installed) : optional;
   const extra = onlyMissing ? [] : (data?.extra || []);
@@ -235,23 +235,14 @@ export function ModelDownloadModal({ open, onClose, onRefresh, modelsDir = "", s
   const mirrorOptionsKnown = MIRROR_OPTIONS.some((item) => item.value === endpoint);
 
   return (
-    <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose?.(); }}>
-      <section
-        ref={trapRef}
-        className="modal-card model-download-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-label={t("模型下载与管理")}
-        tabIndex={-1}
-      >
-        <header className="modal-header">
-          <div>
-            <span className="eyebrow">MODELS</span>
-            <h2>{t("模型下载与管理")}</h2>
-          </div>
-          <button type="button" className="icon-button" onClick={onClose} aria-label={t("关闭")}>×</button>
-        </header>
-
+    <>
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={t("模型下载与管理")}
+      width="lg"
+      className="model-download-modal"
+    >
         <div className="model-download-toolbar">
           <div className="model-download-path-line" title={modelsDir || data?.models_dir || ""}>
             <span>{t("模型目录")}</span>
@@ -270,7 +261,7 @@ export function ModelDownloadModal({ open, onClose, onRefresh, modelsDir = "", s
               disabled={mirrorSaving}
             >
               {MIRROR_OPTIONS.map((item) => (
-                <option key={item.value || "official"} value={item.value}>{item.label}</option>
+                <option key={item.value || "official"} value={item.value}>{t(item.label)}</option>
               ))}
               {!mirrorOptionsKnown ? <option value="__custom__">{endpoint}</option> : null}
             </Select>
@@ -361,18 +352,18 @@ export function ModelDownloadModal({ open, onClose, onRefresh, modelsDir = "", s
             <button type="button" className="button secondary-button" onClick={onClose}>{t("关闭")}</button>
           </div>
         </footer>
-      </section>
+    </Modal>
       <ConfirmDialog
         open={Boolean(pendingDelete)}
-        title="删除未被项目引用的文件"
+        title={t("删除未被项目引用的文件")}
         message={pendingDelete ? t("确定把「{name}」（{size}）移入回收站吗？", { name: pendingDelete.name, size: formatBytes(pendingDelete.size) }) : ""}
         detail={pendingDelete ? t("{note} 可从系统回收站恢复。", { note: pendingDelete.note || "" }) : ""}
-        confirmLabel="确认删除"
-        cancelLabel="取消"
+        confirmLabel={t("确认删除")}
+        cancelLabel={t("取消")}
         tone="danger"
         onConfirm={confirmDeleteExtra}
         onCancel={() => setPendingDelete(null)}
       />
-    </div>
+    </>
   );
 }

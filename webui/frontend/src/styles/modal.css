@@ -1,0 +1,19 @@
+/* modal styles (split from styles.drama.css, E1) */
+
+.danger-button { color: var(--error); }
+
+
+.danger-button:hover { border-color: var(--error-45); color: var(--error); }
+
+
+
+.modal-card.prompt-skills-modal {
+  position: relative;
+  width: min(1180px, 96vw);
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+
+.modal-card.prompt-skills-modal .prompt-skills-head { padding-right: 36px; }

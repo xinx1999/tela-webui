@@ -9,6 +9,8 @@ vi.mock("../src/shared/api.js", async (importOriginal) => {
 
 import { api, postJson, toast } from "../src/shared/api.js";
 import { buildRenderPayload, validateCreative } from "../src/shared/appPayload.js";
+import App from "../src/App.jsx";
+import { useCreatorForm } from "../src/creator/useCreatorForm.js";
 import { CreatorStepReview } from "../src/creator/CreatorStepReview.jsx";
 import { PromptAssistant } from "../src/creator/PromptAssistant.jsx";
 import { DramaStudio } from "../src/drama/DramaStudio.jsx";
@@ -430,7 +432,7 @@ describe("DramaStudio", () => {
     );
   });
 
-  it("reloads projects, series and library jobs whenever the view is re-entered", async () => {
+  it("reloads projects and series on refreshKey change without local /api/jobs polling", async () => {
     mockDramaApi();
     const view = render(<DramaStudio settings={{}} refreshKey={0} />);
     await waitFor(() => {
@@ -446,9 +448,8 @@ describe("DramaStudio", () => {
         .toBe(initialProjects + 1);
       expect(api.mock.calls.filter(([path]) => path === "/api/drama/series").length)
         .toBeGreaterThanOrEqual(2);
-      expect(api.mock.calls.filter(([path]) => path === "/api/jobs").length)
-        .toBe(initialJobs + 1);
     });
+    expect(api.mock.calls.filter(([path]) => path === "/api/jobs").length).toBe(initialJobs);
   });
 });
 
@@ -850,5 +851,49 @@ describe("AI 提示词助手的技能下拉框", () => {
     const compare = view.container.querySelector(".prompt-ai-compare.has-result");
     expect(compare.querySelectorAll("textarea").length).toBe(2);
     expect(compare.querySelector(".prompt-ai-compare-actions")).toBeTruthy();
+  });
+});
+
+describe("草稿恢复条移除回归", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("旧草稿不被恢复也不回写 localStorage，hook 不再暴露草稿 API", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const preset = JSON.stringify({ creative: { prompt: "九个字的测试提示词" }, refs: [], step: 1 });
+    localStorage.setItem("tela.creator.draft", preset);
+    const setItemSpy = vi.spyOn(Storage.prototype, "setItem");
+
+    const models = { checkpoints: [], loras: [] };
+    const navigate = vi.fn();
+    const setDramaImport = vi.fn();
+    const { result } = renderHook(() => useCreatorForm({
+      settings: null,
+      models,
+      navigate,
+      setDramaImport,
+    }));
+    act(() => {
+      vi.advanceTimersByTime(500);
+    });
+
+    expect(result.current.draftInfo).toBeUndefined();
+    expect(result.current.restoreDraft).toBeUndefined();
+    expect(result.current.discardDraft).toBeUndefined();
+    expect(result.current.creative.prompt).toBe("");
+    expect(localStorage.getItem("tela.creator.draft")).toBe(preset);
+    expect(setItemSpy.mock.calls.some(([key]) => key === "tela.creator.draft")).toBe(false);
+  });
+
+  it("创作台 .view-layer 下 .main-grid 是唯一 flex 子项且无 margin-top 补偿", () => {
+    api.mockResolvedValue({});
+    const { container } = render(<App />);
+    const layer = container.querySelector(".view-layer.is-active");
+    expect(layer).toBeTruthy();
+    expect(document.querySelector(".draft-restore-bar")).toBeNull();
+    expect(layer.children).toHaveLength(1);
+    expect(layer.children[0].classList.contains("main-grid")).toBe(true);
+    expect(layer.children[0].style.marginTop).toBe("");
   });
 });

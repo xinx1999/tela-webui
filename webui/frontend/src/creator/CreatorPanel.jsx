@@ -14,16 +14,12 @@ import { UpscaleModelStep, DEFAULT_CHAINED_UPSCALE } from "./UpscalePanel.jsx";
 const PromptAssistant = lazy(() => import("./PromptAssistant.jsx").then((module) => ({ default: module.PromptAssistant })));
 const LibraryAssetPicker = lazy(() => import("../library/LibraryAssetPicker.jsx").then((module) => ({ default: module.LibraryAssetPicker })));
 import { moveItem, useDragSort } from "../shared/useDragSort.js";
-import {
-  promptFromTemplate,
-  templatesForWorkflow,
-} from "../storyboard/storyboard.js";
 import { WORKFLOWS, getWorkflow } from "../shared/workflows.js";
 import { useCreatorUploads } from "./creatorUploads.js";
 import { CreatorStepPrompt } from "./CreatorStepPrompt.jsx";
 import { CreatorStepReview } from "./CreatorStepReview.jsx";
 import { useI18n } from "../i18n/i18n.jsx";
-
+import { Icon, WorkflowIcon } from "../ui/icons.jsx";
 import {
   AUDIO_LABELS,
   DURATION_PRESETS,
@@ -32,21 +28,28 @@ import {
   WIZARD_STEPS,
   WorkflowGuide,
   durationRisk,
+  loadStoryboardModule,
   missingTemplateRequirements,
   normalizedRefKind,
   probeVideoURL,
+  stepMissingRequirements,
+  templatesForWorkflowLite,
 } from "./creatorParts.jsx";
+
+const GuideModal = lazy(() => import("../ui/Modal.jsx").then((module) => ({ default: module.Modal })));
+const HIDDEN_WORKFLOW_IDS = new Set(["extend", "dub", "edit"]);
+const RESET_UNDO_MS = 8000;
 
 export function CreatorPanel({ creative, set, resolution, alignedFrames,
   loras, setLoras, refs, setRefs, firstFrame, setFirstFrame, lastFrame, setLastFrame,
-  fileInputRef, preview, previewMeta, precheck = null, onApplyFix,
+  fileInputRef, preview, previewMeta, precheck = null, onApplyFix, onPrecheckJump,
   modelReadiness, invalidModels,
   onSubmit, submitting, jobs, onCancel,
   settings, system, models, onOpenSettings, onRamAutoCleanChange, onModeChange, onWorkflowChange,
   refmods = [], onOpenRefModManager, onUseRefmod, step = 1, setStep,
   recipes = [], onSaveRecipe, onApplyRecipe, onDeleteRecipe, onImportRecipes, loading = false,
   promptLanguage = "zh", onPromptLanguageChange, onOpenAIConfig }) {
-  const { t } = useI18n();
+  const { lang, t } = useI18n();
   const hasLive = jobs.some((j) => ["queued", "running"].includes(j.status));
   const selectedLoraList = [...loras.entries()]
     .filter(([, value]) => value.checked)
@@ -67,6 +70,13 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
   const creatorPanelRef = useRef(null);
   const [submitRect, setSubmitRect] = useState(null);
   const [uploadState, setUploadState] = useState(null);
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [stepNavNotice, setStepNavNotice] = useState(null);
+  const [resetUndo, setResetUndo] = useState(null);
+  const [errorScrollTicket, setErrorScrollTicket] = useState(0);
+  const moreMenuRef = useRef(null);
+  const resetUndoTimerRef = useRef(null);
   const uploadAbortRef = useRef(null);
   const uploadActiveRef = useRef(false);
   const activeWorkflow = getWorkflow(creative.workflow || "text");
@@ -88,8 +98,24 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
   const finalStep = showUpscale ? 4 : 5;
   const availablePromptTemplates = creative.storyboardEnabled
     ? []
-    : templatesForWorkflow(activeWorkflow.id);
+    : templatesForWorkflowLite(activeWorkflow.id, lang);
   const showPromptTemplates = availablePromptTemplates.length > 0 || showCharacter;
+  const visibleWorkflows = WORKFLOWS.filter((flow) => !flow.hidden);
+  const hiddenWorkflows = WORKFLOWS.filter((flow) => flow.hidden && HIDDEN_WORKFLOW_IDS.has(flow.id));
+  const precheckBusy = Boolean(precheck?.stale || precheck?.loading);
+  const precheckBlocking = precheck?.ok === false
+    ? Math.max(1, Number(precheck.errors?.length)
+      || (precheck.conflicts || []).filter((item) => item.severity === "error").length
+      || 1)
+    : 0;
+  const precheckWarnings = Number(precheck?.warnings?.length) || 0;
+  const localUpscaleMissing = showUpscale
+    ? [
+      !creative.upscaleSource ? t("缺超分源文件") : null,
+      !String(creative.upscaler || "").trim() ? t("缺超分模型") : null,
+    ].filter(Boolean)
+    : [];
+  const finalBlocking = precheckBlocking || localUpscaleMissing.length;
   const clearPrompt = (field, label) => {
     if (!String(creative[field] || "").trim()) return;
     set({ [field]: "" });
@@ -116,7 +142,61 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
     last_frame: Boolean(lastFrame),
   };
   const wizardSteps = showUpscale ? UPSCALE_WIZARD_STEPS : WIZARD_STEPS;
-  const goToStep = (next) => { if (typeof setStep === "function") setStep(next); };
+  const stepIssues = Object.fromEntries(wizardSteps.map((item) => [
+    item.id,
+    item.id === finalStep
+      ? (finalBlocking ? [t("× {n} 项阻塞 · 点击查看", { n: finalBlocking })] : [])
+      : stepMissingRequirements(item.id, { creative, refs, firstFrame, lastFrame }),
+  ]));
+  const currentStepMissing = stepIssues[step] || [];
+  const missingHint = currentStepMissing.length
+    ? t("步骤未完成：{reasons}", { reasons: currentStepMissing.map((reason) => t(reason)).join("、") })
+    : "";
+  const goToStep = (next, options = {}) => {
+    if (typeof setStep !== "function") return;
+    const target = Number(next);
+    if (!Number.isFinite(target) || target < 1 || target > wizardSteps.length) return;
+    if (!options.force && target > step) {
+      for (let id = step; id < target; id += 1) {
+        const reasons = stepIssues[id] || [];
+        if (reasons.length) {
+          const missingStepMeta = wizardSteps.find((item) => item.id === id);
+          setStepNavNotice({
+            stepId: id,
+            message: t("需先完成「{title}」：{reasons}", {
+              title: missingStepMeta ? t(missingStepMeta.title) : `${id}`,
+              reasons: reasons.map((reason) => t(reason)).join("、"),
+            }),
+          });
+          if (id !== step) setStep(id);
+          return;
+        }
+      }
+    }
+    setStepNavNotice(null);
+    setStep(target);
+  };
+  const handleRailStepsKeyDown = (event) => {
+    const { key } = event;
+    if (!["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "Enter", " "].includes(key)) return;
+    const currentButton = event.target?.closest?.(".wizard-step");
+    if (!currentButton) return;
+    const buttons = Array.from(event.currentTarget.querySelectorAll("button.wizard-step"));
+    const index = buttons.indexOf(currentButton);
+    if (index < 0) return;
+    if (key === "Enter" || key === " ") {
+      event.preventDefault();
+      currentButton.click();
+      return;
+    }
+    event.preventDefault();
+    let nextIndex = index;
+    if (key === "ArrowUp" || key === "ArrowLeft") nextIndex = Math.max(0, index - 1);
+    else if (key === "ArrowDown" || key === "ArrowRight") nextIndex = Math.min(buttons.length - 1, index + 1);
+    else if (key === "Home") nextIndex = 0;
+    else if (key === "End") nextIndex = buttons.length - 1;
+    buttons[nextIndex]?.focus();
+  };
   useEffect(() => {
     const normalized = normalizeMegapixels(creative.mode, creative.megapixels);
     if (normalized !== String(creative.megapixels ?? "").trim()) {
@@ -128,6 +208,32 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
       setStep(wizardSteps.length);
     }
   }, [step, wizardSteps.length, setStep]);
+  // A6：模板正文只在进入后续步骤或实际套用模板时按需加载，不进首屏静态图。
+  useEffect(() => {
+    if (step >= 2 && showPromptTemplates) loadStoryboardModule().catch(() => {});
+  }, [step, showPromptTemplates]);
+  useEffect(() => () => window.clearTimeout(resetUndoTimerRef.current), []);
+  useEffect(() => {
+    if (!moreMenuOpen) return undefined;
+    const onPointerDown = (event) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(event.target)) setMoreMenuOpen(false);
+    };
+    const onKeyDown = (event) => { if (event.key === "Escape") setMoreMenuOpen(false); };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [moreMenuOpen]);
+  useEffect(() => {
+    if (!errorScrollTicket) return;
+    const node = creatorPanelRef.current?.querySelector('[data-preflight-error="true"]');
+    if (!node) return;
+    node.scrollIntoView?.({ behavior: "smooth", block: "center" });
+    node.setAttribute("tabindex", "-1");
+    node.focus?.({ preventScroll: true });
+  }, [errorScrollTicket, step]);
   // 创作面板自身是滚动容器，绝对定位遮罩会随内容滚走；改用 fixed 覆盖它当前的可见区域。
   useEffect(() => {
     if (!submitting) {
@@ -187,8 +293,9 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
     (item) => !String(item?.description || "").trim()
   );
 
-  const buildPromptFromTemplate = (template, language, audioMode = creative.audio) => (
-    promptFromTemplate(template.id, "", {
+  const buildPromptFromTemplate = async (template, language, audioMode = creative.audio) => {
+    const { promptFromTemplate } = await loadStoryboardModule();
+    return promptFromTemplate(template.id, "", {
       frames: alignedFrames,
       seconds: alignedFrames / 24,
       hasFirstFrame: Boolean(firstFrame),
@@ -199,12 +306,12 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
       hasVideo: hasVideoReference,
       audioMode,
       language,
-    })
-  );
+    });
+  };
 
-  const applyPromptTemplate = (template) => {
+  const applyPromptTemplate = async (template) => {
     const nextAudio = template.recommended?.audio || creative.audio;
-    const nextPrompt = buildPromptFromTemplate(template, promptLanguage, nextAudio);
+    const nextPrompt = await buildPromptFromTemplate(template, promptLanguage, nextAudio);
     const appearanceNotice = "";
     appliedPromptTemplateRef.current = {
       id: template.id,
@@ -239,14 +346,14 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
     toast(`已清空原提示词并填入「${template.label}」模板：${template.hint}${audioNotice}${appearanceNotice}${refmodNotice}`, refmodNotice ? "warning" : "success", 7200);
   };
 
-  const changePromptLanguage = (nextLanguage) => {
+  const changePromptLanguage = async (nextLanguage) => {
     const applied = appliedPromptTemplateRef.current;
     if (
       applied
       && applied.language !== nextLanguage
       && creative.prompt === applied.prompt
     ) {
-      const nextPrompt = buildPromptFromTemplate(
+      const nextPrompt = await buildPromptFromTemplate(
         { id: applied.id },
         nextLanguage,
         creative.audio
@@ -266,7 +373,26 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
     onPromptLanguageChange?.(nextLanguage);
   };
 
+  const jumpToFirstError = () => {
+    if (typeof onPrecheckJump === "function") {
+      onPrecheckJump();
+      return;
+    }
+    if (step !== finalStep) goToStep(finalStep, { force: true });
+    setErrorScrollTicket((value) => value + 1);
+  };
+
   const resetAll = () => {
+    // B2：重置前快照，8 秒内可一键撤销，避免误点清空全部参数。
+    const snapshot = {
+      creative: { ...creative },
+      refs: Array.isArray(refs) ? refs.map((item) => ({ ...item })) : [],
+      firstFrame,
+      lastFrame,
+      loras: new Map([...loras.entries()].map(([path, value]) => [path, { ...value }])),
+      step,
+    };
+    window.clearTimeout(resetUndoTimerRef.current);
     set({
       mode: "t2va", workflow: "text", aspect: "16:9", megapixels: DEFAULT_VIDEO_MEGAPIXELS, frames: 209, sampler: "euler",
       steps: 8, cfg: 1, seed: -1, audio: "generate", spark: true,
@@ -305,68 +431,156 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
     setLoras(next);
     if (typeof onModeChange === "function") onModeChange("t2va");
     goToStep(1);
-    toast("创作参数已重置。");
+    setResetUndo(snapshot);
+    resetUndoTimerRef.current = window.setTimeout(() => setResetUndo(null), RESET_UNDO_MS);
+    toast(t("已重置创作参数，8 秒内可撤销。"), "success", 4000);
+  };
+
+  const undoReset = () => {
+    const snapshot = resetUndo;
+    if (!snapshot) return;
+    window.clearTimeout(resetUndoTimerRef.current);
+    set(snapshot.creative);
+    setRefs(snapshot.refs);
+    setFirstFrame(snapshot.firstFrame);
+    setLastFrame(snapshot.lastFrame);
+    setLoras(snapshot.loras);
+    if (typeof onModeChange === "function") onModeChange(snapshot.creative.mode);
+    goToStep(snapshot.step, { force: true });
+    setResetUndo(null);
+    toast(t("已撤销参数重置。"), "success", 2600);
   };
 
   return (
     <>
     <section className="panel creator-panel wizard-panel" ref={creatorPanelRef}>
-      <div className="creator-heading wizard-heading">
-        <div>
-          <span className="eyebrow">CREATE</span>
-          <h1>{t("创作主控台")}</h1>
-          <span className="creator-workflow-label">{t(activeWorkflow.title)}</span>
-        </div>
-        <div className="wizard-heading-actions">
-          <span className="wizard-progress-label">{t("步骤 {step} / {total}", { step, total: wizardSteps.length })}</span>
-          <button type="button" className="text-button" onClick={resetAll}>{t("重置参数")}</button>
-        </div>
-      </div>
-
-      <div className={`wizard-steps wizard-steps-${wizardSteps.length}`}>
-        {wizardSteps.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            className={`wizard-step${step === item.id ? " active" : ""}${step > item.id ? " done" : ""}`}
-            onClick={() => goToStep(item.id)}
-          >
-            <span className="wizard-step-index">{step > item.id ? "✓" : item.id}</span>
-            <span className="wizard-step-copy">
-              <strong>{t(item.title)}</strong>
-              <small>{t(item.hint)}</small>
+      <div className="wizard-layout">
+        <aside className="wizard-rail">
+          <div className="wizard-rail-head">
+            <div className="wizard-rail-title-row">
+              <h1>{t("创作主控台")}</h1>
+              <div className="creator-more-menu-wrap" ref={moreMenuRef}>
+                <button
+                  type="button"
+                  className="icon-button creator-more-button"
+                  aria-label={t("更多")}
+                  aria-haspopup="menu"
+                  aria-expanded={moreMenuOpen}
+                  title={t("更多")}
+                  onClick={() => setMoreMenuOpen((value) => !value)}
+                >
+                  <Icon name="more" size={16} />
+                </button>
+                {moreMenuOpen ? (
+                  <div className="creator-more-menu" role="menu" data-overlay="true">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="creator-more-item danger-text"
+                      onClick={() => { setMoreMenuOpen(false); resetAll(); }}
+                    >
+                      {t("重置全部参数")}
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+            </div>
+            <span className="wizard-rail-subtitle">
+              {t(activeWorkflow.title)} · {step}/{wizardSteps.length}
             </span>
-          </button>
-        ))}
-      </div>
+          </div>
 
-      {uploadState && (
-        <div className="upload-progress" role="status" aria-live="polite">
-          <div className="upload-progress-head">
-            <strong>
-              {uploadState.count > 1 ? t("上传中 {i}/{n}：", { i: uploadState.index, n: uploadState.count }) : t("上传中：")}
-              <span title={uploadState.name}>{uploadState.name}</span>
-            </strong>
-            <button type="button" className="mini-button" onClick={cancelUpload}>{t("取消上传")}</button>
+          <nav className="wizard-rail-nav" aria-label={t("创作步骤")}>
+            <ol className={`wizard-steps wizard-steps-${wizardSteps.length}`} onKeyDown={handleRailStepsKeyDown}>
+              {wizardSteps.map((item) => {
+                const reasons = stepIssues[item.id] || [];
+                const isDone = item.id < step && reasons.length === 0;
+                const blocked = reasons.length;
+                const blockedHint = blocked
+                  ? t("步骤未完成：{reasons}", { reasons: reasons.map((reason) => t(reason)).join("、") })
+                  : "";
+                const attention = stepNavNotice?.stepId === item.id
+                  && Boolean((stepIssues[item.id] || []).length);
+                return (
+                  <li key={item.id} className="wizard-step-item">
+                    <button
+                      type="button"
+                      className={`wizard-step${step === item.id ? " active" : ""}${isDone ? " done" : ""}${blocked ? " blocked" : ""}${attention ? " attention" : ""}`}
+                      aria-current={step === item.id ? "step" : undefined}
+                      aria-label={t(item.title)}
+                      title={blockedHint || t(item.hint)}
+                      onClick={(event) => {
+                        goToStep(item.id);
+                        event.currentTarget.focus?.({ preventScroll: true });
+                      }}
+                    >
+                      <span className="wizard-step-index" aria-hidden="true">{isDone ? "✓" : item.id}</span>
+                      <span className="wizard-step-copy">
+                        <strong>{t(item.title)}</strong>
+                        <small className="sr-only">{t(item.hint)}</small>
+                      </span>
+                      {blocked ? (
+                        <span className="wizard-step-blocked" aria-label={t("{n} 项阻塞", { n: blocked })}>{blocked}</span>
+                      ) : null}
+                    </button>
+                  </li>
+                );
+              })}
+            </ol>
+          </nav>
+          <div className="wizard-nav-live sr-only" role="status" aria-live="polite">
+            {stepNavNotice?.message || ""}
           </div>
-          <div className="upload-progress-track">
-            <div
-              className="upload-progress-fill"
-              style={{ width: `${uploadState.total ? Math.min(100, (uploadState.loaded / uploadState.total) * 100) : 0}%` }}
-            />
-          </div>
-          <div className="upload-progress-meta">
-            <span>{formatBytes(uploadState.loaded)} / {formatBytes(uploadState.size)}</span>
-            <span>{uploadState.total ? Math.min(100, Math.round((uploadState.loaded / uploadState.total) * 100)) : 0}%</span>
-          </div>
-        </div>
-      )}
+        </aside>
 
-      <div className="wizard-step-body" key={step}>
+        <div className="wizard-main">
+          {resetUndo ? (
+            <div className="reset-undo-banner" role="status" aria-live="polite">
+              <span>{t("已重置创作参数，8 秒内可撤销。")}</span>
+              <button type="button" className="mini-button accent-outline" onClick={undoReset}>{t("撤销")}</button>
+              <button type="button" className="mini-button" onClick={() => setResetUndo(null)} aria-label={t("关闭")}><Icon name="close" size={14} /></button>
+            </div>
+          ) : null}
+
+          {uploadState && (
+            <div className="upload-progress" role="status" aria-live="polite">
+              <div className="upload-progress-head">
+                <strong>
+                  {uploadState.count > 1 ? t("上传中 {i}/{n}：", { i: uploadState.index, n: uploadState.count }) : t("上传中：")}
+                  <span title={uploadState.name}>{uploadState.name}</span>
+                </strong>
+                <button type="button" className="mini-button" onClick={cancelUpload}>{t("取消上传")}</button>
+              </div>
+              <div className="upload-progress-track">
+                <div
+                  className="upload-progress-fill"
+                  style={{ width: `${uploadState.total ? Math.min(100, (uploadState.loaded / uploadState.total) * 100) : 0}%` }}
+                />
+              </div>
+              <div className="upload-progress-meta">
+                <span>{formatBytes(uploadState.loaded)} / {formatBytes(uploadState.size)}</span>
+                <span>{uploadState.total ? Math.min(100, Math.round((uploadState.loaded / uploadState.total) * 100)) : 0}%</span>
+              </div>
+            </div>
+          )}
+
+          <div className="wizard-step-body" key={step}>
         {step === 1 && (
-          <div className="wizard-pane">
+          <div className="wizard-pane wizard-pane-workflow">
+            <div className="workflow-heading-row">
+              <h2>{t("选择创作工作流")}</h2>
+              <button
+                type="button"
+                className="workflow-guide-toggle"
+                onClick={() => setGuideOpen(true)}
+                aria-haspopup="dialog"
+                aria-label={t("打开工作流指南")}
+              >
+                {t("指南")}
+              </button>
+            </div>
             <div className="workflow-grid" role="tablist" aria-label={t("创作工作流")}>
-              {WORKFLOWS.filter((flow) => !flow.hidden).map((flow) => (
+              {visibleWorkflows.map((flow) => (
                 <button
                   key={flow.id}
                   type="button"
@@ -383,7 +597,7 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
                     });
                   }}
                 >
-                  <span className="workflow-icon" aria-hidden="true">{flow.icon}</span>
+                  <span className="workflow-icon" aria-hidden="true"><WorkflowIcon name={flow.icon} size={20} /></span>
                   <span className="workflow-copy">
                     <strong>{t(flow.title)}</strong>
                     <small>{t(flow.description)}</small>
@@ -397,15 +611,37 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
               <span>{t(activeWorkflow.description)}</span>
             </div>
 
-            <WorkflowGuide workflow={activeWorkflow} />
-
-            {showStoryboard && (
-              <div className="wizard-info-card workflow-info">
-                <strong>{t("分段故事板")}</strong>
-                <span>{t("在「提示词与素材」的「分段故事板」编辑器里逐镜填写提示词、时长、承接关系、seed 与 RefMod；每镜会通过 --shots 连续渲染。")}</span>
-              </div>
-            )}
-
+            {hiddenWorkflows.length ? (
+              <details className="hidden-workflows">
+                <summary>{t("更多能力：视频续写 / 配音重制 / 局部重绘")}</summary>
+                <div className="hidden-workflows-grid">
+                  {hiddenWorkflows.map((flow) => (
+                    <button
+                      key={flow.id}
+                      type="button"
+                      className={`workflow-card compact${activeWorkflow.id === flow.id ? " active" : ""}`}
+                      aria-pressed={activeWorkflow.id === flow.id}
+                      onClick={() => {
+                        if (activeWorkflow.id === flow.id) return;
+                        if (typeof onWorkflowChange === "function") onWorkflowChange(flow.id);
+                        else set({
+                          workflow: flow.id,
+                          mode: flow.mode,
+                          storyboardEnabled: Boolean(flow.storyboard),
+                        });
+                      }}
+                    >
+                      <span className="workflow-icon" aria-hidden="true"><WorkflowIcon name={flow.icon} size={20} /></span>
+                      <span className="workflow-copy">
+                        <strong>{t(flow.title)}</strong>
+                        <small>{t(flow.description)}</small>
+                      </span>
+                      <span className="workflow-badge">{t(flow.dub || flow.edit ? "兼容" : "实验")}</span>
+                    </button>
+                  ))}
+                </div>
+              </details>
+            ) : null}
           </div>
         )}
 
@@ -537,18 +773,20 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
               </div>
 
               <div className="custom-resolution-row">
-                <label className="switch-row inline">
-                  <span><strong>{t("自定义分辨率")}</strong><small>{t("直接指定宽高，自动按 32 px 对齐。")}</small></span>
-                  <input type="checkbox" checked={creative.customRes} onChange={(e) => set({ customRes: e.target.checked })} />
+                <label className="switch-row inline" htmlFor="custom-res-toggle">
+                  <span><strong>{t("自定义分辨率")}</strong><small id="custom-res-hint">{t("直接指定宽高，自动按 32 px 对齐。")}</small></span>
+                  <input id="custom-res-toggle" type="checkbox" checked={creative.customRes}
+                    aria-describedby="custom-res-hint"
+                    onChange={(e) => set({ customRes: e.target.checked })} />
                   <span className="switch-track" />
                 </label>
                 {creative.customRes && (
                   <div className="custom-resolution-inputs">
-                    <div className="form-field compact"><label>{t("宽 (W)")}</label>
-                      <input type="number" min="64" step="32" value={creative.customWidth}
+                    <div className="form-field compact"><label htmlFor="custom-width-input">{t("宽 (W)")}</label>
+                      <input id="custom-width-input" type="number" min="64" step="32" value={creative.customWidth}
                         onChange={(e) => set({ customWidth: e.target.value })} /></div>
-                    <div className="form-field compact"><label>{t("高 (H)")}</label>
-                      <input type="number" min="64" step="32" value={creative.customHeight}
+                    <div className="form-field compact"><label htmlFor="custom-height-input">{t("高 (H)")}</label>
+                      <input id="custom-height-input" type="number" min="64" step="32" value={creative.customHeight}
                         onChange={(e) => set({ customHeight: e.target.value })} /></div>
                   </div>
                 )}
@@ -557,7 +795,7 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
               {creative.mode !== "image" && creative.storyboardEnabled && (
                 <div className="frames-row storyboard-total-row">
                   <div className="frame-length-control">
-                    <label>{t("总长度")}</label>
+                    <span className="frame-length-control-label">{t("总长度")}</span>
                     <strong className="storyboard-total-value">{alignedFrames} {t("帧")}</strong>
                   </div>
                   <div className="duration-box"><span>{t("总时长")}</span><strong>{(alignedFrames / 24).toFixed(2)} {t("秒")}</strong></div>
@@ -573,11 +811,11 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
               {creative.mode !== "image" && !creative.storyboardEnabled && (
                 <div className="frames-row">
                   <div className="frame-length-control">
-                    <label>{t("长度")}</label>
+                    <label htmlFor="creator-frames-input">{t("长度")}</label>
                     <div className="stepper">
-                      <button type="button" onClick={() => set({ frames: Math.max(5, Number(creative.frames) - 17) })}>−</button>
-                      <input value={alignedFrames} onChange={(e) => set({ frames: e.target.value })} />
-                      <button type="button" onClick={() => set({ frames: Number(creative.frames) + 17 })}>＋</button>
+                      <button type="button" aria-label={t("减少帧数")} onClick={() => set({ frames: Math.max(5, Number(creative.frames) - 17) })}>−</button>
+                      <input id="creator-frames-input" value={alignedFrames} onChange={(e) => set({ frames: e.target.value })} />
+                      <button type="button" aria-label={t("增加帧数")} onClick={() => set({ frames: Number(creative.frames) + 17 })}>＋</button>
                     </div>
                   </div>
                   <div className="duration-box"><span>{t("时长")}</span><strong>{(alignedFrames / 24).toFixed(2)} {t("秒")}</strong></div>
@@ -623,24 +861,37 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
               <div className="sampling-grid">
                 <SelectField label="采样器" value={creative.sampler} onChange={(v) => set({ sampler: v })} options={SAMPLERS} />
                 <div className="form-field compact">
-                  <label>{t("步数")}{creative.mode === "image" ? t("（默认 6）") : ""}</label>
-                  <input type="number" min="1" max="200" value={creative.steps} onChange={(e) => set({ steps: e.target.value })} />
+                  <label htmlFor="creator-steps-input">{t("步数")}{creative.mode === "image" ? t("（默认 6）") : ""}</label>
+                  <input id="creator-steps-input" type="number" min="1" max="200" value={creative.steps}
+                    aria-invalid={stepIssues[4]?.some((reason) => reason.includes("步数")) ? true : undefined}
+                    aria-describedby={stepIssues[4]?.some((reason) => reason.includes("步数")) ? "creator-steps-error" : undefined}
+                    onChange={(e) => set({ steps: e.target.value })} />
                   {creative.mode === "image" && <small>{t("6 = 内置 PDD；其他值 = 自定义调度")}</small>}
+                  {stepIssues[4]?.some((reason) => reason.includes("步数")) ? (
+                    <small id="creator-steps-error" className="field-error" role="alert">{t("步数需在 1–200 之间")}</small>
+                  ) : null}
                 </div>
-                <div className="form-field compact"><label>CFG</label>
-                  <input type="number" min="0" max="20" step="0.1" value={creative.cfg} onChange={(e) => set({ cfg: e.target.value })} /></div>
+                <div className="form-field compact"><label htmlFor="creator-cfg-input">CFG</label>
+                  <input id="creator-cfg-input" type="number" min="0" max="20" step="0.1" value={creative.cfg}
+                    aria-invalid={stepIssues[4]?.some((reason) => reason.includes("CFG")) ? true : undefined}
+                    aria-describedby={stepIssues[4]?.some((reason) => reason.includes("CFG")) ? "creator-cfg-error" : undefined}
+                    onChange={(e) => set({ cfg: e.target.value })} />
+                  {stepIssues[4]?.some((reason) => reason.includes("CFG")) ? (
+                    <small id="creator-cfg-error" className="field-error" role="alert">{t("CFG 需在 0–20 之间")}</small>
+                  ) : null}
+                </div>
                 <div className="form-field compact seed-field">
-                  <label>SEED</label>
+                  <label htmlFor="creator-seed-input">SEED</label>
                   <div className="input-with-button">
-                    <input type="number" min="-1" value={creative.seed} onChange={(e) => set({ seed: e.target.value })} />
-                    <button type="button" className="inline-icon-button" onClick={() => set({ seed: -1 })} title={t("重新随机")}>↻</button>
+                    <input id="creator-seed-input" type="number" min="-1" value={creative.seed} onChange={(e) => set({ seed: e.target.value })} />
+                    <button type="button" className="inline-icon-button" onClick={() => set({ seed: -1 })} title={t("重新随机")} aria-label={t("重新随机种子")}>↻</button>
                   </div>
                   <small>{Number(creative.seed) === -1 ? t("−1 表示每次生成随机种子") : t("固定种子，便于复现")}</small>
                 </div>
                 {activeWorkflow.mode !== "image" && !showDub && (
                   <div className="form-field compact" style={{ gridColumn: "span 2" }}>
-                    <label>{t("音频模式")}</label>
-                    <Select value={creative.audio} onChange={(e) => set({ audio: e.target.value })}>
+                    <label htmlFor="creator-audio-mode">{t("音频模式")}</label>
+                    <Select id="creator-audio-mode" value={creative.audio} onChange={(e) => set({ audio: e.target.value })}>
                       <option value="generate">{t("自动生成音频")}</option>
                       <option value="forced">{t("沿用参考音频")}</option>
                       <option value="none">{t("不生成音频")}</option>
@@ -734,6 +985,8 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
             {...{ activeWorkflow, alignedFrames, creative, effectiveStepCount, firstFrame, invalidModels, lastFrame, loading, loras, modelReadiness, models, onApplyFix, onApplyRecipe, onDeleteRecipe, onImportRecipes, onOpenSettings, onRamAutoCleanChange, onSaveRecipe, precheck, preview, previewMeta, recipes, refmods, refs, resolution, selectedLoraList, settings, showCharacter, showDub, showUpscale, system }}
           />
         )}
+          </div>
+        </div>
       </div>
 
       <div className="wizard-footer">
@@ -743,25 +996,67 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
           ) : (
             <span className="wizard-footer-hint">{t("按步骤完成配置，最后一步检查并生成。")}</span>
           )}
-          {step === finalStep ? <span className="queue-hint">{t("任务会按顺序执行，避免多个渲染同时争抢显存。")}</span> : null}
+          <span className={`wizard-footer-status${precheckBusy ? " checking" : finalBlocking ? " blocked" : " ok"}`} role="status" aria-live="polite">
+            {precheckBusy
+              ? t("检查中…")
+              : finalBlocking
+                ? (
+                  <button type="button" className="status-link" onClick={jumpToFirstError}>
+                    {t("× {n} 项阻塞 · 点击查看", { n: finalBlocking })}
+                  </button>
+                )
+                : t("✓ 可生成")}
+            {!precheckBusy && !finalBlocking && precheckWarnings > 0
+              ? <span className="status-warnings"> · {t("! {n} 项提示", { n: precheckWarnings })}</span>
+              : null}
+          </span>
+          {step < finalStep && missingHint ? (
+            <span id="wizard-next-blocked" className="wizard-footer-hint blocked-hint" role="alert">{missingHint}</span>
+          ) : step === finalStep ? (
+            <span className="queue-hint">{t("任务会按顺序执行，避免多个渲染同时争抢显存。")}</span>
+          ) : null}
         </div>
         <div className="wizard-footer-right">
           {step < finalStep ? (
-            <button type="button" className="button model-path-button" onClick={() => goToStep(step + 1)}>{t("下一步 →")}</button>
+            <button type="button" className="button model-path-button" disabled={currentStepMissing.length > 0}
+              title={missingHint || undefined}
+              aria-describedby={currentStepMissing.length ? "wizard-next-blocked" : undefined}
+              onClick={() => goToStep(step + 1)}>
+              {t("下一步 →")}
+            </button>
           ) : (
-            <button type="button" className="generate-button" onClick={onSubmit} disabled={submitting || Boolean(uploadState)} title={uploadState ? t("素材上传中，请等待完成") : undefined}>
+            <button type="button" className="generate-button"
+              onClick={finalBlocking ? jumpToFirstError : onSubmit}
+              disabled={submitting || Boolean(uploadState) || precheckBusy}
+              title={uploadState ? t("素材上传中，请等待完成") : precheckBusy ? t("检查中…") : finalBlocking ? t("查看 {n} 项问题", { n: finalBlocking }) : undefined}>
               {submitting
                 ? t("正在提交…")
-                : hasLive
-                  ? t("加入生成队列")
-                  : showUpscale
-                    ? t("开始超分")
-                    : t("开始生成")}
+                : precheckBusy
+                  ? t("检查中…")
+                  : finalBlocking
+                    ? t("先修复 {n} 项问题", { n: finalBlocking })
+                    : hasLive
+                      ? t("加入生成队列")
+                      : showUpscale
+                        ? t("开始超分")
+                        : t("开始生成")}
             </button>
           )}
         </div>
       </div>
     </section>
+    {guideOpen ? (
+      <Suspense fallback={null}>
+        <GuideModal
+          open={guideOpen}
+          onClose={() => setGuideOpen(false)}
+          title={t("{title} · 指南", { title: t(activeWorkflow.title) })}
+          width="lg"
+        >
+          <WorkflowGuide workflow={activeWorkflow} />
+        </GuideModal>
+      </Suspense>
+    ) : null}
     {submitting && submitRect
       ? createPortal(
         <div className="creator-submit-overlay" style={submitRect} role="status" aria-live="polite">
@@ -782,7 +1077,7 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
               <span className="eyebrow">{t("参考素材预览")}</span>
               <h2 title={previewRef.name}>{previewRef.name}</h2>
             </div>
-            <button type="button" className="icon-button" onClick={() => setPreviewRef(null)} aria-label={t("关闭预览")}>✕</button>
+            <button type="button" className="icon-button" onClick={() => setPreviewRef(null)} aria-label={t("关闭预览")}><Icon name="close" size={16} /></button>
           </div>
           <div className="ref-preview-modal-body">
             {previewRef.kind === "image" && previewRef.url ? (

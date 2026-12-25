@@ -1,6 +1,7 @@
 import React, { useRef, useState } from "react";
 import { toast } from "../shared/api.js";
 import { getWorkflow } from "../shared/workflows.js";
+import { useI18n } from "../i18n/i18n.jsx";
 
 const STORAGE_KEY = "tela-webui-recipes-v1";
 
@@ -54,6 +55,7 @@ function downloadRecipes(recipes) {
 }
 
 export function RecipeManager({ recipes = [], creative, loras, onSave, onApply, onDelete, onImport }) {
+  const { t } = useI18n();
   const [name, setName] = useState("");
   const importRef = useRef(null);
   const selectedLoras = [...loras.values()].filter((entry) => entry.checked).length;
@@ -106,9 +108,11 @@ export function RecipeManager({ recipes = [], creative, loras, onSave, onApply, 
             onKeyDown={(event) => { if (event.key === "Enter") save(); }}
             placeholder={`例如：${getWorkflow(creative.workflow || "text").shortTitle} · ${creative.precision?.toUpperCase() || "INT8"} ${creative.steps}步`}
           />
-          <button type="button" className="mini-button accent-outline" onClick={save}>保存当前</button>
-          <button type="button" className="mini-button" onClick={exportAll} title="导出全部配方为 JSON">导出</button>
-          <button type="button" className="mini-button" onClick={() => importRef.current?.click()} title="从 JSON 导入配方">导入</button>
+          <button type="button" className="mini-button accent-outline" onClick={save}>{t("保存当前")}</button>
+          <button type="button" className="mini-button" onClick={exportAll}
+            title={t("导出全部配方为 JSON")} aria-label={t("导出全部配方为 JSON")}>{t("导出")}</button>
+          <button type="button" className="mini-button" onClick={() => importRef.current?.click()}
+            title={t("从 JSON 导入配方")} aria-label={t("从 JSON 导入配方")}>{t("导入")}</button>
           <input
             ref={importRef}
             type="file"

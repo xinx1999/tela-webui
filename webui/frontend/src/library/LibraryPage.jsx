@@ -7,8 +7,10 @@ import { DEFAULT_PAGE_SIZE, PAGE_SIZES, Pagination } from "../ui/Pagination.jsx"
 import { ConfirmDialog } from "../ui/ConfirmDialog.jsx";
 import { useFocusTrap } from "../shared/useFocusTrap.js";
 import { comparePairForJob } from "../ui/comparePair.js";
-import { ThumbImage } from "../ui/ThumbImage.jsx";
+import Thumb from "../ui/Thumb.jsx";
 import { useI18n } from "../i18n/i18n.jsx";
+import { formatDate, formatElapsed, useLiveElapsed } from "../shared/format.js";
+import { useJobsRevision } from "../shared/jobStore.js";
 
 const CompareView = lazy(() => import("../ui/CompareView.jsx").then((module) => ({ default: module.CompareView })));
 
@@ -74,28 +76,6 @@ function readLibraryState() {
   }
 }
 
-function formatElapsed(seconds) {
-  const total = Math.max(0, Math.floor(Number(seconds) || 0));
-  if (!total) return "";
-  const hours = Math.floor(total / 3600);
-  const minutes = Math.floor((total % 3600) / 60);
-  const secs = total % 60;
-  const mm = String(minutes).padStart(2, "0");
-  const ss = String(secs).padStart(2, "0");
-  return hours > 0 ? `${hours}:${mm}:${ss}` : `${mm}:${ss}`;
-}
-
-function formatDate(value) {
-  if (!value) return "";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "";
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  const hour = String(date.getHours()).padStart(2, "0");
-  const minute = String(date.getMinutes()).padStart(2, "0");
-  return `${month}-${day} ${hour}:${minute}`;
-}
-
 function formatVideoSeconds(frames) {
   const value = Number(frames) || 0;
   if (value <= 0) return "";
@@ -127,20 +107,6 @@ const QUICK_UPSCALE_EXTENSIONS = new Set([
 function canQuickUpscale(job) {
   if (!job || job.status !== "completed" || !job.output_available || !job.output_url) return false;
   return QUICK_UPSCALE_EXTENSIONS.has(String(job.output_extension || "").toLowerCase());
-}
-
-function useLiveElapsed(job) {
-  const running = Boolean(job && job.status === "running" && job.started_epoch);
-  const [now, setNow] = useState(() => Date.now() / 1000);
-  useEffect(() => {
-    if (!running) return undefined;
-    setNow(Date.now() / 1000);
-    const timer = window.setInterval(() => setNow(Date.now() / 1000), 1000);
-    return () => window.clearInterval(timer);
-  }, [running, job?.id, job?.started_epoch]);
-  if (!job) return 0;
-  if (running) return Math.max(0, now - Number(job.started_epoch));
-  return Number(job.elapsed_s || 0);
 }
 
 function JobMeta({ job }) {
@@ -204,9 +170,9 @@ function JobThumb({ job }) {
       );
     }
     return (
-      <div className="library-placeholder">
-        <span>{t(STATUS_LABELS[job.status] || job.status)}</span>
-      </div>
+      <Thumb
+        placeholderText={`${t(STATUS_LABELS[job.status] || job.status)} · ${t("尚无成片")}`}
+      />
     );
   }
   if (isVideo(job)) {
@@ -230,18 +196,25 @@ function JobThumb({ job }) {
             }}
           />
         ) : (
-          <ThumbImage
+          <Thumb
             jobId={job.id}
-            fallbackUrl={job.output_url}
-            videoFallback
-            width={480}
+            width={240}
             alt={job.title || ""}
+            placeholderText={t("尚无成片")}
           />
         )}
       </span>
     );
   }
-  return <img src={job.output_url} alt={job.title} loading="lazy" />;
+  return (
+    <Thumb
+      jobId={job.id}
+      src={job.output_url}
+      width={240}
+      alt={job.title || ""}
+      placeholderText={t("尚无成片")}
+    />
+  );
 }
 
 function collectPrompts(job) {
@@ -383,8 +356,10 @@ function SkeletonGrid() {
   );
 }
 
-export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, onCancel, onRetry, onRefresh }) {
+export function LibraryPage({ jobs, jobsRevision: jobsRevisionProp, selectedJobId, onOpen, onReuse, onDelete, onCancel, onRetry, onRefresh }) {
   const { t } = useI18n();
+  const storeRevision = useJobsRevision();
+  const jobsRevision = jobsRevisionProp ?? storeRevision;
   const initialStateRef = useRef(null);
   if (!initialStateRef.current) initialStateRef.current = readLibraryState();
   const initialState = initialStateRef.current;
@@ -487,8 +462,8 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
     return search.toString();
   }, [page, pageSize, originFilter, filter, workflowFilter, checkpointFilter, loraFilter, statusFilter, appliedQuery, sort]);
 
-  // jobs 变化（新增、删除、重试或轮询刷新）时重新拉取当前页；
-  // 只有翻页/筛选/重试才进入加载态，后台静默刷新不闪烁。
+  // 仅在任务列表结构变化（新增/状态变化/删除/重试）时重新拉取当前页；
+  // SSE progress 帧只改 jobStore 的 progressMap，不再每帧发分页请求（P0-2）。
   const lastRequestKeyRef = useRef("");
   useEffect(() => {
     let cancelled = false;
@@ -523,7 +498,7 @@ export function LibraryPage({ jobs, selectedJobId, onOpen, onReuse, onDelete, on
     return () => {
       cancelled = true;
     };
-  }, [queryString, jobs, reloadTick]);
+  }, [queryString, jobsRevision, reloadTick]);
 
   const handleRefresh = () => {
     if (refreshing) return;

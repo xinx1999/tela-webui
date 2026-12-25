@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import { api, postJson, toast } from "../shared/api.js";
 import { Select } from "../ui/Select.jsx";
+import Modal from "../ui/Modal.jsx";
 import { useI18n } from "../i18n/i18n.jsx";
 
 const BUDGET_STEPS = [4, 6, 8, 12, 16, 24, 32];
@@ -17,8 +18,27 @@ function formatGib(value) {
   return Number.isFinite(number) ? `${number.toFixed(1)} GB` : "—";
 }
 
+function normalizeScanSummary(raw) {
+  if (!raw) return null;
+  if (typeof raw.models === "number" || typeof raw.loras === "number") {
+    return {
+      models: raw.models ?? 0,
+      loras: raw.loras ?? 0,
+      invalid: raw.invalid ?? 0,
+    };
+  }
+  return {
+    models: raw.models?.checkpoints?.length ?? 0,
+    loras: raw.models?.loras?.length ?? 0,
+    invalid: raw.invalid_models?.length ?? 0,
+  };
+}
+
 function ServeSection({ settings, draft, setDraft }) {
   const { t } = useI18n();
+  const listenId = useId();
+  const idleId = useId();
+  const apiKeyId = useId();
   const [status, setStatus] = useState(null);
   const [busy, setBusy] = useState(false);
   const running = Boolean(status?.running);
@@ -45,13 +65,13 @@ function ServeSection({ settings, draft, setDraft }) {
       <p className="serve-intro">{t("可选：启动一个常驻 Tela HTTP 服务，供 ComfyUI 等 OpenAI 兼容客户端复用热权重。WebUI 自身的创作向导仍走 tela render，功能不受影响。")}</p>
       <div className="settings-field split-field">
         <div>
-          <label>{t("监听地址")}</label>
-          <input value={draft.serve_listen} placeholder="127.0.0.1:8765" onChange={(e) => setDraft({ ...draft, serve_listen: e.target.value })} />
+          <label htmlFor={listenId}>{t("监听地址")}</label>
+          <input id={listenId} value={draft.serve_listen} placeholder="127.0.0.1:8765" onChange={(e) => setDraft({ ...draft, serve_listen: e.target.value })} />
           <small>{t("非本机地址必须设置 API Key。")}</small>
         </div>
         <div>
-          <label>{t("空闲卸载（秒）")}</label>
-          <input type="number" min="0" max="31536000" value={draft.serve_idle_unload_seconds} onChange={(e) => setDraft({ ...draft, serve_idle_unload_seconds: e.target.value })} />
+          <label htmlFor={idleId}>{t("空闲卸载（秒）")}</label>
+          <input id={idleId} type="number" min="0" max="31536000" value={draft.serve_idle_unload_seconds} onChange={(e) => setDraft({ ...draft, serve_idle_unload_seconds: e.target.value })} />
           <small>{t("0 表示常驻不卸载；空闲后自动释放显存，下次请求透明重载。")}</small>
         </div>
       </div>
@@ -71,8 +91,8 @@ function ServeSection({ settings, draft, setDraft }) {
         <span className="switch-track" />
       </label>
       <div className="settings-field">
-        <label>{t("API Key（可选）")}</label>
-        <input type="password" placeholder={settings?.serve_api_key_set ? t("已设置，留空保持不变") : t("留空则不校验")} value={draft.serve_api_key} onChange={(e) => setDraft({ ...draft, serve_api_key: e.target.value })} />
+        <label htmlFor={apiKeyId}>{t("API Key（可选）")}</label>
+        <input id={apiKeyId} type="password" placeholder={settings?.serve_api_key_set ? t("已设置，留空保持不变") : t("留空则不校验")} value={draft.serve_api_key} onChange={(e) => setDraft({ ...draft, serve_api_key: e.target.value })} />
         <small>{t("加密保存；用于 /v1/* 等接口的 Bearer 鉴权。")}</small>
       </div>
       <div className="serve-status-row">
@@ -126,10 +146,13 @@ function PathPicker({ kind, extensions, initial, onPick, onClose }) {
   const [selected, setSelected] = useState("");
   const [loading, setLoading] = useState(false);
 
-  const load = async (path) => {
+  const extensionsRef = useRef(extensions);
+  extensionsRef.current = extensions;
+
+  const load = useCallback(async (path) => {
     setLoading(true);
     try {
-      const data = await postJson("/api/browse-paths", { path, kind, extensions });
+      const data = await postJson("/api/browse-paths", { path, kind, extensions: extensionsRef.current });
       setCurrent(data.current || "");
       setParent(data.parent || "");
       setAddress(data.current || "");
@@ -140,11 +163,11 @@ function PathPicker({ kind, extensions, initial, onPick, onClose }) {
     } finally {
       setLoading(false);
     }
-  };
+  }, [kind]);
 
   useEffect(() => {
     load(initial || "");
-  }, []);
+  }, [initial, load]);
 
   const openItem = (item) => {
     if (item.kind === "directory") {
@@ -154,74 +177,75 @@ function PathPicker({ kind, extensions, initial, onPick, onClose }) {
     }
   };
 
+  const addressId = useId();
   return (
-    <div className="picker-backdrop" onClick={onClose}>
-      <div className="picker-card" onClick={(e) => e.stopPropagation()}>
-        <div className="picker-header">
-          <div>
-            <span className="eyebrow">LOCAL PATH</span>
-            <h3>{kind === "file" ? t("选择文件") : t("选择目录")}</h3>
-          </div>
-          <button type="button" className="icon-button" onClick={onClose} aria-label={t("关闭")}>✕</button>
-        </div>
-        <div className="picker-toolbar">
-          <button type="button" className="mini-button" onClick={() => load(parent)}>{t("↑ 上级")}</button>
-          <button type="button" className="mini-button" onClick={() => load("")}>{t("此电脑")}</button>
-          <input
-            value={address}
-            onChange={(e) => setAddress(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter") load(address); }}
-            spellCheck="false"
-            placeholder={t("输入路径后按回车")}
-          />
-          <button type="button" className="mini-button" onClick={() => load(address)} disabled={loading}>{t("前往")}</button>
-        </div>
-        <div className="picker-list">
-          {entries.length === 0 && !loading ? (
-            <div className="picker-empty">{t("没有可显示的项目")}</div>
-          ) : null}
-          {entries.map((item) => (
-            <button
-              type="button"
-              key={item.path}
-              className={`picker-item${selected === item.path ? " selected" : ""}`}
-              onClick={() => setSelected(item.path)}
-              onDoubleClick={() => openItem(item)}
-              title={item.path}
-            >
-              <span className="picker-icon">{item.kind === "directory" ? "▣" : "◇"}</span>
-              <span className="picker-name">{item.name}</span>
-            </button>
-          ))}
-        </div>
-        <div className="picker-footer">
-          <span className="picker-current" title={current || t("此电脑")}>{current || t("此电脑")}</span>
-          <div className="picker-actions">
-            <button type="button" className="mini-button" onClick={onClose}>{t("取消")}</button>
-            <button
-              type="button"
-              className="mini-button accent-outline"
-              onClick={() => onPick(selected || current)}
-              disabled={loading || (!selected && !current)}
-            >
-              {t("确定")}
-            </button>
-          </div>
+    <Modal
+      open
+      onClose={onClose}
+      title={kind === "file" ? t("选择文件") : t("选择目录")}
+      width="md"
+      className="picker-card"
+    >
+      <div className="picker-toolbar">
+        <button type="button" className="mini-button" onClick={() => load(parent)}>{t("↑ 上级")}</button>
+        <button type="button" className="mini-button" onClick={() => load("")}>{t("此电脑")}</button>
+        <input
+          id={addressId}
+          aria-label={t("输入路径")}
+          value={address}
+          onChange={(e) => setAddress(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter") load(address); }}
+          spellCheck="false"
+          placeholder={t("输入路径后按回车")}
+        />
+        <button type="button" className="mini-button" onClick={() => load(address)} disabled={loading}>{t("前往")}</button>
+      </div>
+      <div className="picker-list">
+        {entries.length === 0 && !loading ? (
+          <div className="picker-empty">{t("没有可显示的项目")}</div>
+        ) : null}
+        {entries.map((item) => (
+          <button
+            type="button"
+            key={item.path}
+            className={`picker-item${selected === item.path ? " selected" : ""}`}
+            onClick={() => setSelected(item.path)}
+            onDoubleClick={() => openItem(item)}
+            title={item.path}
+          >
+            <span className="picker-icon">{item.kind === "directory" ? "▣" : "◇"}</span>
+            <span className="picker-name">{item.name}</span>
+          </button>
+        ))}
+      </div>
+      <div className="picker-footer">
+        <span className="picker-current" title={current || t("此电脑")}>{current || t("此电脑")}</span>
+        <div className="picker-actions">
+          <button type="button" className="mini-button" onClick={onClose}>{t("取消")}</button>
+          <button
+            type="button"
+            className="mini-button accent-outline"
+            onClick={() => onPick(selected || current)}
+            disabled={loading || (!selected && !current)}
+          >
+            {t("确定")}
+          </button>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 }
 
 function PathRow({ label, value, onChange, kind, extensions, hint, emphasized }) {
   const { t } = useI18n();
+  const fieldId = useId();
   const [picking, setPicking] = useState(false);
   return (
     <div className={`settings-field${emphasized ? " emphasized" : ""}`}>
-      <label>{t(label)}</label>
+      <label htmlFor={fieldId}>{t(label)}</label>
       <div className="input-with-button">
-        <input value={value} onChange={(e) => onChange(e.target.value)} spellCheck="false" />
-        <button type="button" className="mini-button" onClick={() => setPicking(true)}>{t("选择")}</button>
+        <input id={fieldId} value={value} onChange={(e) => onChange(e.target.value)} spellCheck="false" />
+        <button type="button" className="mini-button" onClick={() => setPicking(true)} aria-label={t("选择{label}", { label: t(label) })}>{t("选择")}</button>
       </div>
       {hint ? <small>{typeof hint === "string" ? t(hint) : hint}</small> : null}
       {picking ? (
@@ -257,7 +281,7 @@ function TelaPullEntry({ settings, onOpen }) {
 
   return (
     <div className="settings-field">
-      <label>{t("模型下载与管理")}</label>
+      <div className="field-label">{t("模型下载与管理")}</div>
       <button type="button" className="button model-download-open" onClick={onOpen}>
         {t("打开模型管理 · 一键补齐缺失模型")}
       </button>
@@ -269,8 +293,14 @@ function TelaPullEntry({ settings, onOpen }) {
   );
 }
 
-export function SettingsModal({ settings, system, models, onClose, onSaved, onOpenModels }) {
+export function SettingsModal({ settings, system, models, onClose, onSaved, onOpenModels, scanSummary }) {
   const { t } = useI18n();
+  const deviceId = useId();
+  const vramId = useId();
+  const ramId = useId();
+  const spillId = useId();
+  const shutdownId = useId();
+  const delayId = useId();
   const [draft, setDraft] = useState({
     models_dir: settings?.models_dir || "",
     tela_path: settings?.tela_path || "",
@@ -291,10 +321,19 @@ export function SettingsModal({ settings, system, models, onClose, onSaved, onOp
     serve_use_local_models: settings?.serve_use_local_models !== false,
     serve_api_key: "",
   });
+  const baselineRef = useRef(JSON.stringify(draft));
   const [saving, setSaving] = useState(false);
   const [pickingSpill, setPickingSpill] = useState(false);
   const [memory, setMemory] = useState(null);
   const [tab, setTab] = useState("paths");
+  const [dirtyPrompt, setDirtyPrompt] = useState(false);
+  const [savedScan, setSavedScan] = useState(null);
+  const [notifyPermission, setNotifyPermission] = useState(() => (
+    typeof Notification !== "undefined" ? Notification.permission : "unsupported"
+  ));
+
+  const isDirty = JSON.stringify(draft) !== baselineRef.current;
+  const notifyDenied = notifyPermission === "denied";
 
   useEffect(() => {
     let alive = true;
@@ -307,11 +346,41 @@ export function SettingsModal({ settings, system, models, onClose, onSaved, onOp
     return () => { alive = false; };
   }, [draft.ram_budget, draft.vram_budget, draft.device]);
 
+  const requestClose = () => {
+    if (saving) return;
+    if (isDirty) setDirtyPrompt(true);
+    else onClose?.();
+  };
+
+  const toggleDesktopNotify = async (checked) => {
+    if (checked && typeof Notification !== "undefined" && Notification.requestPermission) {
+      let result;
+      try {
+        result = await Notification.requestPermission();
+      } catch {
+        result = Notification.permission;
+      }
+      setNotifyPermission(result);
+      if (result === "denied") {
+        setDraft((prev) => ({ ...prev, desktop_notify: false }));
+        return;
+      }
+    }
+    setDraft((prev) => ({ ...prev, desktop_notify: checked }));
+  };
+
   const save = async (e) => {
-    e.preventDefault();
+    e?.preventDefault?.();
+    if (saving) return;
     setSaving(true);
     try {
       const payload = await postJson("/api/settings", draft);
+      const nextBaseline = { ...draft, serve_api_key: "" };
+      baselineRef.current = JSON.stringify(nextBaseline);
+      setDraft((prev) => ({ ...prev, serve_api_key: "" }));
+      const summary = normalizeScanSummary(scanSummary || payload) || normalizeScanSummary({ models, invalid_models: [] });
+      setSavedScan(summary);
+      setDirtyPrompt(false);
       onSaved(payload);
     } catch (error) {
       toast(error.message, "error", 6500);
@@ -356,16 +425,24 @@ export function SettingsModal({ settings, system, models, onClose, onSaved, onOp
     t("主模型：{a} · LoRA：{b}", { a: models.checkpoints.length, b: models.loras.length }),
   ].join("\n");
 
+  const notifyHint = notifyPermission === "granted"
+    ? t("已允许")
+    : notifyPermission === "denied"
+      ? t("已拒绝：需在站点设置中改允许")
+      : notifyPermission === "default"
+        ? t("未询问")
+        : t("当前浏览器不支持通知");
+
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-card settings-modal" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-header">
-          <div>
-            <span className="eyebrow">CONFIGURATION</span>
-            <h2>{t("设置")}</h2>
-          </div>
-          <button type="button" className="icon-button" onClick={onClose} aria-label={t("关闭")}>✕</button>
-        </div>
+    <>
+    <Modal
+      open
+      onClose={requestClose}
+      closeDisabled={saving}
+      title={t("设置")}
+      width="md"
+      className="settings-modal"
+    >
         <div className="settings-tabs" role="tablist" aria-label={t("设置分类")}>
           {TABS.map((item) => (
             <button
@@ -404,21 +481,36 @@ export function SettingsModal({ settings, system, models, onClose, onSaved, onOp
               kind="directory"
             />
             <div className="settings-field">
-              <label>{t("使用显卡")}</label>
-              <Select value={draft.device} onChange={(e) => setDraft({ ...draft, device: e.target.value })}>
+              <label htmlFor={deviceId}>{t("使用显卡")}</label>
+              <Select id={deviceId} value={draft.device} onChange={(e) => setDraft({ ...draft, device: e.target.value })}>
                 {deviceOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </Select>
               <small>{t("多卡机器可指定渲染所用显卡。检测到的显卡见扫描摘要。")}</small>
             </div>
             <TelaPullEntry settings={settings} onOpen={onOpenModels} />
             <div className="scan-summary">{summary}</div>
+            {savedScan ? (
+              <div className="scan-summary" role="status" data-state="saved">
+                {t("已扫描到 {a} 个主模型 / {b} 个 LoRA / {c} 个不可用", {
+                  a: savedScan.models ?? 0,
+                  b: savedScan.loras ?? 0,
+                  c: savedScan.invalid ?? 0,
+                })}
+              </div>
+            ) : null}
           </div>
 
           <div className="settings-tab-panel" role="tabpanel" hidden={tab !== "memory"}>
             <div className="settings-field split-field">
               <div>
-                <label>{t("显存预算")}</label>
-                <Select value={draft.vram_budget} onChange={(e) => setDraft({ ...draft, vram_budget: e.target.value })}>
+                <label htmlFor={vramId}>{t("显存预算")}</label>
+                <Select
+                  id={vramId}
+                  value={draft.vram_budget}
+                  aria-invalid={budgetTooHigh ? "true" : undefined}
+                  aria-describedby={budgetTooHigh ? `${vramId}-warning` : undefined}
+                  onChange={(e) => setDraft({ ...draft, vram_budget: e.target.value })}
+                >
                   <option value="">{t("自动（按安全线护航）")}</option>
                   {vramOptionValues.map((gb) => <option key={gb} value={`${gb}gb`}>{gb} GB</option>)}
                 </Select>
@@ -431,7 +523,7 @@ export function SettingsModal({ settings, system, models, onClose, onSaved, onOp
                   </small>
                 ) : null}
                 {budgetTooHigh ? (
-                  <small className="budget-warning">
+                  <small id={`${vramId}-warning`} className="budget-warning">
                     {t("预算接近或超过桌面安全线")}{recommendedGb ? t("（建议不高于 {gb} GB）", { gb: recommendedGb }) : ""}{t("，浏览器/桌面占显存时可能触发换出或 OOM。")}
                   </small>
                 ) : null}
@@ -440,8 +532,8 @@ export function SettingsModal({ settings, system, models, onClose, onSaved, onOp
                 </small>
               </div>
               <div>
-                <label>{t("内存预算")}</label>
-                <Select value={draft.ram_budget} onChange={(e) => setDraft({ ...draft, ram_budget: e.target.value })}>
+                <label htmlFor={ramId}>{t("内存预算")}</label>
+                <Select id={ramId} value={draft.ram_budget} onChange={(e) => setDraft({ ...draft, ram_budget: e.target.value })}>
                   <option value="">{t("自动")}</option>
                   <option value="3gb">3 GB</option>
                   <option value="6gb">6 GB</option>
@@ -460,7 +552,7 @@ export function SettingsModal({ settings, system, models, onClose, onSaved, onOp
             </div>
             {memory?.available ? (
               <div className="settings-field memory-status">
-                <label>{t("当前主机内存（解码安全余量）")}</label>
+                <div className="field-label">{t("当前主机内存（解码安全余量）")}</div>
                 <div className="memory-status-grid">
                   <span>{t("物理内存")} {formatGib(memory.physical_total_gib)} · {t("可用")} {formatGib(memory.physical_available_gib)}</span>
                   <span>{t("提交余量")} {formatGib(memory.commit_available_gib)} / {t("上限")} {formatGib(memory.commit_limit_gib)}</span>
@@ -494,11 +586,11 @@ export function SettingsModal({ settings, system, models, onClose, onSaved, onOp
               </div>
             ) : null}
             <div className="settings-field">
-              <label>{t("显存溢出目录")}</label>
+              <label htmlFor={spillId}>{t("显存溢出目录")}</label>
               <div className="input-with-button">
-                <input value={draft.spill_dir} onChange={(e) => setDraft({ ...draft, spill_dir: e.target.value })} spellCheck="false" placeholder={t("留空自动使用输出目录下的 spill 子目录")} />
-                <button type="button" className="mini-button" onClick={() => setPickingSpill(true)}>{t("选择")}</button>
-                <button type="button" className="mini-button" onClick={() => postJson("/api/open-spill", {}).catch((err) => toast(err.message, "error"))}>{t("打开")}</button>
+                <input id={spillId} value={draft.spill_dir} onChange={(e) => setDraft({ ...draft, spill_dir: e.target.value })} spellCheck="false" placeholder={t("留空自动使用输出目录下的 spill 子目录")} />
+                <button type="button" className="mini-button" onClick={() => setPickingSpill(true)} aria-label={t("选择显存溢出目录")}>{t("选择")}</button>
+                <button type="button" className="mini-button" aria-label={t("打开显存溢出目录")} onClick={() => postJson("/api/open-spill", {}).catch((err) => toast(err.message, "error"))}>{t("打开")}</button>
               </div>
               {pickingSpill ? (
                 <PathPicker
@@ -515,8 +607,8 @@ export function SettingsModal({ settings, system, models, onClose, onSaved, onOp
           <div className="settings-tab-panel" role="tabpanel" hidden={tab !== "automation"}>
             <div className="settings-field split-field">
               <div>
-                <label>{t("任务完成后自动关机")}</label>
-                <Select value={draft.auto_shutdown} onChange={(e) => setDraft({ ...draft, auto_shutdown: e.target.value })}>
+                <label htmlFor={shutdownId}>{t("任务完成后自动关机")}</label>
+                <Select id={shutdownId} value={draft.auto_shutdown} onChange={(e) => setDraft({ ...draft, auto_shutdown: e.target.value })}>
                   <option value="">{t("关闭")}</option>
                   <option value="success">{t("仅全部成功")}</option>
                   <option value="always">{t("任意结果")}</option>
@@ -524,8 +616,9 @@ export function SettingsModal({ settings, system, models, onClose, onSaved, onOp
                 <small>{t("队列清空后执行，默认倒计时 60 秒，可在顶部横幅取消。")}</small>
               </div>
               <div>
-                <label>{t("关机倒计时（秒）")}</label>
+                <label htmlFor={delayId}>{t("关机倒计时（秒）")}</label>
                 <input
+                  id={delayId}
                   type="number"
                   min="10"
                   max="3600"
@@ -538,8 +631,17 @@ export function SettingsModal({ settings, system, models, onClose, onSaved, onOp
             </div>
             <div className="modal-switch-group">
               <label className="switch-row modal-switch">
-                <span><strong>{t("桌面通知")}</strong><small>{t("任务完成/失败时发送浏览器通知（需授予通知权限）。")}</small></span>
-                <input type="checkbox" checked={draft.desktop_notify} onChange={(e) => setDraft({ ...draft, desktop_notify: e.target.checked })} />
+                <span>
+                  <strong>{t("桌面通知")}</strong>
+                  <small>{t("任务完成/失败时发送浏览器通知（需授予通知权限）。")}</small>
+                  <small className="notify-permission" data-state={notifyPermission}>{notifyHint}</small>
+                </span>
+                <input
+                  type="checkbox"
+                  checked={draft.desktop_notify && !notifyDenied}
+                  disabled={notifyDenied}
+                  onChange={(e) => toggleDesktopNotify(e.target.checked)}
+                />
                 <span className="switch-track" />
               </label>
               <label className="switch-row modal-switch">
@@ -560,11 +662,30 @@ export function SettingsModal({ settings, system, models, onClose, onSaved, onOp
           </div>
 
           <div className="modal-actions">
-            <button type="button" className="button secondary-button" onClick={onClose}>{t("取消")}</button>
-            <button type="submit" className="button model-path-button" disabled={saving}>{saving ? t("正在扫描…") : t("保存并重新扫描")}</button>
+            <button type="button" className="button secondary-button" onClick={requestClose} disabled={saving}>{t("取消")}</button>
+            <button type="submit" className="button model-path-button" disabled={saving} aria-busy={saving}>
+              {saving ? <>{t("正在扫描…")}</> : t("保存")}
+            </button>
           </div>
         </form>
-      </div>
-    </div>
+    </Modal>
+      {dirtyPrompt ? (
+        <Modal
+          open
+          onClose={() => setDirtyPrompt(false)}
+          title={t("有未保存的修改")}
+          width="sm"
+        >
+          <div className="confirm-copy settings-dirty-copy">
+            <p className="confirm-message">{t("设置已修改，是否保存后再关闭？")}</p>
+          </div>
+          <div className="modal-actions">
+            <button type="button" className="button secondary-button" onClick={() => setDirtyPrompt(false)}>{t("继续编辑")}</button>
+            <button type="button" className="button secondary-button" onClick={() => { setDirtyPrompt(false); onClose?.(); }}>{t("放弃修改")}</button>
+            <button type="button" className="button model-path-button" disabled={saving} onClick={(e) => save(e)}>{t("保存")}</button>
+          </div>
+        </Modal>
+      ) : null}
+    </>
   );
 }

@@ -1,18 +1,20 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { useI18n } from "../i18n/i18n.jsx";
 import {
   api, postJson, toast, basename,
 } from "../shared/api.js";
 import { ConfirmDialog } from "../ui/ConfirmDialog.jsx";
 import { requestPromptAssistant } from "../shared/promptAssistantClient.js";
 import { DramaDetailPage } from "./DramaDetailPage.jsx";
+import { useDramaWatchers } from "./useDramaWatchers.js";
+import { useDramaShotSelection } from "./useDramaShotSelection.js";
+import { useDramaDialogs } from "./useDramaDialogs.js";
 import { usePagination } from "../ui/Pagination.jsx";
 import { LibraryAssetPicker } from "../library/LibraryAssetPicker.jsx";
 import {
   DRAMA_TABS,
-  batchSetShotSeconds,
   dramaModelLabel,
   dramaTotalFrames,
-  removeShotsById,
   buildAssetImagePayload,
   buildExtensionPayload,
   buildKeyframePayload,
@@ -23,7 +25,6 @@ import {
   createShot,
   dramaAssetReadiness,
   dramaJobLabel,
-  patchDramaProjectForJob,
   planDramaJobBatch,
   planDramaRender,
   projectFromExample,
@@ -50,10 +51,8 @@ import {
   parseDramaTitle,
   projectWatchers,
   readDramaTabMemory,
-  readSettingsOpen,
   rememberDramaTab,
   shotStage,
-  statusText,
 } from "./dramaParts.jsx";
 
 export function DramaStudio({
@@ -67,6 +66,7 @@ export function DramaStudio({
   onImportHandled,
   onOpenJob,
 }) {
+  const { t } = useI18n();
   const [projects, setProjects] = useState([]);
   const [, setSeriesLibrary] = useState([]);
   const seriesLibraryRef = useRef([]);
@@ -80,37 +80,16 @@ export function DramaStudio({
   const seriesSyncErrorRef = useRef("");
   const lastSeriesSyncAlertRef = useRef("");
   const lastAutosaveAlertRef = useRef("");
-  const [watchers, setWatchers] = useState([]);
   const [busy, setBusy] = useState({});
   const [preflight, setPreflight] = useState(null);
   const [renderCheck, setRenderCheck] = useState({ loading: false, issues: [] });
   const [splitCount, setSplitCount] = useState(4);
   const [aiSplitting, setAiSplitting] = useState(false);
   const [keyframing, setKeyframing] = useState(false);
-  const [newProjectOpen, setNewProjectOpen] = useState(false);
-  const [newProjectName, setNewProjectName] = useState("");
-  const [newProjectBusy, setNewProjectBusy] = useState(false);
-  const [inheritAssets, setInheritAssets] = useState(true);
-  const [inheritSource, setInheritSource] = useState(null);
-  const [assetPreview, setAssetPreview] = useState(null);
-  const [assetProgress, setAssetProgress] = useState({});
-  const [assetLibraryTarget, setAssetLibraryTarget] = useState(null);
-  const [libraryJobs, setLibraryJobs] = useState(jobs);
-  const [confirmDialog, setConfirmDialog] = useState(null);
   const [view, setView] = useState("list");
   const [activeSeries, setActiveSeries] = useState("");
-  const [newDialogMode, setNewDialogMode] = useState("series");
-  const [shotFilter, setShotFilter] = useState("all");
-  const [shotSelectMode, setShotSelectMode] = useState(false);
-  const [selectedShotIds, setSelectedShotIds] = useState([]);
-  const [batchShotSeconds, setBatchShotSeconds] = useState(5);
-  const [shotJumpValue, setShotJumpValue] = useState("");
-  const [settingsOpen, setSettingsOpen] = useState(readSettingsOpen);
   const projectRef = useRef(null);
   const tabMemoryRef = useRef(readDramaTabMemory());
-  const watchersRef = useRef([]);
-  const jobsSnapshotRef = useRef(jobs);
-  const libraryJobsRef = useRef(libraryJobs);
   const busyRef = useRef({});
   const revisionRef = useRef(0);
   const saveCountRef = useRef(0);
@@ -124,7 +103,26 @@ export function DramaStudio({
   const pageRef = useRef(null);
   const scrollMemoryRef = useRef({});
   const scrollKeyRef = useRef("");
-  const pendingShotJumpRef = useRef(0);
+
+  const { setWatchers, watchersRef, addWatchers, assetProgress, setAssetProgress } = useDramaWatchers({
+    jobs,
+    projectRef,
+    setProject,
+    setProjects,
+    setDirty,
+    handlingRef,
+    revisionRef,
+    continueQueueRef,
+  });
+
+  const dialogs = useDramaDialogs();
+  const {
+    newProjectOpen, setNewProjectOpen, newProjectName, setNewProjectName,
+    newProjectBusy, setNewProjectBusy, inheritAssets, setInheritAssets,
+    inheritSource, setInheritSource, newDialogMode, setNewDialogMode,
+    confirmDialog, setConfirmDialog, settingsOpen, setSettingsOpen,
+    assetPreview, setAssetPreview, assetLibraryTarget, setAssetLibraryTarget,
+  } = dialogs;
 
   // 角色 / 场景 / 分镜 / 续写列表分页：默认每页 20 条，切换项目自动回到第 1 页并重置为 20 条。
   const projectResetKey = project?.id || "";
@@ -134,16 +132,6 @@ export function DramaStudio({
   });
   const scenePager = usePagination(project?.scenes || EMPTY_LIST, {
     resetKey: projectResetKey,
-    sizeResetKey: projectResetKey,
-  });
-  const shotList = project?.shots || EMPTY_LIST;
-  const shotEntries = useMemo(() => {
-    const entries = shotList.map((shot, index) => ({ shot, index }));
-    if (shotFilter === "all") return entries;
-    return entries.filter((entry) => shotStage(entry.shot) === shotFilter);
-  }, [shotList, shotFilter]);
-  const shotPager = usePagination(shotEntries, {
-    resetKey: `${projectResetKey}|${shotFilter}`,
     sizeResetKey: projectResetKey,
   });
   const extensionPager = usePagination(project?.extensions || EMPTY_LIST, {
@@ -171,47 +159,14 @@ export function DramaStudio({
     return () => window.cancelAnimationFrame(frame);
   }, [scrollKey]);
 
-  // 分镜“跳到第 N 镜”：筛选切换后等列表刷新，再翻页并滚动定位。
-  useEffect(() => {
-    const target = pendingShotJumpRef.current;
-    if (!target) return;
-    const position = shotEntries.findIndex((entry) => entry.index === target - 1);
-    if (position < 0) return;
-    pendingShotJumpRef.current = 0;
-    shotPager.setPage(Math.floor(position / shotPager.pageSize) + 1);
-    window.requestAnimationFrame(() => {
-      document.getElementById(`drama-shot-${shotEntries[position].shot.id}`)?.scrollIntoView({
-        block: "center",
-        behavior: "smooth",
-      });
-    });
-  }, [shotEntries, shotPager.pageSize]);
-
-  // 切换项目时清空分镜多选与筛选。
-  useEffect(() => {
-    setSelectedShotIds([]);
-    setShotSelectMode(false);
-    setShotFilter("all");
-    setShotJumpValue("");
-  }, [projectResetKey]);
-
-  // 镜头被删除后，把已选列表里不存在的 id 清理掉。
-  useEffect(() => {
-    setSelectedShotIds((previous) => {
-      if (!previous.length) return previous;
-      const ids = new Set(shotList.map((shot) => shot.id));
-      const next = previous.filter((id) => ids.has(id));
-      return next.length === previous.length ? previous : next;
-    });
-  }, [shotList]);
-
   const handlePageScroll = (event) => {
     scrollMemoryRef.current[scrollKeyRef.current] = event.currentTarget.scrollTop;
   };
 
   const closeAssetPreview = useCallback(() => {
     setAssetPreview(null);
-  }, []);
+  }, [setAssetPreview]);
+
 
   useEffect(() => {
     const currentId = projectRef.current?.id;
@@ -219,25 +174,6 @@ export function DramaStudio({
     tabMemoryRef.current[currentId] = activeTab;
     rememberDramaTab(currentId, activeTab);
   }, [project?.id, activeTab]);
-
-  useEffect(() => {
-    watchersRef.current = watchers;
-  }, [watchers]);
-
-  useEffect(() => {
-    setLibraryJobs(Array.isArray(jobs) ? jobs : []);
-  }, [jobs]);
-
-  useEffect(() => {
-    if (!assetLibraryTarget) return undefined;
-    let cancelled = false;
-    api("/api/jobs")
-      .then((payload) => {
-        if (!cancelled) setLibraryJobs(Array.isArray(payload.jobs) ? payload.jobs : []);
-      })
-      .catch(() => {});
-    return () => { cancelled = true; };
-  }, [assetLibraryTarget]);
 
   useEffect(() => {
     dirtyRef.current = dirty;
@@ -268,6 +204,17 @@ export function DramaStudio({
       setDirty(true);
     }
   }, []);
+
+  const shotSelection = useDramaShotSelection({
+    project, projectRef, setCurrentProject, setConfirmDialog, projectResetKey,
+  });
+  const {
+    shotFilter, setShotFilter, shotSelectMode, setShotSelectMode,
+    selectedShotIds, setSelectedShotIds, batchShotSeconds, setBatchShotSeconds,
+    shotJumpValue, setShotJumpValue, pendingShotJumpRef,
+    shotEntries, shotPager, toggleSelectShot, toggleSelectCurrentPage,
+    jumpToShot, applyBatchShotSeconds, requestBatchDeleteShots,
+  } = shotSelection;
 
   const persistNow = useCallback(async (snapshot = projectRef.current, { quiet = true } = {}) => {
     if (!snapshot?.id) return null;
@@ -383,16 +330,9 @@ export function DramaStudio({
     }
   }, []);
 
-  // 每次进入短剧页都重新拉项目、系列与作品库任务，避免作品库删除后仍显示旧图片。
+  // 每次进入短剧页重新拉项目与系列数据；作品库任务由 SSE jobs 直接提供。
   useEffect(() => {
-    let cancelled = false;
     loadProjects();
-    api("/api/jobs")
-      .then((payload) => {
-        if (!cancelled && Array.isArray(payload.jobs)) setLibraryJobs(payload.jobs);
-      })
-      .catch(() => {});
-    return () => { cancelled = true; };
   }, [loadProjects, refreshKey]);
 
   const checkProject = useCallback(async (snapshot = projectRef.current, { full = false } = {}) => {
@@ -546,12 +486,6 @@ export function DramaStudio({
     }
   }, [aiSplitting, setCurrentProject, splitCount]);
 
-  const addWatchers = useCallback((items) => {
-    setWatchers((previous) => {
-      return mergeWatchers(previous, items.filter(Boolean));
-    });
-  }, []);
-
   const previewKeyframes = useCallback(async () => {
     const current = projectRef.current;
     if (!current || keyframing) return;
@@ -627,269 +561,13 @@ export function DramaStudio({
     return () => window.removeEventListener("tela:drama-save", onSaveShortcut);
   }, [saveProjectNow, view]);
 
-  const finishWatcher = useCallback(async (watch, job) => {
-    const finalStatus = ["completed", "failed", "canceled", "interrupted"].includes(job.status);
-    if (!finalStatus || handlingRef.current.has(watch.key)) return;
-    const progressKey = watch.type === "asset"
-      ? assetProgressKey(watch.projectId, watch.targetId)
-      : "";
-    handlingRef.current.add(watch.key);
-    try {
-      const adopted = job.status === "completed"
-        ? await postJson(`/api/jobs/${encodeURIComponent(job.id)}/adopt`, {})
-        : null;
-      const base = projectRef.current?.id === watch.projectId
-        ? projectRef.current
-        : await api(`/api/drama/projects/${encodeURIComponent(watch.projectId)}`);
-      if (watch.type === "asset") {
-        const key = watch.assetKind === "scene" ? "scenes" : "characters";
-        const trackedAsset = base[key].find((item) => item.id === watch.targetId);
-        if (!trackedAsset || trackedAsset.generation_job_id !== job.id) {
-          setWatchers((previous) => previous.filter((item) => item.key !== watch.key));
-          return;
-        }
-      }
-      let next = patchDramaProjectForJob(base, watch, job, adopted);
-      // 逐镜渲染队列：完成一个镜头就出队并推进下一个；失败/取消则终止队列，
-      // 已完成的镜头片段与指纹都保留，下次点「生成短剧成片」会自动只补缺失镜头。
-      const queue = Array.isArray(next.render_queue) ? next.render_queue : [];
-      const inQueue = watch.type === "shot" && queue.includes(watch.targetId);
-      const advance = inQueue && job.status === "completed";
-      if (inQueue) {
-        next = {
-          ...next,
-          render_queue: advance ? queue.filter((id) => id !== watch.targetId) : [],
-          ...(advance ? {} : { render_status: job.status }),
-        };
-        if (!advance) {
-          // 整集一次性入队后，某镜失败要把后面还在排队/运行的任务一并停掉，
-          // 避免它们继续跑（chain 依赖已断）或白占显存。
-          const jobMap = next.render_job_ids || {};
-          const rest = queue.filter((id) => id !== watch.targetId && jobMap[id]);
-          if (rest.length) {
-            await Promise.all(rest.map((id) => postJson(
-              `/api/jobs/${encodeURIComponent(jobMap[id])}/cancel`, {}
-            ).catch(() => null)));
-          }
-        }
-      }
-      const revision = revisionRef.current;
-      if (projectRef.current?.id === watch.projectId) {
-        projectRef.current = next;
-        setProject(next);
-        setProjects((previous) => previous.map((item) => (
-          item.id === next.id ? next : item
-        )));
-      }
-      const saved = await postJson(
-        `/api/drama/projects/${encodeURIComponent(watch.projectId)}`,
-        next
-      );
-      setProjects((previous) => previous.map((item) => (
-        item.id === saved.id ? saved : item
-      )));
-      if (projectRef.current?.id === watch.projectId && revisionRef.current === revision) {
-        setDirty(false);
-      }
-      if (progressKey) {
-        setAssetProgress((previous) => ({
-          ...previous,
-          [progressKey]: {
-            ...previous[progressKey],
-            progress: job.status === "completed" ? 100 : Number(job.progress) || 0,
-            status: job.status,
-          },
-        }));
-      }
-      setWatchers((previous) => previous.filter((item) => item.key !== watch.key));
-      if (job.status === "completed") {
-        const shotIndex = watch.type === "shot"
-          ? projectRef.current?.shots.findIndex((item) => item.id === watch.targetId) + 1
-          : 0;
-        const label = watch.type === "asset"
-          ? `${assetName(watch.assetKind)}参考图已生成。`
-          : watch.type === "keyframe" ? `镜头 ${projectRef.current?.shots.findIndex((item) => item.id === watch.targetId) + 1} 关键帧已生成。`
-          : watch.type === "extension" ? "续写片段已完成。"
-          : watch.type === "shot" ? `镜头 ${shotIndex} 试拍片段已完成。`
-          : "短剧成片已生成。";
-        toast(label, "success", 5200);
-      } else {
-        const stage2Failed = job.status === "failed"
-          && job.stage1_output_available
-          && job.stage2_retry_available;
-        if (stage2Failed) {
-          toast(
-            `第二阶段超分失败，第一阶段成片已保留；可在任务日志里点「只重跑阶段 2」。${job.error ? `（${job.error}）` : ""}`,
-            "error",
-            9000
-          );
-        } else {
-          toast(`短剧任务${statusText(job.status)}：${job.error || job.id}`, "error", 7000);
-        }
-      }
-      // 队列推进放在 watcher 收尾之后，避免旧 watcher 的移除影响新任务监听。
-      if (advance) {
-        await continueQueueRef.current?.(next);
-      }
-    } catch (error) {
-      if (progressKey) {
-        setAssetProgress((previous) => ({
-          ...previous,
-          [progressKey]: {
-            ...previous[progressKey],
-            progress: Number(job.progress) || 0,
-            status: "failed",
-          },
-        }));
-      }
-      if (watch.type === "asset") {
-        try {
-          const base = projectRef.current?.id === watch.projectId
-            ? projectRef.current
-            : await api(`/api/drama/projects/${encodeURIComponent(watch.projectId)}`);
-          const key = watch.assetKind === "scene" ? "scenes" : "characters";
-          const next = {
-            ...base,
-            [key]: base[key].map((item) => (
-              item.id === watch.targetId
-                ? {
-                    ...item,
-                    status: item.ref_path ? "ready" : "failed",
-                    generation_job_id: "",
-                  }
-                : item
-            )),
-            updated_at: new Date().toISOString(),
-          };
-          if (projectRef.current?.id === watch.projectId) {
-            projectRef.current = next;
-            setProject(next);
-            setProjects((previous) => previous.map((item) => (
-              item.id === next.id ? next : item
-            )));
-          }
-          await postJson(`/api/drama/projects/${encodeURIComponent(watch.projectId)}`, next);
-        } catch {
-          // The watcher still ends so the card cannot remain in a permanent loading state.
-        }
-      }
-      setWatchers((previous) => previous.filter((item) => item.key !== watch.key));
-      toast(error.message, "error", 6500);
-    } finally {
-      handlingRef.current.delete(watch.key);
-    }
-  }, []);
-
-  useEffect(() => {
-    jobsSnapshotRef.current = jobs;
-  }, [jobs]);
-
-  useEffect(() => {
-    libraryJobsRef.current = libraryJobs;
-  }, [libraryJobs]);
-
-  useEffect(() => {
-    if (!watchers.length) return undefined;
-    let stopped = false;
-    let ticking = false;
-    const watchJobs = () => {
-      const byId = new Map();
-      for (const job of [...(jobsSnapshotRef.current || []), ...(libraryJobsRef.current || [])]) {
-        if (job && job.id) byId.set(job.id, job);
-      }
-      return byId;
-    };
-    const tick = async () => {
-      if (ticking || stopped) return;
-      ticking = true;
-      try {
-        // 优先复用 App 通过 SSE 推送的任务快照，避免短剧工作区再单独轮询 /api/jobs。
-        let known = watchJobs();
-        if (!known.size || watchersRef.current.some((watch) => !known.has(watch.jobId))) {
-          const payload = await api("/api/jobs");
-          const fetched = Array.isArray(payload.jobs) ? payload.jobs : [];
-          setLibraryJobs(fetched);
-          known = watchJobs();
-        }
-        for (const watch of watchersRef.current) {
-          let job = known.get(watch.jobId);
-          if (!job) {
-            try {
-              job = await api(`/api/jobs/${encodeURIComponent(watch.jobId)}`);
-            } catch (error) {
-              if (error.message !== "任务不存在。") continue;
-              job = {
-                id: watch.jobId,
-                status: "interrupted",
-                progress: 0,
-                error: "生成任务记录已不存在，请重新生成或从作品库选择图片。",
-              };
-            }
-          }
-          if (watch.type === "asset") {
-            const key = assetProgressKey(watch.projectId, watch.targetId);
-            setAssetProgress((previous) => {
-              const finalStatuses = ["completed", "failed", "canceled", "interrupted"];
-              if (
-                finalStatuses.includes(previous[key]?.status)
-                && !finalStatuses.includes(job.status)
-              ) {
-                return previous;
-              }
-              return {
-                ...previous,
-                [key]: {
-                  ...previous[key],
-                  progress: Math.max(0, Math.min(100, Number(job.progress) || 0)),
-                  status: job.status || "running",
-                },
-              };
-            });
-          }
-          await finishWatcher(watch, job);
-        }
-      } catch {
-        // 网络短暂不可用时下一轮继续轮询
-      } finally {
-        ticking = false;
-      }
-    };
-    tick();
-    const timer = window.setInterval(tick, 4000);
-    return () => {
-      stopped = true;
-      window.clearInterval(timer);
-    };
-  }, [watchers.length, finishWatcher]);
-
-  useEffect(() => {
-    const finishedStatuses = ["completed", "failed", "canceled", "interrupted"];
-    const finishedKeys = Object.entries(assetProgress)
-      .filter(([, item]) => finishedStatuses.includes(item?.status))
-      .map(([key]) => key);
-    if (!finishedKeys.length) return undefined;
-    const timer = window.setTimeout(() => {
-      setAssetProgress((previous) => {
-        const next = { ...previous };
-        let changed = false;
-        for (const key of finishedKeys) {
-          if (finishedStatuses.includes(next[key]?.status)) {
-            delete next[key];
-            changed = true;
-          }
-        }
-        return changed ? next : previous;
-      });
-    }, 6000);
-    return () => window.clearTimeout(timer);
-  }, [assetProgress]);
-
   const openNewSeriesDialog = useCallback(() => {
     setNewDialogMode("series");
     setNewProjectName(`未命名短剧 ${groupDramaSeries(projects).length + 1}`);
     setInheritSource(null);
     setNewProjectOpen(true);
-  }, [projects]);
+  }, [projects, setInheritSource, setNewDialogMode, setNewProjectName, setNewProjectOpen]);
+
 
   const openNewEpisodeDialog = useCallback((series) => {
     const name = series || activeSeries;
@@ -911,7 +589,8 @@ export function DramaStudio({
     setInheritAssets(Boolean(source));
     setActiveSeries(name);
     setNewProjectOpen(true);
-  }, [activeSeries, projects]);
+  }, [activeSeries, projects, setInheritAssets, setInheritSource, setNewDialogMode, setNewProjectName, setNewProjectOpen]);
+
 
   const submitNewProject = useCallback(async () => {
     const name = newProjectName.trim();
@@ -996,7 +675,8 @@ export function DramaStudio({
     } finally {
       setNewProjectBusy(false);
     }
-  }, [activeSeries, dirty, inheritAssets, inheritSource, models, newDialogMode, newProjectBusy, newProjectName, persistNow, projects]);
+  }, [activeSeries, dirty, inheritAssets, inheritSource, models, newDialogMode, newProjectBusy, newProjectName, persistNow, projects, setNewProjectBusy, setNewProjectOpen]);
+
 
   useEffect(() => {
     if (!initialImport || loading) return;
@@ -1023,7 +703,7 @@ export function DramaStudio({
       }
     };
     importProject();
-  }, [initialImport, loading, models, onImportHandled, promptLanguage]);
+  }, [initialImport, loading, models, onImportHandled, promptLanguage, setWatchers]);
 
   const openSeries = useCallback((series) => {
     setActiveSeries(series);
@@ -1058,7 +738,7 @@ export function DramaStudio({
     } catch (error) {
       toast(error.message, "error", 6500);
     }
-  }, [dirty, persistNow, view]);
+  }, [dirty, persistNow, setWatchers, view]);
 
   const backToEpisodes = useCallback(async () => {
     if (dirty && projectRef.current) {
@@ -1114,7 +794,8 @@ export function DramaStudio({
         }
       },
     });
-  }, [projects]);
+  }, [projects, setWatchers, setConfirmDialog]);
+
 
   const uploadFile = useCallback(async (file) => {
     const response = await fetch(
@@ -1226,7 +907,7 @@ export function DramaStudio({
       await persistNow(next, { quiet: true });
       toast(`${assetName(kind)}图已加入生成队列。`, "success", 4200);
     });
-  }, [addWatchers, models, persistNow, runBusy, setCurrentProject]);
+  }, [addWatchers, models, persistNow, runBusy, setAssetProgress, setCurrentProject]);
 
   const adoptLibraryAsset = useCallback(async (items) => {
     const target = assetLibraryTarget;
@@ -1267,7 +948,7 @@ export function DramaStudio({
     } catch (error) {
       toast(`作品图片已采用，但保存失败：${error.message}`, "error", 6500);
     }
-  }, [assetLibraryTarget, persistNow, updateAsset]);
+  }, [assetLibraryTarget, persistNow, setAssetProgress, setWatchers, updateAsset, watchersRef]);
 
   const updateShot = useCallback((id, patch) => {
     const current = projectRef.current;
@@ -1478,7 +1159,7 @@ export function DramaStudio({
     if (queueResumeRef.current === key) return;
     queueResumeRef.current = key;
     continueQueueRef.current?.(current);
-  }, [addWatchers, project?.id, project?.render_status, project?.render_queue, project?.render_output_url]);
+  }, [addWatchers, project?.id, project?.render_status, project?.render_queue, project?.render_output_url, watchersRef]);
 
   const submitStoryboard = useCallback(() => {
     runBusy("storyboard-render", async () => {
@@ -1618,7 +1299,8 @@ export function DramaStudio({
         }
       },
     });
-  }, [persistNow, setCurrentProject]);
+  }, [persistNow, setCurrentProject, setConfirmDialog]);
+
 
   /** 清掉单镜引用；后续 chain 镜头上游已变，指纹一并失效以便规划自动补跑。 */
   const clearShotOutput = useCallback((shotId) => {
@@ -1670,7 +1352,8 @@ export function DramaStudio({
         }
       },
     });
-  }, [persistNow, setCurrentProject]);
+  }, [persistNow, setCurrentProject, setConfirmDialog]);
+
 
   const renderShot = useCallback((shotId) => {
     runBusy(`shot-render-${shotId}`, async () => {
@@ -1840,7 +1523,7 @@ export function DramaStudio({
 
   if (loading) {
     return (
-      <div className="drama-page drama-loading-page" aria-busy="true" aria-label="正在加载短剧项目">
+      <div className="drama-page drama-loading-page" aria-busy="true" aria-label={t("正在加载短剧项目")}>
         <div className="drama-skeleton-head">
           <span className="drama-skeleton-line shimmer w-20" />
           <span className="drama-skeleton-line shimmer w-45 tall" />
@@ -2062,89 +1745,11 @@ export function DramaStudio({
     return acc;
   }, { total: 0, done: 0, busy: 0, failed: 0, draft: 0 });
 
-  const toggleSelectShot = (shotId) => {
-    setSelectedShotIds((previous) => (
-      previous.includes(shotId)
-        ? previous.filter((id) => id !== shotId)
-        : [...previous, shotId]
-    ));
-  };
-
-  const toggleSelectCurrentPage = () => {
-    const pageIds = shotPager.pageItems.map((entry) => entry.shot.id);
-    if (!pageIds.length) return;
-    const allSelected = pageIds.every((id) => selectedShotIds.includes(id));
-    setSelectedShotIds((previous) => (
-      allSelected
-        ? previous.filter((id) => !pageIds.includes(id))
-        : [...new Set([...previous, ...pageIds])]
-    ));
-  };
-
   const addShot = () => {
     const last = project.shots[project.shots.length - 1];
     setCurrentProject({ ...project, shots: [...project.shots, createShot(last)] });
     setShotFilter("all");
     pendingShotJumpRef.current = project.shots.length + 1;
-  };
-
-  const jumpToShot = () => {
-    const total = project.shots.length;
-    const target = Math.round(Number(shotJumpValue));
-    if (!total || !Number.isFinite(target)) return;
-    const clamped = Math.max(1, Math.min(total, target));
-    setShotJumpValue("");
-    const position = shotEntries.findIndex((entry) => entry.index === clamped - 1);
-    if (position < 0) {
-      pendingShotJumpRef.current = clamped;
-      setShotFilter("all");
-      return;
-    }
-    shotPager.setPage(Math.floor(position / shotPager.pageSize) + 1);
-    window.requestAnimationFrame(() => {
-      window.requestAnimationFrame(() => {
-        document.getElementById(`drama-shot-${shotEntries[position].shot.id}`)?.scrollIntoView({
-          block: "center",
-          behavior: "smooth",
-        });
-      });
-    });
-  };
-
-  const applyBatchShotSeconds = () => {
-    const current = projectRef.current;
-    if (!current || !selectedShotIds.length) return;
-    const seconds = Math.max(0.2, Math.min(120, Number(batchShotSeconds) || 5));
-    const selectedSet = new Set(selectedShotIds);
-    setCurrentProject({
-      ...current,
-      shots: batchSetShotSeconds(current.shots, selectedShotIds, seconds),
-    });
-    toast(`已把选中的 ${selectedSet.size} 个镜头时长设为 ${seconds} 秒。`, "success", 3600);
-  };
-
-  const requestBatchDeleteShots = () => {
-    if (!selectedShotIds.length) return;
-    const selectedSet = new Set(selectedShotIds);
-    setConfirmDialog({
-      title: "批量删除镜头",
-      message: `确定要删除选中的 ${selectedSet.size} 个镜头吗？`,
-      detail: "删除后无法恢复，剩余镜头会重新排列并刷新承接关系。",
-      confirmLabel: "确认删除",
-      cancelLabel: "取消",
-      tone: "danger",
-      onConfirm: () => {
-        const current = projectRef.current;
-        if (current) {
-          setCurrentProject({
-            ...current,
-            shots: removeShotsById(current.shots, selectedShotIds),
-          });
-        }
-        setSelectedShotIds([]);
-        setConfirmDialog(null);
-      },
-    });
   };
 
   return (
@@ -2157,7 +1762,7 @@ export function DramaStudio({
       ) : null}
       <LibraryAssetPicker
         open={Boolean(assetLibraryTarget)}
-        jobs={libraryJobs}
+        jobs={jobs}
         kinds={["image"]}
         multiple={false}
         title={`从作品库选择${assetLibraryTarget ? assetName(assetLibraryTarget.kind) : "角色"}参考图`}

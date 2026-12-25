@@ -1,8 +1,7 @@
 import React from "react";
 import { RecipeManager } from "./RecipeManager.jsx";
 import { basename, shortName, toast } from "../shared/api.js";
-import { AUDIO_LABELS, PreflightPanel } from "./creatorParts.jsx";
-import { storyboardSeconds } from "../storyboard/storyboard.js";
+import { AUDIO_LABELS, PreflightPanel, storyboardSeconds } from "./creatorParts.jsx";
 import { useI18n } from "../i18n/i18n.jsx";
 
 export function CreatorStepReview({ activeWorkflow, alignedFrames, creative, effectiveStepCount, firstFrame, invalidModels, lastFrame, loading, loras, modelReadiness, models, onApplyFix, onApplyRecipe, onDeleteRecipe, onImportRecipes, onOpenSettings, onRamAutoCleanChange, onSaveRecipe, precheck, preview, previewMeta, recipes, refmods, refs, resolution, selectedLoraList, settings, showCharacter, showDub, showUpscale, system }) {
@@ -112,27 +111,27 @@ export function CreatorStepReview({ activeWorkflow, alignedFrames, creative, eff
                   </span>
                 </div>
                 <div className="preflight-list">
-                  <div className={`preflight-item ${creative.upscaleSource ? "ok" : "error"}`}>
-                    <span className="preflight-icon">{creative.upscaleSource ? "✓" : "×"}</span>
+                  <div className={`preflight-item ${creative.upscaleSource ? "ok" : "error"}`} data-preflight-error={creative.upscaleSource ? undefined : "true"}>
+                    <span className="preflight-icon" aria-hidden="true">{creative.upscaleSource ? "✓" : "×"}</span>
                     <span className="preflight-text">
                       {creative.upscaleSource ? `${t("源文件")}：${creative.upscaleSourceName || basename(creative.upscaleSource)}` : t("尚未上传源图片或视频。")}
                     </span>
                   </div>
-                  <div className={`preflight-item ${creative.upscaler ? "ok" : "error"}`}>
-                    <span className="preflight-icon">{creative.upscaler ? "✓" : "×"}</span>
+                  <div className={`preflight-item ${creative.upscaler ? "ok" : "error"}`} data-preflight-error={creative.upscaler ? undefined : "true"}>
+                    <span className="preflight-icon" aria-hidden="true">{creative.upscaler ? "✓" : "×"}</span>
                     <span className="preflight-text">
                       {creative.upscaler ? `${t("超分模型")}：${creative.upscaler}` : t("尚未选择超分模型或别名。")}
                     </span>
                   </div>
                   <div className="preflight-item warning">
-                    <span className="preflight-icon">!</span>
+                    <span className="preflight-icon" aria-hidden="true">!</span>
                     <span className="preflight-text">
                       {t("独立超分不会使用提示词、checkpoint、LoRA、步数或 CFG；视频会保留原 FPS 与音轨。")}
                     </span>
                   </div>
                   {(precheck?.conflicts || []).map((conflict, index) => (
-                    <div key={`${index}-${conflict.code}`} className={`preflight-item ${conflict.severity === "error" ? "error" : "warning"}`}>
-                      <span className="preflight-icon">{conflict.severity === "error" ? "×" : "!"}</span>
+                    <div key={`${index}-${conflict.code}`} className={`preflight-item ${conflict.severity === "error" ? "error" : "warning"}`} data-preflight-error={conflict.severity === "error" ? "true" : undefined}>
+                      <span className="preflight-icon" aria-hidden="true">{conflict.severity === "error" ? "×" : "!"}</span>
                       <span className="preflight-text">{t(conflict.message)}</span>
                       {conflict.fix_label && conflict.fix_patch ? (
                         <button type="button" className="mini-button" onClick={() => onApplyFix?.(conflict)}>{t(conflict.fix_label)}</button>

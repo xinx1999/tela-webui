@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useId } from "react";
 import { toast } from "../shared/api.js";
 import { Select } from "../ui/Select.jsx";
 import { ComboField } from "../ui/ComboField.jsx";
@@ -8,26 +8,32 @@ import { useI18n } from "../i18n/i18n.jsx";
 
 function Field({ label, value, onChange, placeholder, hint, type = "text", step, disabled = false, list, className = "" }) {
   const { t } = useI18n();
+  const id = useId();
+  const hintId = `${id}-hint`;
   return (
     <div className={`form-field compact${className ? ` ${className}` : ""}`}>
-      <label>{typeof label === "string" ? t(label) : label}</label>
-      <input type={type} step={step} value={value} placeholder={placeholder ? t(placeholder) : placeholder} disabled={disabled} list={list}
+      <label htmlFor={id}>{typeof label === "string" ? t(label) : label}</label>
+      <input id={id} type={type} step={step} value={value} placeholder={placeholder ? t(placeholder) : placeholder} disabled={disabled} list={list}
+        aria-describedby={hint ? hintId : undefined}
         onChange={(e) => onChange(e.target.value)} />
-      {hint && <small>{disabled ? t("当前 Tela 不支持此参数。") : (typeof hint === "string" ? t(hint) : hint)}</small>}
+      {hint && <small id={hintId}>{disabled ? t("当前 Tela 不支持此参数。") : (typeof hint === "string" ? t(hint) : hint)}</small>}
     </div>
   );
 }
 
 function Choice({ label, value, onChange, options, disabled = false, emptyLabel = "自动", hint, className = "" }) {
   const { t } = useI18n();
+  const id = useId();
+  const hintId = `${id}-hint`;
   return (
     <div className={`form-field compact${className ? ` ${className}` : ""}`}>
-      <label>{typeof label === "string" ? t(label) : label}</label>
-      <Select value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled}>
+      <label htmlFor={id}>{typeof label === "string" ? t(label) : label}</label>
+      <Select id={id} value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled}
+        aria-describedby={hint ? hintId : undefined}>
         {emptyLabel ? <option value="">{emptyLabel}</option> : null}
         {options.map(([val, label]) => <option key={val} value={val}>{label}</option>)}
       </Select>
-      {hint && <small>{disabled ? t("当前 Tela 不支持此参数。") : (typeof hint === "string" ? t(hint) : hint)}</small>}
+      {hint && <small id={hintId}>{disabled ? t("当前 Tela 不支持此参数。") : (typeof hint === "string" ? t(hint) : hint)}</small>}
     </div>
   );
 }
@@ -188,16 +194,18 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
                 disabled={!supports("--lora")}
               />
               <div className="form-field compact span-full">
-                <label>{t("额外 LoRA")} <FieldCode>extra_loras</FieldCode>{t("（每行一个）")}</label>
+                <label htmlFor="advanced-extra-loras">{t("额外 LoRA")} <FieldCode>extra_loras</FieldCode>{t("（每行一个）")}</label>
                 <textarea
+                  id="advanced-extra-loras"
                   className="advanced-textarea"
                   rows={4}
                   value={creative.extraLoras || ""}
                   placeholder={"detail.safetensors:0.8:branch\nstyle.safetensors:0.5"}
                   disabled={!supports("--lora")}
+                  aria-describedby="advanced-extra-loras-hint"
                   onChange={(event) => set({ extraLoras: event.target.value })}
                 />
-                <small>{supports("--lora") ? t("格式：文件名[:强度[:fold|branch|ref]]；重复文件会自动跳过。") : t("当前 Tela 不支持此参数。")}</small>
+                <small id="advanced-extra-loras-hint">{supports("--lora") ? t("格式：文件名[:强度[:fold|branch|ref]]；重复文件会自动跳过。") : t("当前 Tela 不支持此参数。")}</small>
               </div>
             </Group>
 

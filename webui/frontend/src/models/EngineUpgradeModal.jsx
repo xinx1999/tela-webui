@@ -1,4 +1,5 @@
 import React from "react";
+import Modal from "../ui/Modal.jsx";
 import { useI18n } from "../i18n/i18n.jsx";
 
 const STATUS_KEYS = {
@@ -21,23 +22,20 @@ function formatSize(bytes, t) {
 
 export function EngineUpgradeModal({ open, info, onClose, onRefresh, onStart }) {
   const { t } = useI18n();
-  if (!open) return null;
   const progress = info?.progress || {};
   const busy = ["queued", "downloading", "verifying", "installing"].includes(progress.status);
   const canUpgrade = Boolean(info?.ok && info?.update_available && !info?.busy && !busy && info?.url && info?.sha256);
   const percent = Math.max(0, Math.min(100, Number(progress.percent) || 0));
 
   return (
-    <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) onClose?.(); }}>
-      <section className="modal-card engine-upgrade-modal" role="dialog" aria-modal="true" aria-label={t("引擎升级")}>
-        <header className="modal-header">
-          <div>
-            <span className="eyebrow">ENGINE</span>
-            <h2>{t("升级 Tela 引擎")}</h2>
-          </div>
-          <button type="button" className="icon-button" onClick={onClose} disabled={busy} aria-label={t("关闭")}>×</button>
-        </header>
-
+    <Modal
+      open={open}
+      onClose={onClose}
+      closeDisabled={busy}
+      title={t("升级 Tela 引擎")}
+      width="md"
+      className="engine-upgrade-modal"
+    >
         <div className="upgrade-versions">
           <div>
             <span>{t("当前版本")}</span>
@@ -76,7 +74,6 @@ export function EngineUpgradeModal({ open, info, onClose, onRefresh, onStart }) 
             {busy ? t("升级中…") : t("立即升级")}
           </button>
         </footer>
-      </section>
-    </div>
+    </Modal>
   );
 }

@@ -8,6 +8,8 @@ import {
   templateParameterPatch,
   templatePresetSummary,
   templatesForWorkflow,
+  ensureShotIds,
+  nextShotId,
 } from "./storyboard.js";
 import { PromptTemplatePicker } from "../creator/PromptTemplatePicker.jsx";
 import { ComboField } from "../ui/ComboField.jsx";
@@ -27,7 +29,7 @@ export function StoryboardEditor({
   onPromptLanguageChange,
 }) {
   const enabled = Boolean(creative.storyboardEnabled);
-  const shots = Array.isArray(creative.storyboard) ? creative.storyboard : [];
+  const shots = React.useMemo(() => ensureShotIds(creative.storyboard), [creative.storyboard]);
   const totalSeconds = storyboardSeconds(shots);
   const totalFrames = storyboardFrameCount(shots);
   const fallbackSeconds = Math.max(
@@ -48,6 +50,7 @@ export function StoryboardEditor({
     let next = shots;
     if (checked && !next.length) {
       next = [{
+        id: nextShotId(),
         prompt: creative.prompt.trim() || "镜头一：建立环境、主体与主要动作。",
         seconds: Math.min(8, planSeconds),
         chain: false,
@@ -139,6 +142,7 @@ export function StoryboardEditor({
     setShots([
       ...shots,
       {
+        id: nextShotId(),
         prompt: "",
         seconds: Number(previous.seconds) || 5,
         chain: true,
@@ -161,9 +165,10 @@ export function StoryboardEditor({
           <h2>分段故事板</h2>
           <span className="section-meta">每镜独立提示词与时长，适合 22 秒以上长视频</span>
         </div>
-        <label className="switch-row inline storyboard-switch">
+        <label className="switch-row inline storyboard-switch" htmlFor="storyboard-enabled">
           <span><strong>{enabled ? "已启用" : "未启用"}</strong></span>
           <input
+            id="storyboard-enabled"
             type="checkbox"
             checked={enabled}
             onChange={(event) => toggle(event.target.checked)}
@@ -185,9 +190,10 @@ export function StoryboardEditor({
               <span>{totalSeconds.toFixed(2)} 秒 · {totalFrames} 帧</span>
             </div>
             <div className="storyboard-toolbar-actions">
-              <label className="storyboard-target">
+              <label className="storyboard-target" htmlFor="storyboard-target-seconds">
                 <span>目标总时长</span>
                 <input
+                  id="storyboard-target-seconds"
                   type="number"
                   min="1"
                   max="208"
@@ -222,7 +228,7 @@ export function StoryboardEditor({
           ) : (
             <div className="shot-list">
               {shots.map((shot, index) => (
-                <div className="shot-card" key={index}>
+                <div className="shot-card" key={shot.id}>
                   <div className="shot-card-head">
                     <div className="shot-index">镜头 {index + 1}</div>
                     <div className="shot-tools">
@@ -241,9 +247,10 @@ export function StoryboardEditor({
                     onChange={(event) => setShots(updateShot(shots, index, { prompt: event.target.value }))}
                   />
                   <div className="shot-meta-row">
-                    <label>
+                    <label htmlFor={`shot-seconds-${shot.id}`}>
                       <span>时长</span>
                       <input
+                        id={`shot-seconds-${shot.id}`}
                         type="number"
                         min="1"
                         max="120"
@@ -256,8 +263,9 @@ export function StoryboardEditor({
                       />
                       <em>秒</em>
                     </label>
-                    <label className="shot-chain">
+                    <label className="shot-chain" htmlFor={`shot-chain-${shot.id}`}>
                       <input
+                        id={`shot-chain-${shot.id}`}
                         type="checkbox"
                         checked={Boolean(shot.chain)}
                         disabled={index === 0}

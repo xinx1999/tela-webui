@@ -1,0 +1,343 @@
+/* ==========================================================================
+   Tela WebUI · Design Tokens
+   唯一允许出现裸 hex / rgba 色值的样式文件。其余样式文件一律引用语义 token。
+   ========================================================================== */
+
+:root {
+  /* ---- Surfaces / Borders --------------------------------------------- */
+  --black: #000;
+  --bg: #06090c;
+  --bg-soft: #090d11;
+  --panel: #0b1116;
+  --panel-deep: #070c10;
+  --border: #1d2831;
+  --border-soft: #162028;
+  --border-strong: #2a3a46;
+  --border-dashed: #25333c;
+  --surface-hover: #0d151a;
+  --surface-raised: #101920;
+  --surface-sunk: #05080b;
+  --surface-panel: #070b0f;
+  --surface-gradient: #1c2a33;
+  --surface-tint: #142632;
+  --surface-tint-2: #12222b;
+  --bg-glow: #0d1720;
+  --shimmer-mid: #111a21;
+
+  /* ---- Text hierarchy ------------------------------------------------- */
+  --text: #e6edf1;
+  --text-primary: var(--text);        /* 标题 / 字段值 / 正文 */
+  --text-soft: #a6b4be;
+  --text-secondary: var(--text-soft); /* 说明 / 旁注 */
+  --text-muted: #8a99a4;              /* 时间戳 / 计数 / ID / placeholder，AA 6.54:1 */
+  --text-tertiary: var(--text-muted);
+  --text-dim: #b8c7cf;
+  --text-placeholder: #9aa0a6;
+  --mono-muted: #9fb4bd;
+  /* 兼容旧引用：新代码禁止使用 */
+  --faint: var(--text-muted);
+  --prompt-ai-muted: var(--text-muted);
+
+  /* ---- Accent + alpha ramp -------------------------------------------- */
+  --accent: #3fe0b4;
+  --accent-04: rgba(63, 224, 180, 0.04);
+  --accent-08: rgba(63, 224, 180, 0.08);
+  --accent-12: rgba(63, 224, 180, 0.12);
+  --accent-22: rgba(63, 224, 180, 0.22);
+  --accent-45: rgba(63, 224, 180, 0.45);
+  --accent-soft: var(--accent-12);
+  --accent-border: var(--accent-45);
+  --accent-strong: #2bb596;
+  --accent-deep: #1d8f74;
+  --accent-ink: #06120e;
+  --accent-hi: #8bf3d8;
+  --accent-bright: #7ef0cd;
+  --accent-glow: #7fd9c2;
+  --success-text: #8be9bc;
+  --success-soft: #6ee7a8;
+
+  /* ---- Semantic warn / error ------------------------------------------ */
+  --warn: #f0b35e;
+  --warn-12: rgba(240, 179, 94, 0.12);
+  --warn-45: rgba(240, 179, 94, 0.45);
+  --warn-gold: #ffd479;
+  --error: #ef6f6f;
+  --error-12: rgba(239, 111, 111, 0.12);
+  --error-45: rgba(239, 111, 111, 0.45);
+  --error-soft: #ef8a8a;
+  --error-deep: #c94a4a;
+  --error-ink: #1b0606;
+  --error-pure: #e74c3c;
+  --status-ok: #2ecc71;
+  --status-ok-soft: #7fd48a;
+
+  /* ---- Categorical badge tones (restrained) --------------------------- */
+  --badge-amber: #c98a3a;
+  --badge-violet: #8a7ac9;
+  --badge-sky: #75c8ff;
+  --badge-blue: #8ecbff;
+  --badge-cyan: #69e0df;
+  --badge-rose: #ff8fa8;
+  --badge-lime: #b9ed79;
+  --badge-lilac: #bc9cff;
+
+  /* ---- Example cover tones: 3 groups (teal / amber / violet), -25~30% saturation ---- */
+  --tone-teal-a: #13302c;
+  --tone-teal-b: #0a1211;
+  --tone-teal-accent: #57c5aa;
+  --tone-amber-a: #42331f;
+  --tone-amber-b: #13100c;
+  --tone-amber-accent: #d1a663;
+  --tone-violet-a: #30273f;
+  --tone-violet-b: #100d14;
+  --tone-violet-accent: #a88fd0;
+
+  /* ---- Switch / dial gradient stops ----------------------------------- */
+  --switch-off-a: #96a6b1;
+  --switch-off-b: #6d7e89;
+  --switch-on-a: #eafff8;
+  --switch-on-b: #a9f4dd;
+
+  /* ---- Overlay / shadow ----------------------------------------------- */
+  --overlay: rgba(3, 6, 9, 0.78);
+  --overlay-blur: blur(6px);
+  --shadow-rest: none;
+  --shadow-hover: 0 10px 24px rgba(0, 0, 0, 0.28);
+  --shadow-modal: 0 24px 70px rgba(0, 0, 0, 0.6);
+  --shadow-toast: 0 10px 28px rgba(0, 0, 0, 0.45);
+
+  /* ---- Typography ----------------------------------------------------- */
+  --font-sans: "Segoe UI", system-ui, -apple-system, "Microsoft YaHei", sans-serif;
+  --mono: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+  --fs-micro: 11px;      /* 仅 mono 数值（计时器/统计），全站 ≤20 处 */
+  --fs-caption: 12px;    /* 正文下限 */
+  --fs-body: 13px;
+  --fs-label: 13px;
+  --fs-title: 14px;
+  --fs-h2: 16px;
+  --fs-h1: 20px;
+  --fs-display: 24px;
+  --lh-tight: 1.35;
+  --lh-body: 1.55;
+  --lh-relaxed: 1.7;
+  --fw-regular: 400;
+  --fw-semibold: 600;
+  --fw-bold: 700;
+
+  /* ---- Shape ----------------------------------------------------------- */
+  --r-xs: 6px;
+  --r-sm: 8px;
+  --r-md: 12px;
+  --r-lg: 16px;
+  --r-pill: 999px;
+
+  /* ---- Spacing scale -------------------------------------------------- */
+  --sp-1: 4px;
+  --sp-2: 6px;
+  --sp-3: 8px;
+  --sp-4: 12px;
+  --sp-5: 16px;
+  --sp-6: 20px;
+  --sp-7: 24px;
+
+  /* ---- Motion --------------------------------------------------------- */
+  --t-fast: .15s ease;
+  --t-progress: .12s linear;
+  --t-modal: .18s ease;
+
+  /* ---- Elevation (8 tiers) -------------------------------------------- */
+  --z-topbar: 80;
+  --z-modal: 100;
+  --z-modal-stack: 200;
+  --z-modal-top: 300;
+  --z-modal-max: 400;
+  --z-popover: 500;
+  --z-modal-topmost: 550;
+  --z-toast: 600;
+
+  /* ---- Scrollbar ------------------------------------------------------ */
+  --scrollbar-thumb: rgba(123, 138, 149, 0.42);
+  --scrollbar-thumb-hover: var(--accent-45);
+  --scrollbar-thumb-active: rgba(63, 224, 180, 0.78);
+  color-scheme: dark;
+}
+
+/* ==========================================================================
+   Typography base (C8)
+   ========================================================================== */
+h1 {
+  font-size: var(--fs-h1);
+  font-weight: var(--fw-semibold);
+  letter-spacing: -.01em;
+  margin: 0;
+}
+.eyebrow {
+  font-size: var(--fs-micro);
+  letter-spacing: .18em;
+  font-weight: var(--fw-bold);
+  color: var(--accent);
+}
+
+/* ==========================================================================
+   Global focus ring (C6) — hover 与 focus 分离
+   ========================================================================== */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: inherit;
+}
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[role="combobox"]:focus-visible,
+.ui-select:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+/* ==========================================================================
+   Disabled state (C2)
+   ========================================================================== */
+button:disabled,
+.mini-button:disabled,
+.primary-button:disabled,
+[aria-disabled="true"] {
+  opacity: .45;
+  cursor: default;
+}
+
+/* ==========================================================================
+   Atomic UI primitives (C7)
+   ========================================================================== */
+.ui-empty {
+  min-height: 160px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-3);
+  padding: var(--sp-5);
+  text-align: center;
+  color: var(--text-secondary);
+}
+.ui-empty-icon {
+  width: 24px;
+  height: 24px;
+  color: var(--accent);
+  flex: none;
+}
+.ui-empty-title {
+  margin: 0;
+  font-size: var(--fs-body);
+  font-weight: var(--fw-semibold);
+  color: var(--text-primary);
+}
+.ui-empty-hint {
+  margin: 0;
+  font-size: var(--fs-caption);
+  line-height: var(--lh-body);
+  color: var(--text-secondary);
+}
+.ui-empty-action { margin-top: var(--sp-1); }
+.ui-empty.compact { min-height: 96px; padding: var(--sp-3); gap: var(--sp-1); }
+.ui-empty.compact .ui-empty-icon { width: 20px; height: 20px; }
+.ui-empty.compact .ui-empty-hint { font-size: var(--fs-caption); }
+
+.ui-skeleton {
+  display: block;
+  height: 12px;
+  border-radius: var(--r-sm);
+  background: linear-gradient(
+    90deg,
+    var(--bg-soft) 0%,
+    var(--surface-raised) 50%,
+    var(--bg-soft) 100%
+  );
+  background-size: 200% 100%;
+  animation: ui-skeleton-shimmer 1.4s linear infinite;
+}
+@keyframes ui-skeleton-shimmer {
+  from { background-position: 120% 0; }
+  to { background-position: -120% 0; }
+}
+
+.ui-loader {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  color: var(--text-secondary);
+  font-size: var(--fs-caption);
+}
+.ui-loader-ring {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  border-radius: var(--r-pill);
+  border: 2px solid var(--border-strong);
+  border-top-color: var(--accent);
+  animation: ui-loader-spin .8s linear infinite;
+}
+.ui-loader.inline .ui-loader-ring { width: 14px; height: 14px; }
+@keyframes ui-loader-spin { to { transform: rotate(360deg); } }
+
+/* ==========================================================================
+   Thumbnail primitive (C9) — 4:3 contain, 竖屏不裁切
+   ========================================================================== */
+.ui-thumb {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel-deep);
+}
+.ui-thumb[data-ratio="16/9"] { aspect-ratio: 16 / 9; }
+.ui-thumb[data-ratio="1/1"] { aspect-ratio: 1 / 1; }
+.ui-thumb[data-ratio="auto"] { aspect-ratio: 4 / 3; }
+.ui-thumb img,
+.ui-thumb video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+.ui-thumb-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  color: var(--text-muted);
+  font-size: var(--fs-caption);
+  text-align: center;
+}
+
+/* ==========================================================================
+   Reduced motion (E5) — 全局兜底 + 状态指示动画静态化后保留可见文案
+   ========================================================================== */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .chip[data-state="checking"],
+  .status-pill[data-state="checking"],
+  .ui-skeleton,
+  .library-skeleton-line,
+  .drama-skeleton-line {
+    background: var(--surface-raised);
+  }
+  .chip-dot, .live-indicator.live, .prompt-ai-thinking-dot,
+  .drama-progress-track::after, .view-loading-spinner,
+  .drama-spinner, .loading-ring {
+    opacity: 1;
+    transform: none;
+    filter: none;
+  }
+}

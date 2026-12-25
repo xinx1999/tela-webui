@@ -7,8 +7,6 @@ import {
 
 import { BASE_TOKEN, containsFullReferencePrompt, joinPromptParts } from "./storyboardPrompts.js";
 import {
-  PROMPT_PLACEHOLDER_DEFAULTS,
-  PROMPT_PLACEHOLDER_DEFAULTS_ZH,
   WORKFLOW_PROMPT_TEMPLATES,
   CONTINUATION_BEATS,
   CONTINUATION_BEATS_EN,
@@ -18,27 +16,27 @@ import {
   COMPACT_BEAT_SOUNDSCAPE,
 } from "./storyboardData.js";
 
-export function neutralizeTemplatePlaceholders(text, language = "en") {
-  const source = String(text || "");
-  const replaced = source.replace(/【([^】\n]{1,160})】/g, (_match, rawLabel) => {
-    const label = String(rawLabel || "").trim();
-    if (language === "zh") {
-      return PROMPT_PLACEHOLDER_DEFAULTS_ZH[label] || label || "一个清晰可辨的视觉细节";
-    }
-    if (PROMPT_PLACEHOLDER_DEFAULTS[label]) {
-      return PROMPT_PLACEHOLDER_DEFAULTS[label];
-    }
-    if (!/[\u3400-\u9fff]/.test(label)) {
-      return label;
-    }
-    return "a clearly described visual detail";
-  });
-  return replaced
-    .replace(/[ \t]{2,}/g, " ")
-    .replace(/\s+([,.;:!?，。；：])/g, "$1")
-    .replace(/([,;:，；：])\1+/g, "$1")
-    .trim();
+let shotUid = 0;
+
+export function nextShotId() {
+  const uuid = globalThis.crypto?.randomUUID?.();
+  return uuid || `shot-${++shotUid}`;
 }
+
+/** 旧分镜数据可能没有 id；读取时补齐，避免列表用 index 作 key 导致焦点/输入法串位。 */
+export function ensureShotIds(shots) {
+  if (!Array.isArray(shots)) return [];
+  let changed = false;
+  const next = shots.map((shot) => {
+    if (shot && typeof shot === "object" && shot.id) return shot;
+    changed = true;
+    return { ...(shot && typeof shot === "object" ? shot : {}), id: nextShotId() };
+  });
+  return changed ? next : shots;
+}
+
+import { neutralizeTemplatePlaceholders } from "../shared/templatePlaceholders.js";
+export { neutralizeTemplatePlaceholders };
 
 
 export function templatesForWorkflow(workflowId) {
@@ -153,6 +151,7 @@ export function buildStoryboardFromTemplate({
   const shots = Array.from({ length: count }, (_, index) => {
     const beat = templateBeatAt(template, index, language);
     return {
+      id: nextShotId(),
       prompt: neutralizeTemplatePlaceholders(joinPromptParts([style, base, beat]), language),
       seconds: Number(seconds.toFixed(2)),
       chain: index > 0,
@@ -186,6 +185,7 @@ export function splitStoryboardFromPrompt(prompt, totalSeconds, language = "zh")
       }
     }
     return {
+      id: nextShotId(),
       prompt: neutralizeTemplatePlaceholders(shotPrompt, language),
       seconds,
       chain: index > 0,

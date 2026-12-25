@@ -4,7 +4,7 @@ import {
 } from "./api.js";
 import { isCharacterSwapModel } from "./modelPresets.js";
 import { DEFAULT_CHAINED_UPSCALE } from "../creator/UpscalePanel.jsx";
-import { neutralizeTemplatePlaceholders } from "../storyboard/storyboard.js";
+import { neutralizeTemplatePlaceholders } from "./templatePlaceholders.js";
 import { parseExtraLoras } from "./paramParsers.js";
 
 // 创作台提交载荷与本地校验：纯函数，便于独立测试。

@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { postJson, toast } from "../shared/api.js";
 import { workflowForParams, workflowLabel } from "../shared/workflows.js";
 import { Pagination, usePagination } from "../ui/Pagination.jsx";
-import { useFocusTrap } from "../shared/useFocusTrap.js";
+import Modal from "../ui/Modal.jsx";
 import { ThumbImage } from "../ui/ThumbImage.jsx";
 import { useI18n } from "../i18n/i18n.jsx";
 
@@ -93,10 +93,6 @@ export function LibraryAssetPicker({
     sizeResetKey: String(open),
   });
 
-  const trapRef = useFocusTrap(open, () => {
-    if (!adopting) onClose?.();
-  });
-
   useEffect(() => {
     if (!open) return undefined;
     setSelected([]);
@@ -162,32 +158,18 @@ export function LibraryAssetPicker({
   };
 
   return (
-    <div className="asset-picker-backdrop" onMouseDown={() => !adopting && onClose?.()}>
-      <section
-        ref={trapRef}
-        className="asset-picker"
-        role="dialog"
-        aria-modal="true"
-        aria-label={t(title)}
-        tabIndex={-1}
-        onMouseDown={(event) => event.stopPropagation()}
-      >
-        <header className="asset-picker-head">
-          <div>
-            <span className="eyebrow">{eyebrow}</span>
-            <h2>{t(title)}</h2>
-            <p>{t(description)}</p>
-          </div>
-          <button
-            type="button"
-            className="icon-button"
-            onClick={onClose}
-            disabled={adopting}
-            aria-label={t("关闭")}
-          >
-            ✕
-          </button>
-        </header>
+    <Modal
+      open={open}
+      onClose={() => { if (!adopting) onClose?.(); }}
+      closeDisabled={adopting}
+      title={t(title)}
+      width="lg"
+      className="asset-picker"
+    >
+        <div className="asset-picker-head">
+          <span className="eyebrow">{eyebrow}</span>
+          <p>{t(description)}</p>
+        </div>
 
         <div className="asset-picker-toolbar">
           <div className="asset-picker-filters">
@@ -304,7 +286,6 @@ export function LibraryAssetPicker({
             </button>
           </div>
         </footer>
-      </section>
-    </div>
+    </Modal>
   );
 }

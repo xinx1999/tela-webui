@@ -102,7 +102,7 @@ export function useCreatorRecipes({
       5200
     );
     document.querySelector(".creator-panel")?.scrollTo({ top: 0, behavior: "smooth" });
-  }, [modelLoras]);
+  }, [defaults, modelLoras, setCreative, setFirstFrame, setLastFrame, setLoras, setRefs, setStep, setView]);
 
   const importRecipes = useCallback((incoming) => {
     const valid = (Array.isArray(incoming) ? incoming : []).filter(

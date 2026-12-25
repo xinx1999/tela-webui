@@ -4,6 +4,7 @@ import { useI18n } from "../i18n/i18n.jsx";
 
 export const PAGE_SIZES = [10, 20, 50, 100];
 export const DEFAULT_PAGE_SIZE = 20;
+const EMPTY_LIST = [];
 
 export function readPageSize(key, fallback = DEFAULT_PAGE_SIZE) {
   try {
@@ -108,7 +109,7 @@ export function usePagination(items, {
   sizeResetKey = "",
   defaultSize = DEFAULT_PAGE_SIZE,
 } = {}) {
-  const list = Array.isArray(items) ? items : [];
+  const list = useMemo(() => (Array.isArray(items) ? items : EMPTY_LIST), [items]);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSizeState] = useState(() => (
     storageKey ? readPageSize(storageKey, defaultSize) : defaultSize

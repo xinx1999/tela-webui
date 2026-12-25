@@ -391,20 +391,23 @@ export function ModelStep({
 
           {fields.checkpoint && (
             <div className="form-field">
-              <label>{t("DiT 主模型")}</label>
-              <Select value={creative.checkpoint} onChange={(e) => changeCheckpoint(e.target.value)}>
+              <label htmlFor="model-checkpoint-select">{t("DiT 主模型")}</label>
+              <Select id="model-checkpoint-select" value={creative.checkpoint} onChange={(e) => changeCheckpoint(e.target.value)}
+                aria-invalid={!creative.checkpoint ? true : undefined}
+                aria-describedby={!creative.checkpoint ? "model-checkpoint-required" : undefined}>
                 <option value="">{models.checkpoints.length ? t("请选择主模型…") : t("未发现模型，请配置模型路径")}</option>
                 {models.checkpoints.map((item) => (
                   <option key={item.path} value={item.path} title={item.path}>{shortName(item.name)}</option>
                 ))}
               </Select>
+              {!creative.checkpoint ? <small id="model-checkpoint-required" className="field-error" role="alert">{t("缺主模型")}</small> : null}
             </div>
           )}
 
           {fields.textEncoder && (
             <div className="form-field">
-              <label>{t("文本编码器")}</label>
-              <Select value={creative.textEncoder} onChange={(e) => set({ textEncoder: e.target.value })}>
+              <label htmlFor="model-text-encoder-select">{t("文本编码器")}</label>
+              <Select id="model-text-encoder-select" value={creative.textEncoder} onChange={(e) => set({ textEncoder: e.target.value })}>
                 <option value="">{t("自动匹配（推荐）")}</option>
                 {models.text_encoders.map((item) => <option key={item.path} value={item.path} title={item.path}>{shortName(item.name)}</option>)}
               </Select>
@@ -413,8 +416,8 @@ export function ModelStep({
 
           {fields.imageVae && (
             <div className="form-field">
-              <label>{t("图像 VAE")}</label>
-              <Select value={creative.imageVae} onChange={(e) => set({ imageVae: e.target.value })}>
+              <label htmlFor="model-image-vae-select">{t("图像 VAE")}</label>
+              <Select id="model-image-vae-select" value={creative.imageVae} onChange={(e) => set({ imageVae: e.target.value })}>
                 <option value="">{t("自动匹配（推荐）")}</option>
                 {imageVaes.map((item) => <option key={item.path} value={item.path} title={item.path}>{shortName(item.name)}</option>)}
               </Select>
@@ -423,16 +426,18 @@ export function ModelStep({
 
           {isIdeogramModel(creative.checkpoint) && (
             <div className="form-field">
-              <label>{t("背景保持（Snapback）")}</label>
+              <label htmlFor="model-snapback-select">{t("背景保持（Snapback）")}</label>
               <Select
+                id="model-snapback-select"
                 value={creative.snapback || ""}
                 onChange={(e) => set({ snapback: e.target.value })}
+                aria-describedby="model-snapback-hint"
               >
                 <option value="">{t("自动（按参考图数量）")}</option>
                 <option value="on">{t("on · 单图局部编辑，保留未改区域")}</option>
                 <option value="off">{t("off · 全局改图 / 多参考融合")}</option>
               </Select>
-              <small>
+              <small id="model-snapback-hint">
                 {t("on 时自动省略")} <code>--size</code> {t("并匹配参考图尺寸，实现像素级背景保持；多参考默认 off，传")} <code>--vae</code> {t("覆盖 Flux.2 VAE。")}
               </small>
             </div>
@@ -459,8 +464,9 @@ export function ModelStep({
             </div>
           </div>
           <div className="search-box">
-            <span className="search-icon" />
-            <input value={loraQuery} onChange={(e) => setLoraQuery(e.target.value)} placeholder={t("搜索 LoRA 文件名…")} />
+            <span className="search-icon" aria-hidden="true" />
+            <input value={loraQuery} onChange={(e) => setLoraQuery(e.target.value)}
+              placeholder={t("搜索 LoRA 文件名…")} aria-label={t("搜索 LoRA 文件名")} />
           </div>
           <div className="lora-list">
             {visibleLoras.length === 0 && (

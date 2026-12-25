@@ -3,44 +3,9 @@ import { STATUS_LABELS } from "../shared/api.js";
 import { workflowLabel, workflowForParams } from "../shared/workflows.js";
 import { ThumbImage } from "../ui/ThumbImage.jsx";
 import { useI18n } from "../i18n/i18n.jsx";
+import { formatDate, formatElapsed, useLiveElapsed } from "../shared/format.js";
 
 const IMAGE_EXTS = [".png", ".jpg", ".jpeg", ".webp", ".bmp"];
-
-function formatDate(value) {
-  if (!value) return "";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "";
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  const hour = String(date.getHours()).padStart(2, "0");
-  const minute = String(date.getMinutes()).padStart(2, "0");
-  return `${month}-${day} ${hour}:${minute}`;
-}
-
-function formatElapsed(seconds) {
-  const total = Math.max(0, Math.floor(Number(seconds) || 0));
-  if (!total) return "";
-  const hours = Math.floor(total / 3600);
-  const minutes = Math.floor((total % 3600) / 60);
-  const secs = total % 60;
-  const mm = String(minutes).padStart(2, "0");
-  const ss = String(secs).padStart(2, "0");
-  return hours > 0 ? `${hours}:${mm}:${ss}` : `${mm}:${ss}`;
-}
-
-function useLiveElapsed(job) {
-  const running = Boolean(job && job.status === "running" && job.started_epoch);
-  const [now, setNow] = useState(() => Date.now() / 1000);
-  useEffect(() => {
-    if (!running) return undefined;
-    setNow(Date.now() / 1000);
-    const timer = window.setInterval(() => setNow(Date.now() / 1000), 1000);
-    return () => window.clearInterval(timer);
-  }, [running, job?.id, job?.started_epoch]);
-  if (!job) return 0;
-  if (running) return Math.max(0, now - Number(job.started_epoch));
-  return Number(job.elapsed_s || 0);
-}
 
 function isVideo(job) {
   if (job?.output_extension) return !IMAGE_EXTS.includes(job.output_extension);

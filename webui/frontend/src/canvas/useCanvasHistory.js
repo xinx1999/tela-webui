@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from "react";
-import { syncGroupGeometry } from "./canvasModel.js";
+import { isGroupNode, syncGroupGeometry } from "./canvasModel.js";
 
 const CANVAS_HISTORY_LIMIT = 60;
 
@@ -34,9 +34,9 @@ export function useCanvasHistory({
     ));
     setGenNodeId((previous) => (existing.has(previous) ? previous : ""));
     if (snapshot?.title !== undefined) setTitleDraft(snapshot.title || "");
-  }, []);
+  }, [projectRef, setProject, setSelectedIds, selectedIdsRef, setSelectedEdgeId, setGenNodeId, setTitleDraft]);
 
-  const mutateProject = useCallback((updater, { record = true } = {}) => {
+  const mutateProject = useCallback((updater, { record = true, skipGroupSync = false } = {}) => {
     const previous = projectRef.current;
     if (!previous) return null;
     const next = typeof updater === "function" ? updater(previous) : updater;
@@ -49,12 +49,15 @@ export function useCanvasHistory({
       setHistoryTick((value) => value + 1);
     }
     // 分组框坐标始终跟随成员包围盒，保证框选、适应视图与落盘数据一致。
-    const syncedNodes = next.nodes ? syncGroupGeometry(next.nodes) : next.nodes;
+    // 拖拽中跳过分组包围盒同步，pointerup 落盘时再统一计算。
+    const syncedNodes = next.nodes && !skipGroupSync && next.nodes.some(isGroupNode)
+      ? syncGroupGeometry(next.nodes)
+      : next.nodes;
     const finalNext = syncedNodes === next.nodes ? next : { ...next, nodes: syncedNodes };
     projectRef.current = finalNext;
     setProject(finalNext);
     return finalNext;
-  }, []);
+  }, [projectRef, setProject]);
 
   const pushHistorySnapshot = useCallback((snapshot) => {
     if (!snapshot || snapshot === projectRef.current) return;
@@ -63,7 +66,7 @@ export function useCanvasHistory({
     if (history.past.length > CANVAS_HISTORY_LIMIT) history.past.shift();
     history.future = [];
     setHistoryTick((value) => value + 1);
-  }, []);
+  }, [projectRef]);
 
   const undo = useCallback(() => {
     const history = historyRef.current;
@@ -73,7 +76,7 @@ export function useCanvasHistory({
     history.future.push(current);
     applySnapshot(previous);
     setHistoryTick((value) => value + 1);
-  }, [applySnapshot]);
+  }, [applySnapshot, projectRef]);
 
   const redo = useCallback(() => {
     const history = historyRef.current;
@@ -83,7 +86,7 @@ export function useCanvasHistory({
     history.past.push(current);
     applySnapshot(next);
     setHistoryTick((value) => value + 1);
-  }, [applySnapshot]);
+  }, [applySnapshot, projectRef]);
 
   return { historyRef, applySnapshot, mutateProject, pushHistorySnapshot, undo, redo, resetHistory };
 }

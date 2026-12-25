@@ -61,7 +61,7 @@ export function CanvasPromptField({
       url: "",
     }));
     return [...images, ...texts];
-  }, [imageNodes, textNodes]);
+  }, [imageNodes, textNodes, t]);
 
   const filtered = menu ? filterAtCandidates(allCandidates, menu.query) : [];
   const activeMentions = pruneMentions(value, mentions);

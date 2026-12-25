@@ -1,23 +1,79 @@
-export async function api(path, options = {}) {
-  const response = await fetch(path, { cache: "no-store", ...options });
-  let payload;
-  try {
-    payload = await response.json();
-  } catch {
-    payload = null;
+const DEFAULT_TIMEOUT_MS = 15_000;
+
+// Backend LLM / model scan / network routes may legitimately take minutes.
+// Keep the 15s guard for normal UI calls, but exempt long-running endpoints
+// so the frontend does not abort a request the server is still processing.
+const LONG_TIMEOUT_ROUTES = [
+  ["/api/drama/ai-storyboard", 300_000],
+  ["/api/ai/test", 120_000],
+  ["/api/ai/models", 120_000],
+  ["/api/settings", 120_000],
+  ["/api/bootstrap", 60_000],
+  ["/api/engine/upgrade", 60_000],
+  ["/api/prompt/skills/import", 60_000],
+  ["/api/model-requirements/start", 60_000],
+  ["/api/free-vram", 60_000],
+];
+
+function timeoutForPath(path, fallback) {
+  if (fallback !== undefined) return fallback;
+  const url = String(path || "").split("?", 1)[0];
+  for (const [prefix, ms] of LONG_TIMEOUT_ROUTES) {
+    if (url === prefix || url.startsWith(`${prefix}/`)) return ms;
   }
-  if (!response.ok) {
-    const message = payload && payload.error ? payload.error : `请求失败（HTTP ${response.status}）`;
-    throw new Error(message);
-  }
-  return payload;
+  return DEFAULT_TIMEOUT_MS;
 }
 
-export function postJson(path, body) {
+export async function api(path, options = {}) {
+  const { signal, timeout, ...rest } = options;
+  const effectiveTimeout = timeoutForPath(path, timeout);
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = effectiveTimeout > 0
+    ? setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, effectiveTimeout)
+    : null;
+  const onExternalAbort = () => controller.abort(signal?.reason);
+  if (signal) {
+    if (signal.aborted) controller.abort(signal.reason);
+    else signal.addEventListener("abort", onExternalAbort, { once: true });
+  }
+  try {
+    const response = await fetch(path, { cache: "no-store", ...rest, signal: controller.signal });
+    let payload;
+    try {
+      payload = await response.json();
+    } catch {
+      payload = null;
+    }
+    if (!response.ok) {
+      const message = payload && payload.error
+        ? payload.error
+        : (toastEnglish() ? `Request failed (HTTP ${response.status})` : `请求失败（HTTP ${response.status}）`);
+      throw new Error(message);
+    }
+    return payload;
+  } catch (error) {
+    if (timedOut) {
+      throw new Error(toastEnglish()
+        ? `Request timed out after ${Math.round(effectiveTimeout / 1000)}s. Please retry.`
+        : `请求超时（${Math.round(effectiveTimeout / 1000)} 秒），请重试。`, { cause: error });
+    }
+    throw error;
+  } finally {
+    if (timer) clearTimeout(timer);
+    if (signal) signal.removeEventListener("abort", onExternalAbort);
+  }
+}
+
+export function postJson(path, body, options = {}) {
   return api(path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body ?? {}),
+    ...options,
   });
 }
 
@@ -250,18 +306,191 @@ export const STATUS_LABELS = {
   interrupted: "中断",
 };
 
-export function toast(message, kind = "success", duration = 4200) {
-  const stack = document.getElementById("toastStack");
+const TOAST_MAX_VISIBLE = 3;
+const toastQueue = [];
+let toastExpanded = false;
+
+const TOAST_PREFIXES = {
+  zh: { success: "成功", warning: "警告", error: "错误", info: "信息" },
+  en: { success: "Success", warning: "Warning", error: "Error", info: "Info" },
+};
+
+function toastEnglish() {
+  try {
+    const saved = localStorage.getItem("tela.lang") || localStorage.getItem("tela.ui.language") || "";
+    return saved.trim().toLowerCase() === "en" || saved.trim().toLowerCase().startsWith("en-");
+  } catch {
+    return false;
+  }
+}
+
+function toastCopy(key) {
+  const lang = toastEnglish() ? "en" : "zh";
+  if (key === "close") return lang === "en" ? "Dismiss notification" : "关闭提示";
+  if (key === "more") return (n) => (lang === "en" ? `${n} more notifications` : `还有 ${n} 条提示`);
+  if (key === "showAll") return lang === "en" ? "Show all" : "展开全部";
+  if (key === "collapse") return lang === "en" ? "Collapse" : "收起";
+  return TOAST_PREFIXES[lang][key] || TOAST_PREFIXES[lang].info;
+}
+
+function getToastStack() {
+  if (typeof document === "undefined") return null;
+  let stack = document.getElementById("toastStack");
+  if (!stack) {
+    stack = document.createElement("div");
+    stack.id = "toastStack";
+    stack.className = "toast-stack";
+    document.body.appendChild(stack);
+  }
+  return stack;
+}
+
+function stopToastTimer(entry) {
+  if (entry.timer) {
+    clearTimeout(entry.timer);
+    entry.timer = null;
+  }
+  if (entry.startedAt && entry.remaining > 0) {
+    entry.remaining = Math.max(400, entry.remaining - (Date.now() - entry.startedAt));
+  }
+  entry.startedAt = 0;
+}
+
+function startToastTimer(entry) {
+  if (entry.duration <= 0 || entry.timer) return;
+  entry.startedAt = Date.now();
+  entry.timer = setTimeout(() => dismissToast(entry.id), entry.remaining);
+}
+
+function dismissToast(id) {
+  const index = toastQueue.findIndex((entry) => entry.id === id);
+  if (index < 0) return;
+  const [entry] = toastQueue.splice(index, 1);
+  stopToastTimer(entry);
+  renderToasts();
+}
+
+function renderToasts() {
+  const stack = getToastStack();
   if (!stack) return;
-  const item = document.createElement("div");
-  item.className = "toast";
-  item.textContent = message;
-  item.dataset.kind = kind;
-  stack.appendChild(item);
-  window.setTimeout(() => {
-    item.style.opacity = "0";
-    item.style.transform = "translateY(6px)";
-    item.style.transition = "opacity .2s ease, transform .2s ease";
-    window.setTimeout(() => item.remove(), 220);
-  }, duration);
+  stack.replaceChildren();
+  const visible = toastExpanded ? toastQueue : toastQueue.slice(0, TOAST_MAX_VISIBLE);
+  const hiddenCount = toastQueue.length - visible.length;
+
+  visible.forEach((entry, index) => {
+    const item = document.createElement("div");
+    item.className = "toast";
+    item.dataset.kind = entry.kind;
+    if (entry.kind === "error") item.setAttribute("role", "alert");
+    else     item.setAttribute("aria-live", "polite");
+
+    const prefix = document.createElement("strong");
+    prefix.className = "toast-kind";
+    prefix.textContent = `${toastCopy(entry.kind)} · `;
+    item.appendChild(prefix);
+
+    const text = document.createElement("span");
+    text.className = "toast-message";
+    text.textContent = entry.message;
+    item.appendChild(text);
+
+    const close = document.createElement("button");
+    close.type = "button";
+    close.className = "toast-close";
+    close.setAttribute("aria-label", toastCopy("close"));
+    close.textContent = "✕";
+    close.addEventListener("click", () => dismissToast(entry.id));
+    item.appendChild(close);
+
+    const pause = () => {
+      stopToastTimer(entry);
+      item.style.opacity = "1";
+    };
+    const resume = () => startToastTimer(entry);
+    item.addEventListener("mouseenter", pause);
+    item.addEventListener("mouseleave", resume);
+    item.addEventListener("focusin", pause);
+    item.addEventListener("focusout", resume);
+    stack.appendChild(item);
+    if (toastExpanded) startToastTimer(entry);
+  });
+
+  if (!toastExpanded) {
+    toastQueue.slice(TOAST_MAX_VISIBLE).forEach(stopToastTimer);
+  }
+
+  if (hiddenCount > 0) {
+    const summary = document.createElement("button");
+    summary.type = "button";
+    summary.className = "toast-collapse";
+    summary.textContent = toastCopy("more")(hiddenCount);
+    summary.title = toastCopy("showAll");
+    summary.addEventListener("click", () => {
+      toastExpanded = !toastExpanded;
+      renderToasts();
+    });
+    stack.appendChild(summary);
+  } else if (toastExpanded && toastQueue.length > TOAST_MAX_VISIBLE) {
+    const collapse = document.createElement("button");
+    collapse.type = "button";
+    collapse.className = "toast-collapse";
+    collapse.textContent = toastCopy("collapse");
+    collapse.addEventListener("click", () => {
+      toastExpanded = false;
+      renderToasts();
+    });
+    stack.appendChild(collapse);
+  }
+}
+
+let toastSeq = 0;
+
+export function toast(message, kind = "success", duration = 4200) {
+  const text = String(message ?? "").trim();
+  if (!text || typeof document === "undefined") return;
+  const safeKind = ["success", "warning", "error", "info"].includes(kind) ? kind : "info";
+  const entry = {
+    id: ++toastSeq,
+    message: text,
+    kind: safeKind,
+    duration: Math.max(0, Number(duration) || 4200),
+    remaining: Math.max(0, Number(duration) || 4200),
+    startedAt: 0,
+    timer: null,
+  };
+  toastQueue.push(entry);
+  if (toastQueue.length > 24) {
+    const dropped = toastQueue.shift();
+    stopToastTimer(dropped.timer);
+  }
+  renderToasts();
+}
+
+/** Merge multiple batch results into a single toast instead of spamming the stack. */
+export function toastMerge(items, kind = "success") {
+  const messages = (Array.isArray(items) ? items : [items])
+    .map((item) => (typeof item === "string" ? item : item?.message))
+    .filter(Boolean);
+  if (!messages.length) return;
+  if (messages.length === 1) return toast(messages[0], kind);
+  const en = toastEnglish();
+  const head = en ? `${messages.length} items: ` : `已完成 ${messages.length} 项：`;
+  const preview = messages.slice(0, 3).join(en ? "; " : "；");
+  return toast(`${head}${preview}${messages.length > 3 ? "…" : ""}`, kind);
+}
+
+/** One toast for a batch of successes/failures. */
+export function toastBatch(count, failures = []) {
+  const failed = Array.isArray(failures) ? failures.length : 0;
+  const total = Math.max(0, Number(count) || 0);
+  const ok = Math.max(0, total - failed);
+  const en = toastEnglish();
+  if (failed > 0) {
+    const head = en ? `${ok} succeeded, ${failed} failed` : `成功 ${ok} 项，失败 ${failed} 项`;
+    const detail = Array.isArray(failures) && failures.length
+      ? `：${failures.slice(0, 2).map((f) => (typeof f === "string" ? f : f?.message)).filter(Boolean).join(en ? "; " : "；")}`
+      : "";
+    return toast(`${head}${detail}`, "error", 6000);
+  }
+  return toast(en ? `Completed ${total} items.` : `已完成 ${total} 项。`, "success");
 }

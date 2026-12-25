@@ -1145,3 +1145,21 @@ describe("canvas @ mentions and generation snapshot retry", () => {
     }
   });
 });
+describe("canvas drag performance (A2)", () => {
+  it("节点拖动期间直接改 DOM transform，pointerup 才一次性提交坐标", async () => {
+    const { container } = await renderCanvasDetail();
+    const node = container.querySelector(".canvas-node-text");
+    const initialLeft = parseFloat(node.style.left);
+    fireEvent.pointerDown(node, { button: 0, clientX: 100, clientY: 100 });
+    fireEvent.pointerMove(window, { clientX: 130, clientY: 110 });
+    expect(node.style.transform).toContain("translate(30px, 10px)");
+    expect(parseFloat(node.style.left)).toBe(initialLeft);
+    fireEvent.pointerMove(window, { clientX: 160, clientY: 120 });
+    expect(node.style.transform).toContain("translate(60px, 20px)");
+    expect(postJson).not.toHaveBeenCalled();
+    fireEvent.pointerUp(window, { clientX: 160, clientY: 120 });
+    expect(node.style.transform).toBe("");
+    expect(parseFloat(node.style.left)).toBe(initialLeft + 60);
+    expect(parseFloat(node.style.top)).toBe(Number(PROJECT_A.nodes[0].y) + 20);
+  });
+});

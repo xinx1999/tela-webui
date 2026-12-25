@@ -28,8 +28,9 @@ export default [
       "no-empty": ["error", { allowEmptyCatch: true }],
       // ANSI 转义序列解析需要匹配 \x1b 控制字符。
       "no-control-regex": "off",
-      // 只启用硬规则拦截条件调用 Hook 等真 bug；exhaustive-deps 暂不开启以免存量代码噪音过大。
+      // 硬规则拦截条件调用 Hook 与依赖遗漏（A3 清账后升为 error）。
       "react-hooks/rules-of-hooks": "error",
+      "react-hooks/exhaustive-deps": "error",
     },
   },
   {

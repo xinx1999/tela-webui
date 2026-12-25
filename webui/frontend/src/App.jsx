@@ -1,9 +1,6 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  api, postJson, alignedResolution, align32,
-  alignFramesUp, basename, toast, uploadPreviewUrl,
-  DEFAULT_VIDEO_MEGAPIXELS, defaultMegapixelsForMode, normalizeMegapixels,
-  DEFAULT_VIDEO_DECODE_QUANT, withDefaultVideoDecodeQuant,
+  api, postJson, toast,
 } from "./shared/api.js";
 import { Topbar } from "./layout/Topbar.jsx";
 import { CreatorPanel } from "./creator/CreatorPanel.jsx";
@@ -11,9 +8,13 @@ import { useI18n } from "./i18n/i18n.jsx";
 import { OutputPanel } from "./creator/OutputPanel.jsx";
 import { RecentTasksPanel } from "./creator/RecentTasksPanel.jsx";
 import { ConfirmDialog } from "./ui/ConfirmDialog.jsx";
-import { useCreatorRecipes } from "./creator/useCreatorRecipes.js";
+import { ErrorBoundary } from "./ui/ErrorBoundary.jsx";
 import { useJobMonitor } from "./shared/useJobMonitor.js";
+import { useActiveJobProgress, useJobsRevision } from "./shared/jobStore.js";
 import { useEngineUpgrade } from "./models/useEngineUpgrade.js";
+import { useCreatorForm } from "./creator/useCreatorForm.js";
+import { isDramaJobParams } from "./drama/dramaHelpers.js";
+import { formatCacheBytes, useBootstrap } from "./shared/appHelpers.js";
 
 // 路由级与弹窗级代码分割：首屏只加载创作台，作品库/短剧/示例与各类弹窗按需加载。
 const loadLibraryPage = () => import("./library/LibraryPage.jsx");
@@ -30,6 +31,20 @@ const PromptSkillsModal = lazy(() => import("./settings/PromptSkillsModal.jsx").
 const EngineUpgradeModal = lazy(() => import("./models/EngineUpgradeModal.jsx").then((module) => ({ default: module.EngineUpgradeModal })));
 const RefModManager = lazy(() => import("./models/RefModManager.jsx").then((module) => ({ default: module.RefModManager })));
 const ModelDownloadModal = lazy(() => import("./models/ModelDownloadModal.jsx").then((module) => ({ default: module.ModelDownloadModal })));
+
+const VALID_VIEWS = new Set(["create", "drama", "canvas", "library", "examples"]);
+
+function parseHash(hash) {
+  const raw = String(hash || "").replace(/^#\/?/, "");
+  const [path, query] = raw.split("?");
+  const view = VALID_VIEWS.has(path) ? path : "create";
+  const job = new URLSearchParams(query || "").get("job") || "";
+  return { view, job };
+}
+
+function hashFor(view, job = "") {
+  return `#/${view}${job ? `?job=${encodeURIComponent(job)}` : ""}`;
+}
 
 function ViewLoading({ label = "正在加载工作区…" }) {
   const { t } = useI18n();
@@ -50,45 +65,6 @@ function ModalLoading({ label = "正在加载…" }) {
     </div>
   );
 }
-import {
-  resolveQuickPreset, QUICK_MODE_LABELS, loraVisibleFor,
-  loraModifierForPrecision, isCharacterSwapModel,
-} from "./shared/modelPresets.js";
-import { storyboardFrameCount } from "./storyboard/storyboard.js";
-import { DEFAULT_WORKFLOW, getWorkflow, workflowForMode, workflowForParams } from "./shared/workflows.js";
-import { isDramaJobParams } from "./drama/dramaHelpers.js";
-import { DEFAULT_CHAINED_UPSCALE } from "./creator/UpscalePanel.jsx";
-import {
-  workflowPatch,
-  characterPipelinePatch,
-  pipelineLoraMap,
-  formatCacheBytes,
-  EXAMPLE_MEDIA_RESET,
-  useBootstrap,
-  payloadFixToCreative,
-} from "./shared/appHelpers.js";
-import { buildRenderPayload, creativeForSubmission, jobParamsUseExpertMode, validateCreative } from "./shared/appPayload.js";
-import { formatExtraLoras, parseControlnetSpec, parseMaskSpec } from "./shared/paramParsers.js";
-
-const DEFAULTS = {
-  mode: "t2va",
-  workflow: DEFAULT_WORKFLOW,
-  aspect: "16:9",
-  megapixels: DEFAULT_VIDEO_MEGAPIXELS,
-  frames: 209,
-  sampler: "euler",
-  steps: 8,
-  cfg: 1,
-  seed: -1,
-  audio: "generate",
-  spark: true,
-  precision: "int4",
-  watermarkEnabled: true,
-  watermarkText: "xin",
-  watermarkImage: true,
-  watermarkVideo: true,
-};
-
 
 export default function App() {
   const { t } = useI18n();
@@ -103,68 +79,44 @@ export default function App() {
   const modelReadiness = data?.model_readiness || {};
   const refmods = data?.refmods || [];
 
-  const [creative, setCreative] = useState({
-    mode: DEFAULTS.mode, workflow: DEFAULTS.workflow,
-    aspect: DEFAULTS.aspect, megapixels: DEFAULTS.megapixels,
-    frames: DEFAULTS.frames, sampler: DEFAULTS.sampler, steps: DEFAULTS.steps,
-    cfg: DEFAULTS.cfg, seed: DEFAULTS.seed, audio: DEFAULTS.audio, spark: DEFAULTS.spark,
-    precision: DEFAULTS.precision,
-    prompt: "", negativePrompt: "",
-    watermarkEnabled: DEFAULTS.watermarkEnabled,
-    watermarkText: DEFAULTS.watermarkText,
-    watermarkImage: DEFAULTS.watermarkImage,
-    watermarkVideo: DEFAULTS.watermarkVideo,
-    checkpoint: "", preset: "", textEncoder: "", imageVae: "", snapback: "", upscaler: "", latentUpscaler: "",
-    latentUpscalerMode: "split", latentUpscalerS1: "", latentUpscalerS2: "", latentUpscalerSplitSigma: "",
-    latentUpscalerDenoise: "", latentUpscalerScale: "", latentUpscalerSize: "", latentUpscalerSteps: "",
-    dualPassEnabled: false, dualPassSplitStep: "", dualPassSampler: "", dualPassSparkMode: "",
-    dualPassLora: "", dualPassLoraStrength: "", dualPassExtraLoras: [],
-    controlnetStrength: "", controlnetStart: "", controlnetEnd: "",
-    maskInvert: false, maskGrow: "", maskFeather: "",
-    lora2: "", lora2Strength: "", loraMode: "", extraLoras: "",
-    batchCount: "1", batchSeedMode: "random",
-    sparkTau: "", sparkWarmup: "", sparkMinRows: "", sparkTopk: "",
-    audioFile: "", keepRawPrompt: false, colorMatch: "",
-    videoVae: "", videoVaeDecode: "", audioVae: "", videoPreset: "", previewMode: "", remake: "",
-    customRes: false, customWidth: 1312, customHeight: 736,
-    pins: "", keyframeUntil: "", knots: "", shift: "",
-    canvas: "", mask: "", denoise: "", diffDiffusion: "", controlnet: "", control: "", facefix: false,
-    guidance: "", slg: "", spectral: "", dials: "", refmods: "", quant: DEFAULT_VIDEO_DECODE_QUANT,
-    crf: "", pixFmt: "", videoCodec: "", stepCache: "", metadata: "", name: "",
-    refTokens: "", refMask: "", refVlmDrop: "", refCache: "",
-    windowFrames: "", windowOverlap: "", windowRope: "", windowBlend: "",
-    cudaGraph: "auto", swiglu: "", sparkReblock: "", gpuLimit: "", qkvChunk: "", preloadCodecs: "",
-    refinerResidency: "", dub: "", dubName: "", dubUrl: "", platoKey: "", dwdAdapter: "", extraArgs: "",
-    fromPath: "", requestPath: "", saveRequest: "", decode: "", stopAfterStep: "", stopPreview: "",
-    resumeStep: "", saveDtype: "", stepCacheThresh: "", stepCacheAlpha: "",
-    reuse: "", reuseBlocks: "", reuseAnchor: "", reuseSchedule: "", prefixNoiseAug: "",
-    strictFastpath: "", guides: "",
-    storyboardEnabled: false, storyboard: [],
-    extendClip: "", extendClipName: "", extendClipUrl: "",
-    extendFrames: "", extendAt: "", extendNoAudio: false, extendSoft: false,
-    upscaleSource: "", upscaleSourceName: "", upscaleSourceKind: "", upscaleSourceUrl: "",
-    upscaleSourceSize: 0, upscaleScale: "2", upscaleQuant: "auto", upscaleSeed: "",
-    upscaleVae: "", upscaleDetail: "1", upscaleInterval: "15", upscaleColorFix: "lab",
-    upscaleBatch: "0", upscaleOverlap: "2", upscaleTile: "0", upscaleTileOverlap: "64",
-    upscaleNoise: "1",
-    upscaleChunkEnabled: true, upscaleChunkSeconds: "30", upscaleChunkThreshold: "45",
-    chainedUpscale: { ...DEFAULT_CHAINED_UPSCALE },
-  });
-  const [loras, setLoras] = useState(new Map());
-  const [refs, setRefs] = useState([]);
-  const [firstFrame, setFirstFrame] = useState(null);
-  const [lastFrame, setLastFrame] = useState(null);
+  // location.hash 是视图真源；初始化从 hash 读，切页写 hash，hashchange 同步（P0-3）。
+  const initialHashRef = useRef(null);
+  if (!initialHashRef.current) {
+    initialHashRef.current = parseHash(typeof window !== "undefined" ? window.location.hash : "");
+  }
+  const [view, setView] = useState(initialHashRef.current.view);
+  const [visitedViews, setVisitedViews] = useState(() => new Set(["create", initialHashRef.current.view]));
+  const [viewRefresh, setViewRefresh] = useState({ drama: 0, canvas: 0 });
   const [recentCollapsed, setRecentCollapsed] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [scanSummary, setScanSummary] = useState(null);
   const [modelsModalOpen, setModelsModalOpen] = useState(false);
   const [aiConfigOpen, setAiConfigOpen] = useState(false);
   const [promptSkillsOpen, setPromptSkillsOpen] = useState(false);
   const [refModManagerOpen, setRefModManagerOpen] = useState(false);
-  const [step, setStep] = useState(1);
-  const [view, setView] = useState("create");
-  // 主视图首次访问才挂载，之后常驻保活，切回时保留筛选、页码与滚动位置。
-  const [visitedViews, setVisitedViews] = useState(() => new Set(["create"]));
+  const [dramaImport, setDramaImport] = useState(null);
+  const [confirmDialog, setConfirmDialog] = useState(null);
+  const [promptLanguage, setPromptLanguage] = useState(() => {
+    try {
+      return localStorage.getItem("tela.promptLanguage") === "en" ? "en" : "zh";
+    } catch {
+      return "zh";
+    }
+  });
+
+  const navigate = useCallback((target, job = "") => {
+    const next = VALID_VIEWS.has(target) ? target : "create";
+    const nextHash = hashFor(next, job);
+    if (typeof window !== "undefined" && window.location.hash !== nextHash) {
+      window.location.hash = nextHash;
+    }
+    setView(next);
+    if (next === "drama" || next === "canvas") {
+      setViewRefresh((previous) => ({ ...previous, [next]: previous[next] + 1 }));
+    }
+  }, []);
+
   useEffect(() => {
     setVisitedViews((previous) => {
       if (previous.has(view)) return previous;
@@ -173,15 +125,6 @@ export default function App() {
       return next;
     });
   }, [view]);
-
-  // 视图常驻保活，但每次进入短剧/画布都要重新拉取数据，避免作品库删除后仍显示旧图片。
-  const [viewRefresh, setViewRefresh] = useState({ drama: 0, canvas: 0 });
-  const navigate = useCallback((target) => {
-    setView(target);
-    if (target === "drama" || target === "canvas") {
-      setViewRefresh((previous) => ({ ...previous, [target]: previous[target] + 1 }));
-    }
-  }, []);
 
   // 首屏渲染完成后空闲时预取懒加载工作区，切换视图时无需等待下载。
   useEffect(() => {
@@ -204,12 +147,56 @@ export default function App() {
     };
   }, []);
 
+  const {
+    jobs, setJobs, jobTotal, selectedJobId, setSelectedJobId, selectedJobRef,
+    logs, logRef, onLogScroll, stickLogsToBottom, sseConnected,
+    refreshJobs, loadLogs, selectJob, onRetry, onRetryStage2,
+    onCancel, onDeleteJob, shutdownInfo, shutdownNow, cancelShutdown,
+  } = useJobMonitor({
+    settings,
+    setView: navigate,
+    setConfirmDialog,
+    initialSelectedJobId: initialHashRef.current.job,
+  });
+  const jobsRevision = useJobsRevision();
+  const activeJobProgress = useActiveJobProgress();
+
+  useEffect(() => {
+    const onHashChange = () => {
+      const parsed = parseHash(window.location.hash);
+      setView(parsed.view);
+      if (parsed.job) {
+        selectJob(parsed.job);
+      }
+    };
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, [selectJob]);
+
+  const {
+    creative, set, loras, setLoras, refs, setRefs,
+    firstFrame, setFirstFrame, lastFrame, setLastFrame, step, setStep,
+    fileInputRef, resolution, effectiveFrames,
+    collectPayload, validate, hardwarePayload,
+    previewState, precheckState, setPrecheckState,
+    applyPrecheckFix, applyModeDefault, applyWorkflow, applyExample,
+    reuseJob, applyRefmod, recipes, saveRecipe, applyRecipe, importRecipes, deleteRecipe,
+  } = useCreatorForm({
+    settings,
+    models,
+    navigate,
+    setDramaImport,
+  });
+
   // 全局快捷键：Ctrl/Cmd+S 保存短剧、/ 聚焦作品库搜索、1-5 切换主视图。
+  // E9：语义判定覆盖自绘 combobox / listbox / dialog / data-overlay，保留旧 backdrop 类名兜底。
   useEffect(() => {
     const onKeyDown = (event) => {
       const target = event.target;
-      const typing = target instanceof HTMLElement && (
-        ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) || target.isContentEditable
+      const inEditable = target instanceof Element && (
+        ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)
+        || target.isContentEditable
+        || Boolean(target.closest("[role=listbox],[role=combobox],[role=dialog],[data-overlay]"))
       );
       if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "s") {
         if (view === "drama") {
@@ -218,8 +205,12 @@ export default function App() {
         }
         return;
       }
-      if (typing || event.ctrlKey || event.metaKey || event.altKey) return;
-      if (document.querySelector(".library-modal-backdrop, .asset-picker-backdrop, .modal-backdrop, .examples-modal-backdrop, .compare-backdrop, .confirm-backdrop")) return;
+      if (inEditable || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (document.querySelector(
+        ".library-modal-backdrop, .asset-picker-backdrop, .modal-backdrop, "
+        + ".examples-modal-backdrop, .compare-backdrop, .confirm-backdrop, "
+        + ".drama-asset-preview-backdrop, .picker-backdrop, .prompt-viewer-backdrop"
+      )) return;
       if (event.key === "/" && view === "library") {
         const input = document.querySelector(".library-search input");
         if (input instanceof HTMLInputElement) {
@@ -239,40 +230,8 @@ export default function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [view]);
-  const [dramaImport, setDramaImport] = useState(null);
-  const [promptLanguage, setPromptLanguage] = useState(() => {
-    try {
-      return localStorage.getItem("tela.promptLanguage") === "en" ? "en" : "zh";
-    } catch {
-      return "zh";
-    }
-  });
-  const [confirmDialog, setConfirmDialog] = useState(null);
-  const [previewState, setPreviewState] = useState({
-    command: "",
-    warnings: [],
-    estimate: null,
-    history: null,
-    chainedStage: null,
-    effective: null,
-    readiness: null,
-    conflicts: [],
-    ignoredFields: [],
-    error: "",
-    loading: false,
-  });
-  const [precheckState, setPrecheckState] = useState({
-    ok: true,
-    errors: [],
-    warnings: [],
-    conflicts: [],
-    loading: false,
-  });
-  const fileInputRef = useRef(null);
-  const previewRequest = useRef(0);
+  }, [view, navigate]);
 
-  const set = (patch) => setCreative((prev) => ({ ...prev, ...patch }));
   const changePromptLanguage = (value) => {
     const next = value === "en" ? "en" : "zh";
     setPromptLanguage(next);
@@ -282,6 +241,7 @@ export default function App() {
       // 本地存储不可用时只保留当前会话设置
     }
   };
+
   const refreshRefmods = useCallback(async () => {
     try {
       const payload = await api("/api/refmods");
@@ -289,7 +249,7 @@ export default function App() {
     } catch (error) {
       toast(error.message, "error", 5000);
     }
-  }, []);
+  }, [setData]);
 
   const freeVram = async () => {
     try {
@@ -346,421 +306,17 @@ export default function App() {
     }
   };
 
-  useEffect(() => {
-    const next = new Map();
-    for (const item of models.loras) {
-      const prev = loras.get(item.path);
-      next.set(item.path, { checked: prev?.checked || false, strength: prev?.strength ?? 1.0, modifier: prev?.modifier || "" });
-    }
-    setLoras(next);
-  }, [models]);
-
-  useEffect(() => {
-    setLoras((previous) => {
-      let changed = false;
-      const next = new Map(previous);
-      for (const [path, value] of next) {
-        const item = models.loras.find((candidate) => candidate.path === path);
-        if (item && value.checked && !loraVisibleFor(creative, item.name)) {
-          next.set(path, { ...value, checked: false });
-          changed = true;
-        }
-      }
-      return changed ? next : previous;
-    });
-  }, [creative, models]);
-
-  const applyModeDefault = useCallback((mode, { notify = false, workflowId = "" } = {}) => {
-    const flow = getWorkflow(workflowId || workflowForMode(mode));
-    const isLowVramVideo = ["t2va", "fl2va", "ref2va"].includes(mode)
-      && flow.id !== "character";
-    const precision = isLowVramVideo ? "int4" : (creative.precision || "int4");
-    if (flow.id === "character") {
-      const patch = characterPipelinePatch(models, "auto", refs);
-      setCreative((prev) => ({
-        ...prev,
-        ...workflowPatch(flow.id),
-        ...patch,
-        quant: withDefaultVideoDecodeQuant(patch.quant, mode),
-        megapixels: defaultMegapixelsForMode(flow.mode),
-      }));
-      setLoras(pipelineLoraMap(models, patch));
-      // 模型列表尚未加载完成时，checkpoints 为空属于正常加载中状态，
-      // 此时不弹"找不到主模型"的误报；模型就绪后 videoSwapPipeline effect 会自动补应用管线。
-      const modelsReady = Array.isArray(models?.checkpoints) && models.checkpoints.length > 0;
-      if (!patch.checkpoint && notify && modelsReady) {
-        toast(
-          "未找到可用于视频换人的 H3 Ref2VA / Singularity 主模型。",
-          "warning",
-          8000
-        );
-      }
-      return Boolean(patch.checkpoint);
-    }
-    // 默认对齐 LightX2V 8 步官方 FL2VA 配方（euler + 8 步 + shift 6/3，不传 knots），
-    // 画质更稳；INT4 下 LoRA 自动用 :branch，INT8 下用 :fold。
-    // 缺少 8 步 Turbo LoRA 时回退到 INT4 6 步 Pika，避免空跑。
-    let preset;
-    if (isLowVramVideo) {
-      const lightx2v = resolveQuickPreset(mode, 8, models, "int4");
-      preset = lightx2v.base && lightx2v.lora
-        ? lightx2v
-        : resolveQuickPreset(mode, 6, models, "int4");
-    } else {
-      preset = resolveQuickPreset(mode, mode === "image" ? 6 : 4, models, precision);
-    }
-    if (!preset.base) {
-      setCreative((prev) => ({
-        ...prev,
-        ...workflowPatch(flow.id),
-        ...(mode === "image" ? { storyboard: [], steps: "6" } : {}),
-        quant: withDefaultVideoDecodeQuant(prev.quant, mode),
-        megapixels: defaultMegapixelsForMode(flow.mode),
-      }));
-      if (notify) {
-        const label = mode === "image"
-          ? "INT8 图片主模型（minimax_h3_image_pruned_int8）"
-          : `${precision.toUpperCase()} 预设主模型`;
-        toast(`当前模型目录没有适合「${QUICK_MODE_LABELS[mode] || mode}」的 ${label}，请手动选择。`, "warning", 5000);
-      }
-      return false;
-    }
-    setCreative((prev) => ({
-      ...prev,
-      ...workflowPatch(flow.id),
-      checkpoint: preset.base.path,
-      preset: "",
-      precision: preset.precision,
-      sampler: preset.recipe.sampler,
-      steps: String(preset.steps || 4),
-      cfg: String(preset.recipe.cfg),
-      spark: true,
-      knots: preset.recipe.knots,
-      shift: preset.recipe.shift,
-      textEncoder: preset.textEncoder?.path || "",
-      quant: withDefaultVideoDecodeQuant(preset.quant, mode),
-      dwdAdapter: "",
-      ...(mode === "image" ? { storyboard: [] } : {}),
-      megapixels: defaultMegapixelsForMode(flow.mode),
-    }));
-    const next = new Map();
-    for (const item of models.loras) {
-      next.set(item.path, { checked: false, strength: 1, modifier: "" });
-    }
-    if (preset.lora) {
-      next.set(preset.lora.path, {
-        checked: true,
-        strength: 1,
-        modifier: loraModifierForPrecision(preset.precision),
-      });
-    }
-    setLoras(next);
-    return true;
-  }, [models, creative.precision, refs]);
-
-  const applyWorkflow = useCallback((workflowId) => {
-    const flow = getWorkflow(workflowId);
-    if (flow.upscale) {
-      setCreative((prev) => ({
-        ...prev,
-        ...workflowPatch(flow.id),
-        mode: "upscale",
-        workflow: "upscale",
-        checkpoint: "",
-        prompt: "",
-        negativePrompt: "",
-        upscaler: prev.upscaler || "relayvsr",
-        storyboardEnabled: false,
-        storyboard: [],
-      }));
-      setRefs([]);
-      setFirstFrame(null);
-      setLastFrame(null);
-      const next = new Map();
-      for (const item of models.loras) {
-        next.set(item.path, { checked: false, strength: 1, modifier: "" });
-      }
-      setLoras(next);
-      return;
-    }
-    const leavingUpscale = creative.workflow === "upscale" || creative.mode === "upscale";
-    const changesSwapPipeline = flow.id === "character" || creative.workflow === "character";
-    if (creative.mode === flow.mode && !changesSwapPipeline) {
-      setCreative((prev) => ({
-        ...prev,
-        ...workflowPatch(flow.id),
-        ...(leavingUpscale ? { upscaler: "" } : {}),
-      }));
-      return;
-    }
-    applyModeDefault(flow.mode, { workflowId: flow.id, notify: true });
-    if (leavingUpscale) {
-      setCreative((prev) => ({ ...prev, upscaler: "" }));
-    }
-  }, [applyModeDefault, creative.mode, creative.workflow, models]);
-
-  const applyExample = useCallback((example) => {
-    if (!example) return;
-    if (example.workflow === "storyboard" || example.workflow === "extend") {
-      setDramaImport({
-        kind: "example",
-        example,
-        token: `example-${example.id || example.workflow}-${Date.now()}`,
-      });
-      navigate("drama");
-      toast(
-        `已在新短剧项目中导入「${example.title}」，可继续补充角色、场景与分镜。`,
-        "success",
-        6200
-      );
-      return;
-    }
-    applyWorkflow(example.workflow || "text");
-    const exampleMode = getWorkflow(example.workflow || "text").mode;
-    const examplePrompt = promptLanguage === "en"
-      ? (example.prompt || example.promptZh || "")
-      : (example.promptZh || example.prompt || "");
-    setCreative((previous) => ({
-      ...previous,
-      ...EXAMPLE_MEDIA_RESET,
-      ...(example.creative || {}),
-      megapixels: normalizeMegapixels(exampleMode, example.creative?.megapixels),
-      prompt: examplePrompt,
-      negativePrompt: "",
-    }));
-    setRefs([]);
-    setFirstFrame(null);
-    setLastFrame(null);
-    setStep(1);
-    setView("create");
-    toast(
-      `已套用「${example.title}」。请按示例清单上传本机素材，主模型与采样预设保持你当前的选择。`,
-      "success",
-      6200
-    );
-    window.setTimeout(() => {
-      document.querySelector(".creator-panel")?.scrollTo({ top: 0, behavior: "smooth" });
-    }, 0);
-  }, [applyWorkflow, promptLanguage]);
-
-  const modeInitialized = useRef(false);
-  useEffect(() => {
-    if (modeInitialized.current || !models.checkpoints.length) return;
-    modeInitialized.current = true;
-    applyModeDefault(creative.mode, { workflowId: creative.workflow });
-  }, [models, creative.mode, creative.workflow, applyModeDefault]);
-
-  const videoSwapPipelineInitialized = useRef(false);
-  useEffect(() => {
-    if (creative.workflow !== "character") {
-      videoSwapPipelineInitialized.current = false;
-      return;
-    }
-    if (videoSwapPipelineInitialized.current) return;
-    const selectedModel = models.checkpoints.find((item) => item.path === creative.checkpoint);
-    const hasSwapModel = models.checkpoints.some((item) => isCharacterSwapModel(item));
-    const selectedSwapModel = isCharacterSwapModel(
-      selectedModel || basename(creative.checkpoint || "")
-    );
-    if (hasSwapModel && !selectedSwapModel) {
-      applyModeDefault("ref2va", { workflowId: "character" });
-    }
-    if (hasSwapModel || selectedSwapModel) videoSwapPipelineInitialized.current = true;
-  }, [models, creative.workflow, creative.checkpoint, applyModeDefault]);
-
-  const resolution = useMemo(() => {
-    if (creative.customRes) {
-      return {
-        width: Math.min(16384, Math.max(64, align32(Math.round(Number(creative.customWidth) || 1056)))),
-        height: Math.min(16384, Math.max(64, align32(Math.round(Number(creative.customHeight) || 1888)))),
-      };
-    }
-    return alignedResolution(creative.aspect, creative.megapixels);
-  }, [creative.customRes, creative.customWidth, creative.customHeight, creative.aspect, creative.megapixels]);
-
-  const alignedFrames = useMemo(
-    () => (["image", "upscale"].includes(creative.mode) ? 1 : alignFramesUp(creative.frames)),
-    [creative.mode, creative.frames]
-  );
-  const storyboardFrames = useMemo(
-    () => storyboardFrameCount(creative.storyboard),
-    [creative.storyboard]
-  );
-  const effectiveFrames = useMemo(
-    () => (
-      creative.mode === "image"
-        ? 1
-        : creative.mode === "upscale"
-          ? 0
-        : creative.storyboardEnabled
-          ? storyboardFrames || alignedFrames
-          : alignedFrames
-    ),
-    [creative.mode, creative.storyboardEnabled, storyboardFrames, alignedFrames]
-  );
-
-  const selectedLoras = useMemo(() => {
-    const result = [];
-    for (const [path, value] of loras.entries()) {
-      if (value.checked) result.push({ path, strength: value.strength, modifier: value.modifier || "" });
-    }
-    return result;
-  }, [loras]);
-
-  const {
-    recipes, saveRecipe, applyRecipe, importRecipes, deleteRecipe,
-  } = useCreatorRecipes({
-    defaults: DEFAULTS,
-    creative,
-    setCreative,
-    setLoras,
-    refs,
-    setRefs,
-    firstFrame,
-    setFirstFrame,
-    lastFrame,
-    setLastFrame,
-    modelLoras: models.loras,
-    selectedLoras,
-    setStep,
-    setView,
-  });
-
-  const collectPayload = useCallback(
-    () => buildRenderPayload({ creative: creativeForSubmission(creative), resolution, effectiveFrames, refs, firstFrame, lastFrame, selectedLoras }),
-    [creative, resolution, effectiveFrames, refs, firstFrame, lastFrame, selectedLoras],
-  );
-
-  const hardwarePayload = useMemo(() => ({
-    mode: creative.mode,
-    frames: effectiveFrames,
-    width: resolution.width,
-    height: resolution.height,
-    preload_codecs: creative.preloadCodecs,
-    qkv_chunk: creative.qkvChunk,
-    quant: String(creative.quant || "").split(/\s+/).filter(Boolean),
-  }), [
-    creative.mode,
-    effectiveFrames,
-    resolution.width,
-    resolution.height,
-    creative.preloadCodecs,
-    creative.qkvChunk,
-    creative.quant,
-  ]);
-
-  const previewReady = useMemo(() => {
-    if (creative.workflow === "upscale" || creative.mode === "upscale") {
-      return Boolean(creative.upscaleSource && String(creative.upscaler || "").trim());
-    }
-    if (!creative.checkpoint) return false;
-    if (creative.storyboardEnabled) {
-      return creative.storyboard.length > 0
-        && creative.storyboard.every((shot) => String(shot.prompt || "").trim());
-    }
-    if (!creative.prompt.trim()) return false;
-    if (creative.mode === "ref2va" && !refs.length && !String(creative.refmods || "").trim()) return false;
-    if (creative.workflow === "character" && !refs.some((ref) => ref.kind === "video")) return false;
-    if (creative.mode === "fl2va" && !firstFrame && !lastFrame) return false;
-    return true;
-  }, [creative, refs, firstFrame, lastFrame]);
-
-  useEffect(() => {
-    if (!settings || step !== 5) return undefined;
-    if (!previewReady) {
-      setPreviewState({
-        command: "", warnings: [], estimate: null, history: null, chainedStage: null, effective: null, readiness: null, conflicts: [], ignoredFields: [], error: "", loading: false,
-      });
-      setPrecheckState({ ok: true, errors: [], warnings: [], conflicts: [], loading: false });
-      return undefined;
-    }
-    const requestId = previewRequest.current + 1;
-    previewRequest.current = requestId;
-    setPreviewState((prev) => ({ ...prev, loading: true }));
-    setPrecheckState((prev) => ({ ...prev, loading: true }));
-    const timer = window.setTimeout(async () => {
-      const payload = collectPayload();
-      let precheck;
-      try {
-        precheck = await postJson("/api/precheck", payload);
-      } catch (error) {
-        const conflict = { code: "precheck_failed", severity: "error", message: error.message };
-        precheck = { ok: false, errors: [conflict], warnings: [], conflicts: [conflict] };
-      }
-      if (previewRequest.current !== requestId) return;
-      setPrecheckState({
-        ok: Boolean(precheck.ok),
-        errors: precheck.errors || [],
-        warnings: precheck.warnings || [],
-        conflicts: precheck.conflicts || [],
-        loading: false,
-      });
-      try {
-        const result = await postJson("/api/preview", payload);
-        if (previewRequest.current !== requestId) return;
-        setPreviewState({
-          command: result.command || "",
-          warnings: result.warnings || [],
-          estimate: result.estimate || null,
-          history: result.history || null,
-          chainedStage: result.chained_stage || null,
-          effective: result.effective || null,
-          readiness: result.readiness || null,
-          conflicts: result.conflicts || [],
-          ignoredFields: result.ignored_fields || [],
-          error: "",
-          loading: false,
-        });
-      } catch (error) {
-        if (previewRequest.current !== requestId) return;
-        setPreviewState({
-          command: "",
-          warnings: [],
-          estimate: null,
-          history: null,
-          chainedStage: null,
-          effective: null,
-          readiness: null,
-          conflicts: [],
-          ignoredFields: [],
-          error: error.message,
-          loading: false,
-        });
-      }
-    }, 320);
-    return () => window.clearTimeout(timer);
-  }, [collectPayload, settings, step, previewReady]);
-
-  const validate = useCallback(
-    () => validateCreative({ settings, creative: creativeForSubmission(creative), refs, firstFrame, lastFrame, effectiveFrames, models }),
-    [settings, creative, refs, firstFrame, lastFrame, effectiveFrames, models],
-  );
-
-  const {
-    jobs, setJobs, jobTotal, selectedJobId, setSelectedJobId, selectedJobRef,
-    logs, logRef, onLogScroll, stickLogsToBottom,
-    refreshJobs, loadLogs, selectJob, onRetry, onRetryStage2,
-    onCancel, onDeleteJob, shutdownInfo, shutdownNow, cancelShutdown,
-  } = useJobMonitor({ settings, setView, setConfirmDialog });
-
   const {
     upgradeOpen, setUpgradeOpen, upgradeInfo, setUpgradeInfo,
     loadUpgrade, startUpgrade,
   } = useEngineUpgrade();
 
-  const applyPrecheckFix = useCallback((conflict) => {
-    const raw = conflict?.fix_patch || {};
-    const patch = payloadFixToCreative(raw);
-    if (!Object.keys(patch).length) return;
-    setCreative((prev) => {
-      const next = { ...prev, ...patch };
-      if (raw.chained_upscale && typeof raw.chained_upscale === "object") {
-        next.chainedUpscale = { ...(prev.chainedUpscale || DEFAULT_CHAINED_UPSCALE), ...raw.chained_upscale };
-      }
-      return next;
-    });
-    toast(t("已应用修复：{label}", { label: t(conflict.fix_label || "参数已更新") }), "success", 2600);
-  }, [t]);
+  const onPrecheckJump = useCallback(() => {
+    const target = document.querySelector("[data-preflight-error]") || document.querySelector(".preflight-item.error");
+    if (target && typeof target.scrollIntoView === "function") {
+      target.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }, []);
 
   const changeRamAutoClean = useCallback(async (enabled) => {
     try {
@@ -790,10 +346,12 @@ export default function App() {
         warnings: precheck.warnings || [],
         conflicts: precheck.conflicts || [],
         loading: false,
+        stale: false,
       });
       if (!precheck.ok) {
         const count = (precheck.errors || []).length;
         toast(`提交前发现 ${count} 项参数冲突，请在「运行前检查」中点击一键修复或调整参数。`, "warning", 6500);
+        onPrecheckJump();
         return;
       }
       try { validate(); } catch (error) { toast(error.message, "warning"); return; }
@@ -815,333 +373,7 @@ export default function App() {
     }
   };
 
-  const reuseJob = (job) => {
-    const params = job?.params;
-    if (!params) {
-      toast("该任务没有可复用的参数快照。", "warning");
-      return;
-    }
-    if (isDramaJobParams(params)) {
-      setDramaImport({
-        kind: "job",
-        job,
-        token: `job-${job.id}-${Date.now()}`,
-      });
-      navigate("drama");
-      toast(
-        params.extend_clip
-          ? "已把续写任务导入短剧工作区。"
-          : "已把分镜任务导入短剧工作区。",
-        "success",
-        4600
-      );
-      return;
-    }
-    if (params.kind === "upscale" || params.mode === "upscale") {
-      const modifiers = String(params.upscaler_modifiers || "");
-      const modifierValue = (key, fallback) => {
-        const match = modifiers.match(new RegExp(`(?:^|:)${key}=([^:]+)`));
-        return match ? match[1] : fallback;
-      };
-      const scaleMatch = modifiers.match(/(?:^|:)x(\d+)(?=:|$)/);
-      setCreative((prev) => ({
-        ...prev,
-        workflow: "upscale",
-        mode: "upscale",
-        upscaler: params.upscaler_base || params.upscaler || "",
-        upscaleSource: params.source || "",
-        upscaleSourceName: params.source_name || basename(params.source || ""),
-        upscaleSourceKind: params.source_kind || "",
-        upscaleSourceUrl: uploadPreviewUrl(params.source, params.source_url),
-        upscaleSourceSize: 0,
-        upscaleScale: scaleMatch ? scaleMatch[1] : "2",
-        upscaleQuant: modifierValue("quant", "auto"),
-        upscaleSeed: modifierValue("seed", ""),
-        upscaleVae: modifierValue("vae", ""),
-        upscaleDetail: modifierValue("detail", "1"),
-        upscaleInterval: modifierValue("interval", "15"),
-        upscaleColorFix: modifierValue("color-fix", "lab"),
-        upscaleBatch: modifierValue("batch", "0"),
-        upscaleOverlap: modifierValue("overlap", "2"),
-        upscaleTile: modifierValue("tile", "0"),
-        upscaleTileOverlap: modifierValue("tile-overlap", "64"),
-        upscaleNoise: modifierValue("noise", "1"),
-        upscaleChunkEnabled: params.chunking?.enabled !== false,
-        upscaleChunkSeconds: String(params.chunking?.seconds ?? "30"),
-        upscaleChunkThreshold: String(params.chunking?.threshold ?? "45"),
-        watermarkEnabled: params.watermark_enabled ?? params.watermark?.enabled ?? true,
-        watermarkText: params.watermark_text ?? params.watermark?.text ?? "xin",
-        watermarkImage: params.watermark_image ?? params.watermark?.image ?? true,
-        watermarkVideo: params.watermark_video ?? params.watermark?.video ?? true,
-        checkpoint: "",
-        prompt: "",
-        negativePrompt: "",
-        storyboardEnabled: false,
-        storyboard: [],
-      }));
-      setRefs([]);
-      setFirstFrame(null);
-      setLastFrame(null);
-      setStep(3);
-      setView("create");
-      toast("已复用超分任务的源文件与参数。", "success");
-      document.querySelector(".creator-panel")?.scrollTo({ top: 0, behavior: "smooth" });
-      return;
-    }
-    const mode = params.mode || "t2va";
-    const workflow = workflowForParams(params);
-    const precision = params.precision || (/int4|w4a4|nvfp4/i.test(params.checkpoint || "") ? "int4" : "int8");
-    const width = Number(params.width) || 1056;
-    const height = Number(params.height) || 1888;
-    const reusedRefs = (mode === "ref2va" || mode === "image")
-      ? (params.refs || []).map((ref) => ({
-        path: ref.path,
-        url: uploadPreviewUrl(ref.path, ref.url),
-        name: ref.name || basename(ref.path),
-        kind: ref.kind || "image",
-      }))
-      : [];
-    const characterPatch = workflow === "character" && mode === "ref2va"
-      ? characterPipelinePatch(models, "auto", reusedRefs)
-      : null;
-    const parsedControlnet = parseControlnetSpec(params.controlnet || "");
-    const parsedMask = parseMaskSpec(params.mask || "");
-    const rawAudio = String(params.audio || "");
-    const savedAudioMode = ["generate", "forced", "none"].includes(rawAudio)
-      ? rawAudio
-      : (params.audio_mode || "generate");
-    const savedAudioFile = params.audio_file || (
-      ["generate", "forced", "none"].includes(rawAudio) ? "" : rawAudio
-    );
-    setCreative((prev) => ({
-      ...prev,
-      expertMode: jobParamsUseExpertMode(params),
-      mode,
-      workflow,
-      precision,
-      megapixels: normalizeMegapixels(mode, prev.megapixels),
-      prompt: params.prompt || "",
-      negativePrompt: params.negative_prompt || "",
-      checkpoint: params.checkpoint || prev.checkpoint,
-      preset: params.preset || "",
-      textEncoder: params.text_encoder || "",
-      imageVae: params.image_vae || "",
-      snapback: params.snapback || "",
-      videoVae: params.video_vae || "",
-      videoVaeDecode: params.video_vae_decode || "",
-      audioVae: params.audio_vae || "",
-      videoPreset: params.video_preset || "",
-      previewMode: params.preview || "",
-      remake: params.remake || "",
-      upscaler: params.upscaler || "",
-      customRes: true,
-      customWidth: width,
-      customHeight: height,
-      frames: mode === "image" ? 124 : (Number(params.frames) || 209),
-      sampler: params.sampler || "euler",
-      steps: params.steps ?? 8,
-      cfg: params.cfg ?? 1,
-      seed: params.seed ?? -1,
-      spark: Boolean(params.spark),
-      audio: savedAudioMode,
-      audioFile: savedAudioFile,
-      keepRawPrompt: params.keep_raw_prompt ?? true,
-      colorMatch: params.color_match || "",
-      pins: params.pins || "",
-      keyframeUntil: params.keyframe_until ?? "",
-      knots: params.knots || "",
-      shift: params.shift || "",
-      canvas: params.canvas || "",
-      mask: parsedMask.model,
-      maskInvert: parsedMask.invert,
-      maskGrow: parsedMask.grow,
-      maskFeather: parsedMask.feather,
-      denoise: params.denoise ?? "",
-      diffDiffusion: params.diff_diffusion || "",
-      facefix: Boolean(params.facefix),
-      controlnet: parsedControlnet.model,
-      controlnetStrength: parsedControlnet.strength,
-      controlnetStart: parsedControlnet.start,
-      controlnetEnd: parsedControlnet.end,
-      control: params.control || "",
-      guidance: params.guidance || "",
-      slg: params.slg || "",
-      spectral: params.spectral || "",
-      dials: Array.isArray(params.dials) ? params.dials.join(" ") : (params.dials || ""),
-      refmods: Array.isArray(params.refmods) ? params.refmods.join(" ") : (params.refmods || ""),
-      quant: Array.isArray(params.quant) ? params.quant.join(" ") : (params.quant || ""),
-      crf: params.crf || "",
-      pixFmt: params.pix_fmt || "",
-      videoCodec: params.video_codec || "",
-      stepCache: params.step_cache || "",
-      metadata: params.metadata || "",
-      name: params.name || "",
-      refTokens: params.ref_tokens || "",
-      refMask: params.ref_mask || "",
-      refVlmDrop: params.ref_vlm_drop || "",
-      refCache: params.ref_cache || "",
-      windowFrames: params.window_frames || "",
-      windowOverlap: params.window_overlap || "",
-      windowRope: params.window_rope || "",
-      windowBlend: params.window_blend || "",
-      cudaGraph: params.cuda_graph || "auto",
-      swiglu: params.swiglu_quant || "",
-      sparkReblock: params.spark_reblock_reuse || "",
-      gpuLimit: params.gpu_limit || "",
-      qkvChunk: params.qkv_chunk || "",
-      preloadCodecs: params.preload_codecs || "",
-      refinerResidency: params.refiner_residency || "",
-      dub: params.dub || "",
-      dubName: params.dub ? basename(params.dub) : "",
-      dubUrl: uploadPreviewUrl(params.dub, params.dub_url),
-      platoKey: params.plato_key || "",
-      dwdAdapter: params.dwd_adapter || "",
-      fromPath: params.from_path || "",
-      requestPath: params.request_path || "",
-      saveRequest: params.save_request || "",
-      decode: params.decode || "",
-      stopAfterStep: params.stop_after_step ?? "",
-      stopPreview: params.stop_preview || "",
-      resumeStep: params.resume_step ?? "",
-      latentUpscaler: params.latent_upscaler || "",
-      latentUpscalerMode: params.latent_upscaler_mode || "split",
-      latentUpscalerS1: params.latent_upscaler_s1 ?? "",
-      latentUpscalerS2: params.latent_upscaler_s2 ?? "",
-      latentUpscalerSplitSigma: params.latent_upscaler_split_sigma ?? "",
-      latentUpscalerDenoise: params.latent_upscaler_denoise ?? "",
-      latentUpscalerScale: params.latent_upscaler_scale ?? "",
-      latentUpscalerSize: params.latent_upscaler_size || "",
-      latentUpscalerSteps: params.latent_upscaler_steps ?? "",
-      dualPassEnabled: Boolean(params.dual_pass_enabled),
-      dualPassSplitStep: params.dual_pass_split_step ?? "",
-      dualPassSampler: params.dual_pass_sampler || "",
-      dualPassSparkMode: params.dual_pass_spark_mode || "",
-      dualPassLora: params.dual_pass_lora || "",
-      dualPassLoraStrength: params.dual_pass_lora_strength ?? "",
-      dualPassExtraLoras: Array.isArray(params.dual_pass_extra_loras) ? params.dual_pass_extra_loras : [],
-      batchCount: String(params.batch_count ?? "1"),
-      batchSeedMode: params.batch_seed_mode || "random",
-      lora2: params.lora2 || "",
-      lora2Strength: params.lora2_strength ?? "",
-      loraMode: params.lora_mode || "",
-      extraLoras: formatExtraLoras(params.extra_loras),
-      sparkTau: params.spark_tau ?? "",
-      sparkWarmup: params.spark_warmup ?? "",
-      sparkMinRows: params.spark_min_rows ?? "",
-      sparkTopk: params.spark_topk ?? "",
-      saveDtype: params.save_dtype || "",
-      stepCacheThresh: params.step_cache_thresh ?? "",
-      stepCacheAlpha: params.step_cache_alpha ?? "",
-      reuse: params.reuse || "",
-      reuseBlocks: params.reuse_blocks ?? "",
-      reuseAnchor: params.reuse_anchor ?? "",
-      reuseSchedule: params.reuse_schedule || "",
-      prefixNoiseAug: params.prefix_noise_aug ?? "",
-      strictFastpath: params.strict_fastpath || "",
-      guides: params.guides || "",
-      extraArgs: params.extra_args || "",
-      storyboardEnabled: Array.isArray(params.storyboard) && params.storyboard.length > 0,
-      storyboard: (Array.isArray(params.storyboard) ? params.storyboard : []).map((shot) => ({
-        prompt: shot.prompt || "",
-        seconds: shot.seconds ?? (shot.frames ? Number(shot.frames) / 24 : 5),
-        chain: shot.chain !== false,
-        seed: shot.seed,
-        steps: shot.steps,
-        cfg: shot.cfg,
-        refmod: Array.isArray(shot.refmod) ? shot.refmod.join(" ") : (shot.refmod || ""),
-        negativePrompt: shot.prompt_neg || shot.negative_prompt || "",
-      })),
-      extendClip: params.extend_clip || "",
-      extendClipName: params.extend_clip ? basename(params.extend_clip) : "",
-      extendClipUrl: uploadPreviewUrl(params.extend_clip, params.extend_clip_url),
-      extendFrames: params.extend_frames || "",
-      extendAt: params.extend_at ?? "",
-      extendNoAudio: Boolean(params.extend_no_audio),
-      extendSoft: Boolean(params.extend_soft),
-      chainedUpscale: { ...DEFAULT_CHAINED_UPSCALE, ...(params.chained_upscale || {}) },
-      watermarkEnabled: params.watermark_enabled ?? params.watermark?.enabled ?? true,
-      watermarkText: params.watermark_text ?? params.watermark?.text ?? "xin",
-      watermarkImage: params.watermark_image ?? params.watermark?.image ?? true,
-      watermarkVideo: params.watermark_video ?? params.watermark?.video ?? true,
-      ...(characterPatch || {}),
-    }));
-    setRefs(reusedRefs);
-    if (mode === "fl2va") {
-      setFirstFrame(params.first_frame ? {
-        path: params.first_frame,
-        name: basename(params.first_frame),
-        url: uploadPreviewUrl(params.first_frame, params.first_frame_url),
-      } : null);
-      setLastFrame(params.last_frame ? {
-        path: params.last_frame,
-        name: basename(params.last_frame),
-        url: uploadPreviewUrl(params.last_frame, params.last_frame_url),
-      } : null);
-    } else {
-      setFirstFrame(null);
-      setLastFrame(null);
-    }
-    const savedLoras = characterPatch ? [] : (Array.isArray(params.loras) ? params.loras : []);
-    const nextLoras = new Map();
-    for (const item of models.loras) {
-      const saved = savedLoras.find((lora) => lora.path === item.path);
-      nextLoras.set(item.path, {
-        checked: Boolean(saved),
-        strength: saved?.strength ?? 1,
-        modifier: saved?.modifier || "",
-      });
-    }
-    if (characterPatch) setLoras(pipelineLoraMap(models, characterPatch));
-    else setLoras(nextLoras);
-    setStep(3);
-    setView("create");
-    const missingLoras = savedLoras.filter((lora) => !models.loras.some((item) => item.path === lora.path));
-    if (missingLoras.length) {
-      toast(`已复用参数，但有 ${missingLoras.length} 个 LoRA 不在当前模型目录，已跳过。`, "warning", 6000);
-    } else if (characterPatch) {
-      toast("已复用参数，并自动套用可用的 H3 Ref2VA 换人管线。", "success", 5200);
-    } else {
-      toast("已复用该任务的参数。", "success");
-    }
-    document.querySelector(".creator-panel")?.scrollTo({ top: 0, behavior: "smooth" });
-  };
-
-  const useRefmod = (name) => {
-    const token = `${name}:1:1`;
-    const pipeline = characterPipelinePatch(
-      models,
-      "auto",
-      refs
-    );
-    setCreative((previous) => {
-      const existing = String(previous.refmods || "").split(/\s+/).filter(Boolean);
-      const alreadySelected = existing.some((item) => item.split(":")[0] === name);
-      return {
-        ...previous,
-        ...workflowPatch("character"),
-        ...pipeline,
-        ...(previous.workflow === "upscale" || previous.mode === "upscale"
-          ? { upscaler: "" }
-          : {}),
-        megapixels: DEFAULT_VIDEO_MEGAPIXELS,
-        refmods: (alreadySelected ? existing : [...existing, token]).join(" "),
-      };
-    });
-    setLoras(pipelineLoraMap(models, pipeline));
-    setRefModManagerOpen(false);
-    setStep(3);
-    setView("create");
-    if (pipeline.checkpoint) {
-      toast(`已切换到视频换人，并加入 RefMod「${name}」。`, "success", 4200);
-    } else {
-      toast(
-        `已加入 RefMod「${name}」，但没有找到可用的 H3 Ref2VA 换人模型；请先安装主模型。`,
-        "warning",
-        8000
-      );
-    }
-  };
-
+  const handleUseRefmod = (name) => applyRefmod(name, setRefModManagerOpen);
   const selectedJob = jobs.find((j) => j.id === selectedJobId) || null;
   const createViewActive = view !== "library" && view !== "examples" && view !== "drama" && view !== "canvas";
 
@@ -1159,13 +391,13 @@ export default function App() {
         </div>
       ) : null}
       <Topbar system={system} models={models} settings={settings} view={view} onNavigate={navigate} jobCount={jobTotal}
-        renderPayload={hardwarePayload}
-        onRefresh={() => refresh(true)} onOpenSettings={() => setSettingsOpen(true)}
+        renderPayload={hardwarePayload} activeJobProgress={activeJobProgress}
+        onRefresh={() => refresh(true)} onOpenSettings={() => { setScanSummary(null); setSettingsOpen(true); }}
         onOpenAIConfig={() => setAiConfigOpen(true)} onOpenPromptSkills={() => setPromptSkillsOpen(true)} onCleanupUploads={cleanupUploads}
         onFreeVram={freeVram}
         onUpgrade={() => { setUpgradeInfo(null); setUpgradeOpen(true); }}
         updateAvailable={Boolean(upgradeInfo?.update_available)} loading={loading} />
-      {/* 主视图首次访问才挂载，之后常驻：切回页面时保留筛选、页码与滚动位置。 */}
+      {/* 主视图首次访问才挂载，之后常驻保活，切回时保留筛选、页码与滚动位置。 */}
       <div className="view-stack">
         {(visitedViews.has("library") || view === "library") ? (
         <div
@@ -1173,12 +405,14 @@ export default function App() {
           aria-hidden={view !== "library"}
           inert={view !== "library"}
         >
+          <ErrorBoundary>
           <Suspense fallback={<ViewLoading label="正在加载作品库…" />}>
           <LibraryPage
             jobs={jobs}
+            jobsRevision={jobsRevision}
             selectedJobId={selectedJobId}
             onOpen={(job) => {
-              if (!job) { setView("create"); return; }
+              if (!job) { navigate("create"); return; }
               if (isDramaJobParams(job.params || {})) {
                 setDramaImport({
                   kind: "job",
@@ -1195,7 +429,7 @@ export default function App() {
                 previous.some((item) => item.id === job.id) ? previous : [job, ...previous]
               ));
               loadLogs(job.id).catch(() => {});
-              setView("create");
+              navigate("create");
             }}
             onReuse={reuseJob}
             onDelete={onDeleteJob}
@@ -1204,6 +438,7 @@ export default function App() {
             onRefresh={() => refreshJobs().catch(() => {})}
           />
           </Suspense>
+          </ErrorBoundary>
         </div>
         ) : null}
         {(visitedViews.has("examples") || view === "examples") ? (
@@ -1212,9 +447,11 @@ export default function App() {
           aria-hidden={view !== "examples"}
           inert={view !== "examples"}
         >
+          <ErrorBoundary>
           <Suspense fallback={<ViewLoading label="正在加载示例库…" />}>
-            <ExamplePage onApply={applyExample} />
+            <ExamplePage onApply={(example) => applyExample(example, promptLanguage)} />
           </Suspense>
+          </ErrorBoundary>
         </div>
         ) : null}
         {(visitedViews.has("drama") || view === "drama") ? (
@@ -1223,6 +460,7 @@ export default function App() {
           aria-hidden={view !== "drama"}
           inert={view !== "drama"}
         >
+          <ErrorBoundary>
           <Suspense fallback={<ViewLoading label="正在加载短剧工作区…" />}>
           <DramaStudio
             refreshKey={viewRefresh.drama}
@@ -1237,10 +475,11 @@ export default function App() {
               setSelectedJobId(jobId);
               selectedJobRef.current = jobId;
               loadLogs(jobId).catch(() => {});
-              setView("library");
+              navigate("library", jobId);
             }}
           />
           </Suspense>
+          </ErrorBoundary>
         </div>
         ) : null}
         {(visitedViews.has("canvas") || view === "canvas") ? (
@@ -1249,6 +488,7 @@ export default function App() {
           aria-hidden={view !== "canvas"}
           inert={view !== "canvas"}
         >
+          <ErrorBoundary>
           <Suspense fallback={<ViewLoading label="正在加载画布…" />}>
           <CanvasPage
             refreshKey={viewRefresh.canvas}
@@ -1258,6 +498,7 @@ export default function App() {
             active={view === "canvas"}
           />
           </Suspense>
+          </ErrorBoundary>
         </div>
         ) : null}
         {(visitedViews.has("create") || createViewActive) ? (
@@ -1266,19 +507,20 @@ export default function App() {
           aria-hidden={!createViewActive}
           inert={!createViewActive}
         >
+          <ErrorBoundary>
           <div className={`main-grid wizard-grid${recentCollapsed ? " recent-collapsed" : ""}${selectedJob ? "" : " preview-compact"}`}>
             <CreatorPanel creative={creative} set={set} resolution={resolution} alignedFrames={effectiveFrames}
               models={models} loras={loras} setLoras={setLoras} refs={refs} setRefs={setRefs}
               firstFrame={firstFrame} setFirstFrame={setFirstFrame} lastFrame={lastFrame} setLastFrame={setLastFrame}
               fileInputRef={fileInputRef} preview={previewState.command} previewMeta={previewState}
-              precheck={precheckState} onApplyFix={applyPrecheckFix}
+              precheck={precheckState} onApplyFix={applyPrecheckFix} onPrecheckJump={onPrecheckJump}
               modelReadiness={modelReadiness} invalidModels={invalidModels}
               onSubmit={onSubmit} submitting={submitting} jobs={jobs}
-              onCancel={onCancel} settings={settings} system={system} onOpenSettings={() => setSettingsOpen(true)}
+              onCancel={onCancel} settings={settings} system={system} onOpenSettings={() => { setScanSummary(null); setSettingsOpen(true); }}
               onRamAutoCleanChange={changeRamAutoClean}
               refmods={refmods}
               onOpenRefModManager={() => setRefModManagerOpen(true)}
-              onUseRefmod={useRefmod}
+              onUseRefmod={handleUseRefmod}
               onModeChange={(mode) => applyModeDefault(mode, { notify: true })}
               onWorkflowChange={applyWorkflow}
               recipes={recipes}
@@ -1293,31 +535,38 @@ export default function App() {
               step={step} setStep={setStep} />
             <OutputPanel selectedJobId={selectedJobId} setSelectedJobId={selectJob}
               logs={logs} logRef={logRef} onLogScroll={onLogScroll} stickLogsToBottom={stickLogsToBottom}
-              selectedJob={selectedJob}
+              selectedJob={selectedJob} sseConnected={sseConnected} setConfirmDialog={setConfirmDialog}
+              activeJobProgress={activeJobProgress}
               onCancel={onCancel} onReuse={reuseJob} onDelete={onDeleteJob} onRetry={onRetry}
               onRetryStage2={onRetryStage2} />
             <RecentTasksPanel jobs={jobs} total={jobTotal} selectedJobId={selectedJobId} onSelect={selectJob} onNavigate={navigate}
               collapsed={recentCollapsed} onToggleCollapsed={() => setRecentCollapsed((value) => !value)} />
           </div>
+          </ErrorBoundary>
         </div>
         ) : null}
       </div>
       {settingsOpen && (
+        <ErrorBoundary>
         <Suspense fallback={<ModalLoading label="正在加载设置…" />}>
-        <SettingsModal settings={settings} system={system} models={models}
+        <SettingsModal settings={settings} system={system} models={models} scanSummary={scanSummary}
           onClose={() => setSettingsOpen(false)}
           onOpenModels={() => setModelsModalOpen(true)}
-          onSaved={(payload) => { refresh(true); setSettingsOpen(false); toast("配置已保存，模型扫描完成。"); }} />
+          onSaved={(payload) => { refresh(true); setScanSummary(payload); toast("配置已保存，模型扫描完成。"); }} />
         </Suspense>
+        </ErrorBoundary>
       )}
       {modelsModalOpen && (
+        <ErrorBoundary>
         <Suspense fallback={<ModalLoading label="正在加载模型下载…" />}>
         <ModelDownloadModal open modelsDir={settings?.models_dir || ""} settings={settings}
           onClose={() => setModelsModalOpen(false)}
           onRefresh={() => refresh(true)} />
         </Suspense>
+        </ErrorBoundary>
       )}
       {aiConfigOpen && (
+        <ErrorBoundary>
         <Suspense fallback={<ModalLoading label="正在加载 AI 配置…" />}>
         <AIConfigModal
           settings={settings}
@@ -1328,24 +577,30 @@ export default function App() {
           }}
         />
         </Suspense>
+        </ErrorBoundary>
       )}
       {promptSkillsOpen && (
+        <ErrorBoundary>
         <Suspense fallback={<ModalLoading label="正在加载提示词技能…" />}>
         <PromptSkillsModal onClose={() => setPromptSkillsOpen(false)} />
         </Suspense>
+        </ErrorBoundary>
       )}
       {refModManagerOpen && (
+        <ErrorBoundary>
         <Suspense fallback={<ModalLoading label="正在加载 RefMod 管理器…" />}>
         <RefModManager
           modelsDir={settings?.models_dir || ""}
           jobs={jobs}
           onClose={() => setRefModManagerOpen(false)}
           onChanged={refreshRefmods}
-          onUse={useRefmod}
+          onUse={handleUseRefmod}
         />
         </Suspense>
+        </ErrorBoundary>
       )}
       {upgradeOpen && (
+        <ErrorBoundary>
         <Suspense fallback={<ModalLoading label="正在加载引擎升级…" />}>
         <EngineUpgradeModal
           open
@@ -1355,6 +610,7 @@ export default function App() {
           onStart={startUpgrade}
         />
         </Suspense>
+        </ErrorBoundary>
       )}
       <ConfirmDialog
         open={Boolean(confirmDialog)}

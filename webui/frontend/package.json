@@ -5,9 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "vite build && node scripts/gzip-static.mjs",
     "preview": "vite preview",
-    "lint": "eslint src tests",
+    "lint": "eslint src tests --max-warnings 0 && node scripts/check-css-tokens.mjs",
     "test": "npm run test:i18n && npm run test:unit && npm run test:ui",
     "test:i18n": "node scripts/check-i18n.mjs",
     "test:unit": "node --test tests/frontend.test.mjs",

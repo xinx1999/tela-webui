@@ -1,6 +1,9 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
-import { STATUS_LABELS } from "../shared/api.js";
+import { STATUS_LABELS, toast } from "../shared/api.js";
+import { formatElapsed } from "../shared/format.js";
 import { comparePairForJob } from "../ui/comparePair.js";
+import { ConfirmDialog } from "../ui/ConfirmDialog.jsx";
+import { Icon } from "../ui/icons.jsx";
 import { useI18n } from "../i18n/i18n.jsx";
 
 const CompareView = lazy(() => import("../ui/CompareView.jsx").then((module) => ({ default: module.CompareView })));
@@ -71,14 +74,18 @@ function isPlaceholderHudLine(line) {
   ));
 }
 
-function formatElapsed(seconds) {
-  const total = Math.max(0, Math.floor(Number(seconds) || 0));
-  const hours = Math.floor(total / 3600);
-  const minutes = Math.floor((total % 3600) / 60);
-  const secs = total % 60;
-  const mm = String(minutes).padStart(2, "0");
-  const ss = String(secs).padStart(2, "0");
-  return hours > 0 ? `${hours}:${mm}:${ss}` : `${mm}:${ss}`;
+function previewHistoryAverage(logs, job) {
+  const candidates = [
+    job?.previewMeta?.history?.average_elapsed_s,
+    job?.history?.average_elapsed_s,
+    logs?.history?.average_elapsed_s,
+    logs?.previewMeta?.history?.average_elapsed_s,
+  ];
+  for (const value of candidates) {
+    const seconds = Number(value);
+    if (Number.isFinite(seconds) && seconds > 0) return seconds;
+  }
+  return null;
 }
 
 function useJobElapsed(job) {
@@ -98,6 +105,7 @@ function useJobElapsed(job) {
 export function OutputPanel({
   selectedJobId, setSelectedJobId, logs, logRef, onLogScroll, stickLogsToBottom, selectedJob,
   onCancel, onReuse, onDelete, onRetry, onRetryStage2,
+  sseConnected = true, setConfirmDialog = null, activeJobProgress = null,
 }) {
   const { t } = useI18n();
   const isRunning = selectedJob && ["queued", "running"].includes(selectedJob.status);
@@ -139,18 +147,58 @@ export function OutputPanel({
     observer.observe(container);
     return () => observer.disconnect();
   }, [hudRows, hudCols]);
+  const [cancelConfirmJob, setCancelConfirmJob] = useState(null);
+  const [stoppedJob, setStoppedJob] = useState(null);
   useEffect(() => { setCompareOpen(false); }, [selectedJob?.id]);
+  useEffect(() => {
+    if (!stoppedJob) return undefined;
+    const timer = window.setTimeout(() => setStoppedJob(null), 8000);
+    return () => window.clearTimeout(timer);
+  }, [stoppedJob]);
   const elapsed = useJobElapsed(selectedJob);
-  const timerText = !selectedJob
-    ? "--:--"
-    : selectedJob.status === "queued"
-      ? t("等待中")
-      : (selectedJob.status === "running" || elapsed > 0 ? formatElapsed(elapsed) : "--:--");
   const percent = !selectedJob
     ? 0
     : selectedJob.status === "completed"
       ? 100
       : Math.max(0, Math.min(100, Math.round(Number(selectedJob.progress) || 0)));
+  const timerText = !selectedJob
+    ? "--:--"
+    : selectedJob.status === "queued"
+      ? t("等待中")
+      : (selectedJob.status === "running" || elapsed > 0 ? (formatElapsed(elapsed) || "00:00") : "--:--");
+  // B1：ETA 与步数优先取 jobStore slice / 任务字段，其次由同规格历史均值与进度推算。
+  const estimate = selectedJob?.estimate || selectedJob?.preview?.estimate || logs?.estimate;
+  const historyAverage = previewHistoryAverage(logs, selectedJob);
+  const etaSeconds = useMemo(() => {
+    if (!isRunning) return null;
+    const raw = activeJobProgress?.etaSeconds ?? selectedJob?.eta_seconds ?? selectedJob?.etaSeconds;
+    if (Number.isFinite(Number(raw)) && Number(raw) >= 0) return Number(raw);
+    const estimated = Number(estimate?.estimated_seconds || estimate?.estimated_total_seconds);
+    if (Number.isFinite(estimated) && estimated > 0) {
+      return Math.max(0, estimated - elapsed);
+    }
+    if (Number.isFinite(historyAverage) && historyAverage > 0) {
+      return Math.max(0, historyAverage * (1 - percent / 100));
+    }
+    return null;
+  }, [activeJobProgress?.etaSeconds, selectedJob, isRunning, estimate, elapsed, historyAverage, percent]);
+  const stepProgress = useMemo(() => {
+    const stageText = String(selectedJob?.stage_label || activeJobProgress?.title || "");
+    const stageMatch = stageText.match(/(\d+)\s*\/\s*(\d+)/);
+    const total = Number(activeJobProgress?.totalSteps ?? selectedJob?.total_steps
+      ?? selectedJob?.params?.steps ?? estimate?.effective_step_count ?? estimate?.steps) || 0;
+    if (stageMatch) {
+      return { completed: Number(stageMatch[1]), total: Number(stageMatch[2]) };
+    }
+    const completed = Number(activeJobProgress?.completedSteps ?? selectedJob?.completed_steps);
+    if (Number.isFinite(completed) && Number.isFinite(total) && total > 0) {
+      return { completed, total };
+    }
+    if (total > 0) {
+      return { completed: Math.min(total, Math.round((percent / 100) * total)), total };
+    }
+    return null;
+  }, [selectedJob, activeJobProgress, estimate, percent]);
   const toggleLogs = () => {
     const next = !logsOpen;
     setLogsOpen(next);
@@ -163,6 +211,33 @@ export function OutputPanel({
         if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
       });
     }
+  };
+  const confirmCancel = (job) => {
+    if (!job) return;
+    setCancelConfirmJob(null);
+    setConfirmDialog?.(null);
+    onCancel?.(job.id);
+    setStoppedJob(job);
+    toast(t("任务已停止，可点「重新排队」再次提交。"), "warning", 6000);
+  };
+  const handleCancel = (jobId) => {
+    const job = selectedJob?.id === jobId ? selectedJob : { id: jobId };
+    // 仅 queued 状态可跳过确认；running 需危险确认，说明已完成部分不保留。
+    if (job.status === "queued") {
+      confirmCancel(job);
+      return;
+    }
+    const dialog = {
+      title: "停止当前任务",
+      message: "确定停止这次生成吗？",
+      detail: "已完成的部分不会保留，需要重新生成。",
+      confirmLabel: "确认停止",
+      cancelLabel: "继续生成",
+      tone: "danger",
+      onConfirm: () => confirmCancel(job),
+    };
+    if (setConfirmDialog) setConfirmDialog(dialog);
+    else setCancelConfirmJob(job);
   };
   return (
     <aside className="monitor-column">
@@ -186,7 +261,7 @@ export function OutputPanel({
           ) : isRunning && visibleHudLines.length ? (
             <div className="stage-hud-wrap">
               <div className="stage-hud-head">
-                <span>{t("采样预览")}</span>
+                <span>{t("采样预览")} · <span className="stage-live-label" role="status">{t("生成中…")}</span></span>
                 {hudStatus && <em title={hudStatus}>{hudStatus.slice(0, 90)}</em>}
               </div>
               <div className="stage-hud-frame" ref={hudFrameRef}>
@@ -223,14 +298,42 @@ export function OutputPanel({
               <strong className="stage-percent">{percent}%</strong>
             </div>
             <div className="progress-track"><span style={{ width: `${percent}%` }} /></div>
+            {isRunning && (etaSeconds !== null || (stepProgress && stepProgress.total > 0)) ? (
+              <div className="stage-eta" role="status" aria-live="polite">
+                {[
+                  etaSeconds !== null
+                    ? etaSeconds < 60
+                      ? t("即将完成")
+                      : t("预计剩余 ≈ {n} 分（同规格近期平均 {x} 分）", {
+                        n: Math.max(1, Math.ceil(etaSeconds / 60)),
+                        x: historyAverage ? Math.max(1, Math.round(historyAverage / 60)) : Math.max(1, Math.ceil(etaSeconds / 60)),
+                      })
+                    : "",
+                  stepProgress && stepProgress.total > 0
+                    ? t("已完成 {a} / {b} 步", { a: stepProgress.completed, b: stepProgress.total })
+                    : "",
+                ].filter(Boolean).join(" · ")}
+              </div>
+            ) : null}
             {selectedJob.peak_vram_mb > 0 ? (
               <div className="stage-vram">{t("峰值显存 {gb} GB", { gb: Math.round(selectedJob.peak_vram_mb / 1024 * 10) / 10 })}</div>
             ) : null}
           </div>
         )}
+        {stoppedJob ? (
+          <div className="stage-stopped-banner" role="status" aria-live="polite">
+            <span>{t("任务已停止，可点「重新排队」再次提交。")}</span>
+            {onRetry ? (
+              <button type="button" className="mini-button accent-outline" onClick={() => { onRetry(stoppedJob); setStoppedJob(null); }}>
+                {t("重新排队")}
+              </button>
+            ) : null}
+            <button type="button" className="mini-button" aria-label={t("关闭")} onClick={() => setStoppedJob(null)}><Icon name="close" size={14} /></button>
+          </div>
+        ) : null}
         {(isRunning || comparePair || selectedJob?.stage1_output_available || selectedJob?.stage2_retry_available || (selectedJob?.params && onReuse) || (selectedJob && onDelete && !isRunning) || (selectedJob && onRetry && !isRunning)) && (
           <div className="stage-actions">
-            {isRunning && <button className="mini-button" onClick={() => onCancel(selectedJob.id)}>{t("停止任务")}</button>}
+            {isRunning && <button className="mini-button" onClick={() => handleCancel(selectedJob.id)}>{t("停止任务")}</button>}
             {comparePair && !isRunning && (
               <button className="mini-button accent-outline" onClick={() => setCompareOpen(true)}>{t("对比视图")}</button>
             )}
@@ -264,6 +367,11 @@ export function OutputPanel({
           <div className="log-title-group">
             <span className={`live-indicator${isRunning ? " live" : ""}`} />
             <h2>{t("实时日志")}</h2>
+            {sseConnected === false ? (
+              <span className="sse-badge" data-state="offline" role="status">{t("实时连接中断，每 2 秒刷新")}</span>
+            ) : isRunning ? (
+              <span className="sse-badge" data-state="live" role="status">{t("实时连接")}</span>
+            ) : null}
             <span className="log-job-id">{selectedJob?.id || t("尚无任务")}</span>
           </div>
           <button
@@ -285,13 +393,26 @@ export function OutputPanel({
           onScroll={onLogScroll}
           hidden={!logsOpen}
         >
-          {logs.text || t("等待任务启动…")}
+          {logs.text || (isRunning ? t("生成中…") : t("等待任务启动…"))}
         </pre>
       </section>
       {comparePair && compareOpen ? (
         <Suspense fallback={null}>
           <CompareView open onClose={() => setCompareOpen(false)} {...comparePair} />
         </Suspense>
+      ) : null}
+      {!setConfirmDialog && cancelConfirmJob ? (
+        <ConfirmDialog
+          open
+          title="停止当前任务"
+          message="确定停止这次生成吗？"
+          detail="已完成的部分不会保留，需要重新生成。"
+          confirmLabel="确认停止"
+          cancelLabel="继续生成"
+          tone="danger"
+          onConfirm={() => confirmCancel(cancelConfirmJob)}
+          onCancel={() => setCancelConfirmJob(null)}
+        />
       ) : null}
     </aside>
   );

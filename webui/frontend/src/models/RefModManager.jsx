@@ -1,7 +1,9 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, formatBytes, postJson, toast } from "../shared/api.js";
 import { LibraryAssetPicker } from "../library/LibraryAssetPicker.jsx";
 import { Select } from "../ui/Select.jsx";
+import Modal from "../ui/Modal.jsx";
+import { useI18n } from "../i18n/i18n.jsx";
 
 const RETENTION_OPTIONS = [
   ["", "默认（1.0）"],
@@ -39,6 +41,7 @@ function refmodUsage(item) {
 }
 
 export function RefModManager({ modelsDir, jobs = [], onClose, onChanged, onUse }) {
+  const { t } = useI18n();
   const [data, setData] = useState({ directory: "", exists: false, refmods: [] });
   const [loading, setLoading] = useState(true);
   const [refs, setRefs] = useState([]);
@@ -70,7 +73,10 @@ export function RefModManager({ modelsDir, jobs = [], onClose, onChanged, onUse 
     [bakeJob]
   );
 
-  const refresh = async () => {
+  const onChangedRef = useRef(onChanged);
+  onChangedRef.current = onChanged;
+
+  const refresh = useCallback(async () => {
     try {
       const payload = await api("/api/refmods");
       setData(payload);
@@ -79,9 +85,9 @@ export function RefModManager({ modelsDir, jobs = [], onClose, onChanged, onUse 
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
-  useEffect(() => { refresh(); }, []);
+  useEffect(() => { refresh(); }, [refresh]);
 
   useEffect(() => {
     if (!activeJob || !bakeJob?.id) return undefined;
@@ -92,7 +98,7 @@ export function RefModManager({ modelsDir, jobs = [], onClose, onChanged, onUse 
         if (payload.status === "completed") {
           toast(`RefMod「${payload.params?.name || form.name}」烘焙完成。`, "success", 5000);
           await refresh();
-          onChanged?.();
+          onChangedRef.current?.();
         } else if (payload.status === "failed") {
           toast(payload.error || "RefMod 烘焙失败。", "error", 7000);
         }
@@ -101,7 +107,7 @@ export function RefModManager({ modelsDir, jobs = [], onClose, onChanged, onUse 
       }
     }, 1600);
     return () => window.clearInterval(timer);
-  }, [activeJob, bakeJob?.id, form.name]);
+  }, [activeJob, bakeJob?.id, form.name, refresh]);
 
   const upload = async (file) => {
     const response = await fetch(`/api/upload?filename=${encodeURIComponent(file.name)}`, {
@@ -266,16 +272,13 @@ export function RefModManager({ modelsDir, jobs = [], onClose, onChanged, onUse 
 
   return (
     <>
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-card refmod-manager-card" onClick={(event) => event.stopPropagation()}>
-        <div className="modal-header">
-          <div>
-            <span className="eyebrow">REFMOD MANAGER</span>
-            <h2>RefMod 管理器</h2>
-          </div>
-          <button type="button" className="icon-button" onClick={onClose} aria-label="关闭">✕</button>
-        </div>
-
+    <Modal
+      open
+      onClose={onClose}
+      title={t("RefMod 管理器")}
+      width="xl"
+      className="refmod-manager-card"
+    >
         <div className="refmod-manager-body">
           <div className="model-manager-note">
             <strong>什么是 RefMod</strong>
@@ -299,13 +302,13 @@ export function RefModManager({ modelsDir, jobs = [], onClose, onChanged, onUse 
                       <button
                         type="button"
                         className="refmod-row-thumb"
-                        title="点击预览大图"
+                        title={t("点击预览大图")}
                         onClick={() => setThumbPreview({ url: item.thumb, label: item.label || item.name })}
                       >
                         <img src={item.thumb} alt={item.label || item.name} />
                       </button>
                     ) : (
-                      <span className="refmod-row-thumb refmod-row-thumb-empty" title="该 RefMod 没有缩略图">◉</span>
+                      <span className="refmod-row-thumb refmod-row-thumb-empty" title={t("该 RefMod 没有缩略图")}>◉</span>
                     )}
                     <div className="refmod-row-main">
                       <strong title={item.label || item.name}>{item.label || item.name}</strong>
@@ -440,7 +443,7 @@ export function RefModManager({ modelsDir, jobs = [], onClose, onChanged, onUse 
                         <Select
                           value={item.size}
                           onChange={(event) => updateRef(index, { size: event.target.value })}
-                          title="烘焙时冻结的细节预算"
+                          title={t("烘焙时冻结的细节预算")}
                         >
                           {SIZE_OPTIONS
                             .filter(([value]) => item.kind === "image" || !["match", "max"].includes(value))
@@ -451,12 +454,12 @@ export function RefModManager({ modelsDir, jobs = [], onClose, onChanged, onUse 
                       )}
                       <div className="refmod-ref-tools">
                         <button type="button" className="icon-button" disabled={index === 0}
-                          onClick={() => moveRef(index, -1)} title="上移">↑</button>
+                          onClick={() => moveRef(index, -1)} aria-label={t("上移")} title={t("上移")}>↑</button>
                         <button type="button" className="icon-button" disabled={index === refs.length - 1}
-                          onClick={() => moveRef(index, 1)} title="下移">↓</button>
+                          onClick={() => moveRef(index, 1)} aria-label={t("下移")} title={t("下移")}>↓</button>
                         <button type="button" className="icon-button danger-text"
                           onClick={() => setRefs((previous) => previous.filter((_, current) => current !== index))}
-                          title="移除">✕</button>
+                          aria-label={t("移除")} title={t("移除")}>✕</button>
                       </div>
                     </div>
                   ))}
@@ -488,7 +491,7 @@ export function RefModManager({ modelsDir, jobs = [], onClose, onChanged, onUse 
                   <input
                     value={form.label}
                     onChange={(event) => setForm((previous) => ({ ...previous, label: event.target.value }))}
-                    placeholder="主角 · 红色外套"
+                    placeholder={t("主角 · 红色外套")}
                   />
                 </label>
                 <label className="settings-field">
@@ -531,7 +534,7 @@ export function RefModManager({ modelsDir, jobs = [], onClose, onChanged, onUse 
                   rows="2"
                   value={form.description}
                   onChange={(event) => setForm((previous) => ({ ...previous, description: event.target.value }))}
-                  placeholder="发色、发型、体型、服装、鞋与配饰…（留空时换人可能只换衣服不换脸）"
+                  placeholder={t("发色、发型、体型、服装、鞋与配饰…（留空时换人可能只换衣服不换脸）")}
                 />
               </label>
 
@@ -585,7 +588,7 @@ export function RefModManager({ modelsDir, jobs = [], onClose, onChanged, onUse 
                       max="10000"
                       value={form.frames}
                       onChange={(event) => setForm((previous) => ({ ...previous, frames: event.target.value }))}
-                      placeholder="自动"
+                      placeholder={t("自动")}
                     />
                   </label>
                   <label className="settings-field">
@@ -629,7 +632,7 @@ export function RefModManager({ modelsDir, jobs = [], onClose, onChanged, onUse 
                     type="button"
                     className="button model-path-button"
                     disabled={baking || activeJob || !refs.length}
-                    title={refs.length ? "用重新选择的素材覆盖烘焙" : "请先在上方添加参考素材"}
+                    title={refs.length ? t("用重新选择的素材覆盖烘焙") : t("请先在上方添加参考素材")}
                     onClick={(event) => startBake(event)}
                   >
                     {activeJob ? "烘焙进行中…" : "重新烘焙覆盖"}
@@ -643,30 +646,26 @@ export function RefModManager({ modelsDir, jobs = [], onClose, onChanged, onUse 
             </form>
           </div>
         </div>
-      </div>
-    </div>
+    </Modal>
     {thumbPreview ? (
-      <div className="modal-backdrop ref-preview-modal-backdrop" onClick={() => setThumbPreview(null)}>
-        <div className="ref-preview-modal" onClick={(event) => event.stopPropagation()}>
-          <div className="modal-header">
-            <div>
-              <span className="eyebrow">角色缩略图</span>
-              <h2 title={thumbPreview.label}>{thumbPreview.label}</h2>
-            </div>
-            <button type="button" className="icon-button" onClick={() => setThumbPreview(null)} aria-label="关闭预览">✕</button>
-          </div>
+      <Modal
+        open
+        onClose={() => setThumbPreview(null)}
+        title={thumbPreview.label}
+        width="md"
+        className="ref-preview-modal"
+      >
           <div className="ref-preview-modal-body">
             <img src={thumbPreview.url} alt={thumbPreview.label} />
           </div>
-          <div className="ref-preview-modal-foot">角色参考缩略图 · 烘焙时取自第一张参考素材</div>
-        </div>
-      </div>
+          <div className="ref-preview-modal-foot">{t("角色参考缩略图 · 烘焙时取自第一张参考素材")}</div>
+      </Modal>
     ) : null}
     <LibraryAssetPicker
       open={libraryPickerOpen}
       jobs={jobs}
       usedJobIds={refs.map((item) => item.source_job_id).filter(Boolean)}
-      title="从作品库选择 RefMod 参考素材"
+      title={t("从作品库选择 RefMod 参考素材")}
       onClose={() => setLibraryPickerOpen(false)}
       onAdopted={(items) => {
         setRefs((previous) => {

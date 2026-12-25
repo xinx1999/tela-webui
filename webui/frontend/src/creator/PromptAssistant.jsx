@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import Modal from "../ui/Modal.jsx";
+import { useI18n } from "../i18n/i18n.jsx";
 import { toast } from "../shared/api.js";
 import { checkSkillVersion } from "../shared/skillVersion.js";
 import { requestPromptAssistant } from "../shared/promptAssistantClient.js";
@@ -231,6 +233,7 @@ const SKILL_GROUP_LABELS = {
 const SKILL_GROUP_ORDER = ["base", "constraint", "schema", "task", "repair"];
 
 function SkillPicker({ skills, selectedIds, onChange, disabled = false, exclusive = false, onExclusiveChange }) {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [rect, setRect] = useState(null);
@@ -319,6 +322,7 @@ function SkillPicker({ skills, selectedIds, onChange, disabled = false, exclusiv
     if (!open) return undefined;
     const onKeyDown = (event) => {
       if (event.key === "Escape") {
+        event.stopImmediatePropagation();
         event.stopPropagation();
         setOpen(false);
         setQuery("");
@@ -353,7 +357,7 @@ function SkillPicker({ skills, selectedIds, onChange, disabled = false, exclusiv
         role="combobox"
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label="指定提示词技能"
+        aria-label={t("指定提示词技能")}
         disabled={disabled}
         onClick={toggle}
       >
@@ -377,7 +381,7 @@ function SkillPicker({ skills, selectedIds, onChange, disabled = false, exclusiv
             transform: rect.placement === "top" ? "translateY(-100%)" : undefined,
           }}
           role="dialog"
-          aria-label="选择提示词技能"
+          aria-label={t("选择提示词技能")}
         >
           <div className="ui-select-search">
             <svg viewBox="0 0 14 14" aria-hidden="true">
@@ -388,8 +392,8 @@ function SkillPicker({ skills, selectedIds, onChange, disabled = false, exclusiv
               autoFocus
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="搜索技能名称或 ID…"
-              aria-label="搜索提示词技能"
+              placeholder={t("搜索技能名称或 ID…")}
+              aria-label={t("搜索提示词技能")}
             />
           </div>
           <div className="prompt-ai-skills-options">
@@ -460,6 +464,7 @@ export function PromptAssistant({
   aiReady = true,
   onOpenAIConfig,
 }) {
+  const { t } = useI18n();
   const [mode, setMode] = useState("optimize");
   const [brief, setBrief] = useState("");
   const [instruction, setInstruction] = useState("");
@@ -477,7 +482,8 @@ export function PromptAssistant({
   const abortRef = useRef(null);
   const resultRef = useRef(null);
   const pendingRef = useRef(null);
-  const cardRef = useRef(null);
+  const currentPromptRef = useRef(currentPrompt);
+  currentPromptRef.current = currentPrompt;
 
   const handleSkillChange = useCallback((next) => {
     setSkillIds(next);
@@ -498,12 +504,12 @@ export function PromptAssistant({
     abortRef.current?.abort();
     abortRef.current = null;
     setLoading(false);
-    toast("已取消本次 AI 请求。", "success", 2600);
-  }, []);
+    toast(t("已取消本次 AI 请求。"), "success", 2600);
+  }, [t]);
 
   useEffect(() => {
     if (!open) return;
-    setMode(String(currentPrompt || "").trim() ? "optimize" : "generate");
+    setMode(String(currentPromptRef.current || "").trim() ? "optimize" : "generate");
     setBrief("");
     setInstruction("");
     setResult("");
@@ -526,7 +532,7 @@ export function PromptAssistant({
       .then((data) => {
         if (cancelled) return;
         if (checkSkillVersion(data.skill_version)) {
-          toast("检测到提示词技能变更，请刷新页面以同步最新技能。", "success", 4200);
+          toast(t("检测到提示词技能变更，请刷新页面以同步最新技能。"), "success", 4200);
         }
         setAvailableSkills(data.skills || []);
       })
@@ -534,7 +540,7 @@ export function PromptAssistant({
         if (!cancelled) setAvailableSkills([]);
       });
     return () => { cancelled = true; };
-  }, [open]);
+  }, [open, t]);
 
   useEffect(() => () => abortRef.current?.abort(), []);
 
@@ -560,42 +566,6 @@ export function PromptAssistant({
     pendingRef.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
   }, [open, loading]);
 
-  useEffect(() => {
-    if (!open) return undefined;
-    const selector = "button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex='-1'])";
-    const focusables = () => {
-      const scope = document.querySelector(".prompt-ai-skills-menu") || cardRef.current;
-      return scope ? [...scope.querySelectorAll(selector)] : [];
-    };
-    const focusTimer = setTimeout(() => {
-      (focusables()[0] || cardRef.current)?.focus?.();
-    }, 0);
-    const onKeyDown = (event) => {
-      if (event.key === "Escape") {
-        close();
-        return;
-      }
-      if (event.key !== "Tab") return;
-      const items = focusables();
-      if (!items.length) return;
-      const first = items[0];
-      const last = items[items.length - 1];
-      const inScope = cardRef.current?.contains(document.activeElement)
-        || document.querySelector(".prompt-ai-skills-menu")?.contains(document.activeElement);
-      if (event.shiftKey && (document.activeElement === first || !inScope)) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      clearTimeout(focusTimer);
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [open, close]);
 
   if (!open) return null;
 
@@ -717,7 +687,7 @@ export function PromptAssistant({
         onChange={(event) => setResult(event.target.value)}
         spellCheck="false"
         disabled={loading}
-        aria-label="AI 结果，可编辑"
+        aria-label={t("AI 结果，可编辑")}
       />
       {!showCompare ? resultActions : null}
     </div>
@@ -728,32 +698,29 @@ export function PromptAssistant({
   };
 
   return (
-    <div
-      className="modal-backdrop prompt-ai-backdrop"
-      role="presentation"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) close();
+    <Modal
+      open={open}
+      onClose={() => {
+        if (!document.querySelector(".prompt-ai-skills-menu")) close();
       }}
+      title={t("AI 提示词助手")}
+      width="lg"
+      className="prompt-ai-card"
+      portal={false}
     >
-      <section className="prompt-ai-card" ref={cardRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="AI 提示词助手">
-        <header className="prompt-ai-head">
-          <div>
-            <span className="eyebrow">AI PROMPT</span>
-            <h2>AI 提示词助手</h2>
-            <p>
-              {WORKFLOW_LABELS[workflow] || workflow} · 使用顶栏「AI 模型」中配置的接口
-              {aiReady ? (
-                <span className="prompt-ai-model-state is-ready">已连接</span>
-              ) : (
-                <button type="button" className="prompt-ai-model-state is-missing" onClick={openAIConfig}>未配置模型 · 去配置</button>
-              )}
-            </p>
-          </div>
-          <button type="button" className="icon-button" onClick={close} aria-label="关闭">×</button>
-        </header>
+        <div className="prompt-ai-head">
+          <p>
+            {t(WORKFLOW_LABELS[workflow] || workflow)} · {t("使用顶栏「AI 模型」中配置的接口")}
+            {aiReady ? (
+              <span className="prompt-ai-model-state is-ready">{t("已连接")}</span>
+            ) : (
+              <button type="button" className="prompt-ai-model-state is-missing" onClick={openAIConfig}>{t("未配置模型 · 去配置")}</button>
+            )}
+          </p>
+        </div>
 
         <div className="prompt-ai-controls">
-          <div className="prompt-ai-tabs" role="tablist" aria-label="AI 模式">
+          <div className="prompt-ai-tabs" role="tablist" aria-label={t("AI 模式")}>
             <button
               type="button"
               role="tab"
@@ -762,7 +729,7 @@ export function PromptAssistant({
               onClick={() => switchMode("optimize")}
               disabled={!String(currentPrompt || "").trim() || loading}
             >
-              优化当前提示词
+              {t("优化当前提示词")}
             </button>
             <button
               type="button"
@@ -772,11 +739,11 @@ export function PromptAssistant({
               onClick={() => switchMode("generate")}
               disabled={loading}
             >
-              一句话生成
+              {t("一句话生成")}
             </button>
           </div>
-          <div className="prompt-ai-language" role="group" aria-label="输出语言">
-            <span>输出语言</span>
+          <div className="prompt-ai-language" role="group" aria-label={t("输出语言")}>
+            <span>{t("输出语言")}</span>
             <button type="button" className={language === "zh" ? "active" : ""} onClick={() => onLanguageChange?.("zh")} disabled={loading}>中文</button>
             <button type="button" className={language === "en" ? "active" : ""} onClick={() => onLanguageChange?.("en")} disabled={loading}>English</button>
           </div>
@@ -798,20 +765,20 @@ export function PromptAssistant({
               <div className={`prompt-ai-compare${showCompare ? " has-result" : ""}`}>
                 <div className="prompt-ai-current">
                   <div className="prompt-ai-block-head">
-                    <span>当前提示词<em className="prompt-ai-tag is-readonly">只读原文</em></span>
-                    <small>{promptLength} 字符</small>
+                    <span>{t("当前提示词")}<em className="prompt-ai-tag is-readonly">{t("只读原文")}</em></span>
+                    <small>{t("{n} 字符", { n: promptLength })}</small>
                   </div>
-                  <pre title="只读原文，请回到主页面修改后重新优化">{originalTokens}</pre>
+                  <pre title={t("只读原文，请回到主页面修改后重新优化")}>{originalTokens}</pre>
                 </div>
                 {showCompare ? resultBlock : null}
                 {showCompare ? <div className="prompt-ai-compare-actions">{resultActions}</div> : null}
               </div>
               <label className="prompt-ai-field">
-                <span>补充优化要求（可选）</span>
+                <span>{t("补充优化要求（可选）")}</span>
                 <input
                   value={instruction}
                   onChange={(event) => setInstruction(event.target.value)}
-                  placeholder="例如：更电影感、减少形容词、补全镜头运动和环境声…"
+                  placeholder={t("例如：更电影感、减少形容词、补全镜头运动和环境声…")}
                   maxLength="4000"
                   disabled={loading}
                 />
@@ -826,9 +793,9 @@ export function PromptAssistant({
                   onClick={() => setComposerOpen((previous) => !previous)}
                   disabled={loading}
                 >
-                  {composerOpen ? "收起结构化 Brief 构造器" : "结构化 Brief 构造器"}
+                  {composerOpen ? t("收起结构化 Brief 构造器") : t("结构化 Brief 构造器")}
                 </button>
-                <span>点选画幅、时长、机位、光影等参数，离线组装结构化 brief</span>
+                <span>{t("点选画幅、时长、机位、光影等参数，离线组装结构化 brief")}</span>
               </div>
               {composerOpen ? (
                 <BriefComposer
@@ -847,7 +814,7 @@ export function PromptAssistant({
               ) : null}
               <div className={`prompt-ai-compare${showCompare ? " has-result" : ""}`}>
                 <label className="prompt-ai-field">
-                  <span>一句话描述你想要的画面或剧情</span>
+                  <span>{t("一句话描述你想要的画面或剧情")}</span>
                   <textarea
                     rows="3"
                     value={brief}
@@ -861,7 +828,7 @@ export function PromptAssistant({
                 {showCompare ? <div className="prompt-ai-compare-actions">{resultActions}</div> : null}
               </div>
               <div className="prompt-ai-examples">
-                <span>试试：</span>
+                <span>{t("试试：")}</span>
                 {shownExamples.map((example) => (
                   <button key={example} type="button" onClick={() => setBrief(example)} disabled={loading}>
                     {example}
@@ -869,7 +836,7 @@ export function PromptAssistant({
                 ))}
                 {examples.length > 3 ? (
                   <button type="button" className="prompt-ai-examples-more" onClick={() => setExampleOffset((previous) => (previous + 3) % examples.length)} disabled={loading}>
-                    换一批
+                    {t("换一批")}
                   </button>
                 ) : null}
               </div>
@@ -879,19 +846,19 @@ export function PromptAssistant({
           {loading ? (
             <div className="prompt-ai-pending" ref={pendingRef} role="status" aria-live="polite">
               <span className="prompt-ai-pending-dots" aria-hidden="true"><i /><i /><i /></span>
-              <span>AI 正在{mode === "optimize" ? "优化" : "生成"}提示词，已等待 {elapsed} 秒…（最长约 180 秒，可随时取消）</span>
+              <span>{t("AI 正在{verb}提示词，已等待 {n} 秒…（最长约 180 秒，可随时取消）", { verb: mode === "optimize" ? t("优化") : t("生成"), n: elapsed })}</span>
             </div>
           ) : null}
           {error ? <div className="prompt-ai-error">{error}</div> : null}
         </div>
 
         <footer className="prompt-ai-foot">
-          <span>结果会先预览、不会覆盖当前提示词；保留 <code>||</code> 分段，AI 生成内容建议检查后再提交渲染。</span>
+          <span>{t("结果会先预览、不会覆盖当前提示词；保留")} <code>||</code> {t("分段，AI 生成内容建议检查后再提交渲染。")}</span>
           <div className="prompt-ai-foot-actions">
-            <button type="button" className="mini-button" onClick={onClose}>关闭</button>
+            <button type="button" className="mini-button" onClick={onClose}>{t("关闭")}</button>
             {!aiReady && !loading ? (
               <button type="button" className="mini-button accent-button prompt-ai-run" onClick={openAIConfig}>
-                去配置 AI 模型
+                {t("去配置 AI 模型")}
               </button>
             ) : (
               <button
@@ -900,12 +867,11 @@ export function PromptAssistant({
                 onClick={loading ? cancel : run}
                 disabled={!loading && mode === "generate" && !brief.trim()}
               >
-                {loading ? "取消请求" : mode === "optimize" ? "开始优化" : "生成提示词"}
+                {loading ? t("取消请求") : mode === "optimize" ? t("开始优化") : t("生成提示词")}
               </button>
             )}
           </div>
         </footer>
-      </section>
-    </div>
+    </Modal>
   );
 }

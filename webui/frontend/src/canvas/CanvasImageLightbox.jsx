@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
+import Modal from "../ui/Modal.jsx";
 import { useI18n } from "../i18n/i18n.jsx";
-import { useFocusTrap } from "../shared/useFocusTrap.js";
 
 const MIN_SCALE = 0.2;
 const MAX_SCALE = 8;
@@ -16,7 +16,6 @@ export function CanvasImageLightbox({ image, onClose, onViewPrompt }) {
   const [view, setView] = useState({ scale: 1, x: 0, y: 0 });
   const stageRef = useRef(null);
   const dragRef = useRef(null);
-  const trapRef = useFocusTrap(open, onClose);
 
   useEffect(() => {
     if (open) setView({ scale: 1, x: 0, y: 0 });
@@ -54,40 +53,33 @@ export function CanvasImageLightbox({ image, onClose, onViewPrompt }) {
   const reset = () => setView({ scale: 1, x: 0, y: 0 });
 
   return (
-    <div
-      className="modal-backdrop canvas-image-lightbox-backdrop"
-      role="presentation"
-      onClick={onClose}
-    >
-      <div
-        ref={trapRef}
-        className="canvas-image-lightbox"
-        role="dialog"
-        aria-modal="true"
-        aria-label={t("大图预览：{title}", { title: image.title || t("图片") })}
-        tabIndex={-1}
-        onClick={(event) => event.stopPropagation()}
-      >
-        <div className="canvas-image-lightbox-head">
-          <strong title={image.title || ""}>{image.title || t("图片预览")}</strong>
-          <div className="canvas-image-lightbox-tools">
-            {image.prompt && onViewPrompt ? (
-              <button
-                type="button"
-                className="mini-button"
-                onClick={() => onViewPrompt(image.prompt)}
-                title={t("查看这张图片使用的完整提示词")}
-              >
-                {t("查看提示词")}
-              </button>
-            ) : null}
-            <button type="button" className="mini-button" onClick={() => zoomBy(1 / 1.25)} title={t("缩小")}>－</button>
-            <span className="canvas-image-lightbox-scale">{Math.round(view.scale * 100)}%</span>
-            <button type="button" className="mini-button" onClick={() => zoomBy(1.25)} title={t("放大")}>＋</button>
-            <button type="button" className="mini-button" onClick={reset} title={t("重置缩放")}>{t("重置")}</button>
-            <button type="button" className="icon-button" aria-label={t("关闭大图")} onClick={onClose}>✕</button>
-          </div>
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={image.title || t("图片预览")}
+      width="xl"
+      className="canvas-image-lightbox"
+      portal={false}
+      headerClassName="canvas-image-lightbox-head"
+      headerActions={(
+        <div className="canvas-image-lightbox-tools">
+          {image.prompt && onViewPrompt ? (
+            <button
+              type="button"
+              className="mini-button"
+              onClick={() => onViewPrompt(image.prompt)}
+              title={t("查看这张图片使用的完整提示词")}
+            >
+              {t("查看提示词")}
+            </button>
+          ) : null}
+          <button type="button" className="mini-button" onClick={() => zoomBy(1 / 1.25)} aria-label={t("缩小")} title={t("缩小")}>－</button>
+          <span className="canvas-image-lightbox-scale">{Math.round(view.scale * 100)}%</span>
+          <button type="button" className="mini-button" onClick={() => zoomBy(1.25)} aria-label={t("放大")} title={t("放大")}>＋</button>
+          <button type="button" className="mini-button" onClick={reset} title={t("重置缩放")}>{t("重置")}</button>
         </div>
+      )}
+    >
         <div
           ref={stageRef}
           className="canvas-image-lightbox-stage"
@@ -120,7 +112,6 @@ export function CanvasImageLightbox({ image, onClose, onViewPrompt }) {
           />
         </div>
         <div className="canvas-image-lightbox-foot">{t("滚轮缩放 · 拖动平移 · 双击放大 · Esc 关闭")}</div>
-      </div>
-    </div>
+    </Modal>
   );
 }

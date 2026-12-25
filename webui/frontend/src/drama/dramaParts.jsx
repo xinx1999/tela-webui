@@ -1,4 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
+import { useI18n } from "../i18n/i18n.jsx";
+import Thumb from "../ui/Thumb.jsx";
 import { alignFramesUp, normalizeMegapixels } from "../shared/api.js";
 import { Select } from "../ui/Select.jsx";
 import { Pagination, usePagination } from "../ui/Pagination.jsx";
@@ -446,7 +448,7 @@ export function ScriptPanel({
           <p>粘贴完整剧本，或用分隔符（空行加 --- / ===）划分场次，一键拆成分镜；也可手动维护分镜台。</p>
         </div>
         <div className="drama-section-actions">
-          <label className="drama-wide-field inline-field">
+          <label className="drama-wide-field inline-field" htmlFor="drama-field-1">
             <span>拆分为镜头数</span>
             <input
               type="number"
@@ -454,7 +456,7 @@ export function ScriptPanel({
               max="12"
               value={splitCount}
               onChange={(event) => onChangeSplitCount(Number(event.target.value) || 1)}
-            />
+             id="drama-field-1" />
           </label>
           <button type="button" className="mini-button accent-outline" onClick={onSplit} disabled={!script.trim()}>
             拆分为分镜
@@ -518,6 +520,7 @@ export function NamePromptDialog({
   validate,
   inherit = false, onInheritChange, inheritLabel = "",
 }) {
+  const { t } = useI18n();
   const inputRef = useRef(null);
   const trapRef = useFocusTrap(open, () => {
     if (!busy) onCancel?.();
@@ -548,6 +551,7 @@ export function NamePromptDialog({
   return (
     <div
       className="modal-backdrop drama-prompt-backdrop"
+      data-overlay
       role="presentation"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget && !busy) onCancel?.();
@@ -568,7 +572,7 @@ export function NamePromptDialog({
             <h2>{title}</h2>
             <p>给这部短剧起一个名字，方便在项目列表里识别与切换。</p>
           </div>
-          <button type="button" className="icon-button" onClick={() => onCancel?.()} disabled={busy} aria-label="关闭">
+          <button type="button" className="icon-button" onClick={() => onCancel?.()} disabled={busy} aria-label={t("关闭")}>
             ×
           </button>
         </header>
@@ -607,13 +611,13 @@ export function NamePromptDialog({
             <span className="drama-prompt-hint">名称会作为项目标题，创建后可随时修改。</span>
           </div>
           {inheritLabel ? (
-            <label className="drama-inherit-row">
+            <label className="drama-inherit-row" htmlFor="drama-field-2">
               <input
                 type="checkbox"
                 checked={inherit}
                 onChange={(event) => onInheritChange?.(event.target.checked)}
                 disabled={busy}
-              />
+               id="drama-field-2" />
               <span>
                 <strong>继承上一集资产</strong>
                 <small>{inheritLabel}</small>
@@ -801,14 +805,33 @@ export function DramaSeriesHome({ series, onCreate, onOpen, onDelete, onRefresh,
   );
 }
 
-export function EpisodeCard({ project, onOpen, onDelete }) {
-  const shotCount = (project.shots || []).length;
-  const totalFrames = (project.shots || []).reduce(
+export function EpisodeCard({ project, onOpen }) {
+  const { t } = useI18n();
+  const shots = project.shots || [];
+  const shotCount = shots.length;
+  const totalFrames = shots.reduce(
     (sum, shot) => sum + alignFramesUp(Math.round((Number(shot.seconds) || 5) * 24)), 0
   );
   const duration = totalFrames / 24;
-  const previewUrl = project.render_output_url
-    || (project.shots || []).find((shot) => shot.output_url)?.output_url || "";
+  // B8：优先该集第一镜成片（按 jobId 请求 2x 缩略图），无成片则回退首个角色参考图。
+  const firstRenderedShot = shots.find((shot) => shot.job_id && shot.output_url)
+    || shots.find((shot) => shot.output_url);
+  const firstCharacter = (project.characters || []).find((item) => item.ref_url);
+  const thumbJobId = firstRenderedShot?.job_id || "";
+  const thumbSrc = thumbJobId ? "" : (firstRenderedShot?.output_url || firstCharacter?.ref_url || "");
+  const doneCount = shots.filter((shot) => shotStage(shot) === "done").length;
+  const busyCount = shots.filter((shot) => shotStage(shot) === "busy").length;
+  const failedCount = shots.filter((shot) => shotStage(shot) === "failed").length;
+  const renderState = busyCount || SHOT_BUSY_STATUSES.includes(project.status)
+    ? { key: "running", text: t("生成中") }
+    : failedCount || SHOT_FAILED_STATUSES.includes(project.status)
+      ? { key: "failed", text: t("有失败") }
+      : shotCount > 0 && doneCount === shotCount
+        ? { key: "done", text: t("已成片") }
+        : doneCount > 0
+          ? { key: "ready", text: t("制作中") }
+          : { key: "draft", text: t("草稿") };
+  const progressPercent = shotCount > 0 ? Math.round((doneCount / shotCount) * 100) : 0;
   const updatedLabel = formatUpdatedAt(project.updated_at);
   const handleKeyDown = (event) => {
     if (event.target !== event.currentTarget) return;
@@ -822,30 +845,49 @@ export function EpisodeCard({ project, onOpen, onDelete }) {
       className="drama-episode-card"
       role="button"
       tabIndex={0}
-      aria-label={`进入 ${project.episodeLabel}`}
+      aria-label={`${t("进入")} ${project.episodeLabel}`}
       onClick={() => onOpen(project.id)}
       onKeyDown={handleKeyDown}
     >
       <div className="drama-episode-cover">
-        {previewUrl ? (
-          <video src={previewUrl} preload="metadata" muted playsInline />
-        ) : (
-          <div className="drama-episode-cover-placeholder">{project.episodeLabel}</div>
-        )}
-        <span className={`drama-status ${statusTone(project.status)}`}>{statusText(project.status)}</span>
+        <Thumb
+          jobId={thumbJobId}
+          src={thumbSrc}
+          alt={`${project.episodeLabel} ${t("成片缩略图")}`}
+          width={220}
+          className="drama-episode-thumb"
+          placeholderText={t("尚无成片")}
+        />
+        <span className={`drama-status ${statusTone(project.status)}`}>
+          <span className="drama-status-dot" data-state={renderState.key} aria-hidden="true" />
+          {renderState.text}
+        </span>
       </div>
       <div className="drama-episode-info">
         <strong>{project.episodeLabel}</strong>
-        <small>{shotCount} 镜 · {duration.toFixed(1)} 秒</small>
-        {updatedLabel ? <small className="drama-episode-updated">更新 {updatedLabel}</small> : null}
+        <small>{shotCount} {t("镜")} · {duration.toFixed(1)} {t("秒")}</small>
+        <div
+          className="drama-episode-progress"
+          role="progressbar"
+          aria-valuemin={0}
+          aria-valuemax={shotCount}
+          aria-valuenow={doneCount}
+          aria-label={t("已生成 {done} / {total} 镜", { done: doneCount, total: shotCount })}
+        >
+          <span
+            className="drama-episode-progress-track"
+            aria-hidden="true"
+            style={{ flex: 1, height: 4, borderRadius: 999, background: "var(--border)", overflow: "hidden" }}
+          >
+            <span
+              className="drama-episode-progress-fill"
+              style={{ display: "block", height: "100%", width: `${progressPercent}%`, background: "var(--accent)" }}
+            />
+          </span>
+          <span>{t("已生成 {done} / {total} 镜", { done: doneCount, total: shotCount })}</span>
+        </div>
+        {updatedLabel ? <small className="drama-episode-updated">{t("更新")} {updatedLabel}</small> : null}
       </div>
-      <button
-        type="button"
-        className="drama-card-delete drama-episode-delete"
-        onClick={(event) => { event.stopPropagation(); onDelete(project); }}
-        title="删除本集"
-        aria-label="删除本集"
-      ><DeleteIcon /></button>
     </article>
   );
 }
@@ -900,7 +942,7 @@ export function DramaEpisodes({ seriesName, episodes, onOpen, onBack, onCreateEp
             <>
               <div className="drama-episode-grid">
                 {pager.pageItems.map((item) => (
-                  <EpisodeCard key={item.id} project={item} onOpen={onOpen} onDelete={onDelete} />
+                  <EpisodeCard key={item.id} project={item} onOpen={onOpen} />
                 ))}
                 {pager.page === pager.totalPages && statusFilter === "all" ? (
                   <button type="button" className="drama-episode-add" onClick={onCreateEpisode}>
@@ -995,6 +1037,7 @@ export function AssetCard({
   kind, asset, refmods, busy, progress, onChange, onDelete, onUpload, onGenerate, onPreview,
   onSelectLibrary,
 }) {
+  const { t } = useI18n();
   const isCharacter = kind === "character";
   const label = assetName(kind);
   const progressStatus = progress?.status || "";
@@ -1105,7 +1148,7 @@ export function AssetCard({
             className="drama-refmod-select"
             value={currentRefmod}
             onChange={(event) => onChange({ refmod: event.target.value })}
-            aria-label="已烘焙 RefMod（可选）"
+            aria-label={t("已烘焙 RefMod（可选）")}
           >
             <option value="">不使用 RefMod（可选）</option>
             {!refmodKnown && <option value={currentRefmod}>{currentRefmod}（自定义）</option>}
@@ -1115,7 +1158,7 @@ export function AssetCard({
           </Select>
         ) : null}
         <div className="drama-asset-actions">
-          <label className={`mini-button${busy ? " disabled" : ""}`}>
+          <label className={`mini-button${busy ? " disabled" : ""}`} htmlFor="drama-field-3">
             上传图片
             <input
               type="file"
@@ -1127,7 +1170,7 @@ export function AssetCard({
                 event.target.value = "";
                 if (file) onUpload(file);
               }}
-            />
+             id="drama-field-3" />
           </label>
           <button
             type="button"
@@ -1154,6 +1197,7 @@ export function AssetCard({
 }
 
 export function AssetPreviewModal({ preview, onClose }) {
+  const { t } = useI18n();
   const closeRef = useRef(null);
   const hasPreview = Boolean(preview?.asset?.ref_url);
   const trapRef = useFocusTrap(hasPreview, onClose);
@@ -1174,6 +1218,7 @@ export function AssetPreviewModal({ preview, onClose }) {
   return (
     <div
       className="drama-asset-preview-backdrop"
+      data-overlay
       role="presentation"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
@@ -1198,7 +1243,7 @@ export function AssetPreviewModal({ preview, onClose }) {
             className="icon-button"
             data-autofocus="true"
             onClick={onClose}
-            aria-label="关闭预览"
+            aria-label={t("关闭预览")}
           >
             ×
           </button>
@@ -1245,13 +1290,13 @@ export function ShotCard({
     >
       <header className="drama-shot-head">
         {selectable ? (
-          <label className="drama-shot-select" title={`选择镜头 ${index + 1}`}>
+          <label className="drama-shot-select" title={`选择镜头 ${index + 1}`} htmlFor="drama-field-4">
             <input
               type="checkbox"
               checked={checked}
               onChange={() => onToggleSelect?.()}
               aria-label={`选择镜头 ${index + 1}`}
-            />
+             id="drama-field-4" />
           </label>
         ) : null}
         <button
@@ -1414,7 +1459,7 @@ export function ShotCard({
       ) : null}
 
       <div className="drama-shot-meta">
-        <label>
+        <label htmlFor="drama-field-5">
           <span>时长</span>
           <input
             type="number"
@@ -1423,16 +1468,16 @@ export function ShotCard({
             step="0.5"
             value={shot.seconds}
             onChange={(event) => onChange({ seconds: Number(event.target.value) || 0.2 })}
-          />
+           id="drama-field-5" />
           <em>秒</em>
         </label>
-        <label className="drama-check">
+        <label className="drama-check" htmlFor="drama-field-6">
           <input
             type="checkbox"
             checked={Boolean(shot.chain)}
             disabled={index === 0}
             onChange={(event) => onChange({ chain: event.target.checked })}
-          />
+           id="drama-field-6" />
           <span>{index === 0 ? "首镜独立起拍" : "承接上一镜尾帧"}</span>
         </label>
       </div>
@@ -1444,7 +1489,7 @@ export function ShotCard({
             {characters.length ? characters.map((character) => {
               const checked = (shot.character_ids || []).includes(character.id);
               return (
-                <label key={character.id} className={`drama-select-chip${checked ? " active" : ""}`}>
+                <label key={character.id} className={`drama-select-chip${checked ? " active" : ""}`} htmlFor="drama-field-7">
                   <input
                     type="checkbox"
                     checked={checked}
@@ -1456,7 +1501,7 @@ export function ShotCard({
                           : current.filter((id) => id !== character.id),
                       });
                     }}
-                  />
+                   id="drama-field-7" />
                   {character.ref_url ? <img src={character.ref_url} alt="" /> : <span>◉</span>}
                   {character.name}
                 </label>
@@ -1544,7 +1589,7 @@ export function ExtensionCard({
         ) : extension.source_url ? (
           <video src={extension.source_url} controls preload="metadata" />
         ) : (
-          <label className="drama-extension-drop">
+          <label className="drama-extension-drop" htmlFor="drama-field-8">
             <strong>上传前续视频</strong>
             <span>MP4 / MOV / WEBM / MKV</span>
             <input
@@ -1557,7 +1602,7 @@ export function ExtensionCard({
                 event.target.value = "";
                 if (file) onUpload(file);
               }}
-            />
+             id="drama-field-8" />
           </label>
         )}
       </div>
@@ -1583,7 +1628,7 @@ export function ExtensionCard({
             {characters.length ? characters.map((character) => {
               const checked = (extension.character_ids || []).includes(character.id);
               return (
-                <label key={character.id} className={`drama-select-chip${checked ? " active" : ""}`}>
+                <label key={character.id} className={`drama-select-chip${checked ? " active" : ""}`} htmlFor="drama-field-9">
                   <input
                     type="checkbox"
                     checked={checked}
@@ -1595,7 +1640,7 @@ export function ExtensionCard({
                           : current.filter((id) => id !== character.id),
                       });
                     }}
-                  />
+                   id="drama-field-9" />
                   {character.ref_url ? <img src={character.ref_url} alt="" /> : <span>◉</span>}
                   {character.name}
                 </label>
@@ -1617,7 +1662,7 @@ export function ExtensionCard({
       </div>
 
       <div className="drama-extension-meta">
-        <label>
+        <label htmlFor="drama-field-10">
           <span>新增时长</span>
           <input
             type="number"
@@ -1626,14 +1671,14 @@ export function ExtensionCard({
             step="0.5"
             value={extension.seconds}
             onChange={(event) => onUpdate({ seconds: Number(event.target.value) || 2 })}
-          />
+           id="drama-field-10" />
           <em>秒</em>
         </label>
         <span>默认锚定前 39 帧，保持人物、空间和声音连续</span>
       </div>
       <div className="drama-extension-actions">
         {extension.source_path ? (
-          <label className="mini-button">
+          <label className="mini-button" htmlFor="drama-field-11">
             更换源视频
             <input
               type="file"
@@ -1645,7 +1690,7 @@ export function ExtensionCard({
                 event.target.value = "";
                 if (file) onUpload(file);
               }}
-            />
+             id="drama-field-11" />
           </label>
         ) : null}
         <button

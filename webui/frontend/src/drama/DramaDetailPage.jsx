@@ -1,4 +1,5 @@
 import React from "react";
+import { useI18n } from "../i18n/i18n.jsx";
 import { Pagination } from "../ui/Pagination.jsx";
 import { Select } from "../ui/Select.jsx";
 import { ASPECTS, SAMPLERS, VIDEO_MEGAPIXELS, basename } from "../shared/api.js";
@@ -7,6 +8,7 @@ import { DRAMA_TABS, alignDramaModelForCheckpoint, createCharacter, createExtens
 import { AssetCard, DramaHeadMoreMenu, ExtensionCard, FilterChips, ScriptPanel, ShotCard, assetProgressKey, effectiveRenderStatus, effectiveShotStatus, episodeNumber, parseDramaTitle, rememberSettingsOpen } from "./dramaParts.jsx";
 
 export function DramaDetailPage({ activeSeries, activeTab, addShot, aiSplitScript, aiSplitting, applyBatchShotSeconds, applyVideoPreset, assetProgress, backToEpisodes, batchShotSeconds, busy, changePrecision, characterPager, clearRenderOutput, clearShotOutput, continueExtension, deleteAsset, deleteProject, deleteShot, dirty, extensionPager, generateAssetImage, jumpToShot, keyframing, modelLabel, models, moveShot, onOpenJob, optimizeShotPrompt, openNewEpisodeDialog, preflight, previewKeyframes, project, projectRef, projects, readiness, redrawAllShots, refmods, renderCheck, renderShot, requestBatchDeleteShots, runBusy, runPreflight, saveError, saveProjectNow, saving, scenePager, selectedShotIds, seriesSyncError, setActiveTab, setAssetLibraryTarget, setAssetPreview, setBatchShotSeconds, setCurrentProject, setSelectedShotIds, setSettingsOpen, setShotFilter, setShotJumpValue, setShotSelectMode, settingsOpen, shotEntries, shotFilter, shotJumpValue, shotPager, shotSelectMode, shotStats, splitCount, splitScript, submitExtension, submitStoryboard, switchProject, toggleSelectCurrentPage, toggleSelectShot, totalFrames, updateAsset, updateExtension, updateScript, updateShot, updateSplitCount, updateStateCarry, uploadAssetImage, uploadExtensionSource }) {
+  const { t } = useI18n();
   const chainedUpscale = dramaChainedUpscale(project);
   const upscaleLabel = dramaUpscaleLabel(project);
   const renderStatus = effectiveRenderStatus(project);
@@ -47,7 +49,7 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiSplitScrip
             <input
               className="drama-title-input"
               value={parseDramaTitle(project.title).episode || project.title}
-              aria-label="分集名称"
+              aria-label={t("分集名称")}
               onChange={(event) => {
                 const series = parseDramaTitle(project.title).series;
                 setCurrentProject({
@@ -94,7 +96,7 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiSplitScrip
         </div>
         <div className="drama-head-actions">
           <button type="button" className="mini-button" onClick={backToEpisodes}>← 返回分集</button>
-          <Select className="drama-head-select" value={project.id} onChange={(event) => switchProject(event.target.value)} aria-label="切换分集">
+          <Select className="drama-head-select" value={project.id} onChange={(event) => switchProject(event.target.value)} aria-label={t("切换分集")}>
             {projects
               .filter((item) => parseDramaTitle(item.title).series === parseDramaTitle(project.title).series)
               .sort((a, b) => (
@@ -130,14 +132,14 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiSplitScrip
             <em>{project.aspect} · {project.megapixels} MP · {modelLabel} · {settingsOpen ? "点击收起" : "点击展开"}</em>
           </summary>
           <div className="drama-settings-body">
-            <label className="drama-wide-field">
+            <label className="drama-wide-field" htmlFor="drama-field-1">
               <span>统一影像风格</span>
               <textarea
                 rows="3"
                 value={project.style || ""}
                 placeholder="会写入每个分镜与续写提示词，例如：实拍电影短剧、冷色雨夜、暖色实用光、克制的镜头运动…"
                 onChange={(event) => setCurrentProject({ ...project, style: event.target.value })}
-              />
+               id="drama-field-1" />
             </label>
             <div className="drama-config-grid">
               <label><span>画幅</span>
@@ -166,7 +168,7 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiSplitScrip
             </div>
             <div className="drama-preset-row">
               <span>快速预设</span>
-              <div className="drama-preset-segment" role="group" aria-label="快速预设">
+              <div className="drama-preset-segment" role="group" aria-label={t("快速预设")}>
                 {[4, 6, 8].map((steps) => (
                   <button
                     type="button"
@@ -229,7 +231,7 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiSplitScrip
                   {SAMPLERS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                 </Select>
               </label>
-              <label><span>采样步数</span>
+              <label htmlFor="drama-field-2"><span>采样步数</span>
                 <input
                   type="number"
                   min="1"
@@ -239,9 +241,9 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiSplitScrip
                     ...project,
                     model: { ...project.model, steps: event.target.value },
                   })}
-                />
+                 id="drama-field-2" />
               </label>
-              <label><span>CFG</span>
+              <label htmlFor="drama-field-3"><span>CFG</span>
                 <input
                   type="number"
                   min="0"
@@ -252,7 +254,7 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiSplitScrip
                     ...project,
                     model: { ...project.model, cfg: event.target.value },
                   })}
-                />
+                 id="drama-field-3" />
               </label>
             </div>
             <div className="drama-model-hint">
@@ -262,7 +264,7 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiSplitScrip
               <small>图片生成会独立选择 H3-Image 模型，不受这里影响。</small>
             </div>
             <div className="drama-upscale-card">
-              <label className="switch-row inline drama-upscale-toggle">
+              <label className="switch-row inline drama-upscale-toggle" htmlFor="drama-field-4">
                 <span>
                   <strong>两阶段超分（生成后自动超分）</strong>
                   <small>阶段 1 正常生成；完成后自动对成片或分镜做 AI 超分并输出最终结果。生成短剧成片和单镜试拍都会生效；阶段 2 失败时会保留第一阶段成片。</small>
@@ -279,7 +281,7 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiSplitScrip
                         : {}),
                     });
                   }}
-                />
+                 id="drama-field-4" />
                 <span className="switch-track" aria-hidden="true" />
               </label>
               {chainedUpscale.enabled ? (
@@ -319,7 +321,7 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiSplitScrip
                         <option value="bf16">bf16</option>
                       </Select>
                     </label>
-                    <label><span>超分种子</span>
+                    <label htmlFor="drama-field-5"><span>超分种子</span>
                       <input
                         type="number"
                         min="0"
@@ -327,7 +329,7 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiSplitScrip
                         value={chainedUpscale.upscaler_seed ?? ""}
                         placeholder="留空自动"
                         onChange={(event) => setChainedUpscale({ upscaler_seed: event.target.value })}
-                      />
+                       id="drama-field-5" />
                     </label>
                   </div>
                   <details className="drama-upscale-advanced">
@@ -336,7 +338,7 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiSplitScrip
                       <div className="drama-config-grid">
                         {upscalerFamily === "relayvsr" ? (
                           <>
-                            <label><span>细节强度 detail</span>
+                            <label htmlFor="drama-field-6"><span>细节强度 detail</span>
                               <input
                                 type="number"
                                 min="0"
@@ -344,9 +346,9 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiSplitScrip
                                 step="0.05"
                                 value={chainedUpscale.upscaler_detail ?? "1"}
                                 onChange={(event) => setChainedUpscale({ upscaler_detail: event.target.value })}
-                              />
+                               id="drama-field-6" />
                             </label>
-                            <label><span>关键帧间隔 interval</span>
+                            <label htmlFor="drama-field-7"><span>关键帧间隔 interval</span>
                               <input
                                 type="number"
                                 min="1"
@@ -354,7 +356,7 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiSplitScrip
                                 step="1"
                                 value={chainedUpscale.upscaler_interval ?? "15"}
                                 onChange={(event) => setChainedUpscale({ upscaler_interval: event.target.value })}
-                              />
+                               id="drama-field-7" />
                             </label>
                           </>
                         ) : null}
@@ -371,21 +373,21 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiSplitScrip
                                 <option value="off">off</option>
                               </Select>
                             </label>
-                            <label><span>空间分块 tile</span>
+                            <label htmlFor="drama-field-8"><span>空间分块 tile</span>
                               <input
                                 type="number"
                                 min="0"
                                 value={chainedUpscale.upscaler_tile ?? "0"}
                                 onChange={(event) => setChainedUpscale({ upscaler_tile: event.target.value })}
-                              />
+                               id="drama-field-8" />
                             </label>
-                            <label><span>分块重叠 tile-overlap</span>
+                            <label htmlFor="drama-field-9"><span>分块重叠 tile-overlap</span>
                               <input
                                 type="number"
                                 min="0"
                                 value={chainedUpscale.upscaler_tile_overlap ?? "64"}
                                 onChange={(event) => setChainedUpscale({ upscaler_tile_overlap: event.target.value })}
-                              />
+                               id="drama-field-9" />
                             </label>
                           </>
                         ) : null}
@@ -395,16 +397,16 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiSplitScrip
                     )}
                     {upscalerFamily === "relayvsr" ? (
                       <div className="drama-upscale-chunk">
-                        <label className="drama-upscale-check">
+                        <label className="drama-upscale-check" htmlFor="drama-field-10">
                           <input
                             type="checkbox"
                             checked={chainedUpscale.chunk_enabled !== false}
                             onChange={(event) => setChainedUpscale({ chunk_enabled: event.target.checked })}
-                          />
+                           id="drama-field-10" />
                           <span>长视频自动分块（超过阈值时逐段超分、无损拼接并保留原音轨）</span>
                         </label>
                         <div className="drama-config-grid">
-                          <label><span>分块时长（秒）</span>
+                          <label htmlFor="drama-field-11"><span>分块时长（秒）</span>
                             <input
                               type="number"
                               min="5"
@@ -412,9 +414,9 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiSplitScrip
                               value={chainedUpscale.chunk_seconds ?? "30"}
                               disabled={chainedUpscale.chunk_enabled === false}
                               onChange={(event) => setChainedUpscale({ chunk_seconds: event.target.value })}
-                            />
+                             id="drama-field-11" />
                           </label>
-                          <label><span>分块阈值（秒）</span>
+                          <label htmlFor="drama-field-12"><span>分块阈值（秒）</span>
                             <input
                               type="number"
                               min="10"
@@ -422,7 +424,7 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiSplitScrip
                               value={chainedUpscale.chunk_threshold ?? "45"}
                               disabled={chainedUpscale.chunk_enabled === false}
                               onChange={(event) => setChainedUpscale({ chunk_threshold: event.target.value })}
-                            />
+                             id="drama-field-12" />
                           </label>
                         </div>
                       </div>
@@ -435,7 +437,7 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiSplitScrip
         </details>
       </section>
 
-      <nav className="drama-tabs" aria-label="短剧创作步骤">
+      <nav className="drama-tabs" aria-label={t("短剧创作步骤")}>
         {DRAMA_TABS.map(([id, label]) => (
           <button
             type="button"
@@ -740,7 +742,7 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiSplitScrip
                         max={project.shots.length}
                         value={shotJumpValue}
                         placeholder="镜号"
-                        aria-label="跳到第几镜"
+                        aria-label={t("跳到第几镜")}
                         onChange={(event) => setShotJumpValue(event.target.value)}
                         onKeyDown={(event) => {
                           if (event.key === "Enter") {
@@ -777,7 +779,7 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiSplitScrip
                     <button type="button" className="mini-button" onClick={toggleSelectCurrentPage}>
                       本页全选/取消
                     </button>
-                    <label className="drama-batch-seconds">
+                    <label className="drama-batch-seconds" htmlFor="drama-field-13">
                       <span>时长</span>
                       <input
                         type="number"
@@ -786,7 +788,7 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiSplitScrip
                         step="0.5"
                         value={batchShotSeconds}
                         onChange={(event) => setBatchShotSeconds(Number(event.target.value) || 0.2)}
-                      />
+                       id="drama-field-13" />
                       <em>秒</em>
                     </label>
                     <button

@@ -1,4 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import Modal from "./Modal.jsx";
+import { useI18n } from "../i18n/i18n.jsx";
 
 const MODES = [
   ["side", "并排"],
@@ -20,6 +22,8 @@ export function CompareView({
   resultLabel = "结果",
   title = "对比视图",
 }) {
+  const { t } = useI18n();
+  const opacityId = useId();
   const [mode, setMode] = useState("curtain");
   const [split, setSplit] = useState(50);
   const [opacity, setOpacity] = useState(50);
@@ -46,10 +50,8 @@ export function CompareView({
     setZoom(1);
     setOffset({ x: 0, y: 0 });
     const onKeyDown = (event) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        onClose?.();
-      } else if (event.key === "1") setMode("side");
+      if (event.target instanceof HTMLElement && event.target.closest("input, textarea, select")) return;
+      if (event.key === "1") setMode("side");
       else if (event.key === "2") setMode("curtain");
       else if (event.key === "3") setMode("onion");
     };
@@ -252,20 +254,15 @@ export function CompareView({
   if (!open) return null;
 
   return (
-    <div className="compare-backdrop" role="presentation" onClick={onClose}>
-      <div
-        className="compare-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        onClick={(event) => event.stopPropagation()}
-      >
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={t(title)}
+      width="xl"
+      className="compare-modal"
+    >
         <header className="compare-head">
-          <div className="compare-title">
-            <span className="eyebrow">COMPARE</span>
-            <h2>{title}</h2>
-          </div>
-          <div className="compare-modes" role="tablist" aria-label="对比模式">
+          <div className="compare-modes" role="tablist" aria-label={t("对比模式")}>
             {MODES.map(([value, label], index) => (
               <button
                 key={value}
@@ -274,17 +271,16 @@ export function CompareView({
                 aria-selected={mode === value}
                 className={`compare-mode${mode === value ? " active" : ""}`}
                 onClick={() => setMode(value)}
-                title={`${label}（快捷键 ${index + 1}）`}
+                title={t("{label}（快捷键 {n}）", { label: t(label), n: index + 1 })}
               >
-                {label}
+                {t(label)}
               </button>
             ))}
           </div>
           <div className="compare-head-actions">
             <button type="button" className="mini-button" onClick={resetView} disabled={zoom === 1 && offset.x === 0 && offset.y === 0}>
-              重置缩放
+              {t("重置缩放")}
             </button>
-            <button type="button" className="icon-button" onClick={onClose} aria-label="关闭对比视图">✕</button>
           </div>
         </header>
 
@@ -378,20 +374,21 @@ export function CompareView({
               max="100"
               step="0.1"
               value={split}
-              aria-label="幕帘位置"
+              aria-label={t("幕帘位置")}
               onChange={(event) => setSplit(Number(event.target.value))}
             />
           ) : null}
           {mode === "onion" ? (
-            <label className="compare-opacity">
-              <span>叠加透明度 {Math.round(opacity)}%</span>
+            <label className="compare-opacity" htmlFor={opacityId}>
+              <span>{t("叠加透明度 {n}%", { n: Math.round(opacity) })}</span>
               <input
+                id={opacityId}
                 type="range"
                 min="0"
                 max="100"
                 step="1"
                 value={opacity}
-                aria-label="叠加透明度"
+                aria-label={t("叠加透明度")}
                 onChange={(event) => setOpacity(Number(event.target.value))}
               />
             </label>
@@ -399,13 +396,15 @@ export function CompareView({
         </div>
 
         <footer className="compare-foot">
-          <span className="compare-legend source"><i />{mode === "side" ? "左" : "幕帘左 / 叠加层"}：{sourceLabel}</span>
-          <span className="compare-legend result"><i />{mode === "side" ? "右" : "底图"}：{resultLabel}</span>
+          <span className="compare-legend source"><i />{mode === "side" ? t("左") : t("幕帘左 / 叠加层")}：{t(sourceLabel)}</span>
+          <span className="compare-legend result"><i />{mode === "side" ? t("右") : t("底图")}：{t(resultLabel)}</span>
           <span className="compare-zoom">
-            缩放 {Math.round(zoom * 100)}% · 滚轮缩放 · 拖动平移{mode === "curtain" && zoom === 1 ? " / 拖动画面移动幕帘" : ""} · 双击重置
+            {t("缩放 {n}% · 滚轮缩放 · 拖动平移{drag} · 双击重置", {
+              n: Math.round(zoom * 100),
+              drag: mode === "curtain" && zoom === 1 ? t(" / 拖动画面移动幕帘") : "",
+            })}
           </span>
         </footer>
-      </div>
-    </div>
+    </Modal>
   );
 }

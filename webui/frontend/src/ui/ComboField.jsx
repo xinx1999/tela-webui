@@ -1,5 +1,6 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import Modal from "./Modal.jsx";
 import { useI18n } from "../i18n/i18n.jsx";
 
 /**
@@ -28,6 +29,7 @@ export function ComboField({
   className = "",
 }) {
   const { t } = useI18n();
+  const fieldId = useId();
   const labelText = typeof label === "string" && label ? t(label) : label;
   const placeholderText = typeof placeholder === "string" ? t(placeholder) : placeholder;
   const hintText = disabled ? t("当前 Tela 不支持此参数。") : (typeof hint === "string" ? t(hint) : hint);
@@ -88,6 +90,7 @@ export function ComboField({
   const control = (
     <div className={`combo-control${className ? ` ${className}` : ""}`} ref={rootRef}>
       <input
+        id={fieldId}
         ref={inputRef}
         type="text"
         value={current}
@@ -156,50 +159,48 @@ export function ComboField({
     document.body,
   );
 
-  const modal = editing && createPortal(
-    <div className="modal-backdrop combo-modal-backdrop" role="presentation" onMouseDown={(event) => {
-      if (event.target === event.currentTarget) setEditing(false);
-    }}>
-      <div className="combo-modal" role="dialog" aria-modal="true" aria-label={t("编辑{label}", { label: typeof label === "string" && label ? labelText : t("参数") })}>
-        <div className="combo-modal-head">
-          <h3>{labelText || t("编辑参数")}</h3>
-          <button type="button" className="icon-button" onClick={() => setEditing(false)} aria-label={t("关闭")}>✕</button>
-        </div>
-        <div className="combo-modal-body">
-          <label>{t("完整值")}</label>
-          <textarea
-            rows="3"
-            autoFocus
-            value={current}
-            onChange={(event) => onChange?.(event.target.value)}
-            placeholder={placeholderText}
-          />
-          {hintText && <small>{hintText}</small>}
-          {choices.length > 0 && (
-            <>
-              <label className="combo-modal-sub">{t("从候选中选择")}</label>
-              <div className="combo-modal-options">
-                {choices.map((option) => (
-                  <button
-                    type="button"
-                    key={`${option.value}-${option.label}`}
-                    className={`combo-modal-option${option.value === current ? " is-selected" : ""}`}
-                    title={option.title || option.value}
-                    onClick={() => onChange?.(option.value)}
-                  >
-                    {typeof option.label === "string" ? t(option.label) : option.label}
-                  </button>
-                ))}
-              </div>
-            </>
-          )}
-        </div>
-        <div className="combo-modal-actions">
-          <button type="button" className="button" onClick={() => setEditing(false)}>{t("完成")}</button>
-        </div>
+  const modal = (
+    <Modal
+      open={editing}
+      onClose={() => setEditing(false)}
+      title={labelText || t("编辑参数")}
+      width="sm"
+      className="combo-modal"
+    >
+      <div className="combo-modal-body">
+        <label htmlFor={`${fieldId}-value`}>{t("完整值")}</label>
+        <textarea
+          id={`${fieldId}-value`}
+          rows="3"
+          autoFocus
+          value={current}
+          onChange={(event) => onChange?.(event.target.value)}
+          placeholder={placeholderText}
+        />
+        {hintText && <small>{hintText}</small>}
+        {choices.length > 0 && (
+          <>
+            <div className="combo-modal-sub">{t("从候选中选择")}</div>
+            <div className="combo-modal-options">
+              {choices.map((option) => (
+                <button
+                  type="button"
+                  key={`${option.value}-${option.label}`}
+                  className={`combo-modal-option${option.value === current ? " is-selected" : ""}`}
+                  title={option.title || option.value}
+                  onClick={() => onChange?.(option.value)}
+                >
+                  {typeof option.label === "string" ? t(option.label) : option.label}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
       </div>
-    </div>,
-    document.body,
+      <div className="combo-modal-actions">
+        <button type="button" className="button" onClick={() => setEditing(false)}>{t("完成")}</button>
+      </div>
+    </Modal>
   );
 
   if (bare) {
@@ -207,7 +208,7 @@ export function ComboField({
   }
   return (
     <div className="form-field compact combo-field">
-      {label && <label>{labelText}</label>}
+      {label && <label htmlFor={fieldId}>{labelText}</label>}
       {control}
       {hintText && <small>{hintText}</small>}
       {menu}

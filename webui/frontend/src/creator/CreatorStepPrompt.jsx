@@ -4,8 +4,7 @@ import { PromptViewer } from "../ui/PromptViewer.jsx";
 import { RefModPicker } from "./RefModPicker.jsx";
 import { UpscaleOptions } from "./UpscalePanel.jsx";
 import { basename } from "../shared/api.js";
-import { WatermarkControls, normalizedRefKind } from "./creatorParts.jsx";
-import { storyboardSeconds } from "../storyboard/storyboard.js";
+import { WatermarkControls, normalizedRefKind, storyboardSeconds } from "./creatorParts.jsx";
 import { useI18n } from "../i18n/i18n.jsx";
 
 const StoryboardEditor = lazy(() => import("../storyboard/StoryboardEditor.jsx").then((module) => ({ default: module.StoryboardEditor })));
@@ -70,16 +69,16 @@ export function CreatorStepPrompt({ activeWorkflow, alignedFrames, applyPromptTe
                   </div>
                 )}
                 <div className="extend-options-grid workflow-extend-options">
-                  <label><span>{t("续写帧数")}</span><input type="number" min="0" value={creative.extendFrames}
+                  <label htmlFor="extend-frames-input"><span>{t("续写帧数")}</span><input id="extend-frames-input" type="number" min="0" value={creative.extendFrames}
                     placeholder={t("自动")} onChange={(event) => set({ extendFrames: event.target.value })} /></label>
-                  <label><span>{t("衔接帧索引")}</span><input type="number" min="0" value={creative.extendAt}
+                  <label htmlFor="extend-at-input"><span>{t("衔接帧索引")}</span><input id="extend-at-input" type="number" min="0" value={creative.extendAt}
                     placeholder={t("自动")} onChange={(event) => set({ extendAt: event.target.value })} /></label>
-                  <label className="switch-row inline"><span><strong>{t("不沿用音频")}</strong></span>
-                    <input type="checkbox" checked={creative.extendNoAudio}
+                  <label className="switch-row inline" htmlFor="extend-no-audio-toggle"><span><strong>{t("不沿用音频")}</strong></span>
+                    <input id="extend-no-audio-toggle" type="checkbox" checked={creative.extendNoAudio}
                       onChange={(event) => set({ extendNoAudio: event.target.checked })} />
                     <span className="switch-track" /></label>
-                  <label className="switch-row inline"><span><strong>{t("软引导 :soft")}</strong></span>
-                    <input type="checkbox" checked={creative.extendSoft}
+                  <label className="switch-row inline" htmlFor="extend-soft-toggle"><span><strong>{t("软引导 :soft")}</strong></span>
+                    <input id="extend-soft-toggle" type="checkbox" checked={creative.extendSoft}
                       onChange={(event) => set({ extendSoft: event.target.checked })} />
                     <span className="switch-track" /></label>
                 </div>
@@ -211,6 +210,7 @@ export function CreatorStepPrompt({ activeWorkflow, alignedFrames, applyPromptTe
                             type="button"
                             className="ref-remove"
                             title={t("移除素材")}
+                            aria-label={t("移除素材 {name}", { name: ref.name })}
                             onClick={() => setRefs((prev) => prev.filter((_, i) => i !== idx))}
                           >
                             ✕
@@ -294,6 +294,7 @@ export function CreatorStepPrompt({ activeWorkflow, alignedFrames, applyPromptTe
                           </button>
                         </div>
                         <button type="button" className="frame-remove" title={t("移除图片")}
+                          aria-label={t("移除{label}图片", { label: t(label) })}
                           onClick={(e) => { e.stopPropagation(); setter(null); }}>✕</button>
                       </>
                     ) : (
@@ -328,7 +329,7 @@ export function CreatorStepPrompt({ activeWorkflow, alignedFrames, applyPromptTe
               </div>
               <div className="form-field">
                 <div className="prompt-field-head">
-                  <label>{t(showDub ? "音频/对白提示词" : creative.storyboardEnabled ? "统一风格提示词（可选）" : "正向提示词")}</label>
+                  <label htmlFor="creator-prompt-input">{t(showDub ? "音频/对白提示词" : creative.storyboardEnabled ? "统一风格提示词（可选）" : "正向提示词")}</label>
                   <div className="prompt-head-tools">
                     <button
                       type="button"
@@ -354,8 +355,13 @@ export function CreatorStepPrompt({ activeWorkflow, alignedFrames, applyPromptTe
                     />
                   </div>
                 </div>
-                <textarea rows="4" value={creative.prompt} onChange={(e) => set({ prompt: e.target.value })}
+                <textarea id="creator-prompt-input" rows="4" value={creative.prompt} onChange={(e) => set({ prompt: e.target.value })}
+                  aria-invalid={!showUpscale && !creative.storyboardEnabled && !String(creative.prompt || "").trim() ? true : undefined}
+                  aria-describedby={!showUpscale && !creative.storyboardEnabled && !String(creative.prompt || "").trim() ? "creator-prompt-required" : undefined}
                   placeholder={t("描述主体、动作、镜头、环境、光线与声音…")} />
+                {!showUpscale && !creative.storyboardEnabled && !String(creative.prompt || "").trim() ? (
+                  <small id="creator-prompt-required" className="field-error" role="alert">{t("缺提示词")}</small>
+                ) : null}
               </div>
               {showPromptTemplates && (
                 <PromptTemplatePicker
@@ -368,7 +374,7 @@ export function CreatorStepPrompt({ activeWorkflow, alignedFrames, applyPromptTe
               )}
               <div className="form-field">
                 <div className="prompt-field-head">
-                  <label>{t("负向提示词")}</label>
+                  <label htmlFor="creator-negative-prompt-input">{t("负向提示词")}</label>
                   <div className="prompt-head-tools">
                     <button
                       type="button"
@@ -386,7 +392,7 @@ export function CreatorStepPrompt({ activeWorkflow, alignedFrames, applyPromptTe
                     />
                   </div>
                 </div>
-                <textarea rows="2" value={creative.negativePrompt} onChange={(e) => set({ negativePrompt: e.target.value })}
+                <textarea id="creator-negative-prompt-input" rows="2" value={creative.negativePrompt} onChange={(e) => set({ negativePrompt: e.target.value })}
                   placeholder={t("描述不希望出现的画面元素、文字或瑕疵…")} />
               </div>
             </div>
@@ -396,6 +402,13 @@ export function CreatorStepPrompt({ activeWorkflow, alignedFrames, applyPromptTe
               set={set}
               mediaKind={watermarkMediaKind}
             />
+
+            {showStoryboard && (
+              <div className="wizard-info-card workflow-info">
+                <strong>{t("分段故事板")}</strong>
+                <span>{t("在「提示词与素材」的「分段故事板」编辑器里逐镜填写提示词、时长、承接关系、seed 与 RefMod；每镜会通过 --shots 连续渲染。")}</span>
+              </div>
+            )}
 
             {showStoryboard && (
               <Suspense fallback={<div className="lazy-block-loading">{t("正在加载故事板编辑器…")}</div>}>

@@ -1,0 +1,271 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { api, postJson, toast } from "../shared/api.js";
+import { patchDramaProjectForJob } from "./dramaHelpers.js";
+import {
+  assetProgressKey,
+  assetName,
+  mergeWatchers,
+  statusText,
+} from "./dramaParts.jsx";
+
+const FINAL_STATUSES = ["completed", "failed", "canceled", "interrupted"];
+
+/**
+ * D4：短剧 watcher 直接消费 App 通过 SSE 推来的 jobs 快照，
+ * 不再维护 local libraryJobs 拷贝，也不起 4s setInterval 本地轮询。
+ * 仅当某个 watcher 的 jobId 不在 SSE jobs 里时，按 id 单次兜底查询。
+ */
+export function useDramaWatchers({
+  jobs = [],
+  projectRef,
+  setProject,
+  setProjects,
+  setDirty,
+  handlingRef,
+  revisionRef,
+  continueQueueRef,
+}) {
+  const [watchers, setWatchers] = useState([]);
+  const [assetProgress, setAssetProgress] = useState({});
+  const watchersRef = useRef([]);
+  watchersRef.current = watchers;
+
+  const addWatchers = useCallback((items) => {
+    setWatchers((previous) => mergeWatchers(previous, (items || []).filter(Boolean)));
+  }, []);
+
+  const finishWatcher = useCallback(async (watch, job) => {
+    const finalStatus = FINAL_STATUSES.includes(job.status);
+    if (!finalStatus || handlingRef.current.has(watch.key)) return;
+    const progressKey = watch.type === "asset"
+      ? assetProgressKey(watch.projectId, watch.targetId)
+      : "";
+    handlingRef.current.add(watch.key);
+    try {
+      const adopted = job.status === "completed"
+        ? await postJson(`/api/jobs/${encodeURIComponent(job.id)}/adopt`, {})
+        : null;
+      const base = projectRef.current?.id === watch.projectId
+        ? projectRef.current
+        : await api(`/api/drama/projects/${encodeURIComponent(watch.projectId)}`);
+      if (watch.type === "asset") {
+        const key = watch.assetKind === "scene" ? "scenes" : "characters";
+        const trackedAsset = base[key].find((item) => item.id === watch.targetId);
+        if (!trackedAsset || trackedAsset.generation_job_id !== job.id) {
+          setWatchers((previous) => previous.filter((item) => item.key !== watch.key));
+          return;
+        }
+      }
+      let next = patchDramaProjectForJob(base, watch, job, adopted);
+      const queue = Array.isArray(next.render_queue) ? next.render_queue : [];
+      const inQueue = watch.type === "shot" && queue.includes(watch.targetId);
+      const advance = inQueue && job.status === "completed";
+      if (inQueue) {
+        next = {
+          ...next,
+          render_queue: advance ? queue.filter((id) => id !== watch.targetId) : [],
+          ...(advance ? {} : { render_status: job.status }),
+        };
+        if (!advance) {
+          const jobMap = next.render_job_ids || {};
+          const rest = queue.filter((id) => id !== watch.targetId && jobMap[id]);
+          if (rest.length) {
+            await Promise.all(rest.map((id) => postJson(
+              `/api/jobs/${encodeURIComponent(jobMap[id])}/cancel`, {}
+            ).catch(() => null)));
+          }
+        }
+      }
+      const revision = revisionRef.current;
+      if (projectRef.current?.id === watch.projectId) {
+        projectRef.current = next;
+        setProject(next);
+        setProjects((previous) => previous.map((item) => (
+          item.id === next.id ? next : item
+        )));
+      }
+      const saved = await postJson(
+        `/api/drama/projects/${encodeURIComponent(watch.projectId)}`,
+        next
+      );
+      setProjects((previous) => previous.map((item) => (
+        item.id === saved.id ? saved : item
+      )));
+      if (projectRef.current?.id === watch.projectId && revisionRef.current === revision) {
+        setDirty(false);
+      }
+      if (progressKey) {
+        setAssetProgress((previous) => ({
+          ...previous,
+          [progressKey]: {
+            ...previous[progressKey],
+            progress: job.status === "completed" ? 100 : Number(job.progress) || 0,
+            status: job.status,
+          },
+        }));
+      }
+      setWatchers((previous) => previous.filter((item) => item.key !== watch.key));
+      if (job.status === "completed") {
+        const shotIndex = watch.type === "shot"
+          ? projectRef.current?.shots.findIndex((item) => item.id === watch.targetId) + 1
+          : 0;
+        const label = watch.type === "asset"
+          ? `${assetName(watch.assetKind)}参考图已生成。`
+          : watch.type === "keyframe" ? `镜头 ${projectRef.current?.shots.findIndex((item) => item.id === watch.targetId) + 1} 关键帧已生成。`
+          : watch.type === "extension" ? "续写片段已完成。"
+          : watch.type === "shot" ? `镜头 ${shotIndex} 试拍片段已完成。`
+          : "短剧成片已生成。";
+        toast(label, "success", 5200);
+      } else {
+        const stage2Failed = job.status === "failed"
+          && job.stage1_output_available
+          && job.stage2_retry_available;
+        if (stage2Failed) {
+          toast(
+            `第二阶段超分失败，第一阶段成片已保留；可在任务日志里点「只重跑阶段 2」。${job.error ? `（${job.error}）` : ""}`,
+            "error",
+            9000
+          );
+        } else {
+          toast(`短剧任务${statusText(job.status)}：${job.error || job.id}`, "error", 7000);
+        }
+      }
+      if (advance) {
+        await continueQueueRef.current?.(next);
+      }
+    } catch (error) {
+      if (progressKey) {
+        setAssetProgress((previous) => ({
+          ...previous,
+          [progressKey]: {
+            ...previous[progressKey],
+            progress: Number(job.progress) || 0,
+            status: "failed",
+          },
+        }));
+      }
+      if (watch.type === "asset") {
+        try {
+          const base = projectRef.current?.id === watch.projectId
+            ? projectRef.current
+            : await api(`/api/drama/projects/${encodeURIComponent(watch.projectId)}`);
+          const key = watch.assetKind === "scene" ? "scenes" : "characters";
+          const next = {
+            ...base,
+            [key]: base[key].map((item) => (
+              item.id === watch.targetId
+                ? {
+                    ...item,
+                    status: item.ref_path ? "ready" : "failed",
+                    generation_job_id: "",
+                  }
+                : item
+            )),
+            updated_at: new Date().toISOString(),
+          };
+          if (projectRef.current?.id === watch.projectId) {
+            projectRef.current = next;
+            setProject(next);
+            setProjects((previous) => previous.map((item) => (
+              item.id === next.id ? next : item
+            )));
+          }
+          await postJson(`/api/drama/projects/${encodeURIComponent(watch.projectId)}`, next);
+        } catch {
+          // The watcher still ends so the card cannot remain in a permanent loading state.
+        }
+      }
+      setWatchers((previous) => previous.filter((item) => item.key !== watch.key));
+      toast(error.message, "error", 6500);
+    } finally {
+      handlingRef.current.delete(watch.key);
+    }
+  }, [continueQueueRef, handlingRef, projectRef, revisionRef, setDirty, setProject, setProjects]);
+
+  const jobById = useMemo(() => {
+    const map = new Map();
+    for (const job of jobs || []) {
+      if (job?.id) map.set(job.id, job);
+    }
+    return map;
+  }, [jobs]);
+
+  // SSE 每推一帧 jobs 就收敛 watcher；没有 watcher 时零开销。
+  useEffect(() => {
+    if (!watchers.length) return undefined;
+    let stopped = false;
+    let ticking = false;
+    const tick = async () => {
+      if (ticking || stopped) return;
+      ticking = true;
+      try {
+        for (const watch of watchersRef.current) {
+          let job = jobById.get(watch.jobId);
+          if (!job) {
+            try {
+              job = await api(`/api/jobs/${encodeURIComponent(watch.jobId)}`);
+            } catch (error) {
+              if (error.message !== "任务不存在。") continue;
+              job = {
+                id: watch.jobId,
+                status: "interrupted",
+                progress: 0,
+                error: "生成任务记录已不存在，请重新生成或从作品库选择图片。",
+              };
+            }
+          }
+          if (stopped) return;
+          if (watch.type === "asset") {
+            const key = assetProgressKey(watch.projectId, watch.targetId);
+            setAssetProgress((previous) => {
+              if (
+                FINAL_STATUSES.includes(previous[key]?.status)
+                && !FINAL_STATUSES.includes(job.status)
+              ) {
+                return previous;
+              }
+              return {
+                ...previous,
+                [key]: {
+                  ...previous[key],
+                  progress: Math.max(0, Math.min(100, Number(job.progress) || 0)),
+                  status: job.status || "running",
+                },
+              };
+            });
+          }
+          await finishWatcher(watch, job);
+        }
+      } catch {
+        // SSE 帧驱动会在下一帧继续收敛；不额外起轮询。
+      } finally {
+        ticking = false;
+      }
+    };
+    tick();
+    return () => { stopped = true; };
+  }, [jobById, watchers.length, finishWatcher]);
+
+  useEffect(() => {
+    const finishedKeys = Object.entries(assetProgress)
+      .filter(([, item]) => FINAL_STATUSES.includes(item?.status))
+      .map(([key]) => key);
+    if (!finishedKeys.length) return undefined;
+    const timer = window.setTimeout(() => {
+      setAssetProgress((previous) => {
+        const next = { ...previous };
+        let changed = false;
+        for (const key of finishedKeys) {
+          if (FINAL_STATUSES.includes(next[key]?.status)) {
+            delete next[key];
+            changed = true;
+          }
+        }
+        return changed ? next : previous;
+      });
+    }, 6000);
+    return () => window.clearTimeout(timer);
+  }, [assetProgress]);
+
+  return { watchers, setWatchers, watchersRef, addWatchers, assetProgress, setAssetProgress };
+}

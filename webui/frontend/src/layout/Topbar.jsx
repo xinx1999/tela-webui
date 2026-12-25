@@ -1,13 +1,24 @@
 import React, { useEffect, useRef, useState } from "react";
 import { HardwareDock } from "./HardwareDock.jsx";
 import { useI18n } from "../i18n/i18n.jsx";
+import { useActiveJobProgress } from "../shared/jobStore.js";
+import { formatBytes } from "../shared/api.js";
+
+function formatEta(seconds, t) {
+  if (seconds === null || seconds === undefined) return "";
+  if (seconds < 60) return t("约 {n} 秒", { n: Math.max(1, Math.round(seconds)) });
+  return t("约 {n} 分", { n: Math.max(1, Math.round(seconds / 60)) });
+}
 
 export function Topbar({
   system, models, view = "create", onNavigate, jobCount = 0,
-  onRefresh, onOpenSettings, onUpgrade, onOpenAIConfig, onOpenPromptSkills, onCleanupUploads, onFreeVram, settings,
-  updateAvailable = false, loading = false, renderPayload = null,
+  onRefresh, onOpenSettings, onUpgrade, onOpenAIConfig, onOpenPromptSkills, onCleanupUploads,
+  onFreeVram, onOpenModels, settings,
+  updateAvailable = false, loading = false, renderPayload = null, activeJobProgress,
 }) {
   const { lang, setLang, t } = useI18n();
+  const storeProgress = useActiveJobProgress();
+  const activeJob = activeJobProgress !== undefined ? activeJobProgress : storeProgress;
   const gpu = system.gpu || {};
   const gpus = system.gpus || [];
   const telaOk = Boolean(system.version);
@@ -37,7 +48,10 @@ export function Topbar({
   const aiReady = Boolean(settings?.ai_base_url && settings?.ai_model);
   const [openMenu, setOpenMenu] = useState(null);
   const [freeBusy, setFreeBusy] = useState(false);
+  const [uploadStats, setUploadStats] = useState(null);
+  const [menuCursor, setMenuCursor] = useState(0);
   const wrapRef = useRef(null);
+  const menuRef = useRef(null);
 
   const handleFreeVram = async () => {
     if (freeBusy) return;
@@ -83,11 +97,125 @@ export function Topbar({
     };
   }, [openMenu]);
 
+  useEffect(() => {
+    if (openMenu !== "settings" || typeof fetch !== "function") return undefined;
+    let alive = true;
+    fetch("/api/uploads/stats", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => { if (alive && data) setUploadStats(data); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [openMenu]);
+
+  useEffect(() => {
+    if (openMenu === "settings") {
+      setMenuCursor(0);
+      window.setTimeout(() => {
+        menuRef.current?.querySelector('[role="menuitem"]')?.focus?.();
+      }, 0);
+    }
+  }, [openMenu]);
+
   const toggle = (name) => setOpenMenu((current) => (current === name ? null : name));
   const runAction = (action) => {
     setOpenMenu(null);
     action?.();
   };
+
+  const menuGroups = [
+    {
+      title: t("环境与引擎"),
+      items: [
+        {
+          key: "settings",
+          label: t("设置"),
+          hint: t("路径 · 显存 · 通知 · 常驻服务"),
+          action: onOpenSettings,
+        },
+        {
+          key: "upgrade",
+          label: t("升级引擎"),
+          hint: t("检查并安装新版 Tela 引擎"),
+          badge: updateAvailable ? t("有更新") : null,
+          action: onUpgrade,
+        },
+        {
+          key: "free",
+          label: t("释放显存"),
+          hint: t("释放常驻引擎与本地 LLM 占用的显存"),
+          action: handleFreeVram,
+        },
+      ],
+    },
+    {
+      title: t("模型"),
+      items: [
+        {
+          key: "models",
+          label: t("模型管理"),
+          hint: t("下载缺失模型与查看模型路径"),
+          action: onOpenModels || onOpenSettings,
+        },
+      ],
+    },
+    {
+      title: t("AI 与提示词"),
+      items: [
+        {
+          key: "ai",
+          label: t("AI 模型"),
+          hint: t("配置提示词助手使用的模型"),
+          badge: aiReady ? t("已配置") : null,
+          badgeOk: aiReady,
+          action: onOpenAIConfig,
+        },
+        {
+          key: "skills",
+          label: t("提示词技能（Skill）"),
+          hint: t("在线编辑或添加自定义提示词规则"),
+          action: onOpenPromptSkills,
+        },
+      ],
+    },
+    {
+      title: t("存储"),
+      items: [
+        {
+          key: "cleanup",
+          label: t("清理素材缓存"),
+          hint: uploadStats && uploadStats.unused_count > 0
+            ? t("{n} 个未引用文件 · {size}", {
+              n: uploadStats.unused_count,
+              size: formatBytes(uploadStats.unused_bytes),
+            })
+            : t("删除未被任务或项目引用的素材文件"),
+          danger: true,
+          action: onCleanupUploads,
+        },
+      ],
+    },
+  ];
+  const menuItems = menuGroups.flatMap((group) => group.items);
+
+  const onMenuKeyDown = (event) => {
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    let next;
+    if (event.key === "ArrowDown") next = (menuCursor + 1) % menuItems.length;
+    else if (event.key === "ArrowUp") next = (menuCursor - 1 + menuItems.length) % menuItems.length;
+    else if (event.key === "Home") next = 0;
+    else next = menuItems.length - 1;
+    setMenuCursor(next);
+    menuRef.current?.querySelectorAll('[role="menuitem"]')[next]?.focus?.();
+  };
+
+  const capsuleText = activeJob
+    ? t("任务 {title} {p}% · {eta}", {
+      title: activeJob.title,
+      p: activeJob.percent,
+      eta: formatEta(activeJob.etaSeconds, t),
+    }).replace(/\s*·\s*$/, "")
+    : "";
 
   return (
     <header className="topbar">
@@ -139,6 +267,18 @@ export function Topbar({
       </nav>
       <div className="topbar-spacer" />
       <div className="topbar-tools" ref={wrapRef}>
+        {activeJob ? (
+          <button
+            type="button"
+            className="topbar-job-progress"
+            onClick={() => onNavigate?.("create")}
+            title={t("点击查看当前任务进度")}
+            aria-label={capsuleText}
+          >
+            <span className="topbar-job-dot" aria-hidden="true" />
+            <span className="topbar-job-text">{capsuleText}</span>
+          </button>
+        ) : null}
         <div className="lang-switch" role="group" aria-label="Language / 语言">
           <button
             type="button"
@@ -252,33 +392,38 @@ export function Topbar({
             {(updateAvailable || aiReady) ? <span className="gear-dot" aria-hidden="true" /> : null}
           </button>
           {openMenu === "settings" ? (
-            <div className="topbar-popover menu-popover" role="menu" aria-label={t("设置与模型")}>
-              <button type="button" role="menuitem" onClick={() => runAction(onOpenSettings)}>
-                <strong>{t("模型路径")}</strong>
-                <small>{t("设置模型目录与输出目录")}</small>
-              </button>
-              <button type="button" role="menuitem" onClick={() => runAction(onUpgrade)}>
-                <strong>
-                  {t("升级引擎")}
-                  {updateAvailable ? <span className="menu-badge">{t("有更新")}</span> : null}
-                </strong>
-                <small>{t("检查并安装新版 Tela 引擎")}</small>
-              </button>
-              <button type="button" role="menuitem" onClick={() => runAction(onOpenAIConfig)}>
-                <strong>
-                  {t("AI 模型")}
-                  {aiReady ? <span className="menu-badge ok">{t("已配置")}</span> : null}
-                </strong>
-                <small>{t("配置提示词助手使用的模型")}</small>
-              </button>
-              <button type="button" role="menuitem" onClick={() => runAction(onOpenPromptSkills)}>
-                <strong>{t("提示词技能（Skill）")}</strong>
-                <small>{t("在线编辑或添加自定义提示词规则")}</small>
-              </button>
-              <button type="button" role="menuitem" onClick={() => runAction(onCleanupUploads)}>
-                <strong>{t("清理素材缓存")}</strong>
-                <small>{t("删除未被任务或项目引用的素材文件")}</small>
-              </button>
+            <div
+              ref={menuRef}
+              className="topbar-popover menu-popover"
+              role="menu"
+              aria-label={t("设置与模型")}
+              onKeyDown={onMenuKeyDown}
+            >
+              {menuGroups.map((group) => (
+                <div className="menu-group" key={group.title}>
+                  <div className="menu-group-title" role="presentation">{group.title}</div>
+                  {group.items.map((item) => {
+                    const index = menuItems.findIndex((candidate) => candidate.key === item.key);
+                    return (
+                      <button
+                        key={item.key}
+                        type="button"
+                        role="menuitem"
+                        tabIndex={index === menuCursor ? 0 : -1}
+                        className={`menu-item${item.danger ? " menu-danger" : ""}`}
+                        onMouseEnter={() => setMenuCursor(index)}
+                        onClick={() => runAction(item.action)}
+                      >
+                        <strong style={item.danger ? { color: "var(--error)" } : undefined}>
+                          {item.label}
+                          {item.badge ? <span className={`menu-badge${item.badgeOk ? " ok" : ""}`}>{item.badge}</span> : null}
+                        </strong>
+                        <small>{item.hint}</small>
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
             </div>
           ) : null}
         </div>

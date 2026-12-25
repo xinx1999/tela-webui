@@ -203,6 +203,34 @@ def _run_ai_request_local(
 
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _WILDCARD_BIND_HOSTS = frozenset({"", "0.0.0.0", "::"})
+_COMPRESSIBLE_SUFFIXES = frozenset({
+    ".js", ".mjs", ".css", ".html", ".htm", ".json", ".svg", ".txt", ".map"
+})
+
+
+def _accepts_gzip(value: str) -> bool:
+    """Check whether Accept-Encoding advertises gzip."""
+    for token in str(value or "").split(","):
+        if token.split(";", 1)[0].strip().lower() == "gzip":
+            return True
+    return False
+
+
+def _etag_matches(header: str, etag: str) -> bool:
+    """Match a strong/weak ETag against If-None-Match (including `*`)."""
+    text = str(header or "").strip()
+    if not text:
+        return False
+    if text == "*":
+        return True
+    weak = etag[2:] if etag.startswith("W/") else etag
+    for candidate in text.split(","):
+        tag = candidate.strip()
+        if tag.startswith("W/"):
+            tag = tag[2:].strip()
+        if tag == etag or tag == weak:
+            return True
+    return False
 
 
 def _split_host_header(value: str) -> tuple[str, int | None]:
@@ -500,12 +528,42 @@ class WebUIHandler(BaseHTTPRequestHandler):
     ) -> None:
         if not path.is_file():
             raise ApiError("文件不存在。", 404)
-        size = path.stat().st_size
+        stat = path.stat()
         mime = content_type or mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        range_header = self.headers.get("Range")
+
+        # E7: 优先直出预压缩的 .gz（与 Range 互斥，避免字节区间语义错位）。
+        body_path = path
+        body_stat = stat
+        content_encoding = ""
+        if (
+            _accepts_gzip(self.headers.get("Accept-Encoding"))
+            and not range_header
+            and path.suffix.lower() in _COMPRESSIBLE_SUFFIXES
+        ):
+            gz_path = Path(f"{path}.gz")
+            try:
+                gz_stat = gz_path.stat()
+            except OSError:
+                gz_stat = None
+            if gz_stat is not None and gz_stat.st_mtime_ns >= stat.st_mtime_ns:
+                body_path = gz_path
+                body_stat = gz_stat
+                content_encoding = "gzip"
+
+        size = body_stat.st_size
+        etag = f'"{body_stat.st_size:x}-{body_stat.st_mtime_ns:x}"'
+        if _etag_matches(self.headers.get("If-None-Match"), etag):
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", cache_control)
+            self.send_header("Vary", "Accept-Encoding")
+            self.end_headers()
+            return
+
         start = 0
         end = size - 1
         status = 200
-        range_header = self.headers.get("Range")
         if range_header and size > 0:
             match = re.match(r"bytes=(\d*)-(\d*)", range_header)
             if match:
@@ -531,12 +589,16 @@ class WebUIHandler(BaseHTTPRequestHandler):
         self.send_header("Accept-Ranges", "bytes")
         self.send_header("Cache-Control", cache_control)
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("ETag", etag)
+        self.send_header("Vary", "Accept-Encoding")
+        if content_encoding:
+            self.send_header("Content-Encoding", content_encoding)
         if status == 206:
             self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
         self.end_headers()
         if head_only:
             return
-        with path.open("rb") as handle:
+        with body_path.open("rb") as handle:
             handle.seek(start)
             remaining = length
             while remaining > 0:

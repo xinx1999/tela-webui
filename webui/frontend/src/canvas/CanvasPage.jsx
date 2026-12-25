@@ -1,26 +1,28 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useI18n } from "../i18n/i18n.jsx";
 import { api, basename, postJson, shortName, toast } from "../shared/api.js";
 import { extractMentionTokens, protectCanvasMentions, requestPromptAssistant } from "../shared/promptAssistantClient.js";
 import { CanvasNodeCard } from "./CanvasNodeCard.jsx";
 import { FINAL_JOB_STATUSES, JOB_STATUS_LABELS, isJobActive, sourceJobIdOf } from "./canvasNodeStatus.js";
-import { readLastOptions, readLastVisit, readMinimapPref, writeLastOptions, writeLastVisit, writeMinimapPref } from "./canvasStorage.js";
+import { readLastOptions, readLastVisit, readMinimapPref, writeLastOptions, writeLastVisit } from "./canvasStorage.js";
 import { useCanvasHistory } from "./useCanvasHistory.js";
+import { useCanvasJobsSync } from "./useCanvasJobsSync.js";
+import { useCanvasPointer } from "./useCanvasPointer.js";
+import { CanvasToolbar, CanvasZoomControls } from "./CanvasToolbar.jsx";
+import { CanvasMinimap } from "./CanvasMinimap.jsx";
+import { CanvasGenPanel } from "./CanvasGenPanel.jsx";
 import { CanvasHelpDialog } from "./CanvasHelpDialog.jsx";
 import { CanvasImageLightbox } from "./CanvasImageLightbox.jsx";
-import { CanvasPromptField } from "./CanvasPromptField.jsx";
 import { ConfirmDialog } from "../ui/ConfirmDialog.jsx";
 import { LibraryAssetPicker } from "../library/LibraryAssetPicker.jsx";
 import { PromptViewer } from "../ui/PromptViewer.jsx";
 import { formatUpdatedAt } from "../drama/dramaParts.jsx";
 import {
-  CANVAS_ASPECTS,
   CANVAS_MINIMAP_HEIGHT,
   CANVAS_MINIMAP_WIDTH,
   CANVAS_NODE_DEFAULTS,
   addEdge,
-  applyGroupExit,
   buildGroup,
-  canvasRefRole,
   clampNumber,
   createCanvasNode,
   dissolveGroups,
@@ -35,10 +37,6 @@ import {
   isEffectiveEdge,
   isGroupNode,
   minimapLayout,
-  minimapToWorld,
-  nodeAnchor,
-  nodesInRect,
-  normalizeRect,
   orderedUpstreamImageNodes,
   patchCanvasNode,
   removeNodes,
@@ -46,9 +44,7 @@ import {
   syncGroupGeometry,
   upstreamNodeIds,
   upstreamPrompt,
-  viewportForCenter,
   viewportWorldRect,
-  worldToMinimap,
   zoomViewportAt,
 } from "./canvasModel.js";
 import {
@@ -64,15 +60,11 @@ import {
   buildGenMeta,
   buildRetryPayload,
   findMissingGenMetaInputs,
-  isGenMetaInputsStale,
   snapshotInputsFromImages,
 } from "./canvasGenMeta.js";
 import {
   CANVAS_DEFAULT_STEPS,
-  CANVAS_MEGAPIXELS,
-  CANVAS_VIDEO_MODES,
   CANVAS_VIDEO_REF_LIMIT,
-  CANVAS_VIDEO_SECONDS,
   buildCanvasImagePayload,
   buildCanvasUpscalePayload,
   buildCanvasVideoPayload,
@@ -88,16 +80,8 @@ import {
 } from "./canvasPayload.js";
 
 const CANVAS_SAVE_DELAY_MS = 700;
-const CANVAS_RESIZE_MIN = 140;
-const CANVAS_RESIZE_MAX = 4000;
-
-function groupMembershipSignature(nodes) {
-  return (nodes || [])
-    .filter(isGroupNode)
-    .map((group) => `${group.id}:${(group.group_members || []).join(",")}`)
-    .sort()
-    .join("|");
-}
+const EMPTY_VIEWPORT = { x: 0, y: 0, zoom: 1 };
+const EMPTY_ARRAY = [];
 
 function formatZoom(zoom) {
   return `${Math.round(clampNumber(zoom, 0, 99, 1) * 100)}%`;
@@ -121,6 +105,7 @@ export function CanvasPage({
   onReuseJob,
   active = false,
 }) {
+  const { t } = useI18n();
   const [projects, setProjects] = useState([]);
   const [projectId, setProjectId] = useState("");
   const [project, setProject] = useState(null);
@@ -157,15 +142,12 @@ export function CanvasPage({
   const projectRef = useRef(null);
   const savedSnapshotRef = useRef(null);
   const skipSaveRef = useRef(true);
-  const dragRef = useRef(null);
   const canvasRef = useRef(null);
   const minimapRef = useRef(null);
   const fileInputRef = useRef(null);
   const importInputRef = useRef(null);
   const uploadTargetRef = useRef("");
   const textBaselineRef = useRef(null);
-  const wheelBaselineRef = useRef(null);
-  const wheelTimerRef = useRef(null);
   const submittingRef = useRef(false);
   const selectedIdsRef = useRef([]);
   const selectedEdgeIdRef = useRef("");
@@ -183,20 +165,28 @@ export function CanvasPage({
   selectedEdgeIdRef.current = selectedEdgeId;
   if (lastOptionsRef.current === null) lastOptionsRef.current = readLastOptions();
 
-  const jobById = useMemo(() => {
-    const map = new Map();
-    for (const job of jobs || []) {
-      if (job?.id) map.set(job.id, job);
-    }
-    return map;
-  }, [jobs]);
-
   const {
     historyRef, mutateProject, pushHistorySnapshot, undo, redo, resetHistory,
   } = useCanvasHistory({
     projectRef, setProject, setSelectedIds, selectedIdsRef,
     setSelectedEdgeId, setGenNodeId, setTitleDraft,
   });
+
+  const jobById = useCanvasJobsSync({ jobs, projectRef, mutateProject });
+
+  const pointer = useCanvasPointer({
+    projectRef, canvasRef, minimapRef, genPanelRef,
+    mutateProject, pushHistorySnapshot,
+    selectedIdsRef, selectedEdgeIdRef,
+    setSelectedIds, setSelectedEdgeId,
+    setIsPanning, setMarquee, setConnecting,
+    setStageSize, setGenPanelHeight, setShowMinimap,
+    hasViewport: Boolean(projectId), genNodeId,
+  });
+  const {
+    onCanvasPointerDown, onNodePointerDown, onResizePointerDown,
+    onConnectPointerDown, onGroupPointerDown, onMinimapPointerDown, toggleMinimap,
+  } = pointer;
 
   // ---------- 服务端保存 ----------  // ---------- 服务端保存 ----------
   const savingRef = useRef(false);
@@ -325,7 +315,6 @@ export function CanvasPage({
     listRenameDraftRef.current = "";
     setListRenameDraft("");
     textBaselineRef.current = null;
-    wheelBaselineRef.current = null;
     skipSaveRef.current = true;
     if (!target) {
       projectRef.current = null;
@@ -446,427 +435,6 @@ export function CanvasPage({
     });
     if (changed) mutateProject({ ...current, nodes }, { record: false });
   }, [jobById, mutateProject]);
-
-  // ---------- 画布交互：指针 ----------
-  const handleWindowPointerMove = useCallback((event) => {
-    const drag = dragRef.current;
-    const el = canvasRef.current;
-    if (!drag || !el) return;
-    const rect = el.getBoundingClientRect();
-    const viewport = projectRef.current?.viewport || { x: 0, y: 0, zoom: 1 };
-    if (drag.kind === "pan") {
-      const dx = event.clientX - drag.startX;
-      const dy = event.clientY - drag.startY;
-      if (Math.abs(dx) + Math.abs(dy) > 2) drag.moved = true;
-      if (!drag.moved) return;
-      mutateProject((previous) => (previous ? {
-        ...previous,
-        viewport: {
-          ...previous.viewport,
-          x: Math.round((drag.origin.x + dx) * 100) / 100,
-          y: Math.round((drag.origin.y + dy) * 100) / 100,
-        },
-      } : previous), { record: false });
-    } else if (drag.kind === "marquee") {
-      const cursor = screenToWorld(event.clientX, event.clientY, rect, viewport);
-      setMarquee(normalizeRect(drag.start, cursor));
-    } else if (drag.kind === "nodes") {
-      const zoom = viewport.zoom || 1;
-      const dx = (event.clientX - drag.startX) / zoom;
-      const dy = (event.clientY - drag.startY) / zoom;
-      if (Math.abs(dx) + Math.abs(dy) > 1) drag.moved = true;
-      const positions = drag.positions;
-      mutateProject((previous) => (previous ? {
-        ...previous,
-        nodes: previous.nodes.map((node) => (
-          positions.has(node.id)
-            ? {
-                ...node,
-                x: Math.round(positions.get(node.id).x + dx),
-                y: Math.round(positions.get(node.id).y + dy),
-              }
-            : node
-        )),
-      } : previous), { record: false });
-    } else if (drag.kind === "resize") {
-      const zoom = viewport.zoom || 1;
-      const dx = (event.clientX - drag.startX) / zoom;
-      const dy = (event.clientY - drag.startY) / zoom;
-      if (Math.abs(dx) + Math.abs(dy) > 1) drag.moved = true;
-      const width = clampNumber(drag.width + dx, CANVAS_RESIZE_MIN, CANVAS_RESIZE_MAX, drag.width);
-      const height = clampNumber(drag.height + dy, CANVAS_RESIZE_MIN, CANVAS_RESIZE_MAX, drag.height);
-      mutateProject((previous) => (previous ? {
-        ...previous,
-        nodes: previous.nodes.map((node) => (
-          node.id === drag.nodeId
-            ? { ...node, width: Math.round(width), height: Math.round(height) }
-            : node
-        )),
-      } : previous), { record: false });
-    } else if (drag.kind === "connect") {
-      const cursor = screenToWorld(event.clientX, event.clientY, rect, viewport);
-      const hit = document.elementFromPoint(event.clientX, event.clientY);
-      const hoverId = hit instanceof Element
-        ? hit.closest("[data-node-id]")?.getAttribute("data-node-id") || ""
-        : "";
-      setConnecting({
-        fromId: drag.fromId,
-        start: drag.start,
-        cursor,
-        hoverId: hoverId && hoverId !== drag.fromId ? hoverId : "",
-      });
-    } else if (drag.kind === "minimap") {
-      const mapEl = minimapRef.current;
-      if (!mapEl) return;
-      const mapRect = mapEl.getBoundingClientRect();
-      const world = minimapToWorld(event.clientX - mapRect.left, event.clientY - mapRect.top, drag.layout);
-      const next = viewportForCenter(world, drag.stage.width, drag.stage.height, viewport.zoom || 1);
-      drag.moved = true;
-      mutateProject((previous) => (previous ? { ...previous, viewport: next } : previous), { record: false });
-    }
-  }, [mutateProject]);
-
-  const handleWindowPointerUp = useCallback((event) => {
-    const drag = dragRef.current;
-    dragRef.current = null;
-    if (!drag) return;
-    const el = canvasRef.current;
-    if (drag.kind === "pan") {
-      setIsPanning(false);
-      if (drag.moved) pushHistorySnapshot(drag.baseline);
-      else {
-        setSelectedIds([]);
-        selectedIdsRef.current = [];
-        setSelectedEdgeId("");
-        selectedEdgeIdRef.current = "";
-      }
-    } else if (drag.kind === "marquee") {
-      setMarquee(null);
-      if (!el) return;
-      const rect = el.getBoundingClientRect();
-      const viewport = projectRef.current?.viewport || { x: 0, y: 0, zoom: 1 };
-      const cursor = screenToWorld(event.clientX, event.clientY, rect, viewport);
-      const hitIds = nodesInRect(projectRef.current?.nodes || [], normalizeRect(drag.start, cursor));
-      const next = drag.additive
-        ? Array.from(new Set([...selectedIdsRef.current, ...hitIds]))
-        : hitIds;
-      setSelectedIds(next);
-      selectedIdsRef.current = next;
-      setSelectedEdgeId("");
-      selectedEdgeIdRef.current = "";
-    } else if (drag.kind === "nodes") {
-      if (drag.moved) {
-        pushHistorySnapshot(drag.baseline);
-        // 拖的是单张/多张卡片（不是分组整体）时，检查是否被拖出了所属分组。
-        if (!drag.fromGroup) {
-          const movedCardIds = new Set(drag.positions.keys());
-          const before = projectRef.current;
-          if (before) {
-            const next = applyGroupExit(before, movedCardIds, drag.baseline);
-            if (next !== before) {
-              const membershipChanged = groupMembershipSignature(before.nodes) !== groupMembershipSignature(next.nodes);
-              mutateProject(next, { record: false });
-              if (membershipChanged) toast("卡片已移出分组。", "success", 2600);
-            }
-          }
-        }
-      }
-    } else if (drag.kind === "resize") {
-      if (drag.moved) pushHistorySnapshot(drag.baseline);
-    } else if (drag.kind === "minimap") {
-      if (drag.moved) pushHistorySnapshot(drag.baseline);
-    } else if (drag.kind === "connect") {
-      setConnecting(null);
-      const hit = document.elementFromPoint(event.clientX, event.clientY);
-      const targetId = hit instanceof Element
-        ? hit.closest("[data-node-id]")?.getAttribute("data-node-id") || ""
-        : "";
-      if (!targetId || targetId === drag.fromId) return;
-      const current = projectRef.current;
-      if (!current) return;
-      const fromNode = current.nodes.find((node) => node.id === drag.fromId);
-      const toNode = current.nodes.find((node) => node.id === targetId);
-      if (!fromNode || !toNode) return;
-      if (isGroupNode(toNode)) {
-        toast("分组框只能作为输入连出，不能作为生成目标；请连到具体的图片或视频卡片。", "warning", 3600);
-        return;
-      }
-      if (!isEffectiveEdge({ from: fromNode.id, to: toNode.id }, new Map([[fromNode.id, fromNode], [toNode.id, toNode]]))) {
-        toast("这样连不会参与生成：文本/图片/分组可连到图片或视频卡片（文本作提示词，图片作参考图或首帧，分组一次性带入组内卡片），视频卡片暂不支持作为上游。", "warning", 5600);
-        return;
-      }
-      const nextEdges = addEdge(current.edges, drag.fromId, targetId);
-      if (nextEdges) {
-        mutateProject({ ...current, edges: nextEdges });
-      } else {
-        toast("这两张卡片之间已有连线，或这样连会形成环路。", "warning", 3200);
-      }
-    }
-  }, [mutateProject, pushHistorySnapshot]);
-
-  useEffect(() => {
-    window.addEventListener("pointermove", handleWindowPointerMove);
-    window.addEventListener("pointerup", handleWindowPointerUp);
-    window.addEventListener("pointercancel", handleWindowPointerUp);
-    return () => {
-      window.removeEventListener("pointermove", handleWindowPointerMove);
-      window.removeEventListener("pointerup", handleWindowPointerUp);
-      window.removeEventListener("pointercancel", handleWindowPointerUp);
-    };
-  }, [handleWindowPointerMove, handleWindowPointerUp]);
-
-  // ---------- 滚轮缩放（需要 non-passive 才能阻止页面滚动） ----------
-  // 画布容器在选中项目后才挂载，用 projectId 变化重新绑定滚轮监听。
-  const hasViewport = Boolean(projectId);
-  useEffect(() => {
-    const el = canvasRef.current;
-    if (!el) return undefined;
-    const onWheel = (event) => {
-      if (!projectRef.current) return;
-      // 输入框 / 浮层上滚轮交给浏览器自己处理（滚动文本、滚面板），不抢来缩放画布。
-      if (event.target instanceof Element && event.target.closest(
-        "input, textarea, select, option, [contenteditable='true'], [data-canvas-no-zoom]"
-      )) return;
-      event.preventDefault();
-      const rect = el.getBoundingClientRect();
-      const viewport = projectRef.current.viewport || { x: 0, y: 0, zoom: 1 };
-      const factor = event.deltaY < 0 ? 1.1 : 1 / 1.1;
-      const next = zoomViewportAt(
-        viewport,
-        event.clientX - rect.left,
-        event.clientY - rect.top,
-        viewport.zoom * factor
-      );
-      if (!wheelBaselineRef.current) wheelBaselineRef.current = projectRef.current;
-      if (wheelTimerRef.current) window.clearTimeout(wheelTimerRef.current);
-      wheelTimerRef.current = window.setTimeout(() => {
-        if (wheelBaselineRef.current && projectRef.current?.viewport !== wheelBaselineRef.current.viewport) {
-          pushHistorySnapshot(wheelBaselineRef.current);
-        }
-        wheelBaselineRef.current = null;
-      }, 450);
-      mutateProject((previous) => (previous ? { ...previous, viewport: next } : previous), { record: false });
-    };
-    el.addEventListener("wheel", onWheel, { passive: false });
-    return () => {
-      el.removeEventListener("wheel", onWheel);
-      if (wheelTimerRef.current) window.clearTimeout(wheelTimerRef.current);
-    };
-  }, [hasViewport, mutateProject, pushHistorySnapshot]);
-
-  // 画布容器尺寸：小地图绘制视口框、点击小地图居中都要用。
-  useEffect(() => {
-    const el = canvasRef.current;
-    if (!el) return undefined;
-    const measure = () => {
-      setStageSize({ width: el.clientWidth, height: el.clientHeight });
-    };
-    measure();
-    if (typeof ResizeObserver === "undefined") return undefined;
-    const observer = new ResizeObserver(measure);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [hasViewport]);
-
-  // 生成面板高度会随提示/报错变化，量出来再决定放卡片上方还是下方。
-  useEffect(() => {
-    const el = genPanelRef.current;
-    if (!genNodeId || !el) return undefined;
-    const measure = () => {
-      const nextHeight = el.offsetHeight || 330;
-      setGenPanelHeight((previous) => (Math.abs(previous - nextHeight) > 1 ? nextHeight : previous));
-    };
-    measure();
-    if (typeof ResizeObserver === "undefined") return undefined;
-    const observer = new ResizeObserver(measure);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [genNodeId]);
-
-  const onCanvasPointerDown = (event) => {
-    if (!projectRef.current) return;
-    if (event.button !== 0 && event.button !== 1) return;
-    // 浮层（生成面板/工具栏/选择栏等）与输入控件不接管：否则 preventDefault 会阻止
-    // textarea / input 聚焦（表现为「点进去打不了字」），也会误触发画布平移。
-    if (event.target instanceof Element && event.target.closest(
-      "button, input, textarea, select, a, label, [data-canvas-no-zoom]"
-    )) return;
-    const el = canvasRef.current;
-    if (!el) return;
-    const wantMarquee = event.button === 0 && (event.ctrlKey || event.metaKey);
-    const wantPan = event.button === 1 || (event.button === 0 && !wantMarquee);
-    if (!wantPan && !wantMarquee) return;
-    event.preventDefault();
-    const baseline = projectRef.current;
-    if (wantMarquee) {
-      const rect = el.getBoundingClientRect();
-      const start = screenToWorld(event.clientX, event.clientY, rect, baseline.viewport || { x: 0, y: 0, zoom: 1 });
-      dragRef.current = { kind: "marquee", start, additive: event.shiftKey };
-      setMarquee({ x1: start.x, y1: start.y, x2: start.x, y2: start.y });
-      return;
-    }
-    const viewport = baseline.viewport || { x: 0, y: 0, zoom: 1 };
-    dragRef.current = {
-      kind: "pan",
-      startX: event.clientX,
-      startY: event.clientY,
-      origin: viewport,
-      baseline,
-      moved: false,
-    };
-    setIsPanning(true);
-  };
-
-  const onNodePointerDown = (event, node) => {
-    if (event.button !== 0) return;
-    if (event.target instanceof Element && event.target.closest(
-      "button, input, textarea, select, video, audio, a, label, .canvas-handle, .canvas-resize"
-    )) return;
-    event.stopPropagation();
-    const additive = event.shiftKey || event.ctrlKey || event.metaKey;
-    let nextSelected = selectedIdsRef.current;
-    if (additive) {
-      nextSelected = nextSelected.includes(node.id)
-        ? nextSelected.filter((id) => id !== node.id)
-        : [...nextSelected, node.id];
-      setSelectedIds(nextSelected);
-      selectedIdsRef.current = nextSelected;
-      setSelectedEdgeId("");
-      selectedEdgeIdRef.current = "";
-      if (!nextSelected.includes(node.id)) return;
-    } else {
-      if (!nextSelected.includes(node.id)) {
-        nextSelected = [node.id];
-        setSelectedIds(nextSelected);
-        selectedIdsRef.current = nextSelected;
-      }
-      setSelectedEdgeId("");
-      selectedEdgeIdRef.current = "";
-    }
-    const current = projectRef.current;
-    if (!current) return;
-    const selected = new Set(nextSelected);
-    const positions = new Map(
-      current.nodes
-        .filter((item) => selected.has(item.id))
-        .map((item) => [item.id, { x: item.x, y: item.y }])
-    );
-    dragRef.current = {
-      kind: "nodes",
-      startX: event.clientX,
-      startY: event.clientY,
-      positions,
-      baseline: current,
-      moved: false,
-      fromGroup: false,
-    };
-  };
-
-  const onResizePointerDown = (event, node) => {
-    if (event.button !== 0) return;
-    event.stopPropagation();
-    event.preventDefault();
-    const current = projectRef.current;
-    if (!current) return;
-    dragRef.current = {
-      kind: "resize",
-      nodeId: node.id,
-      startX: event.clientX,
-      startY: event.clientY,
-      width: node.width,
-      height: node.height,
-      baseline: current,
-      moved: false,
-    };
-  };
-
-  const onConnectPointerDown = (event, node) => {
-    if (event.button !== 0) return;
-    event.stopPropagation();
-    event.preventDefault();
-    const anchor = nodeAnchor(node, "output");
-    dragRef.current = { kind: "connect", fromId: node.id, start: anchor, moved: false };
-    setConnecting({ fromId: node.id, start: anchor, cursor: anchor, hoverId: "" });
-  };
-
-  // 拖动分组背景/标题栏：整体移动组内卡片（若还选中了其它分组/卡片也一起移动）。
-  const onGroupPointerDown = (event, group) => {
-    if (event.button !== 0) return;
-    if (event.ctrlKey || event.metaKey) return; // 让 Ctrl/⌘ 拖动走框选
-    if (event.target instanceof Element && event.target.closest("button")) return;
-    event.stopPropagation();
-    const current = projectRef.current;
-    if (!current) return;
-    const additive = event.shiftKey;
-    let nextSelected = selectedIdsRef.current;
-    if (additive) {
-      nextSelected = nextSelected.includes(group.id)
-        ? nextSelected.filter((id) => id !== group.id)
-        : [...nextSelected, group.id];
-      setSelectedIds(nextSelected);
-      selectedIdsRef.current = nextSelected;
-      setSelectedEdgeId("");
-      selectedEdgeIdRef.current = "";
-      if (!nextSelected.includes(group.id)) return;
-    } else if (!nextSelected.includes(group.id)) {
-      nextSelected = [group.id];
-      setSelectedIds(nextSelected);
-      selectedIdsRef.current = nextSelected;
-      setSelectedEdgeId("");
-      selectedEdgeIdRef.current = "";
-    }
-    const movingIds = new Set([group.id]);
-    for (const id of nextSelected) {
-      movingIds.add(id);
-      const node = current.nodes.find((item) => item.id === id);
-      if (isGroupNode(node)) {
-        for (const member of groupMembersOf(node, current.nodes)) movingIds.add(member.id);
-      }
-    }
-    const positions = new Map(
-      current.nodes
-        .filter((item) => movingIds.has(item.id))
-        .map((item) => [item.id, { x: item.x, y: item.y }])
-    );
-    dragRef.current = {
-      kind: "nodes",
-      startX: event.clientX,
-      startY: event.clientY,
-      positions,
-      baseline: current,
-      moved: false,
-      fromGroup: true,
-    };
-  };
-
-  const onMinimapPointerDown = (event) => {
-    if (event.button !== 0 || !minimap || !projectRef.current) return;
-    event.stopPropagation();
-    event.preventDefault();
-    const mapEl = minimapRef.current;
-    const el = canvasRef.current;
-    const current = projectRef.current;
-    if (!mapEl || !el) return;
-    const mapRect = mapEl.getBoundingClientRect();
-    const stageRect = el.getBoundingClientRect();
-    const stage = {
-      width: stageSize.width || stageRect.width || 1,
-      height: stageSize.height || stageRect.height || 1,
-    };
-    const layout = minimap.layout;
-    const world = minimapToWorld(event.clientX - mapRect.left, event.clientY - mapRect.top, layout);
-    const next = viewportForCenter(world, stage.width, stage.height, current.viewport?.zoom || 1);
-    mutateProject((previous) => (previous ? { ...previous, viewport: next } : previous), { record: false });
-    dragRef.current = { kind: "minimap", layout, stage, baseline: current, moved: false };
-  };
-
-  const toggleMinimap = () => {
-    setShowMinimap((previous) => {
-      const next = !previous;
-      writeMinimapPref(next);
-      return next;
-    });
-  };
 
   const beginTextEdit = () => {
     textBaselineRef.current = projectRef.current;
@@ -1932,9 +1500,9 @@ export function CanvasPage({
   }, [active, helpOpen, picker, confirmDelete, lightbox, promptPreview, undo, redo, duplicateSelection, copySelection, pasteClipboard, deleteSelection, groupSelection, dissolveSelection]);
 
   // ---------- 派生数据 ----------
-  const viewport = project?.viewport || { x: 0, y: 0, zoom: 1 };
-  const nodes = project?.nodes || [];
-  const edges = project?.edges || [];
+  const viewport = project?.viewport || EMPTY_VIEWPORT;
+  const nodes = project?.nodes || EMPTY_ARRAY;
+  const edges = project?.edges || EMPTY_ARRAY;
   const nodeMap = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes]);
   const groupNodes = useMemo(() => nodes.filter(isGroupNode), [nodes]);
   const cardNodes = useMemo(() => nodes.filter((node) => !isGroupNode(node)), [nodes]);
@@ -2204,7 +1772,7 @@ export function CanvasPage({
                   value={projectId}
                   onChange={onSwitchProject}
                   disabled={creating}
-                  aria-label="切换画布项目"
+                  aria-label={t("切换画布项目")}
                 >
                   {projects.map((item) => (
                     <option key={item.id} value={item.id}>{item.title || "未命名画布"}</option>
@@ -2216,7 +1784,7 @@ export function CanvasPage({
                   className="canvas-title-input"
                   value={titleDraft}
                   maxLength={120}
-                  aria-label="画布名称"
+                  aria-label={t("画布名称")}
                   onChange={(event) => setTitleDraft(event.target.value)}
                   onBlur={commitTitle}
                   onKeyDown={(event) => {
@@ -2328,7 +1896,7 @@ export function CanvasPage({
                             className="canvas-project-item-title-input"
                             value={listRenameDraft}
                             maxLength={120}
-                            aria-label="画布名称"
+                            aria-label={t("画布名称")}
                             autoFocus
                             onFocus={(event) => event.currentTarget.select()}
                             onChange={(event) => {
@@ -2459,7 +2027,7 @@ export function CanvasPage({
                         type="button"
                         className="canvas-group-btn"
                         title="解散分组（保留卡片，也可按 Ctrl+Shift+G）"
-                        aria-label="解散分组"
+                        aria-label={t("解散分组")}
                         onPointerDown={(event) => event.stopPropagation()}
                         onClick={(event) => {
                           event.stopPropagation();
@@ -2572,60 +2140,23 @@ export function CanvasPage({
               </div>
             ) : null}
 
-            <div className="canvas-zoom-controls" data-canvas-no-zoom>
-              <button type="button" className="canvas-zoom-btn" onClick={() => zoomBy(1 / 1.2)} aria-label="缩小" title="缩小">−</button>
-              <span className="canvas-zoom-value" title="当前缩放">{formatZoom(zoom)}</span>
-              <button type="button" className="canvas-zoom-btn" onClick={() => zoomBy(1.2)} aria-label="放大" title="放大">＋</button>
-              <span className="canvas-zoom-divider" aria-hidden="true" />
-              <button
-                type="button"
-                className={`canvas-zoom-btn canvas-map-toggle${showMinimap ? " active" : ""}`}
-                onClick={toggleMinimap}
-                aria-label={showMinimap ? "隐藏小地图" : "显示小地图"}
-                aria-pressed={showMinimap}
-                title={showMinimap ? "隐藏小地图" : "显示小地图"}
-              >
-                ▣
-              </button>
-            </div>
+            <CanvasZoomControls
+              zoomLabel={formatZoom(zoom)}
+              showMinimap={showMinimap}
+              onZoomOut={() => zoomBy(1 / 1.2)}
+              onZoomIn={() => zoomBy(1.2)}
+              onToggleMinimap={toggleMinimap}
+            />
 
             {showMinimap && minimap ? (
-              <div
-                className="canvas-minimap"
-                data-canvas-no-zoom
-                ref={minimapRef}
-                aria-label="小地图"
-                onPointerDown={onMinimapPointerDown}
-              >
-                <div className="canvas-minimap-inner">
-                  {cardNodes.map((node) => {
-                    const point = worldToMinimap(node.x, node.y, minimap.layout);
-                    return (
-                      <span
-                        key={node.id}
-                        className={`canvas-minimap-node map-${node.type}${selectedSet.has(node.id) ? " selected" : ""}`}
-                        style={{
-                          left: point.x,
-                          top: point.y,
-                          width: Math.max(3, node.width * minimap.layout.scale),
-                          height: Math.max(3, node.height * minimap.layout.scale),
-                        }}
-                      />
-                    );
-                  })}
-                  {cardNodes.length && stageSize.width > 0 ? (
-                    <span
-                      className="canvas-minimap-view"
-                      style={{
-                        left: minimap.layout.offsetX + minimap.viewRect.x * minimap.layout.scale,
-                        top: minimap.layout.offsetY + minimap.viewRect.y * minimap.layout.scale,
-                        width: Math.max(4, minimap.viewRect.width * minimap.layout.scale),
-                        height: Math.max(4, minimap.viewRect.height * minimap.layout.scale),
-                      }}
-                    />
-                  ) : null}
-                </div>
-              </div>
+              <CanvasMinimap
+                minimapRef={minimapRef}
+                minimap={minimap}
+                cardNodes={cardNodes}
+                selectedSet={selectedSet}
+                stageWidth={stageSize.width}
+                onPointerDown={(event) => onMinimapPointerDown(event, minimap)}
+              />
             ) : null}
 
             {selectedIds.length ? (
@@ -2661,445 +2192,56 @@ export function CanvasPage({
             ) : null}
 
             {genNode ? (
-              <div
-                className="canvas-gen-panel"
-                data-canvas-no-zoom
-                role="dialog"
-                aria-label="卡片生成面板"
-                ref={genPanelRef}
-                style={genPanelPos ? { left: genPanelPos.left, top: genPanelPos.top, width: genPanelPos.width } : undefined}
-              >
-                <div className="canvas-gen-head">
-                  <div>
-                    <span className="eyebrow">
-                      生成 · {genNode.type === "image" ? "图片" : "视频卡片"}
-                      {genMeta?.modeLabel ? ` · ${genMeta.modeLabel}` : ""}
-                    </span>
-                    <strong>{genNode.title || (genNode.type === "image" ? "未命名图片" : "未命名视频")}</strong>
-                  </div>
-                  <button
-                    type="button"
-                    className="icon-button"
-                    aria-label="关闭生成面板"
-                    onClick={() => setGenNodeId("")}
-                  >
-                    ✕
-                  </button>
-                </div>
-                <div className="canvas-gen-prompt-head">
-                  <span>提示词</span>
-                  <div className="canvas-gen-prompt-tools">
-                    <PromptViewer
-                      label="生成提示词"
-                      value={genNode.prompt || ""}
-                      placeholder={genNode.type === "image"
-                        ? "描述要生成的图片；也可以连接上游文本卡片自动带入。"
-                        : "描述镜头、动作、对白与环境声；连接上游 1 张图作首帧、2 张图作首尾帧。"}
-                      onChange={(value) => updateGenPrompt(genNode.id, value)}
-                    />
-                    <button
-                      type="button"
-                      className="mini-button canvas-gen-ai-button"
-                      disabled={!String(genNode.prompt || "").trim() || canvasAi.busyId === genNode.id}
-                      onClick={runCanvasAiPrompt}
-                      title="用一句话描述生成标准提示词，自动保留 @ 引用与顺序"
-                    >
-                      {canvasAi.busyId === genNode.id ? "AI 处理中…" : "AI 标准化"}
-                    </button>
-                  </div>
-                </div>
-                <CanvasPromptField
-                  value={genNode.prompt || ""}
-                  mentions={genNode.options?.mentions || []}
-                  nodes={nodes}
-                  imageNodes={genUpstream.imageNodes}
-                  textNodes={genUpstream.textNodes}
-                  targetType={genNode.type}
-                  placeholder={genNode.type === "image"
-                    ? "描述要生成的图片；连接上游卡片带入文本，或输入 @ 引用指定上游卡片。"
-                    : "描述镜头、动作、对白与环境声；可连接上游图片或输入 @ 引用指定首帧/参考图。"}
-                  onChange={(value, nextMentions) => updateGenPrompt(genNode.id, value, nextMentions)}
-                  onFocus={beginTextEdit}
-                  onBlur={endTextEdit}
-                />
-                {canvasAi.suggestion && canvasAi.suggestion.nodeId === genNode.id ? (
-                  <div className="canvas-gen-ai-suggestion" data-canvas-no-zoom>
-                    <div className="canvas-gen-ai-head">AI 建议提示词</div>
-                    <pre>{canvasAi.suggestion.prompt}</pre>
-                    <div className="canvas-gen-ai-actions">
-                      <button
-                        type="button"
-                        className="mini-button accent-button"
-                        onClick={() => {
-                          updateGenPrompt(genNode.id, canvasAi.suggestion.prompt, canvasAi.suggestion.mentions);
-                          setCanvasAi({ busyId: "", suggestion: null });
-                        }}
-                      >
-                        应用建议
-                      </button>
-                      <button
-                        type="button"
-                        className="mini-button"
-                        onClick={() => setCanvasAi({ busyId: "", suggestion: null })}
-                      >
-                        放弃
-                      </button>
-                    </div>
-                  </div>
-                ) : null}
-                <div className="canvas-gen-hint">
-                  {genMeta?.error ? (
-                    <span className="canvas-gen-error">{genMeta.error}</span>
-                  ) : (
-                    <>
-                      <span>
-                        使用模型：<strong title={genMeta?.fullLabel || undefined}>{genMeta?.label || "…"}</strong>
-                        {genMeta?.precision ? (
-                          <em className="canvas-gen-tag">{String(genMeta.precision).toUpperCase()} · {genMeta.steps} 步</em>
-                        ) : null}
-                      </span>
-                      {genMeta?.summary ? (
-                        <span className="canvas-gen-config" title={genMeta.summary.detail}>
-                          {genMeta.summary.main} · {genMeta.summary.detail}
-                          {genMeta.summary.encoder ? ` · ${genMeta.summary.encoder}` : ""}
-                        </span>
-                      ) : null}
-                      {genMeta?.summary?.manualNote ? (
-                        <span className="canvas-gen-manual-note">
-                          {genMeta.summary.manualNote}
-                          <button
-                            type="button"
-                            className="canvas-gen-reset-model"
-                            onClick={() => updateGenOption(genNode.id, { checkpoint: "" })}
-                          >
-                            切回自动
-                          </button>
-                        </span>
-                      ) : genNode?.options?.checkpoint ? (
-                        <button
-                          type="button"
-                          className="canvas-gen-reset-model"
-                          onClick={() => updateGenOption(genNode.id, { checkpoint: "" })}
-                        >
-                          切回自动
-                        </button>
-                      ) : null}
-                      {genMentionInfo.explicitCount ? (
-                        <span className="canvas-gen-upstream">
-                          {`已用 @ 指定 ${genMentionInfo.explicitCount} 张图片：按引用顺序参与生成，其余上游图片不发送`}
-                        </span>
-                      ) : genUpstream.textCount || genUpstream.images.length ? (
-                        <span className="canvas-gen-upstream">
-                          {genUpstream.textCount ? "上游文本会带入提示词" : ""}
-                          {genUpstream.images.length
-                            ? `${genUpstream.textCount ? " · " : ""}${
-                                genNode.type === "video" && genVideoMode === "ref2va"
-                                  ? `上游图片 ${genUpstream.images.length} 张：全部作为多图参考（--ref）`
-                                  : genNode.type === "video" && genVideoMode === "t2va"
-                                    ? `文生视频模式，上游 ${genUpstream.images.length} 张图片不使用`
-                                    : genNode.type === "video" && genUpstream.images.length >= 2
-                                      ? `上游图片 ${genUpstream.images.length} 张：第 1 张作首帧、第 2 张作尾帧（其余忽略）`
-                                      : genNode.type === "video"
-                                        ? `上游图片 ${genUpstream.images.length} 张：第 1 张作首帧`
-                                        : `上游图片 ${genUpstream.images.length} 张作为参考图`
-                              }`
-                            : ""}
-                        </span>
-                      ) : (
-                        <span className="canvas-gen-upstream">
-                          {genNode.type === "video"
-                            ? genVideoMode === "ref2va"
-                              ? "多图参考模式需要连接至少一张上游图片"
-                              : "未连接上游图片，将文生视频；可再连第 2 张图作为尾帧"
-                            : "未连接上游卡片"}
-                        </span>
-                      )}
-                      {genNode.type === "video" && genVideoMode === "ref2va" && !genUpstream.images.length && !genMentionInfo.explicitCount ? (
-                        <span className="canvas-gen-error">尚无参考图，请连接至少一张图片卡片</span>
-                      ) : null}
-                      {genMentionInfo.ignoredTokens.length ? (
-                        <span className="canvas-gen-error">
-                          {`有 @ 引用未生效（${genMentionInfo.ignoredTokens.map((item) => `${item.token}：${item.reason}`).join("；")}）`}
-                        </span>
-                      ) : null}
-                    </>
-                  )}
-                </div>
-                {genNode.type === "video" ? (
-                  <div className="canvas-gen-row canvas-gen-mode-row">
-                    <label>
-                      生成模式
-                      <select
-                        value={genNode.options?.gen_mode || ""}
-                        onChange={(event) => updateGenOption(genNode.id, { gen_mode: event.target.value })}
-                        aria-label="视频生成模式"
-                      >
-                        {CANVAS_VIDEO_MODES.map((item) => (
-                          <option key={item.value} value={item.value}>{item.label}</option>
-                        ))}
-                      </select>
-                    </label>
-                    <span className="canvas-gen-mode-hint">
-                      {genVideoMode === "ref2va"
-                        ? "上游图片全部作为参考图，走 Ref2VA 主模型"
-                        : genVideoMode === "fl2va"
-                          ? "上游图片作首帧 / 首尾帧"
-                          : "仅用提示词生成"}
-                    </span>
-                  </div>
-                ) : null}
-                {genUpstream.imageNodes.length >= 2 ? (
-                  <div className="canvas-gen-ref-order">
-                    <div className="canvas-gen-ref-order-head">
-                      <span>参考顺序</span>
-                      <span className="canvas-gen-ref-order-source">
-                        {Array.isArray(genNode.options?.ref_order) && genNode.options.ref_order.length
-                          ? "已手动调整"
-                          : "按连线顺序"}
-                      </span>
-                      <button
-                        type="button"
-                        className="canvas-gen-reset-model"
-                        onClick={() => setRefOrder(genNode.id, [])}
-                        disabled={!Array.isArray(genNode.options?.ref_order)
-                          || !genNode.options.ref_order.length}
-                      >
-                        按连线重置
-                      </button>
-                    </div>
-                    <div className="canvas-gen-ref-list">
-                      {genUpstream.imageNodes.map((node, index) => (
-                        <div className="canvas-gen-ref-item" key={node.id}>
-                          <span className="canvas-gen-ref-index">{index + 1}</span>
-                          {node.asset?.url ? (
-                            <img className="canvas-gen-ref-thumb" src={node.asset.url} alt="" />
-                          ) : null}
-                          <span
-                            className="canvas-gen-ref-name"
-                            title={node.title || node.asset?.name || ""}
-                          >
-                            {node.title || node.asset?.name
-                              || basename(node.asset?.path || "") || `图片 ${index + 1}`}
-                          </span>
-                          <span className="canvas-gen-ref-role">
-                            {canvasRefRole(index, genNode.type, genVideoMode)}
-                          </span>
-                          <div className="canvas-gen-ref-actions">
-                            <button
-                              type="button"
-                              aria-label={`将第 ${index + 1} 张${genNode.type === "video" && genVideoMode === "fl2va" ? "设为首帧" : "排到第一"}`}
-                              title={genNode.type === "video" && genVideoMode === "fl2va" ? "设为首帧" : "排到第一"}
-                              onClick={() => setFirstRefImage(node.id)}
-                              disabled={index === 0}
-                            >⇤</button>
-                            <button
-                              type="button"
-                              aria-label={`上移第 ${index + 1} 张`}
-                              title="上移"
-                              onClick={() => moveRefImage(node.id, -1)}
-                              disabled={index === 0}
-                            >↑</button>
-                            <button
-                              type="button"
-                              aria-label={`下移第 ${index + 1} 张`}
-                              title="下移"
-                              onClick={() => moveRefImage(node.id, 1)}
-                              disabled={index === genUpstream.imageNodes.length - 1}
-                            >↓</button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                ) : null}
-                {genNode.gen_meta ? (
-                  <div className="canvas-gen-meta">
-                    <div className="canvas-gen-meta-head">
-                      <span className="canvas-gen-meta-title">
-                        上次提交 · {genNode.gen_meta.width}×{genNode.gen_meta.height} · {genNode.gen_meta.steps} 步
-                      </span>
-                      <span className="canvas-gen-spacer" />
-                      <button
-                        type="button"
-                        className="canvas-gen-reset-model"
-                        onClick={() => setPromptPreview(genNode.gen_meta.prompt || "")}
-                      >
-                        查看提示词
-                      </button>
-                      <button
-                        type="button"
-                        className="mini-button accent-outline"
-                        disabled={busyNodeId === genNode.id || Boolean(genJobState)}
-                        onClick={() => retryGeneration(genNode)}
-                        title="按上次提交的快照重新生成，沿用当时的参考素材与参数"
-                      >
-                        按上次重试
-                      </button>
-                    </div>
-                    {genNode.gen_meta.inputs?.length ? (
-                      <div className="canvas-gen-meta-inputs">
-                        {genNode.gen_meta.inputs.map((input, index) => (
-                          <span className="canvas-gen-meta-input" key={`${input.node_id || input.path}-${index}`}>
-                            {input.url ? <img className="canvas-gen-ref-thumb" src={input.url} alt="" /> : null}
-                            <em>{input.role || `图 ${index + 1}`}</em>
-                            <span title={input.name}>{input.name || `素材 ${index + 1}`}</span>
-                          </span>
-                        ))}
-                      </div>
-                    ) : null}
-                    {isGenMetaInputsStale(
-                      genNode.gen_meta,
-                      genUpstream.imageNodes.slice(0, 8).map((node) => node.asset?.path || "")
-                    ) ? (
-                      <span className="canvas-gen-meta-stale">
-                        当前连线/上游素材与上次不同；重试将沿用上次快照的参考素材，不受连线变动影响。
-                      </span>
-                    ) : null}
-                  </div>
-                ) : null}
-                <div className="canvas-gen-row canvas-gen-model-row">
-                  <label className="canvas-gen-model-field">
-                    模型
-                    <select
-                      value={genNode.options?.checkpoint || ""}
-                      onChange={(event) => updateGenOption(genNode.id, { checkpoint: event.target.value })}
-                      aria-label="生成模型"
-                    >
-                      <option value="" title={genAutoModel.fullPath}>自动 · {genAutoModel.label}</option>
-                      {genCheckpointGroups.map((group) => (
-                        <optgroup key={group.label} label={group.label}>
-                          {group.items.map((item) => (
-                            <option key={item.value || item.text} value={item.value} title={item.title}>
-                              {item.text}
-                            </option>
-                          ))}
-                        </optgroup>
-                      ))}
-                      {genCheckpointMismatch ? (
-                        <option
-                          value={genNode.options?.checkpoint || ""}
-                          title={genNode.options?.checkpoint || ""}
-                        >
-                          {shortName(genNode.options?.checkpoint || "", 30)}（不适用于当前模式）
-                        </option>
-                      ) : null}
-                    </select>
-                  </label>
-                  <label>
-                    步数
-                    <input
-                      type="number"
-                      min="1"
-                      max="50"
-                      step="1"
-                      value={String(genNode.options?.steps ?? CANVAS_DEFAULT_STEPS)}
-                      onChange={(event) => updateGenOption(genNode.id, { steps: event.target.value })}
-                      aria-label="生成步数"
-                      title="可直接输入 1–50 步，默认 6 步"
-                    />
-                  </label>
-                  <span className="canvas-gen-spacer" />
-                </div>
-                <div className="canvas-gen-row">
-                  <label>
-                    画幅
-                    <select
-                      value={genNode.options?.aspect || (genNode.type === "image" ? "1:1" : "16:9")}
-                      onChange={(event) => updateGenOption(genNode.id, { aspect: event.target.value })}
-                      aria-label="画幅"
-                    >
-                      {CANVAS_ASPECTS.map((aspect) => (
-                        <option key={aspect} value={aspect}>{aspect}</option>
-                      ))}
-                    </select>
-                  </label>
-                  <label>
-                    输出像素
-                    <select
-                      value={normalizeCanvasMegapixels(genNode.type, genNode.options?.megapixels)}
-                      onChange={(event) => updateGenOption(genNode.id, { megapixels: event.target.value })}
-                      aria-label="输出像素"
-                    >
-                      {CANVAS_MEGAPIXELS[genNode.type === "image" ? "image" : "video"].map((mp) => (
-                        <option key={mp} value={mp}>{mp} MP</option>
-                      ))}
-                    </select>
-                  </label>
-                  {genNode.type === "video" ? (
-                    <label>
-                      时长
-                      <select
-                        value={genNode.options?.seconds || 5}
-                        onChange={(event) => updateGenOption(genNode.id, { seconds: Number(event.target.value) || 5 })}
-                        aria-label="时长"
-                      >
-                        {CANVAS_VIDEO_SECONDS.map((seconds) => (
-                          <option key={seconds} value={seconds}>{seconds} 秒</option>
-                        ))}
-                      </select>
-                    </label>
-                  ) : null}
-                  <span className="canvas-gen-spacer" />
-                  {genJobState ? (
-                    <button
-                      type="button"
-                      className="mini-button"
-                      onClick={() => cancelNodeJob(genNode)}
-                    >
-                      停止
-                    </button>
-                  ) : null}
-                  <button
-                    type="button"
-                    className="mini-button accent-button"
-                    onClick={() => submitGeneration(genNode.id)}
-                    disabled={busyNodeId === genNode.id || Boolean(genJobState) || !String(genNode.prompt || "").trim() || Boolean(genMeta?.error)}
-                    title={genJobState ? "当前任务运行中，可先停止或等完成后再生成" : "提交生成任务"}
-                  >
-                    {busyNodeId === genNode.id ? "提交中…" : genJobState ? "生成中…" : "生成"}
-                  </button>
-                </div>
-              </div>
+              <CanvasGenPanel
+                genNode={genNode}
+                genPanelRef={genPanelRef}
+                genPanelPos={genPanelPos}
+                nodes={nodes}
+                genUpstream={genUpstream}
+                genMentionInfo={genMentionInfo}
+                genMeta={genMeta}
+                genVideoMode={genVideoMode}
+                canvasAi={canvasAi}
+                busyNodeId={busyNodeId}
+                genJobState={genJobState}
+                genAutoModel={genAutoModel}
+                genCheckpointGroups={genCheckpointGroups}
+                genCheckpointMismatch={genCheckpointMismatch}
+                onClose={() => setGenNodeId("")}
+                onUpdatePrompt={updateGenPrompt}
+                onUpdateOption={updateGenOption}
+                onRunAiPrompt={runCanvasAiPrompt}
+                onDismissAi={() => setCanvasAi({ busyId: "", suggestion: null })}
+                onSetRefOrder={setRefOrder}
+                onMoveRefImage={moveRefImage}
+                onSetFirstRefImage={setFirstRefImage}
+                onViewPrompt={setPromptPreview}
+                onRetryGeneration={retryGeneration}
+                onCancelNodeJob={cancelNodeJob}
+                onSubmitGeneration={submitGeneration}
+                onBeginTextEdit={beginTextEdit}
+                onEndTextEdit={endTextEdit}
+              />
             ) : null}
 
-            <div className="canvas-toolbar" data-canvas-no-zoom>
-              <button type="button" className="canvas-tool-btn" onClick={() => addBlankNode("text")}>＋ 文本</button>
-              <button type="button" className="canvas-tool-btn" onClick={() => addBlankNode("image")}>＋ 图片</button>
-              <button type="button" className="canvas-tool-btn" onClick={() => addBlankNode("video")}>＋ 视频</button>
-              <button
-                type="button"
-                className="canvas-tool-btn"
-                onClick={() => { uploadTargetRef.current = ""; fileInputRef.current?.click(); }}
-              >
-                上传文件
-              </button>
-              <span className="canvas-tool-divider" aria-hidden="true" />
-              <button type="button" className="canvas-tool-btn" onClick={undo} disabled={!canUndo}>撤销</button>
-              <button type="button" className="canvas-tool-btn" onClick={redo} disabled={!canRedo}>重做</button>
-              <button type="button" className="canvas-tool-btn" onClick={pasteClipboard} disabled={!clipboardSize} title="粘贴已复制的卡片与连线 (Ctrl+V)">粘贴</button>
-              <button type="button" className="canvas-tool-btn" onClick={fitAll}>适应</button>
-              <button type="button" className="canvas-tool-btn" onClick={resetView}>重置视图</button>
-              <span className="canvas-tool-divider" aria-hidden="true" />
-              <button type="button" className="canvas-tool-btn" onClick={exportCanvas} title="导出当前画布为 JSON 备份">导出</button>
-              <button
-                type="button"
-                className="canvas-tool-btn"
-                onClick={() => importInputRef.current?.click()}
-                disabled={creating}
-                title="从 JSON 备份导入为新画布"
-              >
-                导入
-              </button>
-              <span className="canvas-tool-divider" aria-hidden="true" />
-              <button
-                type="button"
-                className="canvas-tool-btn"
-                onClick={() => setHelpOpen(true)}
-                title="快捷键与节点手册 (?)"
-              >
-                ? 帮助
-              </button>
-            </div>
+            <CanvasToolbar
+              canUndo={canUndo}
+              canRedo={canRedo}
+              clipboardSize={clipboardSize}
+              creating={creating}
+              onAddText={() => addBlankNode("text")}
+              onAddImage={() => addBlankNode("image")}
+              onAddVideo={() => addBlankNode("video")}
+              onUploadFile={() => { uploadTargetRef.current = ""; fileInputRef.current?.click(); }}
+              onUndo={undo}
+              onRedo={redo}
+              onPaste={pasteClipboard}
+              onFitAll={fitAll}
+              onResetView={resetView}
+              onExport={exportCanvas}
+              onImport={() => importInputRef.current?.click()}
+              onHelp={() => setHelpOpen(true)}
+            />
 
             {!genNode ? (
               <div className="canvas-hint" data-canvas-no-zoom>

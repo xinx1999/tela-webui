@@ -3,6 +3,9 @@ export const CANVAS_MIN_ZOOM = 0.1;
 export const CANVAS_MAX_ZOOM = 4;
 export const CANVAS_NODE_MIN = 80;
 export const CANVAS_NODE_MAX = 4000;
+// 节点拖拽缩放宽高边界（沿用原 CanvasPage.jsx 的 CANVAS_RESIZE_MIN/MAX）。
+export const CANVAS_RESIZE_MIN = 140;
+export const CANVAS_RESIZE_MAX = 4000;
 
 export const CANVAS_NODE_DEFAULTS = {
   text: { width: 300, height: 190, title: "文本", label: "文本" },
@@ -486,6 +489,8 @@ function round2(value) {
  */
 export function syncGroupGeometry(nodes) {
   if (!Array.isArray(nodes) || !nodes.length) return nodes;
+  // 无分组节点时直接短路，避免每次 mutate 都建 Map + 全量 map。
+  if (!nodes.some(isGroupNode)) return nodes;
   const byId = new Map(nodes.map((node) => [node.id, node]));
   let changed = false;
   const next = nodes.map((node) => {

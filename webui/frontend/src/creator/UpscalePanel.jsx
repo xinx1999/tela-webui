@@ -92,9 +92,12 @@ export function UpscaleModelStep({ creative, set, models, system, settings }) {
       </div>
 
       <div className="form-field">
-        <label>{t("模型别名或模型文件名")}</label>
+        <label htmlFor="upscale-model-name">{t("模型别名或模型文件名")}</label>
         <input
+          id="upscale-model-name"
           value={selected}
+          aria-invalid={!String(selected || "").trim() ? true : undefined}
+          aria-describedby={!String(selected || "").trim() ? "upscale-model-required" : undefined}
           onChange={(event) => set({ upscaler: event.target.value })}
           onBlur={(event) => {
             const scale = detectedScale(event.target.value);
@@ -106,6 +109,7 @@ export function UpscaleModelStep({ creative, set, models, system, settings }) {
         <small>
           {t("支持别名，也支持模型目录中的超分文件名。后端会保留")} <code>:x2</code>、<code>:quant=int8</code> {t("等修饰符。")}
         </small>
+        {!String(selected || "").trim() ? <small id="upscale-model-required" className="field-error" role="alert">{t("缺超分模型")}</small> : null}
       </div>
 
       {sevenB ? (

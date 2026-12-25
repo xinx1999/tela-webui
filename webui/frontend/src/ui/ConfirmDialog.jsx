@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { useFocusTrap } from "../shared/useFocusTrap.js";
+import Modal from "./Modal.jsx";
 import { useI18n } from "../i18n/i18n.jsx";
 
 export function ConfirmDialog({
@@ -15,15 +15,10 @@ export function ConfirmDialog({
 }) {
   const { t } = useI18n();
   const [busy, setBusy] = useState(false);
-  const trapRef = useFocusTrap(open, () => {
-    if (!busy) onCancel?.();
-  });
 
   useEffect(() => {
     if (open) setBusy(false);
   }, [open]);
-
-  if (!open) return null;
 
   const handleConfirm = async () => {
     if (busy) return;
@@ -35,29 +30,27 @@ export function ConfirmDialog({
     }
   };
 
+  const descId = message || detail ? "confirm-dialog-desc" : undefined;
+
   return (
-    <div
-      className="confirm-backdrop"
-      role="presentation"
-      onClick={() => { if (!busy) onCancel?.(); }}
+    <Modal
+      open={open}
+      onClose={() => { if (!busy) onCancel?.(); }}
+      closeDisabled={busy}
+      title={t(title)}
+      role="alertdialog"
+      describedBy={descId}
+      width="sm"
+      className="confirm-dialog-shell"
+      portal={false}
     >
-      <div
-        ref={trapRef}
-        className="confirm-card"
-        role="alertdialog"
-        aria-modal="true"
-        aria-labelledby="confirm-dialog-title"
-        aria-describedby={message || detail ? "confirm-dialog-desc" : undefined}
-        tabIndex={-1}
-        onClick={(event) => event.stopPropagation()}
-      >
+      <div className="confirm-card">
         <div className={`confirm-badge${tone === "danger" ? " danger" : ""}`} aria-hidden="true">
           {tone === "danger" ? "!" : "?"}
         </div>
         <div className="confirm-content">
-          <h3 id="confirm-dialog-title">{t(title)}</h3>
           {(message || detail) && (
-            <div id="confirm-dialog-desc" className="confirm-copy">
+            <div id={descId} className="confirm-copy">
               {message && <p className="confirm-message">{t(message)}</p>}
               {detail && <p className="confirm-detail">{t(detail)}</p>}
             </div>
@@ -82,6 +75,6 @@ export function ConfirmDialog({
           </button>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 }

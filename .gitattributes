@@ -16,3 +16,7 @@
 *.dll binary
 *.bat text eol=crlf
 *.sh text eol=lf
+
+# Built frontend bundles: keep out of PR diffs (E8)
+webui/static/*.js -diff
+webui/static/*.css -diff

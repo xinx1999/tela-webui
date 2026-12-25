@@ -1,0 +1,8 @@
+/* canvas-gen styles (split from styles.drama.css, E1) */
+
+
+/* 画布 / 短剧轻量 AI 提示词入口 */
+.canvas-gen-prompt-tools { display: flex; align-items: center; gap: 6px; }
+
+
+.canvas-gen-ai-button { white-space: nowrap; font-size: var(--fs-caption); }

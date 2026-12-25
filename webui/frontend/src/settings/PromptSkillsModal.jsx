@@ -1,31 +1,19 @@
 import React from "react";
+import Modal from "../ui/Modal.jsx";
+import { useI18n } from "../i18n/i18n.jsx";
 import { PromptSkillsPanel } from "./PromptSkillsPanel.jsx";
 
 export function PromptSkillsModal({ onClose, onChanged }) {
+  const { t } = useI18n();
   return (
-    <div
-      className="modal-backdrop"
-      role="presentation"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose?.();
-      }}
+    <Modal
+      open
+      onClose={onClose}
+      title={t("提示词技能（Skill）")}
+      width="xl"
+      className="prompt-skills-modal"
     >
-      <section
-        className="modal-card prompt-skills-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-label="提示词技能（Skill）"
-      >
-        <button
-          type="button"
-          className="icon-button prompt-skills-modal-close"
-          onClick={onClose}
-          aria-label="关闭"
-        >
-          ×
-        </button>
-        <PromptSkillsPanel onChanged={onChanged} />
-      </section>
-    </div>
+      <PromptSkillsPanel onChanged={onChanged} />
+    </Modal>
   );
 }

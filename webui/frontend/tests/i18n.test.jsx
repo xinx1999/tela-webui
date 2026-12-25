@@ -139,7 +139,7 @@ describe("language switch UI and preflight integration", () => {
     expect(localStorage.getItem(LANGUAGE_STORAGE_KEY)).toBe("en");
 
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    expect(screen.getByText("Model Paths")).toBeTruthy();
+    expect(screen.getByText("Paths · VRAM · Notifications · Resident Service")).toBeTruthy();
 
     first.unmount();
     render(

@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useI18n } from "../i18n/i18n.jsx";
 
@@ -55,6 +55,9 @@ export function Select({
   ...rest
 }) {
   const { t } = useI18n();
+  const generatedId = useId();
+  const listboxId = `${generatedId}-listbox`;
+  const optionId = (index) => `${generatedId}-option-${index}`;
   const options = useMemo(
     () => collectOptions(children).map((option) => ({
       ...option,
@@ -172,10 +175,6 @@ export function Select({
     node?.scrollIntoView({ block: "nearest" });
   }, [activeIndex, open]);
 
-  useEffect(() => {
-    if (open) setActiveIndex(0);
-  }, [query]);
-
   const onTriggerKeyDown = (event) => {
     if (disabled) return;
     if (["ArrowDown", "ArrowUp", "Enter", " "].includes(event.key)) {
@@ -218,6 +217,8 @@ export function Select({
         role="combobox"
         aria-haspopup="listbox"
         aria-expanded={open}
+        aria-controls={open ? listboxId : undefined}
+        aria-activedescendant={open && visible[activeIndex] ? optionId(activeIndex) : undefined}
         onClick={toggle}
         onKeyDown={onTriggerKeyDown}
       >
@@ -239,6 +240,7 @@ export function Select({
             maxHeight: rect.maxHeight,
             transform: rect.placement === "top" ? "translateY(-100%)" : undefined,
           }}
+          id={listboxId}
           role="listbox"
           tabIndex={-1}
           onKeyDown={onMenuKeyDown}
@@ -253,7 +255,10 @@ export function Select({
                 ref={searchRef}
                 autoFocus
                 value={query}
-                onChange={(event) => setQuery(event.target.value)}
+                onChange={(event) => {
+                  setQuery(event.target.value);
+                  setActiveIndex(0);
+                }}
                 placeholder={t("搜索选项…")}
                 aria-label={t("搜索选项")}
               />
@@ -266,10 +271,12 @@ export function Select({
               return (
                 <div
                   key={`${option.value}-${visibleIndex}`}
+                  id={optionId(visibleIndex)}
                   data-index={visibleIndex}
                   className={`ui-select-option${visibleIndex === activeIndex ? " is-active" : ""}${isSelected ? " is-selected" : ""}${option.disabled ? " is-disabled" : ""}`}
                   role="option"
                   aria-selected={isSelected}
+                  aria-disabled={option.disabled || undefined}
                   title={option.title || option.label}
                   onMouseEnter={() => setActiveIndex(visibleIndex)}
                   onClick={() => choose(option)}
@@ -294,10 +301,11 @@ export function Select({
 /** Shared labelled field used by the creation panel (and anywhere else). */
 export function SelectField({ label, value, onChange, options, placeholder, className = "" }) {
   const { t } = useI18n();
+  const fieldId = useId();
   return (
     <div className={`form-field compact select-field ${className}`}>
-      {label && <label>{t(label)}</label>}
-      <Select value={value} onChange={(event) => onChange(event.target.value)}>
+      {label && <label htmlFor={fieldId}>{t(label)}</label>}
+      <Select id={fieldId} value={value} onChange={(event) => onChange(event.target.value)}>
         {placeholder !== undefined && <option value="">{placeholder}</option>}
         {options.map(([optionValue, labelText]) => (
           <option key={optionValue} value={optionValue}>{labelText}</option>

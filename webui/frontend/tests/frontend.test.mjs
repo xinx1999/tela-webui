@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import {
+  api,
   alignedResolution,
   alignFramesUp,
   countPromptBeats,
@@ -635,4 +637,70 @@ test("canvas mention tokens survive AI rewriting in original order", () => {
   const missing = protectCanvasMentions("@图1 女孩回头，@文1 灯光氛围", "雨夜霓虹街头，女孩撑伞缓缓回头。");
   assert.deepEqual(extractMentionTokens(missing), ["@图1", "@文1"]);
   assert.ok(!missing.includes("以 为参考"));
+});
+
+test("creator first-screen modules do not statically import heavy storyboard data (A6)", () => {
+  const files = [
+    "src/creator/CreatorPanel.jsx",
+    "src/creator/creatorParts.jsx",
+    "src/creator/CreatorStepPrompt.jsx",
+    "src/creator/CreatorStepReview.jsx",
+  ];
+  for (const file of files) {
+    const source = readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
+    const staticImports = source.match(/^import[\s\S]*?from\s+["'][^"']+["'];/gm) || [];
+    assert.ok(
+      !staticImports.some((line) => /storyboard\/(storyboard|storyboardPrompts|storyboardData)\.js/.test(line)),
+      `${file} must not statically import heavy storyboard modules`,
+    );
+  }
+  const creator = readFileSync(new URL("../src/creator/creatorParts.jsx", import.meta.url), "utf8");
+  assert.match(creator, /import\("\.\.\/storyboard\/storyboard\.js"\)/);
+});
+
+test("OutputPanel reuses the shared formatElapsed helper (D2)", () => {
+  const source = readFileSync(new URL("../src/creator/OutputPanel.jsx", import.meta.url), "utf8");
+  assert.match(source, /import\s*\{\s*formatElapsed\s*\}\s*from\s*"\.\.\/shared\/format\.js"/);
+  assert.doesNotMatch(source, /function formatElapsed\(/);
+});
+
+test("creator form DEFAULTS keeps all creative fields required by validation (D1 regression)", () => {
+  const source = readFileSync(new URL("../src/creator/useCreatorForm.js", import.meta.url), "utf8");
+  const defaults = source.match(/export const DEFAULTS = \{([\s\S]*?)\n\};/);
+  assert.ok(defaults, "DEFAULTS must be exported");
+  for (const field of ["prompt", "negativePrompt", "checkpoint", "storyboard", "storyboardEnabled", "chainedUpscale", "quant", "customWidth", "customHeight"]) {
+    assert.match(defaults[1], new RegExp(`\\b${field}\\s*:`), `DEFAULTS must define ${field}`);
+  }
+});
+
+test("api() gives long-running backend routes enough timeout and respects explicit overrides", async () => {
+  const realFetch = globalThis.fetch;
+  const realSetTimeout = globalThis.setTimeout;
+  const realClearTimeout = globalThis.clearTimeout;
+  let capturedDelay = null;
+  globalThis.fetch = async () => ({ ok: true, json: async () => ({}) });
+  globalThis.setTimeout = (fn, ms) => {
+    capturedDelay = ms;
+    return 1;
+  };
+  globalThis.clearTimeout = () => {};
+  try {
+    await api("/api/jobs");
+    assert.equal(capturedDelay, 15_000);
+    await api("/api/drama/ai-storyboard");
+    assert.equal(capturedDelay, 300_000);
+    await api("/api/ai/test?refresh=1");
+    assert.equal(capturedDelay, 120_000);
+    await api("/api/settings", { method: "POST" });
+    assert.equal(capturedDelay, 120_000);
+    await api("/api/drama/ai-storyboard", { timeout: 45_000 });
+    assert.equal(capturedDelay, 45_000);
+    capturedDelay = null;
+    await api("/api/drama/ai-storyboard", { timeout: 0 });
+    assert.equal(capturedDelay, null);
+  } finally {
+    globalThis.fetch = realFetch;
+    globalThis.setTimeout = realSetTimeout;
+    globalThis.clearTimeout = realClearTimeout;
+  }
 });

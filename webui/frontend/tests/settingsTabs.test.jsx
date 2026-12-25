@@ -89,6 +89,6 @@ describe("SettingsModal tabs", () => {
       />,
     );
     fireEvent.click(screen.getByRole("tab", { name: "常驻服务" }));
-    expect(screen.getByRole("button", { name: "保存并重新扫描" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "保存" })).toBeTruthy();
   });
 });

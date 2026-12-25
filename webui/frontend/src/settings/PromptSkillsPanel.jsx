@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, postJson, toast } from "../shared/api.js";
 import { checkSkillVersion } from "../shared/skillVersion.js";
 import { Select } from "../ui/Select.jsx";
+import { useI18n } from "../i18n/i18n.jsx";
 
 const LAYERS = ["base", "constraint", "schema", "task", "repair"];
 const LAYER_LABELS = {
@@ -75,6 +76,7 @@ function newDraft() {
 }
 
 export function PromptSkillsPanel({ onChanged }) {
+  const { t } = useI18n();
   const [skills, setSkills] = useState([]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -88,7 +90,10 @@ export function PromptSkillsPanel({ onChanged }) {
   const [importing, setImporting] = useState(false);
   const [importWarnings, setImportWarnings] = useState([]);
 
-  const load = async (keepSelection = true, checkVersion = false) => {
+  const selectedIdRef = useRef(selectedId);
+  selectedIdRef.current = selectedId;
+
+  const load = useCallback(async (keepSelection = true, checkVersion = false) => {
     setLoading(true);
     setError("");
     try {
@@ -98,8 +103,9 @@ export function PromptSkillsPanel({ onChanged }) {
       }
       const next = data.skills || [];
       setSkills(next);
-      if (keepSelection && selectedId && selectedId !== "__new__") {
-        const found = next.find((item) => item.id === selectedId);
+      const currentSelection = selectedIdRef.current;
+      if (keepSelection && currentSelection && currentSelection !== "__new__") {
+        const found = next.find((item) => item.id === currentSelection);
         if (found) setDraft(toDraft(found));
       }
     } catch (requestError) {
@@ -107,11 +113,11 @@ export function PromptSkillsPanel({ onChanged }) {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     load(false, true);
-  }, []);
+  }, [load]);
 
   const grouped = useMemo(
     () => LAYERS.map((layer) => ({
@@ -227,7 +233,7 @@ export function PromptSkillsPanel({ onChanged }) {
         const updated = (data.skills || []).find((item) => item.id === skill.id);
         if (updated) setDraft(toDraft(updated));
       }
-      toast(updatedToast(skill.id, !skill.enabled), "success", 3000);
+      toast(t(updatedToast(skill.id, !skill.enabled)), "success", 3000);
       onChanged?.(data.skills || []);
     } catch (requestError) {
       setError(requestError.message);
@@ -278,14 +284,14 @@ export function PromptSkillsPanel({ onChanged }) {
     <div className="prompt-skills-panel">
       <div className="prompt-skills-head">
         <div>
-          <strong>提示词技能（Skill）</strong>
+          <strong>{t("提示词技能（Skill）")}</strong>
           <small>
             系统提示词按技能文件组合；修改后即时生效，无需重启。用户技能保存在 <code>webui/data/skills/</code>。
           </small>
         </div>
         <div className="prompt-skills-head-actions">
           <button type="button" className="mini-button" onClick={reload} disabled={saving || loading}>
-            {loading ? "读取中…" : "重新读取"}
+            {loading ? t("读取中…") : t("重新读取")}
           </button>
           <button
             type="button"
@@ -297,7 +303,7 @@ export function PromptSkillsPanel({ onChanged }) {
             }}
             disabled={saving || importing}
           >
-            {importOpen ? "收起导入" : "从 GitHub 导入"}
+            {importOpen ? t("收起导入") : t("从 GitHub 导入")}
           </button>
           <button
             type="button"
@@ -309,7 +315,7 @@ export function PromptSkillsPanel({ onChanged }) {
             }}
             disabled={saving}
           >
-            新建技能
+            {t("新建技能")}
           </button>
         </div>
       </div>
@@ -317,17 +323,17 @@ export function PromptSkillsPanel({ onChanged }) {
       {importOpen ? (
         <div className="prompt-skills-import">
           <label>
-            <span>GitHub 链接或 SKILL.md 原文</span>
+            <span>{t("GitHub 链接或 SKILL.md 原文")}</span>
             <textarea
               value={importSource}
               onChange={(event) => setImportSource(event.target.value)}
-              placeholder="https://github.com/owner/repo（自动定位 SKILL.md），或直接粘贴 SKILL.md 全文"
+              placeholder={t("https://github.com/owner/repo（自动定位 SKILL.md），或直接粘贴 SKILL.md 全文")}
               rows={5}
               disabled={importing}
             />
           </label>
           <label>
-            <span>技能 ID（可选，留空自动从 name 生成）</span>
+            <span>{t("技能 ID（可选，留空自动从 name 生成）")}</span>
             <input
               type="text"
               value={importId}
@@ -343,12 +349,12 @@ export function PromptSkillsPanel({ onChanged }) {
               onChange={(event) => setImportAutoApply(event.target.checked)}
               disabled={importing}
             />
-            加入自动匹配（默认关闭，需在 AI 提示词助手中勾选才追加使用）
+            {t("加入自动匹配（默认关闭，需在 AI 提示词助手中勾选才追加使用）")}
           </label>
           <div className="prompt-skills-import-actions">
-            <small>自动定位 SKILL.md、补齐本项目 frontmatter，并保存为可编辑的用户技能。</small>
+            <small>{t("自动定位 SKILL.md、补齐本项目 frontmatter，并保存为可编辑的用户技能。")}</small>
             <button type="button" className="mini-button accent-button" onClick={importSkill} disabled={importing}>
-              {importing ? "导入中…" : "导入技能"}
+              {importing ? t("导入中…") : t("导入技能")}
             </button>
           </div>
         </div>
@@ -365,14 +371,14 @@ export function PromptSkillsPanel({ onChanged }) {
           {grouped.map((group) => (
             <div key={group.layer} className="prompt-skills-group">
               <div className="prompt-skills-group-label">
-                {LAYER_LABELS[group.layer]} · {group.layer}
+                {t(LAYER_LABELS[group.layer])} · {group.layer}
               </div>
               {group.items.map((skill) => (
                 <div
                   key={skill.id}
                   className={`prompt-skills-item${selectedId === skill.id ? " active" : ""}`}
                 >
-                  <label className="prompt-skills-toggle" title="总开关：禁用后即使手动勾选也不会生效">
+                  <label className="prompt-skills-toggle" title={t("总开关：禁用后即使手动勾选也不会生效")}>
                     <input
                       type="checkbox"
                       checked={skill.enabled !== false}
@@ -392,9 +398,9 @@ export function PromptSkillsPanel({ onChanged }) {
                     <span className="prompt-skills-name">{skill.name}</span>
                     <code>{skill.id}</code>
                     <span className="prompt-skills-badges">
-                      {skill.source === "user" ? <em className="user">自定义</em> : null}
-                      {skill.overrides_builtin ? <em>覆盖内置</em> : null}
-                      {skill.auto_apply === false ? <em>仅手动</em> : null}
+                      {skill.source === "user" ? <em className="user">{t("自定义")}</em> : null}
+                      {skill.overrides_builtin ? <em>{t("覆盖内置")}</em> : null}
+                      {skill.auto_apply === false ? <em>{t("仅手动")}</em> : null}
                     </span>
                   </button>
                 </div>
@@ -405,14 +411,14 @@ export function PromptSkillsPanel({ onChanged }) {
 
         <div className="prompt-skills-editor">
           {!draft ? (
-            <div className="prompt-skills-empty">选择左侧技能进行在线编辑，或点击「新建技能」。</div>
+            <div className="prompt-skills-empty">{t("选择左侧技能进行在线编辑，或点击「新建技能」。")}</div>
           ) : (
             <div className="prompt-skills-form">
               <div className="prompt-skills-form-head">
-                <strong>{selectedId === "__new__" ? "新建技能" : draft.name}</strong>
+                <strong>{selectedId === "__new__" ? t("新建技能") : draft.name}</strong>
                 {selectedSkill ? (
                   <span className="prompt-skills-source">
-                    {selectedSkill.source === "user" ? "用户覆盖" : "内置只读 · 保存后生成用户覆盖"}
+                    {selectedSkill.source === "user" ? t("用户覆盖") : t("内置只读 · 保存后生成用户覆盖")}
                   </span>
                 ) : null}
               </div>
@@ -529,7 +535,7 @@ export function PromptSkillsPanel({ onChanged }) {
                 className="prompt-skills-advanced"
                 open={Boolean(error && (error.includes("技能约束") || error.includes("校验文案")))}
               >
-                <summary>守卫约束与校验文案（JSON）</summary>
+                <summary>{t("守卫约束与校验文案（JSON）")}</summary>
                 <div className="prompt-skills-row">
                   <div className="settings-field">
                     <label htmlFor="skill-constraints">约束（constraints）</label>
@@ -574,7 +580,7 @@ export function PromptSkillsPanel({ onChanged }) {
                     checked={Boolean(draft.enabled)}
                     onChange={(event) => update("enabled", event.target.checked)}
                   />
-                  启用（总开关）
+                  {t("启用（总开关）")}
                 </label>
                 <label className="prompt-skills-enabled">
                   <input
@@ -582,7 +588,7 @@ export function PromptSkillsPanel({ onChanged }) {
                     checked={Boolean(draft.auto_apply)}
                     onChange={(event) => update("auto_apply", event.target.checked)}
                   />
-                  加入自动匹配
+                  {t("加入自动匹配")}
                 </label>
                 <span className="prompt-skills-spacer" />
                 {selectedSkill?.source === "user" ? (
@@ -592,7 +598,7 @@ export function PromptSkillsPanel({ onChanged }) {
                     onClick={removeOverride}
                     disabled={saving}
                   >
-                    删除 / 恢复默认
+                    {t("删除 / 恢复默认")}
                   </button>
                 ) : null}
                 <button
@@ -601,7 +607,7 @@ export function PromptSkillsPanel({ onChanged }) {
                   onClick={save}
                   disabled={saving || !draft.body.trim()}
                 >
-                  {saving ? "保存中…" : "保存技能"}
+                  {saving ? t("保存中…") : t("保存技能")}
                 </button>
               </div>
             </div>

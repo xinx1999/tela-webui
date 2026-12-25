@@ -1,5 +1,7 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useId, useMemo, useState } from "react";
 import { toast } from "../shared/api.js";
+import Modal from "../ui/Modal.jsx";
+import { useI18n } from "../i18n/i18n.jsx";
 import {
   EXAMPLES,
   EXAMPLE_CATEGORIES,
@@ -40,11 +42,22 @@ function exampleSearchText(example) {
   ].join(" ").toLowerCase();
 }
 
+function estimatedMinutes(example) {
+  if (Number(example.estimated_minutes) > 0) return Math.ceil(Number(example.estimated_minutes));
+  const shots = Array.isArray(example.storyboard) ? example.storyboard : [];
+  const seconds = shots.reduce((sum, shot) => sum + (Number(shot.seconds) || 0), 0);
+  if (seconds > 0) return Math.max(1, Math.ceil(seconds * 0.5));
+  const match = String(example.duration || "").match(/(\d+(?:\.\d+)?)\s*秒/);
+  return match && Number(match[1]) > 0 ? Math.max(1, Math.ceil(Number(match[1]) * 0.5)) : null;
+}
+
 function ExampleCard({ example, onOpen, onCopy, onApply }) {
+  const { t } = useI18n();
   const hasPrompt = Boolean(examplePromptForCopy(example));
+  const eta = estimatedMinutes(example);
   return (
     <article className="example-card">
-      <button type="button" className={`example-cover tone-${example.tone}`} onClick={() => onOpen(example)}>
+      <button type="button" className={`example-cover tone-${example.tone}`} onClick={() => onOpen(example)} aria-label={t("查看示例详情：{title}", { title: example.title })}>
         <span className="example-cover-grid" aria-hidden="true" />
         <span className="example-index">EXAMPLE {example.index}</span>
         <span className="example-glyph" aria-hidden="true">{example.icon}</span>
@@ -64,13 +77,14 @@ function ExampleCard({ example, onOpen, onCopy, onApply }) {
           {example.tags.map((tag) => <span key={tag}>{tag}</span>)}
         </div>
         <div className="example-card-meta">
-          <span>{example.assets.length} 项准备</span>
+          <span>{t("{n} 项准备", { n: example.assets.length })}</span>
+          {eta ? <span title={t("按同规格近期平均耗时估算")}>{t("预计 ≈ {n} 分", { n: eta })}</span> : null}
           <span>{example.vram}</span>
         </div>
         <div className="example-card-actions">
-          <button type="button" className="mini-button" onClick={() => onOpen(example)}>查看步骤</button>
-          {hasPrompt && <button type="button" className="mini-button" onClick={() => onCopy(example, "both")}>复制双语</button>}
-          <button type="button" className="mini-button accent-outline" onClick={() => onApply(example)}>套用</button>
+          <button type="button" className="mini-button" onClick={() => onOpen(example)}>{t("查看步骤")}</button>
+          {hasPrompt && <button type="button" className="mini-button" onClick={() => onCopy(example, "both")}>{t("复制双语")}</button>}
+          <button type="button" className="mini-button accent-button" onClick={() => onApply(example)}>{t("套用")}</button>
         </div>
       </div>
     </article>
@@ -78,47 +92,30 @@ function ExampleCard({ example, onOpen, onCopy, onApply }) {
 }
 
 function ExampleDetail({ example, onClose, onCopy, onApply }) {
+  const { t } = useI18n();
   const hasPrompt = Boolean(examplePromptForCopy(example));
   const [promptLanguage, setPromptLanguage] = useState("both");
   const promptLanguages = promptLanguage === "both" ? ["zh", "en"] : [promptLanguage];
-  const promptCopyLabel = promptLanguage === "both" ? "复制中英对照" : promptLanguage === "zh" ? "复制中文" : "复制英文";
-
-  useEffect(() => {
-    const handleKeyDown = (event) => {
-      if (event.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [onClose]);
+  const promptCopyLabel = promptLanguage === "both" ? t("复制中英对照") : promptLanguage === "zh" ? t("复制中文") : t("复制英文");
+  const eta = estimatedMinutes(example);
 
   return (
-    <div className="examples-modal-backdrop" onMouseDown={onClose}>
-      <div
-        className="examples-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="example-detail-title"
-        onMouseDown={(event) => event.stopPropagation()}
-      >
-        <header className="examples-modal-head">
-          <div className={`examples-modal-mark tone-${example.tone}`} aria-hidden="true">{example.icon}</div>
-          <div className="examples-modal-title">
-            <span className="eyebrow">{example.eyebrow}</span>
-            <h2 id="example-detail-title">{example.title}</h2>
-            <p>{example.summary}</p>
-          </div>
-          <button type="button" className="icon-button" onClick={onClose} aria-label="关闭示例详情">✕</button>
-        </header>
-
+    <Modal
+      open
+      onClose={onClose}
+      title={example.title}
+      width="xl"
+      className="examples-modal"
+    >
         <div className="examples-modal-body">
           <div className="examples-detail-main">
             <section className="example-detail-section">
               <div className="example-detail-heading">
                 <div>
                   <span className="eyebrow">PLAYBOOK</span>
-                  <h3>操作步骤</h3>
+                  <h3>{t("操作步骤")}</h3>
                 </div>
-                <span className="example-step-count">{example.steps.length} 步</span>
+                <span className="example-step-count">{t("{n} 步", { n: example.steps.length })}</span>
               </div>
               <ol className="example-steps">
                 {example.steps.map((step) => <li key={step}>{step}</li>)}
@@ -131,16 +128,16 @@ function ExampleDetail({ example, onClose, onCopy, onApply }) {
                   <span className="eyebrow">PROMPT</span>
                   <h3>
                     {hasPrompt
-                      ? `${Array.isArray(example.storyboard) ? "逐镜提示词" : "示例提示词"} · 中英双语`
-                      : "无需提示词"}
+                      ? t("{kind} · 中英双语", { kind: Array.isArray(example.storyboard) ? t("逐镜提示词") : t("示例提示词") })
+                      : t("无需提示词")}
                   </h3>
                 </div>
                 {hasPrompt && (
                   <div className="example-prompt-tools">
-                    <div className="example-language-switch" role="group" aria-label="提示词语言">
+                    <div className="example-language-switch" role="group" aria-label={t("提示词语言")}>
                       {[
-                        ["both", "对照"],
-                        ["zh", "中文"],
+                        ["both", t("对照")],
+                        ["zh", t("中文")],
                         ["en", "English"],
                       ].map(([id, label]) => (
                         <button
@@ -160,20 +157,20 @@ function ExampleDetail({ example, onClose, onCopy, onApply }) {
                 )}
               </div>
               {hasPrompt && (
-                <p className="example-prompt-note">中文版便于阅读和理解；正式提交时建议优先使用 English 版，台词保留 <code>&lt;d&gt;[Chinese] …&lt;/d&gt;</code>。</p>
+                <p className="example-prompt-note">{t("中文版便于阅读和理解；正式提交时建议优先使用 English 版，台词保留")} <code>&lt;d&gt;[Chinese] …&lt;/d&gt;</code>。</p>
               )}
               {Array.isArray(example.storyboard) ? (
                 <div className="example-shot-prompts">
                   {example.storyboard.map((shot, index) => (
                     <article key={`${example.id}-shot-${index}`}>
                       <div className="example-shot-meta">
-                        <strong>镜头 {index + 1}</strong>
-                        <span>{shot.seconds} 秒 · {shot.chain ? "承接上一镜" : "独立起镜"}</span>
+                        <strong>{t("镜头 {n}", { n: index + 1 })}</strong>
+                        <span>{t("{n} 秒 · {mode}", { n: shot.seconds, mode: shot.chain ? t("承接上一镜") : t("独立起镜") })}</span>
                       </div>
                       <div className="example-prompt-variants">
                         {promptLanguages.map((language) => (
                           <div className="example-prompt-variant" key={language}>
-                            <span className="example-prompt-lang">{language === "zh" ? "中文版" : "English"}</span>
+                            <span className="example-prompt-lang">{language === "zh" ? t("中文版") : "English"}</span>
                             <pre>{language === "zh" ? (shot.promptZh || shot.prompt) : shot.prompt}</pre>
                           </div>
                         ))}
@@ -185,7 +182,7 @@ function ExampleDetail({ example, onClose, onCopy, onApply }) {
                 <div className="example-prompt-variants">
                   {promptLanguages.map((language) => (
                     <div className="example-prompt-variant" key={language}>
-                      <span className="example-prompt-lang">{language === "zh" ? "中文版" : "English"}</span>
+                      <span className="example-prompt-lang">{language === "zh" ? t("中文版") : "English"}</span>
                       <pre className="example-prompt">
                         {language === "zh" ? (example.promptZh || example.prompt) : example.prompt}
                       </pre>
@@ -194,8 +191,8 @@ function ExampleDetail({ example, onClose, onCopy, onApply }) {
                 </div>
               ) : (
                 <div className="example-no-prompt">
-                  <strong>这个工作流不需要提示词</strong>
-                  <span>上传源图片或视频，确认模型与放大倍数即可开始。</span>
+                  <strong>{t("这个工作流不需要提示词")}</strong>
+                  <span>{t("上传源图片或视频，确认模型与放大倍数即可开始。")}</span>
                 </div>
               )}
             </section>
@@ -204,24 +201,25 @@ function ExampleDetail({ example, onClose, onCopy, onApply }) {
           <aside className="examples-detail-aside">
             <section className="example-detail-section compact">
               <span className="eyebrow">ASSETS</span>
-              <h3>需要准备</h3>
+              <h3>{t("需要准备")}</h3>
               <ul className="example-assets">
                 {example.assets.map((asset) => <li key={asset}>{asset}</li>)}
               </ul>
-              <p className="example-asset-note">套用只填参数与提示词，不替代本地上传，也不会写入虚假文件路径。</p>
+              <p className="example-asset-note">{t("套用只填参数与提示词，不替代本地上传，也不会写入虚假文件路径。")}</p>
             </section>
 
             <section className="example-detail-section compact">
               <span className="eyebrow">RECOMMENDED</span>
-              <h3>推荐配置</h3>
+              <h3>{t("推荐配置")}</h3>
               <div className="example-recommended">
                 {example.recommended.map((item) => <span key={item}>{item}</span>)}
+                {eta ? <span>{t("预计耗时 ≈ {n} 分", { n: eta })}</span> : null}
               </div>
             </section>
 
             <section className="example-detail-section compact">
               <span className="eyebrow">AUTO FILL</span>
-              <h3>套用会填入</h3>
+              <h3>{t("套用会填入")}</h3>
               <dl className="example-params">
                 {example.params.map(([label, value]) => (
                   <div key={label}>
@@ -233,28 +231,28 @@ function ExampleDetail({ example, onClose, onCopy, onApply }) {
             </section>
 
             <div className="example-caution">
-              <strong>注意事项</strong>
+              <strong>{t("注意事项")}</strong>
               <span>{example.note}</span>
             </div>
           </aside>
         </div>
 
         <footer className="examples-modal-foot">
-          <span>主模型、LoRA 与采样预设沿用你当前的选择</span>
+          <span>{t("主模型、LoRA 与采样预设沿用你当前的选择")}</span>
           <div>
-            <button type="button" className="button secondary-button" onClick={onClose}>关闭</button>
             {hasPrompt && <button type="button" className="mini-button" onClick={() => onCopy(example, promptLanguage)}>{promptCopyLabel}</button>}
             <button type="button" className="button model-path-button" onClick={() => onApply(example)}>
-              套用并打开工作区
+              {t("套用并打开工作区")}
             </button>
           </div>
         </footer>
-      </div>
-    </div>
+    </Modal>
   );
 }
 
 export function ExamplePage({ onApply }) {
+  const { t } = useI18n();
+  const searchId = useId();
   const [category, setCategory] = useState("all");
   const [query, setQuery] = useState("");
   const [detailId, setDetailId] = useState(null);
@@ -282,15 +280,15 @@ export function ExamplePage({ onApply }) {
   const copyExample = async (example, language = "en") => {
     const text = examplePromptForCopy(example, language);
     if (!text) {
-      toast("这个示例不需要提示词。", "warning");
+      toast(t("这个示例不需要提示词。"), "warning");
       return;
     }
     try {
       await writeToClipboard(text);
-      const label = language === "both" ? "中英双语提示词" : language === "zh" ? "中文提示词" : "英文提示词";
-      toast(`已复制「${example.title}」的${label}。`, "success");
+      const label = language === "both" ? t("中英双语提示词") : language === "zh" ? t("中文提示词") : t("英文提示词");
+      toast(t("已复制「{title}」的{label}。", { title: example.title, label }), "success");
     } catch {
-      toast("复制失败，请手动选中文本复制。", "error");
+      toast(t("复制失败，请手动选中文本复制。"), "error");
     }
   };
 
@@ -305,10 +303,10 @@ export function ExamplePage({ onApply }) {
         <header className="examples-head">
           <div className="examples-head-copy">
             <span className="eyebrow">EXAMPLES</span>
-            <h1>示例灵感库</h1>
-            <p>从 Tela 官方 Showcase 和 MiniMax-H3 提示词指南整理的本地可套用案例。按创作目标筛选，详情里提供中文、英文和对照提示词。</p>
+            <h1>{t("示例灵感库")}</h1>
+            <p>{t("从 Tela 官方 Showcase 和 MiniMax-H3 提示词指南整理的本地可套用案例。按创作目标筛选，详情里提供中文、英文和对照提示词。")}</p>
             <div className="example-source-links">
-              <span>参考来源</span>
+              <span>{t("参考来源")}</span>
               {EXAMPLE_SOURCES.map((source) => (
                 <a key={source.url} href={source.url} target="_blank" rel="noreferrer">{source.label}</a>
               ))}
@@ -316,20 +314,20 @@ export function ExamplePage({ onApply }) {
           </div>
           <div className="examples-head-side">
             <div className="example-stats">
-              <div><strong>{EXAMPLES.length}</strong><span>个完整案例</span></div>
-              <div><strong>{workflowCount}</strong><span>个主工作流</span></div>
-              <div><strong>8 GB</strong><span>显存友好参数</span></div>
+              <div><strong>{EXAMPLES.length}</strong><span>{t("个完整案例")}</span></div>
+              <div><strong>{workflowCount}</strong><span>{t("个主工作流")}</span></div>
+              <div><strong>8 GB</strong><span>{t("显存友好参数")}</span></div>
             </div>
             <div className="example-tip">
-              <strong>只预填安全参数</strong>
-              <span>不会替换你当前的 checkpoint、LoRA 或采样步数，也不会把示例图当成上传素材。</span>
+              <strong>{t("只预填安全参数")}</strong>
+              <span>{t("不会替换你当前的 checkpoint、LoRA 或采样步数，也不会把示例图当成上传素材。")}</span>
             </div>
           </div>
         </header>
 
         <div className="examples-toolbar">
           <div className="example-categories">
-            <span className="example-filter-caption">按创作目标</span>
+            <span className="example-filter-caption">{t("按创作目标")}</span>
             {EXAMPLE_CATEGORIES.map((item) => (
               <button
                 key={item.id}
@@ -341,22 +339,23 @@ export function ExamplePage({ onApply }) {
               </button>
             ))}
           </div>
-          <label className="example-search">
+          <label className="example-search" htmlFor={searchId}>
             <span aria-hidden="true">⌕</span>
             <input
+              id={searchId}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="搜索换装、短剧、动作参考、超分…"
+              placeholder={t("搜索换装、短剧、动作参考、超分…")}
             />
-            {query && <button type="button" onClick={() => setQuery("")} aria-label="清空搜索">✕</button>}
+            {query && <button type="button" onClick={() => setQuery("")} aria-label={t("清空搜索")}>✕</button>}
           </label>
         </div>
 
         <div className="examples-scroll">
           <div className="example-guide-strip">
-            <div><span>01</span><strong>先选一个接近你目标成片的案例</strong></div>
-            <div><span>02</span><strong>复制提示词，或直接套用参数</strong></div>
-            <div><span>03</span><strong>按右侧清单上传本机素材再生成</strong></div>
+            <div><span>01</span><strong>{t("先选一个接近你目标成片的案例")}</strong></div>
+            <div><span>02</span><strong>{t("复制提示词，或直接套用参数")}</strong></div>
+            <div><span>03</span><strong>{t("按右侧清单上传本机素材再生成")}</strong></div>
           </div>
 
           {filtered.length ? (
@@ -373,21 +372,21 @@ export function ExamplePage({ onApply }) {
             </div>
           ) : (
             <div className="examples-empty">
-              <strong>没有找到匹配的案例</strong>
-              <span>换个关键词，或切回“全部案例”。</span>
+              <strong>{t("没有找到匹配的案例")}</strong>
+              <span>{t("换个关键词，或切回“全部案例”。")}</span>
               <button
                 type="button"
                 className="mini-button accent-outline"
                 onClick={() => { setCategory("all"); setQuery(""); }}
               >
-                清空筛选
+                {t("清空筛选")}
               </button>
             </div>
           )}
 
           <footer className="examples-footnote">
-            <strong>当前主工作流共 8 个</strong>
-            <span>配音重制和局部重绘仍作为兼容能力保留，但不出现在新任务主入口，因此没有放进示例卡。图片换脸/换装使用“图片创作”的整图参考重建，不是像素级脸部融合。</span>
+            <strong>{t("当前主工作流共 8 个")}</strong>
+            <span>{t("配音重制和局部重绘仍作为兼容能力保留，但不出现在新任务主入口，因此没有放进示例卡。图片换脸/换装使用“图片创作”的整图参考重建，不是像素级脸部融合。")}</span>
           </footer>
         </div>
       </section>

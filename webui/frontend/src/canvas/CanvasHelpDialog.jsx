@@ -1,6 +1,6 @@
 // 画布内「快捷键 / 节点手册」浮层：内容与 CanvasPage.jsx 的真实实现保持一致。
 import React, { useEffect, useState } from "react";
-import { createPortal } from "react-dom";
+import Modal from "../ui/Modal.jsx";
 import { useI18n } from "../i18n/i18n.jsx";
 
 export const CANVAS_SHORTCUT_GROUPS = [
@@ -102,38 +102,19 @@ export function CanvasHelpDialog({ open = false, initialTab = "shortcuts", onClo
     if (open) setTab(initialTab || "shortcuts");
   }, [open, initialTab]);
 
-  useEffect(() => {
-    if (!open) return undefined;
-    const onKeyDown = (event) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        onClose?.();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
-
-  if (!open) return null;
-
-  return createPortal(
-    <div className="modal-backdrop canvas-help-backdrop" role="presentation" onClick={onClose}>
-      <div
-        className="canvas-help-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-label={t("画布快捷键与节点手册")}
-        data-canvas-no-zoom
-        onClick={(event) => event.stopPropagation()}
-      >
-        <div className="canvas-help-head">
-          <div>
-            <span className="eyebrow">CANVAS GUIDE</span>
-            <h3>{t("画布快捷键与节点手册")}</h3>
-          </div>
-          <button type="button" className="mini-button" onClick={onClose}>{t("关闭")}</button>
-        </div>
-        <div className="canvas-help-tabs" role="tablist">
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={t("画布快捷键与节点手册")}
+      aria-label={t("画布快捷键与节点手册")}
+      closeClassName="mini-button"
+      closeLabel={t("关闭")}
+      width="lg"
+      className="canvas-help-dialog"
+      data-canvas-no-zoom
+    >
+        <div className="canvas-help-tabs" role="tablist" aria-label={t("画布帮助分类")}>
           <button
             type="button"
             role="tab"
@@ -193,8 +174,6 @@ export function CanvasHelpDialog({ open = false, initialTab = "shortcuts", onClo
             </div>
           )}
         </div>
-      </div>
-    </div>,
-    document.body
+    </Modal>
   );
 }

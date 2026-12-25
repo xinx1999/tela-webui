@@ -1,7 +1,12 @@
 import React from "react";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ShotCard } from "../src/drama/dramaParts.jsx";
+import { EpisodeCard, ShotCard } from "../src/drama/dramaParts.jsx";
+import {
+  buildStoryboardFromTemplate,
+  ensureShotIds,
+  splitStoryboardFromPrompt,
+} from "../src/storyboard/storyboard.js";
 
 afterEach(() => cleanup());
 
@@ -56,5 +61,58 @@ describe("短剧单镜 AI 优化入口", () => {
     await waitFor(() => expect(view.container.querySelector(".drama-shot-ai-error")).toBeTruthy());
     expect(onOptimize).toHaveBeenCalledWith("shot-1", "generate");
     expect(view.container.querySelector(".drama-shot-ai-error").textContent).toBe("AI 模型接口不可用");
+  });
+});
+
+describe("分镜稳定 id (E3)", () => {
+  it("新建镜头都带唯一 id，旧数据读取时补齐 id", () => {
+    const fromTemplate = buildStoryboardFromTemplate({ templateId: "storyboard", totalSeconds: 24 });
+    const fromPrompt = splitStoryboardFromPrompt("甲||乙||丙", 24);
+    const all = [...fromTemplate.shots, ...fromPrompt];
+    expect(all.length).toBeGreaterThan(0);
+    expect(all.every((shot) => typeof shot.id === "string" && shot.id.length > 0)).toBe(true);
+    expect(new Set(all.map((shot) => shot.id)).size).toBe(all.length);
+
+    const legacy = [{ prompt: "旧一", seconds: 5 }, { prompt: "旧二", seconds: 5 }];
+    const migrated = ensureShotIds(legacy);
+    expect(migrated.every((shot) => typeof shot.id === "string" && shot.id.length > 0)).toBe(true);
+    expect(migrated[0].id).not.toBe(migrated[1].id);
+    expect(ensureShotIds(migrated)).toBe(migrated);
+  });
+});
+
+describe("短剧分集卡缩略图与状态 (B8)", () => {
+  it("用首镜 jobId 请求缩略图，展示已生成进度并移除卡片删除按钮", () => {
+    const project = {
+      id: "ep-1",
+      episodeLabel: "第一集",
+      status: "draft",
+      shots: [
+        { id: "s1", job_id: "job-shot-1", output_url: "/api/output/1", seconds: 5, status: "completed" },
+        { id: "s2", job_id: "job-shot-2", seconds: 5, status: "failed" },
+        { id: "s3", seconds: 5, status: "draft" },
+      ],
+    };
+    const view = render(<EpisodeCard project={project} onOpen={() => {}} />);
+    const thumb = view.container.querySelector(".drama-episode-thumb");
+    expect(thumb).toBeTruthy();
+    expect(thumb.getAttribute("data-thumb")).toBe("job-shot-1");
+    expect(thumb.querySelector("img")?.getAttribute("src")).toContain("w=440");
+    expect(view.container.querySelector(".drama-episode-progress").getAttribute("aria-valuenow")).toBe("1");
+    expect(view.container.textContent).toContain("已生成 1 / 3 镜");
+    expect(view.container.querySelector(".drama-status-dot")).toBeTruthy();
+    expect(view.container.querySelector(".drama-episode-delete")).toBeNull();
+  });
+
+  it("无成片时给出可见占位文案与 aria-label", () => {
+    const view = render(
+      <EpisodeCard
+        project={{ id: "ep-2", episodeLabel: "第二集", status: "draft", shots: [] }}
+        onOpen={() => {}}
+      />
+    );
+    const thumb = view.container.querySelector(".drama-episode-thumb");
+    expect(thumb.getAttribute("aria-label")).toBe("尚无成片");
+    expect(thumb.textContent).toContain("尚无成片");
   });
 });
