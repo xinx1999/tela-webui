@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tela WebUI vs Tela-H3-Studio · 链路 / 模型 / 量化 / 传参对照清单</title>
+<style>
+  :root{
+    --bg:#f7f8fa; --card:#ffffff; --ink:#1f2430; --muted:#5b6472; --line:#e3e7ee;
+    --accent:#2f6feb; --accent-bg:#eaf1ff; --a:#2563eb; --b:#0d9488;
+    --code:#0f172a; --code-ink:#e6edf7; --warn:#b45309; --warn-bg:#fff7e6;
+    --i8:#7c3aed; --i4:#0891b2; --nv:#c026d3;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font:14px/1.65 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
+  .wrap{max-width:1280px;margin:0 auto;padding:28px 22px 80px}
+  h1{font-size:24px;margin:0 0 6px}
+  h2{font-size:18px;margin:34px 0 12px;padding-left:10px;border-left:4px solid var(--accent)}
+  h3{font-size:15px;margin:20px 0 8px;color:var(--muted)}
+  p{margin:8px 0}
+  .sub{color:var(--muted);font-size:13px}
+  .meta{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0 6px}
+  .chip{background:var(--accent-bg);color:var(--accent);border-radius:6px;
+    padding:3px 10px;font-size:12px;font-weight:600}
+  .chip.g{background:#e6f7f4;color:var(--b)}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:10px;
+    padding:16px 18px;margin:12px 0;box-shadow:0 1px 2px rgba(16,24,40,.03)}
+  .toolbar{position:sticky;top:0;z-index:5;background:var(--bg);padding:10px 0 8px;
+    border-bottom:1px solid var(--line);margin-bottom:6px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  .toolbar input{flex:1;min-width:240px;padding:8px 12px;border:1px solid var(--line);
+    border-radius:8px;font-size:14px;background:#fff}
+  .toolbar button{border:1px solid var(--line);background:#fff;border-radius:8px;
+    padding:7px 12px;cursor:pointer;font-size:12px;color:var(--muted)}
+  .toolbar button.on{background:var(--accent);color:#fff;border-color:var(--accent)}
+  table{border-collapse:collapse;width:100%;font-size:12.5px}
+  th,td{border:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top}
+  th{background:#f1f4f9;font-weight:700;white-space:nowrap}
+  tr:nth-child(even) td{background:#fbfcfe}
+  code{font-family:ui-monospace,"Cascadia Code",Consolas,monospace;font-size:12px;
+    background:#eef2f8;border-radius:4px;padding:1px 5px;color:#0b3d91;word-break:break-all}
+  pre{background:var(--code);color:var(--code-ink);border-radius:8px;padding:12px 14px;
+    overflow:auto;font-size:12px;line-height:1.55;margin:8px 0}
+  pre code{background:none;color:inherit;padding:0}
+  .tag{display:inline-block;border-radius:4px;padding:1px 7px;font-size:11px;font-weight:700;color:#fff}
+  .t-i8{background:var(--i8)} .t-i4{background:var(--i4)} .t-nv{background:var(--nv)}
+  .t-a{background:var(--a)} .t-b{background:var(--b)} .t-w{background:var(--warn)}
+  .colA{color:var(--a);font-weight:700} .colB{color:var(--b);font-weight:700}
+  .note{background:var(--warn-bg);border-left:3px solid var(--warn);padding:9px 12px;
+    border-radius:0 6px 6px 0;font-size:12.5px;margin:10px 0}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  @media(max-width:900px){.grid2{grid-template-columns:1fr}}
+  .scroll{overflow-x:auto}
+  .hide{display:none}
+  .legend{font-size:12px;color:var(--muted);margin:6px 0}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>Tela WebUI vs Tela-H3-Studio · 链路 / 模型 / 量化 / 传参对照清单</h1>
+<div class="sub">按「场景链路 × 精度档位 × 模型文件 × 实际 CLI 参数」逐项对照。所有文件名、参数取值均来自引擎与两个项目源码，非推测。</div>
+<div class="meta">
+  <span class="chip">引擎基线 tela 0.5.26 (abi v5)</span>
+  <span class="chip g">Tela WebUI @ 3f733b8</span>
+  <span class="chip g">Tela-H3-Studio @ v0.5.8</span>
+</div>
+<div class="legend">
+  依据：<code>TELA/bin/tela.exe render --help</code> · <code>TELA/presets/*.txt</code> · <code>recipes.json</code> ·
+  WebUI <code>webui/commands.py / render_flags.py / ModelPanel.jsx / README.md</code> ·
+  H3-Studio <code>studio/catalog/definitions.py / compilers/specs_features.py / compilers/pipelines.py</code>
+</div>
+
+<div class="toolbar">
+  <input id="q" placeholder="搜索关键词：文生图 / int4 / int8 / ideogram / --quant / --remake / 换人 …">
+  <button id="all" class="on">全部</button>
+  <button data-f="i8">INT8</button>
+  <button data-f="i4">INT4/W4A8</button>
+  <button data-f="nv">NVFP4</button>
+  <button data-f="diff">差异重点</button>
+  <span id="cnt" class="sub"></span>
+</div>
+
+<!-- ==================== 1. 量化词典 ==================== -->
+<h2>一、引擎量化词典（<code>--quant &lt;part&gt;=&lt;type&gt;</code>，可重复）</h2>
+<p class="sub">这是理解 int4 / int8 的钥匙：一个 <code>tela render</code> 命令里 <code>--quant</code> 可以同时给 DiT、注意力、文本编码器、视频 VAE 编码/解码各自指定精度。<strong>int4/int8 不是单一开关，而是分层精度组合。</strong></p>
+<div class="card scroll">
+<table>
+<tr><th>part（部件）</th><th>允许的 type（取值）</th><th>引擎默认</th><th>说明</th></tr>
+<tr><td><code>dit</code>（去噪主干）</td><td><code>bf16</code> <code>int8</code> <code>w4a4</code> <code>w4a8</code> <code>nvfp4</code> <code>nvfp4a8</code></td><td><code>int8</code></td><td>INT4 权重（<code>*-int4.safetensors</code>）必须用 <code>w4a8</code>；NVFP4 权重用 <code>nvfp4</code>。即「4-bit 主模型 ≠ dit=int4」。</td></tr>
+<tr><td><code>text</code>（Qwen3-VL 文本编码器）</td><td><code>auto</code> <code>int8</code> <code>int4</code> <code>w4a8</code> <code>w4a16</code> <code>nvfp4</code> <code>nvfp4a8</code> <code>bf16</code></td><td><code>auto</code></td><td>4-bit 编码器文件名带 <code>int4</code>（实为 W4A8），对应 <code>text=w4a8</code> 或 <code>text=int4</code>。</td></tr>
+<tr><td><code>attn</code> / <code>attn-dense</code> / <code>attn-sparse</code></td><td><code>fp4</code> <code>fp8</code> <code>int8</code>（dense 另支持 <code>f16</code>）</td><td>—</td><td>注意力精度；<code>attn=fp4</code> 为 H3-Studio 独有暴露，WebUI 无专门 UI 项。</td></tr>
+<tr><td><code>vae-video-enc</code></td><td><code>int8</code> <code>fp16</code></td><td><code>int8</code></td><td>视频 VAE 编码。</td></tr>
+<tr><td><code>vae-video-dec</code></td><td><code>int8</code> <code>int8:bf16</code> <code>int4</code> <code>fp16</code></td><td><code>int8</code></td><td>WebUI 默认强制补 <code>vae-video-dec=int8</code>（<code>DEFAULT_VIDEO_DECODE_QUANT</code>）；<code>fp16</code> 需 tela 0.5.22+ 与独立 fp16 权重。</td></tr>
+</table>
+</div>
+<div class="note">关键区别：INT4 主模型是<strong>预量化权重</strong>，加载时 <code>--quant dit=w4a8</code>（不是 <code>dit=int4</code>），且 LoRA 必须用 <code>:branch</code>（<code>:fold</code> 会被引擎拒绝）。两项目都做了自动纠正，但策略不同（见第六节）。</div>
+
+<!-- ==================== 2. 模型栈 ==================== -->
+<h2>二、精度档位对应的模型文件栈（checkpoint / 文本编码器 / VAE）</h2>
+<p class="sub">同一精度档由 3~4 个文件组成一套「栈」。下表来自 <code>recipes.json</code> 与 H3-Studio <code>definitions.py</code>，两项目指向同一批上游权重。</p>
+<div class="card scroll">
+<table>
+<tr><th>精度档</th><th>DiT 主模型（checkpoint）</th><th>文本编码器</th><th>视频 VAE / 音频 VAE</th><th>典型 <code>--quant</code></th></tr>
+<tr class="row" data-tags="i8">
+<td><span class="tag t-i8">INT8</span><br>画质/推荐</td>
+<td><code>minimax_h3_ref2va_pruned_int8_convrot.safetensors</code> (20.97GB)<br>
+<code>minimax_h3_fl2va_pruned_int8_convrot.safetensors</code><br>
+<code>Minimax-h3_Singularity_ref2va_Pruned_v1.3_int8.safetensors</code><br>
+<code>minimax_h3_image_pruned_int8_convrot.safetensors</code></td>
+<td><code>qwen3vl_32b_minimax_h3_int8_convrot.safetensors</code> (27.14GB)<br>Ideogram 用 <code>qwen3vl_8b_int8_convrot.safetensors</code></td>
+<td><code>minimax_h3_video_vae_int8_convrot.safetensors</code> (2.81GB)<br><code>minimax_h3_audio_vae_fp32.safetensors</code></td>
+<td><code>dit=int8 vae-video-dec=int8</code>（text 走 auto）</td>
+</tr>
+<tr class="row" data-tags="i4">
+<td><span class="tag t-i4">INT4 / W4A8</span><br>低显存/通用</td>
+<td><code>minimax-h3-ref2va-int4.safetensors</code> (11.77GB)<br>
+<code>minimax-h3-fl2va-int4.safetensors</code><br>
+<code>minimax-h3-image-int4.safetensors</code><br>
+<code>viggle-remake-swap-int4.safetensors</code> / <code>-edit-int4</code></td>
+<td><code>qwen3vl_32b_minimax_h3_int4.safetensors</code> (14.73GB)</td>
+<td>同 INT8（视频 VAE 仍为 int8 convrot）</td>
+<td><code>dit=w4a8 vae-video-dec=int8</code>（text 走 auto）</td>
+</tr>
+<tr class="row" data-tags="nv">
+<td><span class="tag t-nv">NVFP4</span><br>RTX 50 系</td>
+<td><code>minimax-h3-ref2va-nvfp4.safetensors</code><br>
+<code>minimax-h3-fl2va-nvfp4.safetensors</code><br>
+<code>minimax-h3-image-nvfp4.safetensors</code><br>
+<code>viggle-remake-swap-nvfp4.safetensors</code></td>
+<td><code>qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors</code> (15.69GB)</td>
+<td>同 INT8</td>
+<td><code>dit=nvfp4 text=nvfp4</code></td>
+</tr>
+<tr>
+<td><span class="tag t-w">BF16</span><br>满血/40GB</td>
+<td><code>minimax_h3_ref2va_pruned_bf16.safetensors</code> (40.23GB)</td>
+<td>同 INT8</td>
+<td>同 INT8</td>
+<td><code>dit=bf16</code>（WebUI 下载弹窗隐藏该档并拒绝）</td>
+</tr>
+<tr class="row" data-tags="i8">
+<td><span class="tag t-i8">H3-Image</span><br>原生生图</td>
+<td><code>minimax_h3_image_pruned_int8_convrot.safetensors</code></td>
+<td><code>qwen3vl_32b_minimax_h3_int8_convrot.safetensors</code></td>
+<td>图像 VAE <code>ostris_h3_image_vae_fp16.safetensors</code> (<code>--image-vae</code>)</td>
+<td>内置 6 步 PDD；<code>--lora none</code></td>
+</tr>
+<tr class="row" data-tags="i8">
+<td><span class="tag t-i8">Ideogram 4.6</span><br>仅 WebUI</td>
+<td><code>ideogram_4.6_int8_convrot.safetensors</code></td>
+<td><code>qwen3vl_8b_int8_convrot.safetensors</code></td>
+<td>Flux.2 VAE <code>flux2-vae.safetensors</code> (<code>--vae</code>)</td>
+<td><code>dit=int8 text=int8</code>（只允许 int8/bf16）</td>
+</tr>
+</table>
+</div>
+
+<!-- ==================== 3. 主对照表：链路 × 模型 × 传参 ==================== -->
+<h2>三、场景链路 × 模型 × 实际传参（核心对照表）</h2>
+<p class="sub">「链路」= 引擎的 <code>mode</code>（<code>ref2va / fl2va / t2va / image</code>）+ 工作流的输入素材与配方。下表逐链路给出两项目实际传给 <code>tela render</code> 的参数。</p>
+<div class="card scroll">
+<table id="main">
+<tr>
+<th>场景链路</th>
+<th>精度 / 模型搭配</th>
+<th>引擎预设 &amp; 核心传参（真实 CLI）</th>
+<th><span class="colA">Tela WebUI</span></th>
+<th><span class="colB">Tela-H3-Studio</span></th>
+</tr>
+
+<!-- 文生图 -->
+<tr class="row" data-tags="i8 i4 nv diff 文生图">
+<td><b>文生图 · H3-Image PDD</b><br><code>mode=image</code></td>
+<td>固定 <span class="tag t-i8">INT8</span>：<code>minimax_h3_image_pruned_int8_convrot</code> + Qwen3-VL-32B-INT8 + Ostris 2D VAE；<code>--lora none</code></td>
+<td>内置 6 步 PDD Euler。<br>默认自动调度：<b>不传</b> <code>--steps/--sampler/--shift/--knots</code>（<code>auto_schedule</code>）；传 <code>--image-vae</code>、<code>--size</code>、<code>--prompt</code>。</td>
+<td>一键预设<strong>锁定 INT8</strong>（<code>BASE_PATTERNS.int4.image=[]</code>，<code>resolveQuickPreset</code> 强制 image→int8）；<code>auto_schedule</code> 省略调度参数；手动改步数会覆盖内置 PDD。</td>
+<td>image DiT 有 <span class="tag t-i8">INT8</span> / <span class="tag t-i4">INT4</span> / <span class="tag t-nv">NVFP4</span> 三档可选（<code>dit_image_int4</code>、<code>dit_image_nvfp4</code>）；1MP–16MP 网格、follow-reference；inpaint 改用 Ref2VA 底座 + Pika LoRA。</td>
+</tr>
+<tr class="row" data-tags="i8 diff 文生图 ideogram">
+<td><b>文生图 · Ideogram 4.6</b><br><code>mode=image</code></td>
+<td><span class="tag t-i8">INT8</span>：<code>ideogram_4.6_int8_convrot</code> + Qwen3-VL-8B-INT8 + Flux.2 VAE；<code>--lora none</code></td>
+<td><code>--preset ideogram4.6</code>（或显式 <code>--steps 12 --sampler euler --quant dit=int8 --quant text=int8</code>）+ <code>--vae</code> + <code>--snapback on|off</code>；CFG 必须 1.0、无负向词、禁止 <code>--spark</code>。</td>
+<td>✅ 完整支持：按 <code>ideogram_4.6_*</code> 文件名自动识别，单图编辑默认 <code>--snapback on</code> 且省略 <code>--size</code> 保背景，多参考自动 <code>off</code>；自动剔除不兼容 quant。</td>
+<td>❌ 源码中<strong>完全无 Ideogram 支持</strong>（0 处引用），生图仅走 H3-Image 路线。</td>
+</tr>
+<tr class="row" data-tags="i8 i4 nv diff T2VA 文生视频">
+<td><b>文生视频 T2VA</b><br><code>mode=t2va</code>，用 FL2VA 底座</td>
+<td><span class="tag t-i8">INT8</span> <code>fl2va_pruned_int8</code> 或 <span class="tag t-i4">INT4</span> <code>minimax-h3-fl2va-int4</code>；编码器随精度</td>
+<td>4 步：<code>anyflow2_h3_t2va_33b_4step_bf16:1.0:fold</code>, <code>euler</code>, <code>cfg 1.0</code>, <code>shift 12/3</code>, <code>steps 4</code>；6 步 Pika(lcm+knots)；8 步 Turbo(euler+shift 6/3+9 knots)。</td>
+<td>4 步调用 <code>--preset anyflow2-t2va</code> 且强制 INT8；<strong>6 步 Pika 标注「实验性」</strong>（借用 Ref2VA 官方调度，Tela 无 T2VA 6 步官方配方）。</td>
+<td>按 GPU 算力自动选 <code>fl2va</code> 的 nvfp4 / int4 / int8 底座；6-card pipeline presets（LightX2V 8步 / Pika Flex 6步 / CZX 15步 / Native 25步+TeaCache / pi-H3 4步 DWD / Auto Reset）；单 Pass 默认。</td>
+</tr>
+<tr class="row" data-tags="i8 i4 nv FL2VA 首尾帧">
+<td><b>首尾帧 FL2VA</b><br><code>mode=fl2va</code></td>
+<td>同 T2VA（FL2VA 底座）+ <code>--first-frame</code> / <code>--last-frame</code></td>
+<td>同视频配方 + <code>--first-frame &lt;path&gt;</code> <code>--last-frame &lt;path&gt;</code>、<code>--audio generate|forced|none|&lt;path&gt;</code>。</td>
+<td>显式 <code>--first-frame</code>/<code>--last-frame</code>；<code>--audio</code> 三态；支持参考图 <code>:match/:max/:w&lt;range&gt;</code>。</td>
+<td>Multi-Reference ≤9 图 +1 视频 +1 音频；First/Last Frame 锚点；<code>0.4/0.5/0.7/0.98/1.5/2.0MP</code> 分辨率阶梯。</td>
+</tr>
+<tr class="row" data-tags="i8 i4 diff Ref2VA 换人">
+<td><b>视频换人 · H3 Ref2VA</b><br><code>mode=ref2va, workflow=character</code></td>
+<td><span class="tag t-i8">INT8</span> Singularity <code>Minimax-h3_Singularity_ref2va_Pruned_v1.3_int8</code> + Qwen3-VL-32B-INT8 + <code>pika_h3_flex_ref2va_v1_bf16:1.0:fold</code></td>
+<td><code>--preset default</code>（<code>knots=1.0,0.972973,0.923077,0.8,0.571429,0.333333,0.0</code>, <code>spark=on</code>）；6 步 <code>lcm</code>、<code>shift 12/3</code>；参考视频压 <code>:0.23mp</code>、人物图压 <code>:0.92mp</code>；音频 <code>forced</code>。</td>
+<td>✅ <strong>官方唯一换人配方，锁定 6 步</strong>；自动给参考视频加 <code>:0.23mp</code>、人物图加 <code>:0.92mp</code>；支持 RefMod / Ref2VA 多参考替换。</td>
+<td>支持 Ref2VA Classic Swap 与 Viggle Remake 6 步双路径；帧锁定并排对比、可拖动 curtain、anti-bleed。</td>
+</tr>
+<tr class="row" data-tags="i8 i4 nv diff 换人 Viggle">
+<td><b>Viggle Remake 换人 / 视频编辑</b></td>
+<td><code>viggle-remake-swap-int4</code> / <code>-edit-int4</code> / <code>-nvfp4</code> / <code>viggle_remake_*_pruned_int8_convrot</code>；<code>--lora none</code></td>
+<td><code>--preset viggle-remake</code>：<code>remake=on</code>、<code>euler</code>、<code>cfg 1.0</code>、<code>audio=forced</code>、<code>megapixels=0.38</code>、<code>keyframe-until=0.9</code>、7 值 knots、<code>spark=on</code>；编辑可加 <code>--pins</code>。</td>
+<td>支持 <code>--remake on</code>（<strong>仅「视频换人」工作流</strong>）、<code>--pins</code>、<code>--keyframe-until</code>；但无 Viggle 专属 DiT 的自动下载栈。</td>
+<td>✅ 深度支持：<code>--remake on</code> + <code>--pins</code> + <code>--keyframe-until</code> + <code>0.38/0.57MP</code> 阶梯 + <code>0.28MP</code> guide 提速；专属 INT4/NVFP4/INT8 Viggle DiT。</td>
+</tr>
+<tr class="row" data-tags="i8 i4 diff 分镜 短剧">
+<td><b>短剧分镜 / 故事板</b><br><code>storyboard</code></td>
+<td>随所选精度与链路（分镜写入 <code>storyboard.json</code>，每镜带 prompt/cfg/prompt_neg/frames）</td>
+<td><code>--shots @storyboard.json</code>（<strong>引擎禁止与 <code>--prompt</code> 同时出现</strong>）；顶层传 <code>--size --frames --cfg --seed</code>。</td>
+<td>✅ 完整短剧工作区：系列/分集/角色/场景/剧本拆解、跨集资产继承、按镜号一次入队、<code>--shots</code> 批量提交。</td>
+<td>Storyboard 编辑 + 全局音频参考 <code>&lt;Audio 1..N&gt;</code>；单镜头渲染保留 <code>sh.ref</code>/<code>shotsRefs</code> 与 <code>ref ×N</code> 徽章。</td>
+</tr>
+<tr class="row" data-tags="i8 i4 diff 续写 配音 重绘">
+<td><b>视频续写 / 配音重制 / 局部重绘</b></td>
+<td>随主链路精度</td>
+<td>续写 <code>--extend &lt;clip&gt;[:frames][:at=idx][:no-audio][:soft]</code>；配音 <code>--dub &lt;video&gt;</code>（<code>-c:v copy</code>）；重绘 <code>--canvas &lt;img|vid|latent&gt; --mask &lt;path&gt;[:invert|:grow=|:feather=] --denoise</code>。</td>
+<td>✅ 三者齐全；续写硬约束（与分镜/配音/画布互斥，画布并用需 <code>:soft</code>）；<code>--canvas/--mask/--denoise/--facefix/--controlnet/--control</code> 完整。</td>
+<td>续写 <code>--extend</code>、配音 <code>--dub</code>；Inpaint mask 可视化笔刷编辑器；ReFrame 外扩（16:9/9:16/1:1/21:9 + 局部擦除替换 + 32px 对齐 + <code>H3-ReFrame</code> LoRA）。</td>
+</tr>
+<tr class="row" data-tags="i8 i4 diff 超分">
+<td><b>独立超分 / 链式超分</b></td>
+<td><code>relayvsr</code> / <code>relayvsr-x2/x4</code> / <code>seedvr2-3b/7b</code>；超分量化 <code>quant=auto|int8|bf16</code></td>
+<td><code>tela render --models &lt;dir&gt; -i &lt;source&gt; --upscaler &lt;spec&gt;</code>；spec 修饰符 <code>:x :vae= :quant= :detail= :interval= :color-fix= :batch= :overlap= :tile= :tile-overlap= :noise= :seed=</code>。</td>
+<td>✅ 独立超分 + 渲染内两阶段链式超分（<code>--latent-upscaler</code> 亦支持）；按模型族校验修饰符。</td>
+<td>RelayVSR / SeedVR2 3B·7B，<code>--upscaler</code> 独立或链式；tela≥0.5.26 用原生 O(1) RelayVSR streaming + chunk/overlap。</td>
+</tr>
+<tr class="row" data-tags="i8 i4 diff 双Pass">
+<td><b>同分辨率双 Pass Handoff</b></td>
+<td>随主链路精度</td>
+<td>Pass1 <code>--stop-after-step &lt;k&gt; -o &lt;latent.safetensors&gt;</code>（可 <code>--stop-preview</code>）→ Pass2 <code>--canvas &lt;latent&gt; --resume-step &lt;k&gt;</code>；复现链 <code>--save-request/--from/--request/--decode/--save-dtype</code>。</td>
+<td>✅ 全部支持（含 <code>--stop-preview</code> 与 <code>--from/--request/--save-request</code> 快照复现），reproducibility 链更完整。</td>
+<td>✅ 专做「Same-Resolution Dual-Pass Handoff」+ ReFrame hooks + Preset Workshop；Pass2 接 <code>--canvas</code> 同分辨率衔接。</td>
+</tr>
+</table>
+</div>
+
+<!-- ==================== 4. 真实命令示例 ==================== -->
+<h2>四、真实命令行示例（可直接对照 <code>tela render --help</code>）</h2>
+<div class="grid2">
+<div class="card">
+<h3><span class="colA">Tela WebUI</span> · 文生图 INT8 / 4 步视频 / INT4 低显存</h3>
+<p class="sub">文生图（H3-Image，INT8，自动调度省略 steps/sampler）</p>
+<pre><code>tela render --models &lt;models_dir&gt; \
+  --prompt "&lt;text&gt;" --size 1024x1024 --cfg 1.0 --seed -1 \
+  --checkpoint minimax_h3_image_pruned_int8_convrot.safetensors \
+  --text-encoder qwen3vl_32b_minimax_h3_int8_convrot.safetensors \
+  --image-vae ostris_h3_image_vae_fp16.safetensors \
+  --lora none --quant dit=int8 vae-video-dec=int8 \
+  --preview on -o out.png</code></pre>
+<p class="sub">4 步 AnyFlow2 文生视频（INT8）</p>
+<pre><code>tela render --models &lt;models_dir&gt; --preset anyflow2-t2va \
+  --prompt "&lt;text&gt;" --size 736x1280 --frames 124 --cfg 1.0 \
+  --sampler euler --shift 12/3 --steps 4 --spark on \
+  --lora none --quant dit=int8 vae-video-dec=int8 \
+  --audio generate --preview on -o out.mp4</code></pre>
+<p class="sub">INT4 6 步 Pika（LoRA 用 :branch）</p>
+<pre><code>tela render --models &lt;models_dir&gt; \
+  --checkpoint minimax-h3-fl2va-int4.safetensors \
+  --text-encoder qwen3vl_32b_minimax_h3_int4.safetensors \
+  --lora pika_h3_flex_fl2va_v1_bf16.safetensors:1:branch \
+  --quant dit=w4a8 vae-video-dec=int8 \
+  --sampler lcm --knots 1.0,... --cfg 1.0 --spark on</code></pre>
+</div>
+<div class="card">
+<h3><span class="colB">Tela-H3-Studio</span> · 精度自动推断 / 文生图 / Viggle 换人</h3>
+<p class="sub">量化由 <code>select_quant_and_lora_flags</code> 按 checkpoint 名 + GPU 算力拼装</p>
+<pre><code># dit 推断：nvfp4→nvfp4；int4→w4a8；bf16→bf16；else→int8
+# text=auto|int8|int4... ；vae-video-dec 按 cc/档位
+# attn=fp4(cc≥120) / fp8(cc≥89) / int8
+--quant dit=w4a8 --quant vae-video-dec=int8 \
+--quant attn=fp8 [--quant text=int4] \
+--cuda-graph auto --gpu-limit 100%</code></pre>
+<p class="sub">文生图（可用 INT4 / NVFP4 image DiT）</p>
+<pre><code># compile_image_plan: prefer_role="image"
+# inpaint 时 prefer_role="ref2va" + Pika LoRA
+--checkpoint minimax-h3-image-int4.safetensors \
+--quant dit=w4a8 --quant vae-video-dec=int8 \
+--size &lt;1MP..16MP&gt; --image-vae auto --lora none</code></pre>
+<p class="sub">Viggle Remake 6 步换人 / 编辑</p>
+<pre><code>tela render ... --preset viggle-remake \
+  --remake on --pins "f0,none,..." --keyframe-until 0.9 \
+  --quant dit=w4a8 --audio forced --megapixels 0.38 \
+  --shots @storyboard.json   # 可选分镜</code></pre>
+</div>
+</div>
+
+<!-- ==================== 5. INT4 / INT8 专题 ==================== -->
+<h2>五、专题：int4 与 int8 到底走什么链路、怎么自动切换</h2>
+<div class="card">
+<h3>INT8（高画质 / 推荐起步）</h3>
+<ul>
+<li><b>栈</b>：DiT <code>*_pruned_int8_convrot.safetensors</code>（或 Singularity INT8）+ <code>qwen3vl_32b_minimax_h3_int8_convrot</code> + <code>minimax_h3_video_vae_int8_convrot</code>。</li>
+<li><b>传参</b>：<code>--quant dit=int8 vae-video-dec=int8</code>（WebUI 默认补 <code>vae-video-dec=int8</code>，<code>text=</code> 走引擎 auto）；LoRA 修饰符 <code>:fold</code>。</li>
+<li><b>链路</b>：全部链路均可（文生图 H3-Image / Ideogram 4.6、T2VA/FL2VA、Ref2VA 换人、Viggle、分镜、续写、超分）。</li>
+<li><b>两项目</b>：一致。<code>quantForPrecision("int8") = "dit=int8"</code>（text 走 auto）≈ H3-Studio 的 auto 推断结果（非 int4/nvfp4/bf16 主模型 → <code>dit=int8</code>）。</li>
+</ul>
+<h3>INT4 / W4A8（低显存 / 通用）</h3>
+<ul>
+<li><b>栈</b>：预量化 DiT <code>minimax-h3-{ref2va,fl2va,image}-int4.safetensors</code> + <code>qwen3vl_32b_minimax_h3_int4.safetensors</code>（14.73GB，体积减半）。</li>
+<li><b>传参</b>：<code>--quant dit=w4a8 vae-video-dec=int8</code>（text 走 auto）；LoRA 必须 <code>:branch</code>（<code>:fold</code> 引擎拒绝）。</li>
+<li><b>链路上限</b>：4 步 AnyFlow2 官方配方是 <code>:fold</code>，故 <b>INT4 下不套 anyflow2 preset</b>；WebUI 选 4 步 + INT4 时自动改用 <code>resolveInt4BranchPreset</code>（实验性、不套 preset，用 8/6 步配方）。</li>
+<li><b>文生图差异点</b>：<span class="colA">WebUI 一键预设锁 INT8</span>（<code>resolveQuickPreset</code> 对 image 强制 int8，<code>BASE_PATTERNS.int4.image=[]</code>）；<span class="colB">H3-Studio 生图可用 INT4 image DiT</span>（<code>dit_image_int4</code>）。</li>
+<li><b>自动纠正差异</b>：见下表。</li>
+</ul>
+</div>
+<div class="card scroll">
+<table>
+<tr><th>纠正场景</th><th><span class="colA">Tela WebUI</span></th><th><span class="colB">Tela-H3-Studio</span></th></tr>
+<tr><td>INT4 主模型 + <code>dit=int8</code></td><td><code>_align_h3_dit_quant</code> → 改 <code>dit=w4a8</code>（nvfp4 模型改 <code>dit=nvfp4</code>）</td><td><code>select_quant_and_lora_flags</code> auto 直接推断 <code>w4a8</code>/<code>nvfp4</code>；显式 <code>int4→w4a8</code></td></tr>
+<tr><td>H3 主模型 + 非 INT4 编码器 + <code>text=int4/w4a8/nvfp4</code></td><td><code>_align_h3_text_quant</code> → 改 <code>text=int8</code>（避免文本编码器量化不兼容）</td><td>由 <code>text_quant</code>/<code>text_int4</code> 显式控制，配合 <code>_normalize_text_quant</code></td></tr>
+<tr><td>Ideogram 4.6 的 quant</td><td><code>_ideogram_quant_filter</code> 仅保留 <code>dit/text=int8|bf16</code>，移除其余并告警</td><td>无 Ideogram 链路</td></tr>
+<tr><td>预量化主模型 + <code>:fold</code> LoRA</td><td><code>precheck_render_payload</code> 直接报 error <code>prequant_preset_fold</code>；前端 <code>appPayload.js</code> 自动把 fold→branch</td><td><code>lora_mode</code> + <code>select_quant_and_lora_flags</code> 决定 fold/branch；冲突在 solver_guards 校验</td></tr>
+<tr><td>GPU 算力门控</td><td>靠 <code>tela render --help</code> 探测 + 语义版本表（<code>tela_caps.py</code>）</td><td>显式读 <code>gpu_cc</code>（sm_86/89/120）选 nvfp4 / w4a8 / attn=fp4、<code>vae-video-dec=int4</code> 仅 cc&lt;90</td></tr>
+</table>
+</div>
+
+<!-- ==================== 6. 引擎原生预设 ==================== -->
+<h2>六、引擎原生 5 个预设配方（<code>TELA/presets/*.txt</code>，两项目共用）</h2>
+<div class="card scroll">
+<table>
+<tr><th>预设名</th><th>checkpoint</th><th>lora</th><th>sampler / cfg</th><th>shift / knots / steps</th><th>其它</th></tr>
+<tr><td><code>default</code></td><td><code>Minimax-h3_Singularity_ref2va_Pruned_v1.3_int8</code></td><td><code>pika_h3_flex_ref2va_v1_bf16:1</code></td><td>— / —</td><td>knots <code>1.0,0.972973,0.923077,0.8,0.571429,0.333333,0.0</code></td><td><code>spark=on</code></td></tr>
+<tr><td><code>anyflow2-ref2va</code></td><td>同上 Singularity INT8</td><td><code>anyflow2_h3_ref2va_33b_4step_bf16:1.0:fold</code></td><td><code>euler</code> / <code>1.0</code></td><td><code>shift 12/3</code> / steps <code>4</code></td><td><code>spark=on</code></td></tr>
+<tr><td><code>anyflow2-t2va</code></td><td>—（用当前主模型）</td><td><code>anyflow2_h3_t2va_33b_4step_bf16:1.0:fold</code></td><td><code>euler</code> / <code>1.0</code></td><td><code>shift 12/3</code> / steps <code>4</code></td><td><code>spark=on</code></td></tr>
+<tr><td><code>viggle-remake</code></td><td>—</td><td><code>none</code></td><td><code>euler</code> / <code>1.0</code></td><td>knots <code>1.0,0.990476,0.965243,0.923077,0.8,0.631579,0.0</code></td><td><code>remake=on</code> <code>audio=forced</code> <code>megapixels=0.38</code> <code>keyframe-until=0.9</code></td></tr>
+<tr><td><code>ideogram4.6</code></td><td>—（Ideogram 4.6）</td><td><code>none</code></td><td><code>euler</code> / CFG-free</td><td>steps <code>12</code></td><td><code>quant=dit=int8</code> <code>quant=text=int8</code></td></tr>
+</table>
+</div>
+
+<!-- ==================== 7. 差异速览 ==================== -->
+<h2>七、两项目差异速览（只列与链路/模型/传参相关的重点）</h2>
+<div class="card scroll">
+<table>
+<tr><th>维度</th><th><span class="colA">Tela WebUI</span></th><th><span class="colB">Tela-H3-Studio</span></th></tr>
+<tr class="row" data-tags="diff i8 文生图"><td>文生图精度</td><td>一键预设锁定 INT8（H3-Image / Ideogram 4.6 两路线）</td><td>INT4 / NVFP4 / INT8 三档 image DiT；无 Ideogram</td></tr>
+<tr class="row" data-tags="diff i4 nv"><td>精度粒度</td><td>全局二选一 INT8/INT4（<code>quantForPrecision</code> 只发 <code>dit=</code>，text 走 auto）+ 默认 <code>vae-video-dec=int8</code></td><td>dit/text/attn/vae-enc/vae-dec <b>每部件独立档位</b>，按 ckpt 名 + GPU 算力自动推断</td></tr>
+<tr class="row" data-tags="diff"><td>暴露的专属链路</td><td>Ideogram 4.6、短剧整集 <code>--shots</code>、RefMod 烘焙、<code>--extend</code> 续写硬约束、<code>--from/--request</code> 快照复现</td><td>ReFrame 外扩、Viggle Remake 深度编辑、Preset Center、AI 提示词扩写（10+ Agent）、Infinite Canvas v1.0.11</td></tr>
+<tr class="row" data-tags="diff"><td>配方组织</td><td>引擎 5 preset + 前端 4/6/8 步 quick recipe（4步自动切 INT8）</td><td>6-card pipeline presets + 5-slot pipeline editor + ComfyUI JSON 导入器</td></tr>
+<tr class="row" data-tags="diff"><td>能力门控</td><td><code>--help</code> 探测 + 语义版本表 <code>tela_caps.py</code>（版本不臆造）</td><td><code>gpu_cc</code> 算力 + <code>tela doctor --json</code> + L0–L6 pipeline guard</td></tr>
+</table>
+</div>
+
+<p class="sub" style="margin-top:26px">生成时间：2026-12-24 · 所有参数以本机 <code>tela 0.5.26</code> 与两仓库当前检出版本为准；引擎升级后请对照新的 <code>render --help</code> 复核。</p>
+</div>
+
+<script>
+const q=document.getElementById('q'), cnt=document.getElementById('cnt');
+const rows=[...document.querySelectorAll('tr.row')];
+const btns=[...document.querySelectorAll('.toolbar button')];
+let active='all';
+function apply(){
+  const kw=q.value.trim().toLowerCase();
+  let n=0;
+  rows.forEach(r=>{
+    const tags=(r.dataset.tags||'').toLowerCase();
+    const txt=r.textContent.toLowerCase();
+    const okKw=!kw||txt.includes(kw)||tags.includes(kw);
+    const okF=active==='all'||tags.split(/\s+/).includes(active);
+    const show=okKw&&okF;
+    r.classList.toggle('hide',!show);
+    if(show)n++;
+  });
+  cnt.textContent='显示 '+n+' / '+rows.length+' 行';
+}
+q.addEventListener('input',apply);
+btns.forEach(b=>b.addEventListener('click',()=>{
+  active=b.dataset.f||'all';
+  btns.forEach(x=>x.classList.toggle('on',x===b));
+  apply();
+}));
+apply();
+</script>
+</body>
+</html>
