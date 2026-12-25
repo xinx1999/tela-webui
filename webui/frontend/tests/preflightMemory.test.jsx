@@ -400,6 +400,56 @@ describe("CreatorPanel split wizard rail (Phase 3)", () => {
     expect(band).toContain("border-right: 1px solid var(--border)");
     expect(band).toContain("pointer-events: none");
   });
+
+  it("sizes the watermark grid by card container tiers and keeps viewport media queries in the legacy fallback", () => {
+    const css = readFileSync(resolve(process.cwd(), "src/styles/styles.library.css"), "utf8");
+    const block = (selector) => {
+      const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const matches = [...css.matchAll(new RegExp(`(?:^|\\n)${escaped}\\s*\\{([^}]*)\\}`, "g"))];
+      expect(matches.length, `missing CSS rule ${selector}`).toBeGreaterThan(0);
+      return matches.map((m) => m[1]).join("\n");
+    };
+    const section = (start, end) => {
+      const from = css.indexOf(start);
+      const to = css.indexOf(end, from);
+      expect(from, `missing CSS anchor ${start}`).toBeGreaterThan(-1);
+      expect(to, `missing CSS anchor ${end}`).toBeGreaterThan(from);
+      return css.slice(from, to);
+    };
+
+    const card = block(".watermark-card");
+    expect(card).toContain("container-type: inline-size");
+    expect(card).toContain("container-name: watermark");
+    expect(block(".watermark-card .section-title-row")).toContain("align-items: center");
+    expect(block(".watermark-card .section-title-row > div")).toContain("min-width: 0");
+    expect(block(".watermark-grid")).toContain("grid-template-columns: minmax(0, 1fr)");
+    expect(block(".watermark-target")).toContain("min-height: 44px");
+    expect(block(".watermark-target > span")).toContain("flex: 1");
+    expect(block(".watermark-target small")).toContain("overflow-wrap: anywhere");
+    expect(block(".watermark-preview > small")).toContain("overflow-wrap: anywhere");
+    expect(block(".watermark-preview-stage")).toContain("min-height: 72px");
+    expect(block(".watermark-preview-stage::before")).toContain("inset: 10px 12px");
+    expect(block(".watermark-preview-stage em")).toContain("max-width: calc(100% - 24px)");
+
+    const twoCols = section("@container watermark (min-width: 420px)", "@container watermark (min-width: 644px)");
+    expect(twoCols).toContain("grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr)");
+    expect(twoCols).toContain(".watermark-preview { grid-column: 1 / -1; }");
+    expect(twoCols).toContain("min-height: 72px");
+
+    const threeCols = section("@container watermark (min-width: 644px)", "@supports not (container-type: inline-size)");
+    expect(threeCols).toContain("grid-template-columns: minmax(170px, .9fr) minmax(240px, 1.1fr) minmax(210px, .9fr)");
+    expect(threeCols).toContain(".watermark-preview { grid-column: auto; }");
+    expect(threeCols).toContain("min-height: 64px");
+
+    const watermarkStart = css.indexOf(".watermark-card {");
+    const fallbackStart = css.indexOf("@supports not (container-type: inline-size)", watermarkStart);
+    expect(fallbackStart).toBeGreaterThan(watermarkStart);
+    expect(css.slice(watermarkStart, fallbackStart)).not.toContain("@media");
+    const fallback = css.slice(fallbackStart);
+    expect(fallback).toContain("@media (max-width: 980px)");
+    expect(fallback).toContain("@media (max-width: 620px)");
+    expect(fallback).toContain(".watermark-master { width: 100%; }");
+  });
 });
 
 describe("OutputPanel ETA, SSE badge and cancel confirmation (B1 / B3 / D2)", () => {

@@ -319,12 +319,12 @@ export function WatermarkControls({ creative, set, mediaKind, note = "" }) {
             </label>
           </div>
 
-          <div className="watermark-preview" aria-label={t("水印效果预览")}>
+          <div className="watermark-preview" role="img" aria-label={t("水印效果预览：{text}，灰色，右下角", { text })}>
             <span>{t("右下角预览")}</span>
             <div className="watermark-preview-stage">
-              <em>{text}</em>
+              <em aria-hidden="true">{text}</em>
             </div>
-            <small>{t("灰色 · 右下角")}{mediaKind === "image" ? ` · ${t("当前图片")}` : ` · ${t("当前视频")}`}</small>
+            <small aria-hidden="true">{t("灰色 · 右下角")}{mediaKind === "image" ? ` · ${t("当前图片")}` : ` · ${t("当前视频")}`}</small>
           </div>
         </div>
       )}

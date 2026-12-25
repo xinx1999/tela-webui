@@ -929,6 +929,7 @@ export const EN_MESSAGES = {
   "每镜独立提示词": "Per-shot prompts",
   "每页": "Per page",
   "水印效果预览": "Watermark preview",
+  "水印效果预览：{text}，灰色，右下角": "Watermark preview: {text}, gray, bottom-right",
   "水印文字": "Watermark text",
   "水印文字过长，请控制在 40 字以内。": "Watermark text too long; keep within 40 characters.",
   "没有匹配的 LoRA。": "No matching LoRAs.",
