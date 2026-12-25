@@ -292,6 +292,7 @@ GET_ROUTES: dict[str, str] = {
     "/api/system/power": "_get_system_power",
     "/api/llm/status": "_get_llm_status",
     "/api/prompt/skills": "_get_prompt_skills",
+    "/api/prompt/brief-options": "_get_prompt_brief_options",
     "/api/uploads/stats": "_get_uploads_stats",
     "/favicon.ico": "_get_favicon",
 }
@@ -340,6 +341,7 @@ POST_ROUTES: dict[str, str] = {
     "/api/ai/test": "_post_ai_test",
     "/api/ai/models": "_post_ai_models",
     "/api/prompt/assistant": "_post_prompt_assistant",
+    "/api/prompt/brief-compose": "_post_prompt_brief_compose",
     "/api/prompt/skills/save": "_post_prompt_skill_save",
     "/api/prompt/skills/delete": "_post_prompt_skill_delete",
     "/api/prompt/skills/reload": "_post_prompt_skill_reload",
@@ -1139,6 +1141,12 @@ class WebUIHandler(BaseHTTPRequestHandler):
 
     def _get_prompt_skills(self, ctx: "_RequestContext") -> None:
         self._send_json(200, self.app.prompt_skills())
+
+    def _get_prompt_brief_options(self, ctx: "_RequestContext") -> None:
+        self._send_json(200, self.app.brief_options())
+
+    def _post_prompt_brief_compose(self, ctx: "_RequestContext") -> None:
+        self._send_json(200, self.app.compose_brief(self._read_json()))
 
     def _post_prompt_skill_save(self, ctx: "_RequestContext") -> None:
         self._send_json(200, self.app.save_prompt_skill(self._read_json()))

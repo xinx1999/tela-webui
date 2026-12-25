@@ -140,11 +140,13 @@ from webui.workspaces.ai_prompts import (
     ai_generate_allows_segments,
     ai_prompt_validation_issues,
     normalize_explicit_ai_segments,
+    restore_canvas_mentions,
     build_ai_prompt_messages,
     build_ai_repair_message,
     build_ai_storyboard_messages,
 )
 from webui.workspaces.prompt_skills import PromptContext, REGISTRY, USER_SKILLS_DIR
+from webui.workspaces.brief_composer import brief_options, compose_brief
 from webui.engine.llm_vram import (
     auto_unload_local_llms,
     status_local_llms,
@@ -3098,6 +3100,12 @@ class App:
         REGISTRY.refresh(force=True)
         return self.prompt_skills()
 
+    def brief_options(self) -> dict[str, Any]:
+        return brief_options()
+
+    def compose_brief(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return compose_brief(payload)
+
     def ai_prompt(self, payload: dict[str, Any]) -> dict[str, Any]:
         settings = self.settings.snapshot()
         raw_skill_ids = payload.get("skill_ids")
@@ -3130,6 +3138,14 @@ class App:
             explicit_segments is not None
             or ai_generate_allows_segments(instruction)
         )
+        canvas_mention_tokens = [
+            str(item.get("token") or "") if isinstance(item, dict) else str(item)
+            for item in (ctx.context.get("canvas_mentions") or [])
+            if isinstance(item, (dict, str))
+        ]
+        canvas_mention_tokens = [
+            token for token in dict.fromkeys(canvas_mention_tokens) if token
+        ][:16]
 
         def prepare(
             raw_content: str,
@@ -3153,6 +3169,12 @@ class App:
                     if retry
                     else "AI 模型返回了空提示词，请重试，或在「AI 模型」中更换模型。",
                     502,
+                )
+            if canvas_mention_tokens:
+                candidate = restore_canvas_mentions(
+                    candidate,
+                    canvas_mention_tokens,
+                    ctx.prompt or ctx.instruction,
                 )
             if mode == "generate":
                 if explicit_segments:

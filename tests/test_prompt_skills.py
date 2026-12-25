@@ -599,6 +599,113 @@ class PromptSkillsTests(unittest.TestCase):
         self.assertIn("schema.image-preserve-h3", ids)
         self.assertNotIn("schema.storyboard-natural", ids)
 
+    def test_canvas_and_drama_shot_workflows_use_dedicated_skills(self) -> None:
+        canvas_payload = {
+            "mode": "generate",
+            "instruction": "雨夜女孩撑伞回头",
+            "language": "zh",
+            "workflow": "image",
+            "context": {
+                "canvas_prompt": True,
+                "canvas_mentions": ["@图1", "@文1"],
+                "target_type": "video",
+            },
+        }
+        canvas_ctx = PromptContext.from_payload(canvas_payload)
+        self.assertEqual(canvas_ctx.workflow, "canvas")
+        self.assertTrue(canvas_ctx.flags["has_canvas_mentions"])
+        canvas_selected = self.registry.select(canvas_ctx)
+        canvas_ids = {skill.id for skill in canvas_selected}
+        self.assertIn("constraint.canvas-mentions", canvas_ids)
+        self.assertIn("task.generate.canvas", canvas_ids)
+        self.assertIn("画布 @ 引用（必须原样保留且顺序不变）：@图1、@文1", canvas_ctx.context_lines)
+        canvas_constraints = self.registry.constraints(canvas_selected)
+        self.assertEqual(canvas_constraints["max_chars"], 4000)
+        self.assertTrue(canvas_ctx.guard(canvas_constraints)["forbid_sections"])
+        self.assertIn(
+            "必须原样保留每个 token",
+            build_ai_prompt_messages(canvas_payload, registry=self.registry)[0]["content"],
+        )
+        self.assertEqual(
+            ai_prompt_validation_issues(
+                "雨夜霓虹街头，@图1 中的女孩撑伞回头，@文1 的风声与雨声同步。",
+                language="zh",
+                constraints=canvas_constraints,
+                issue_messages=self.registry.issue_messages(canvas_selected),
+            ),
+            [],
+        )
+
+        drama_payload = {
+            "mode": "optimize",
+            "prompt": "她推门走进办公室，镜头跟移。",
+            "language": "zh",
+            "workflow": "text",
+            "context": {
+                "drama_shot_only": True,
+                "shot_index": 2,
+                "shot_total": 6,
+                "drama_characters": ["凌霜"],
+                "drama_scenes": ["顶层办公室"],
+                "state_carry": "凌霜已拿到钥匙",
+                "prev_shot_prompt": "她走出电梯",
+                "next_shot_prompt": "苏屿抬头看她",
+            },
+        }
+        drama_ctx = PromptContext.from_payload(drama_payload)
+        self.assertEqual(drama_ctx.workflow, "drama-shot")
+        self.assertTrue(drama_ctx.flags["drama_shot_only"])
+        drama_selected = self.registry.select(drama_ctx)
+        drama_ids = {skill.id for skill in drama_selected}
+        self.assertIn("constraint.drama-shot-consistency", drama_ids)
+        self.assertIn("task.optimize.drama-shot", drama_ids)
+        for expected in ("当前是第 2/6 镜的单镜描述。", "已绑定的出场角色：凌霜", "上一镜结尾动作：她走出电梯"):
+            self.assertIn(expected, drama_ctx.context_lines)
+        drama_constraints = self.registry.constraints(drama_selected)
+        self.assertEqual(drama_constraints["max_chars"], 4000)
+        self.assertTrue(drama_ctx.guard(drama_constraints)["forbid_sections"])
+        self.assertIn(
+            "统一风格、剧情状态承接、角色外貌与场景设定由渲染前自动拼装",
+            build_ai_prompt_messages(drama_payload, registry=self.registry)[0]["content"],
+        )
+        self.assertEqual(
+            ai_prompt_validation_issues(
+                "她推门走进办公室，镜头跟移，脚步声在空旷走廊回响。",
+                language="zh",
+                constraints=drama_constraints,
+                issue_messages=self.registry.issue_messages(drama_selected),
+            ),
+            [],
+        )
+
+    def test_ai_prompt_restores_canvas_mention_tokens(self) -> None:
+        try:
+            from webui.support import MemorySettings
+        except ImportError:
+            from support import MemorySettings
+        from webui.server import App
+
+        app = App.__new__(App)
+        app.settings = MemorySettings({"ai_model": "test-model"})
+        rewritten = "雨夜霓虹街头，@图2 女孩撑伞缓缓回头，冷暖对比的灯光氛围。"
+        with patch("webui.server.call_ai_chat", return_value=(rewritten, {}, "stop")) as chat:
+            result = app.ai_prompt({
+                "mode": "generate",
+                "instruction": "@图1 女孩撑伞回头，@文1 灯光氛围",
+                "language": "zh",
+                "workflow": "image",
+                "context": {
+                    "canvas_prompt": True,
+                    "canvas_mentions": ["@图1", "@文1"],
+                    "target_type": "video",
+                },
+            })
+        self.assertEqual(chat.call_count, 1)
+        self.assertIn("@图1", result["prompt"])
+        self.assertIn("@文1", result["prompt"])
+        self.assertNotIn("@图2", result["prompt"])
+        self.assertLess(result["prompt"].index("@图1"), result["prompt"].index("@文1"))
+
     def test_invalid_skill_inputs_rejected(self) -> None:
         with self.assertRaises(ApiError):
             self.registry.save_user_skill({"id": "../escape", "body": "x"})

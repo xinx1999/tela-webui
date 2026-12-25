@@ -65,6 +65,9 @@ FLAG_KEYS = frozenset(
         "audio_forced",
         "audio_none",
         "audio_generate",
+        "has_canvas_mentions",
+        "canvas_prompt",
+        "drama_shot_only",
     }
 )
 VAR_PATTERN = re.compile(r"\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}")
@@ -123,6 +126,24 @@ ISSUE_MESSAGE_KEYS = frozenset(
         "forbid_sections",
         "require_nondiegetic_na",
         "forbid_reference_tags",
+        "duration_out_of_range",
+        "duration_closure_mismatch",
+        "one_take_marker_missing",
+        "aspect_ratio_missing",
+        "visual_tier_mixed",
+        "meta_prompt_leak",
+        "soundscape_duplication",
+    }
+)
+CRAFT_ISSUE_KEYS = frozenset(
+    {
+        "duration_out_of_range",
+        "duration_closure_mismatch",
+        "one_take_marker_missing",
+        "aspect_ratio_missing",
+        "visual_tier_mixed",
+        "meta_prompt_leak",
+        "soundscape_duplication",
     }
 )
 TIMELINE_ISSUE_KEYS = frozenset(
@@ -238,16 +259,29 @@ class PromptContext:
         if mode == "generate" and not instruction:
             raise ApiError("请先写一句你想生成的画面或剧情。")
 
+        raw_context = payload.get("context")
+        context = raw_context if isinstance(raw_context, dict) else {}
+        canvas_prompt = bool(context.get("canvas_prompt"))
+        drama_shot_only = bool(context.get("drama_shot_only"))
         workflow = str(payload.get("workflow") or "text").strip()
+        if drama_shot_only:
+            workflow = "drama-shot"
+        elif canvas_prompt:
+            workflow = "canvas"
         workflow_key = workflow.lower()
         reference_workflow = workflow_key in {"character", "reference"}
         frames_workflow = workflow_key == "frames"
         edit_workflow = workflow_key == "edit"
-        image_workflow = workflow_key in {"image", "upscale", "storyboard"}
+        image_workflow = workflow_key in {"image", "upscale", "storyboard", "canvas", "drama-shot"}
         is_video_prompt = not image_workflow
 
-        raw_context = payload.get("context")
-        context = raw_context if isinstance(raw_context, dict) else {}
+        mention_tokens = [
+            str(item.get("token") or "") if isinstance(item, dict) else str(item)
+            for item in (context.get("canvas_mentions") or [])
+            if isinstance(item, (dict, str))
+        ]
+        mention_tokens = [token for token in mention_tokens if token][:16]
+        has_canvas_mentions = bool(mention_tokens)
         context_lines = [f"工作流：{AI_WORKFLOW_LABELS.get(workflow, workflow or '文生视频')}"]
         if context.get("aspect"):
             context_lines.append(f"画面比例：{context['aspect']}")
@@ -291,6 +325,30 @@ class PromptContext:
                 context_lines.append("已提供素材：" + "、".join(parts))
         if context.get("storyboard"):
             context_lines.append("当前使用分段故事板，请保持分段结构与镜头连续性。")
+        if canvas_prompt:
+            target_type = str(context.get("target_type") or "image").strip()
+            context_lines.append(f"画布生成目标：{'视频' if target_type == 'video' else '图片'}，输出单段自然语言提示词。")
+            if has_canvas_mentions:
+                context_lines.append("画布 @ 引用（必须原样保留且顺序不变）：" + "、".join(mention_tokens))
+        if drama_shot_only:
+            shot_index = context.get("shot_index")
+            shot_total = context.get("shot_total")
+            if shot_index and shot_total:
+                context_lines.append(f"当前是第 {shot_index}/{shot_total} 镜的单镜描述。")
+            if context.get("seconds"):
+                context_lines.append(f"本镜时长：约 {context['seconds']} 秒")
+            char_names = context.get("drama_characters") or []
+            if isinstance(char_names, (list, tuple)) and char_names:
+                context_lines.append("已绑定的出场角色：" + "、".join(str(name) for name in char_names))
+            scene_names = context.get("drama_scenes") or []
+            if isinstance(scene_names, (list, tuple)) and scene_names:
+                context_lines.append("已绑定场景：" + "、".join(str(name) for name in scene_names))
+            if context.get("state_carry"):
+                context_lines.append("剧情状态承接：" + str(context["state_carry"])[:400])
+            if context.get("prev_shot_prompt"):
+                context_lines.append("上一镜结尾动作：" + str(context["prev_shot_prompt"])[:300])
+            if context.get("next_shot_prompt"):
+                context_lines.append("下一镜开头动作：" + str(context["next_shot_prompt"])[:300])
 
         frame_alignment = ""
         if frames_workflow:
@@ -329,6 +387,9 @@ class PromptContext:
             "audio_forced": audio == "forced",
             "audio_none": audio == "none",
             "audio_generate": audio == "generate",
+            "has_canvas_mentions": has_canvas_mentions,
+            "canvas_prompt": canvas_prompt,
+            "drama_shot_only": drama_shot_only,
         }
         for key, value in list(flags.items()):
             flags["not_" + key] = not value

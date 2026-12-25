@@ -197,6 +197,8 @@ AI_WORKFLOW_LABELS = {
     "dub": "配音重制",
     "edit": "局部重绘",
     "image": "图片创作",
+    "canvas": "画布提示词",
+    "drama-shot": "短剧分镜单镜",
 }
 
 CHARACTER_SWAP_RECOMMENDED_MEGAPIXELS = 0.57

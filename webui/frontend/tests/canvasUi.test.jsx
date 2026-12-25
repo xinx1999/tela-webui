@@ -1104,4 +1104,44 @@ describe("canvas @ mentions and generation snapshot retry", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("生成面板 AI 标准化：发送画布上下文，剥离改写过的 @ 引用再应用建议", async () => {
+    const fetchMock = vi.fn(async (_url, options = {}) => {
+      const body = JSON.parse(options.body || "{}");
+      expect(options.method).toBe("POST");
+      expect(body.context.canvas_prompt).toBe(true);
+      expect(body.context.canvas_mentions).toEqual(["@图1"]);
+      expect(body.instruction).toContain("@图1");
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          prompt: "@图1 女孩撑伞缓缓回头，@图2 霓虹映在积水里，雨夜写实摄影。",
+          skills: ["task.generate.canvas"],
+          skill_version: "skills-test",
+        }),
+      };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const { container } = await renderCanvasDetail();
+      const panel = openImageGeneration(container);
+      const prompt = panel.querySelector(".canvas-gen-prompt");
+      fireEvent.change(prompt, { target: { value: "@图1 女孩撑伞回头" } });
+      await waitFor(() => expect(prompt.value).toBe("@图1 女孩撑伞回头"));
+      const aiButton = panel.querySelector(".canvas-gen-ai-button");
+      expect(aiButton).toBeTruthy();
+      fireEvent.click(aiButton);
+      await waitFor(() => expect(container.querySelector(".canvas-gen-ai-suggestion")).toBeTruthy());
+      const suggestion = container.querySelector(".canvas-gen-ai-suggestion pre").textContent;
+      expect(suggestion).toContain("@图1");
+      expect(suggestion).not.toContain("@图2");
+      const applyBtn = [...container.querySelectorAll(".canvas-gen-ai-actions button")]
+        .find((button) => button.textContent === "应用建议");
+      fireEvent.click(applyBtn);
+      await waitFor(() => expect(prompt.value).toBe(suggestion));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

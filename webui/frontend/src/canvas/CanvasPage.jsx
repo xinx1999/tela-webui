@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, basename, postJson, shortName, toast } from "../shared/api.js";
+import { extractMentionTokens, protectCanvasMentions, requestPromptAssistant } from "../shared/promptAssistantClient.js";
 import { CanvasNodeCard } from "./CanvasNodeCard.jsx";
 import { FINAL_JOB_STATUSES, JOB_STATUS_LABELS, isJobActive, sourceJobIdOf } from "./canvasNodeStatus.js";
 import { readLastOptions, readLastVisit, readMinimapPref, writeLastOptions, writeLastVisit, writeMinimapPref } from "./canvasStorage.js";
@@ -56,6 +57,7 @@ import {
   parseCanvasImport,
 } from "./canvasExport.js";
 import {
+  pruneMentions,
   resolveCanvasMentions,
 } from "./canvasMentions.js";
 import {
@@ -132,6 +134,7 @@ export function CanvasPage({
   const [lightbox, setLightbox] = useState(null);
   const [promptPreview, setPromptPreview] = useState("");
   const [busyNodeId, setBusyNodeId] = useState("");
+  const [canvasAi, setCanvasAi] = useState({ busyId: "", suggestion: null });
   const [picker, setPicker] = useState(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [confirmDeleteListId, setConfirmDeleteListId] = useState("");
@@ -2007,6 +2010,46 @@ export function CanvasPage({
   };
 
   const genVideoMode = resolveCanvasVideoMode(genNode?.options?.gen_mode, genUpstream.images.length);
+
+  const runCanvasAiPrompt = async () => {
+    const node = genNode;
+    if (!node || canvasAi.busyId) return;
+    const source = String(node.prompt || "").trim();
+    if (!source) {
+      toast("请先写一句话描述，再点 AI 标准化。", "warning", 3600);
+      return;
+    }
+    setCanvasAi({ busyId: node.id, suggestion: null });
+    try {
+      const data = await requestPromptAssistant({
+        mode: "generate",
+        instruction: source,
+        language: "zh",
+        workflow: "image",
+        context: {
+          canvas_prompt: true,
+          canvas_mentions: extractMentionTokens(source),
+          target_type: node.type,
+          aspect: node.options?.aspect || "",
+          frames: node.type === "video" ? node.options?.frames : undefined,
+          reference_kinds: genUpstream.images.length ? { image: genUpstream.images.length } : {},
+        },
+      });
+      const safe = protectCanvasMentions(source, data.prompt);
+      setCanvasAi({
+        busyId: "",
+        suggestion: {
+          nodeId: node.id,
+          prompt: safe,
+          mentions: pruneMentions(safe, node.options?.mentions || []),
+        },
+      });
+    } catch (error) {
+      setCanvasAi({ busyId: "", suggestion: null });
+      toast(error.message, "error", 7200);
+    }
+  };
+
   const genMeta = useMemo(() => {
     if (!genNode) return null;
     try {
@@ -2645,14 +2688,25 @@ export function CanvasPage({
                 </div>
                 <div className="canvas-gen-prompt-head">
                   <span>提示词</span>
-                  <PromptViewer
-                    label="生成提示词"
-                    value={genNode.prompt || ""}
-                    placeholder={genNode.type === "image"
-                      ? "描述要生成的图片；也可以连接上游文本卡片自动带入。"
-                      : "描述镜头、动作、对白与环境声；连接上游 1 张图作首帧、2 张图作首尾帧。"}
-                    onChange={(value) => updateGenPrompt(genNode.id, value)}
-                  />
+                  <div className="canvas-gen-prompt-tools">
+                    <PromptViewer
+                      label="生成提示词"
+                      value={genNode.prompt || ""}
+                      placeholder={genNode.type === "image"
+                        ? "描述要生成的图片；也可以连接上游文本卡片自动带入。"
+                        : "描述镜头、动作、对白与环境声；连接上游 1 张图作首帧、2 张图作首尾帧。"}
+                      onChange={(value) => updateGenPrompt(genNode.id, value)}
+                    />
+                    <button
+                      type="button"
+                      className="mini-button canvas-gen-ai-button"
+                      disabled={!String(genNode.prompt || "").trim() || canvasAi.busyId === genNode.id}
+                      onClick={runCanvasAiPrompt}
+                      title="用一句话描述生成标准提示词，自动保留 @ 引用与顺序"
+                    >
+                      {canvasAi.busyId === genNode.id ? "AI 处理中…" : "AI 标准化"}
+                    </button>
+                  </div>
                 </div>
                 <CanvasPromptField
                   value={genNode.prompt || ""}
@@ -2668,6 +2722,31 @@ export function CanvasPage({
                   onFocus={beginTextEdit}
                   onBlur={endTextEdit}
                 />
+                {canvasAi.suggestion && canvasAi.suggestion.nodeId === genNode.id ? (
+                  <div className="canvas-gen-ai-suggestion" data-canvas-no-zoom>
+                    <div className="canvas-gen-ai-head">AI 建议提示词</div>
+                    <pre>{canvasAi.suggestion.prompt}</pre>
+                    <div className="canvas-gen-ai-actions">
+                      <button
+                        type="button"
+                        className="mini-button accent-button"
+                        onClick={() => {
+                          updateGenPrompt(genNode.id, canvasAi.suggestion.prompt, canvasAi.suggestion.mentions);
+                          setCanvasAi({ busyId: "", suggestion: null });
+                        }}
+                      >
+                        应用建议
+                      </button>
+                      <button
+                        type="button"
+                        className="mini-button"
+                        onClick={() => setCanvasAi({ busyId: "", suggestion: null })}
+                      >
+                        放弃
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
                 <div className="canvas-gen-hint">
                   {genMeta?.error ? (
                     <span className="canvas-gen-error">{genMeta.error}</span>

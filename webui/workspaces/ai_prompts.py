@@ -21,6 +21,7 @@ from webui.base.core import (
 )
 from webui.engine.tela_caps import probe_tela_capabilities
 from webui.workspaces.prompt_skills import (
+    CRAFT_ISSUE_KEYS,
     DIALOGUE_ISSUE_KEYS,
     FRAME_ALIGNMENT_MISSING_KEYS,
     SCHEMA_ISSUE_KEYS,
@@ -340,6 +341,44 @@ _AI_REFERENCE_TAG_PATTERN = re.compile(
     r"<(?:Picture|Subject)\s+\d+>", re.IGNORECASE
 )
 
+_AI_DURATION_DECLARATION_PATTERN = re.compile(
+    r"\b(\d{1,2})\s+seconds?\s+long\b", re.IGNORECASE
+)
+
+_AI_THROUGH_TIMESTAMP_PATTERN = re.compile(
+    r"\bthrough\s+(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\b", re.IGNORECASE
+)
+
+_AI_UNBROKEN_TAKE_PATTERN = re.compile(
+    r"\b(?:one\s+continuous\s+unbroken\s+take|unbroken\s+take|no\s+cuts)\b",
+    re.IGNORECASE,
+)
+
+_AI_ASPECT_PATTERN = re.compile(r"\b(?:9:16|16:9|4:3|1:1|2\.39:1|21:9)\b")
+
+_AI_VISUAL_TIER_PATTERNS = {
+    "live-action": re.compile(
+        r"\b(?:live[- ]action|photorealistic|real[- ]world\s+footage)\b",
+        re.IGNORECASE,
+    ),
+    "3DCG": re.compile(
+        r"\b(?:3d\s*cg|cg3d|cgi|3d\s+render(?:ed|ing)?)\b",
+        re.IGNORECASE,
+    ),
+    "cel-shaded": re.compile(
+        r"\b(?:cel[- ]shaded|anime[- ]style|2d\s+anime|toon[- ]shaded)\b",
+        re.IGNORECASE,
+    ),
+}
+
+_AI_META_LEAK_PATTERN = re.compile(
+    r"\bFACS\b|\bAU\d{1,2}\b|\bnegative_prompt\b|\badditional_[a-z_]*\b|"
+    r"优化后的提示词|优化后的\s*prompt|生成的提示词|提示词[：:]|Prompt[：:]",
+    re.IGNORECASE,
+)
+
+_AI_SENTENCE_SPLIT_PATTERN = re.compile(r"(?<=[.!?。！？])\s+")
+
 _AI_REFERENCE_WORKFLOWS = frozenset({"character", "reference"})
 
 def split_ai_prompt_beats(value: Any) -> list[str]:
@@ -592,6 +631,81 @@ def _ai_dialogue_issues(
             issues.append(_issue(messages, "dialogue_missing_speaker"))
     elif speaker_count:
         issues.append(_issue(messages, "dialogue_missing_tag"))
+    return [item for item in issues if item]
+
+
+def _format_ai_timestamp(seconds: float) -> str:
+    total_ms = int(round(seconds * 1000))
+    minutes, rest = divmod(total_ms, 60000)
+    secs, milliseconds = divmod(rest, 1000)
+    return f"{minutes:02d}:{secs:02d}.{milliseconds:03d}"
+
+
+def _ai_craft_issues(
+    text: str,
+    messages: dict[str, str] | None = None,
+) -> list[str]:
+    """Check first-sentence framing, duration closure and prompt-executability craft."""
+    messages = REGISTRY.issue_messages() if messages is None else messages
+    if not (CRAFT_ISSUE_KEYS & messages.keys()):
+        return []
+    issues: list[str] = []
+    opening = text[:400]
+    declared = _AI_DURATION_DECLARATION_PATTERN.search(opening)
+    declared_seconds: float | None = None
+    if declared:
+        declared_seconds = float(int(declared.group(1)))
+        if not 4 <= declared_seconds <= 15:
+            issues.append(
+                _issue(messages, "duration_out_of_range", seconds=declared.group(1))
+            )
+        if not _AI_ASPECT_PATTERN.search(opening):
+            issues.append(_issue(messages, "aspect_ratio_missing"))
+        shot_numbers = [
+            int(match.group(2)) for match in _AI_SHOT_MARKER_PATTERN.finditer(text)
+        ]
+        if shot_numbers and max(shot_numbers) == 1 and not _AI_UNBROKEN_TAKE_PATTERN.search(text):
+            issues.append(_issue(messages, "one_take_marker_missing"))
+        through_matches = list(_AI_THROUGH_TIMESTAMP_PATTERN.finditer(text))
+        if through_matches and 4 <= declared_seconds <= 15:
+            last = through_matches[-1]
+            actual = _parse_ai_timestamp(
+                last.group(1), last.group(2), last.group(3)
+            )
+            if actual is not None and abs(actual - declared_seconds) > 1e-6:
+                issues.append(
+                    _issue(
+                        messages,
+                        "duration_closure_mismatch",
+                        expected=_format_ai_timestamp(declared_seconds),
+                        actual=_format_ai_timestamp(actual),
+                    )
+                )
+    tiers = [
+        name for name, pattern in _AI_VISUAL_TIER_PATTERNS.items()
+        if pattern.search(text)
+    ]
+    if len(tiers) > 1:
+        issues.append(_issue(messages, "visual_tier_mixed"))
+    leaks = sorted({match.group(0) for match in _AI_META_LEAK_PATTERN.finditer(text)})
+    if leaks:
+        issues.append(_issue(messages, "meta_prompt_leak", matches="、".join(leaks)))
+    sections = dict(parse_ai_prompt_sections(text))
+    description = sections.get("integrated_multimodal_description", "")
+    soundscape = sections.get("overall_soundscape", "")
+    if description and soundscape:
+        desc_sentences = {
+            re.sub(r"\s+", " ", part).strip().casefold()
+            for part in _AI_SENTENCE_SPLIT_PATTERN.split(description)
+            if len(part.strip()) >= 30
+        }
+        sound_sentences = {
+            re.sub(r"\s+", " ", part).strip().casefold()
+            for part in _AI_SENTENCE_SPLIT_PATTERN.split(soundscape)
+            if len(part.strip()) >= 30
+        }
+        if desc_sentences & sound_sentences:
+            issues.append(_issue(messages, "soundscape_duplication"))
     return [item for item in issues if item]
 
 
@@ -849,6 +963,12 @@ def ai_prompt_validation_issues(
             for issue in timeline_issues
             if issue
         )
+        craft_issues = _ai_craft_issues(beat, messages)
+        issues.extend(
+            f"{prefix}：{issue}" if prefix else issue
+            for issue in craft_issues
+            if issue
+        )
     if mode == "optimize" and source_names:
         output_names = set(ai_prompt_section_names(text))
         missing_source = list(
@@ -864,6 +984,45 @@ def ai_prompt_validation_issues(
                 _issue(messages, "missing_source_fields", names="、".join(missing_source))
             )
     return [item for item in issues if item]
+
+_CANVAS_MENTION_PATTERN = re.compile(r"[@＠](?:图|文)\d{1,3}(?!\d)")
+
+
+def restore_canvas_mentions(text: str, tokens: list[str], original: str = "") -> str:
+    """Deterministically restore canvas @mention tokens in their original order.
+
+    Small models sometimes rewrite or drop @图N/@文N tokens even when the skill
+    forbids it. The backend guarantees the canvas contract so the token-to-node
+    bindings (and reference-image order) never drift.
+    """
+    ordered = [str(token) for token in dict.fromkeys(tokens or []) if str(token)][:16]
+    if not ordered:
+        return text
+    source = str(original or "")
+    positions: dict[str, int] = {}
+    seen: set[str] = set()
+    cursor = 0
+    plain_before = 0
+    for match in _CANVAS_MENTION_PATTERN.finditer(source):
+        token = match.group(0)
+        plain_before += len(source[cursor:match.start()])
+        if token in ordered and token not in seen:
+            seen.add(token)
+            positions[token] = plain_before
+        cursor = match.end()
+    total_plain = max(1, plain_before + len(source[cursor:]))
+    cleaned = re.sub(
+        r"[ \t]{2,}", " ", _CANVAS_MENTION_PATTERN.sub(" ", text)
+    ).strip()
+    cut_from = 0
+    result = ""
+    for token in ordered:
+        cut = min(len(cleaned), int((positions.get(token, total_plain) / total_plain) * len(cleaned)))
+        segment = cleaned[cut_from:cut].strip()
+        result = f"{result}{' ' if result and segment else ''}{segment}{' ' if result or segment else ''}{token} "
+        cut_from = cut
+    return f"{result}{cleaned[cut_from:]}".replace("  ", " ").strip()
+
 
 def normalize_explicit_ai_segments(value: Any, count: int | None) -> str:
     text = str(value or "").strip()

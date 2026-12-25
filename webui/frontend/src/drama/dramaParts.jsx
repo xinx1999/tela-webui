@@ -1212,11 +1212,22 @@ export function AssetPreviewModal({ preview, onClose }) {
 }
 
 export function ShotCard({
-  index, total, shot, characters, scenes, onChange, onMove, onDelete, onRender, onClearOutput, busy,
+  index, total, shot, characters, scenes, onChange, onOptimize, onMove, onDelete, onRender, onClearOutput, busy,
   selectable = false, checked = false, onToggleSelect,
 }) {
   const shotStatus = effectiveShotStatus(shot);
   const [expanded, setExpanded] = useState(() => !String(shot.prompt || "").trim());
+  const [aiState, setAiState] = useState({ busy: false, draft: "", error: "" });
+  const runAi = async (mode) => {
+    if (!onOptimize || aiState.busy) return;
+    setAiState({ busy: true, draft: "", error: "" });
+    try {
+      const result = await onOptimize(shot.id, mode);
+      setAiState({ busy: false, draft: String(result || "").trim(), error: "" });
+    } catch (error) {
+      setAiState({ busy: false, draft: "", error: error?.message || "AI 优化失败" });
+    }
+  };
   const selectedAssets = [
     ...characters.filter((item) => (shot.character_ids || []).includes(item.id)),
     ...scenes.filter((item) => item.id === shot.scene_id),
@@ -1305,6 +1316,56 @@ export function ShotCard({
         placeholder={`镜头 ${index + 1}：主体动作、景别、机位、光线、环境与同步声音…`}
         onChange={(event) => onChange({ prompt: event.target.value })}
       />
+
+      {onOptimize ? (
+        <div className="drama-shot-ai-row">
+          <button
+            type="button"
+            className="mini-button"
+            disabled={aiState.busy || !String(shot.prompt || "").trim()}
+            onClick={() => runAi("optimize")}
+            title="结合角色、场景与前后镜优化本镜手写描述"
+          >
+            {aiState.busy ? "AI 处理中…" : "AI 优化本镜"}
+          </button>
+          <button
+            type="button"
+            className="mini-button"
+            disabled={aiState.busy || !String(shot.prompt || "").trim()}
+            onClick={() => runAi("generate")}
+            title="把本镜的一句话扩写成标准单镜描述"
+          >
+            AI 一句话生成
+          </button>
+          {aiState.error ? <span className="drama-shot-ai-error">{aiState.error}</span> : null}
+        </div>
+      ) : null}
+
+      {aiState.draft ? (
+        <div className="drama-shot-ai-preview">
+          <div className="drama-shot-ai-head">AI 建议（仅替换本镜描述，角色/场景/风格仍自动拼装）</div>
+          <pre>{aiState.draft}</pre>
+          <div className="drama-shot-ai-actions">
+            <button
+              type="button"
+              className="mini-button accent-button"
+              onClick={() => {
+                onChange({ prompt: aiState.draft });
+                setAiState({ busy: false, draft: "", error: "" });
+              }}
+            >
+              应用建议
+            </button>
+            <button
+              type="button"
+              className="mini-button"
+              onClick={() => setAiState({ busy: false, draft: "", error: "" })}
+            >
+              放弃
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       <details className="drama-shot-advanced">
         <summary>本镜提示词预览</summary>

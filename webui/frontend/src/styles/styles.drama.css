@@ -548,6 +548,111 @@
 }
 .prompt-ai-foot > span { color: var(--faint); font-size: 10.5px; }
 
+.brief-composer-toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.brief-composer-toggle button {
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg-soft);
+  color: var(--text-soft);
+  font-size: 11px;
+  font-weight: 600;
+}
+.brief-composer-toggle button:hover:not(:disabled),
+.brief-composer-toggle button.active {
+  color: var(--accent);
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+.brief-composer-toggle > span { color: var(--faint); font-size: 10.5px; }
+.brief-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding: 12px;
+  border: 1px solid var(--border-soft);
+  border-radius: 10px;
+  background: var(--bg-soft);
+}
+.brief-composer-head { display: flex; flex-direction: column; gap: 2px; }
+.brief-composer-head strong { font-size: 11.5px; }
+.brief-composer-head small { color: var(--faint); font-size: 10px; }
+.brief-composer-presets {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.brief-composer-presets > span { color: var(--faint); font-size: 10.5px; margin-right: 3px; }
+.brief-composer-presets button {
+  padding: 4px 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel-deep);
+  color: var(--faint);
+  font-size: 10.5px;
+}
+.brief-composer-presets button:hover:not(:disabled) { color: var(--text); }
+.brief-composer-presets button.active {
+  color: var(--accent);
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+.brief-composer-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 8px 10px;
+}
+.brief-composer-axis { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.brief-composer-axis > span { color: var(--text-soft); font-size: 10.5px; font-weight: 600; }
+.brief-composer-axis select {
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: #090d11;
+  color: var(--text);
+  font-size: 11px;
+}
+.brief-composer-axis select:focus { outline: none; border-color: var(--accent-border); }
+.brief-composer-axis small {
+  color: var(--accent);
+  font-size: 9.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.brief-composer-extras {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 8px 10px;
+}
+.brief-composer-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border-soft);
+}
+.brief-composer-preview textarea {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #090d11;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 11.5px;
+  line-height: 1.6;
+  resize: vertical;
+}
+.brief-composer-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+
 @media (max-width: 760px) {
   .ai-config-modal,
   .prompt-ai-card { width: 96vw; }
@@ -2127,3 +2232,33 @@
   .prompt-skills-row { grid-template-columns: 1fr; }
   .prompt-skills-head { flex-direction: column; }
 }
+
+/* 画布 / 短剧轻量 AI 提示词入口 */
+.canvas-gen-prompt-tools { display: flex; align-items: center; gap: 6px; }
+.canvas-gen-ai-button { white-space: nowrap; font-size: 11px; }
+.canvas-gen-ai-suggestion,
+.drama-shot-ai-preview {
+  margin: 8px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel-deep);
+}
+.canvas-gen-ai-head,
+.drama-shot-ai-head { font-size: 11px; color: var(--faint); margin-bottom: 6px; }
+.canvas-gen-ai-suggestion pre,
+.drama-shot-ai-preview pre {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 11px;
+  line-height: 1.55;
+  font-family: var(--mono, monospace);
+  max-height: 190px;
+  overflow: auto;
+}
+.canvas-gen-ai-actions,
+.drama-shot-ai-actions { display: flex; gap: 6px; margin-top: 8px; }
+.drama-shot-ai-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.drama-shot-ai-row .mini-button { font-size: 11px; }
+.drama-shot-ai-error { color: var(--error); font-size: 11px; }

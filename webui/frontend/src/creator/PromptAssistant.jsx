@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "../shared/api.js";
 import { checkSkillVersion } from "../shared/skillVersion.js";
+import { requestPromptAssistant } from "../shared/promptAssistantClient.js";
+import { BriefComposer } from "./BriefComposer.jsx";
 
 const WORKFLOW_LABELS = {
   text: "文生视频",
@@ -177,6 +179,7 @@ export function PromptAssistant({
   const [skillIds, setSkillIds] = useState([]);
   const [availableSkills, setAvailableSkills] = useState([]);
   const [usedSkills, setUsedSkills] = useState([]);
+  const [composerOpen, setComposerOpen] = useState(false);
   const requestRef = useRef(0);
   const abortRef = useRef(null);
 
@@ -198,6 +201,7 @@ export function PromptAssistant({
     setError("");
     setSkillIds([]);
     setUsedSkills([]);
+    setComposerOpen(false);
     setLoading(false);
     requestRef.current += 1;
     abortRef.current?.abort();
@@ -235,8 +239,10 @@ export function PromptAssistant({
 
   if (!open) return null;
 
-  const run = async () => {
-    const source = mode === "optimize" ? String(currentPrompt || "").trim() : brief.trim();
+  const run = async (briefOverride) => {
+    const source = mode === "optimize"
+      ? String(currentPrompt || "").trim()
+      : String(briefOverride ?? brief).trim();
     if (!source) {
       setError(mode === "optimize" ? "当前提示词为空，请改用「一句话生成」。" : "请先写一句你想生成的画面或剧情。");
       return;
@@ -250,34 +256,18 @@ export function PromptAssistant({
     setError("");
     setResult("");
     try {
-      const response = await fetch("/api/prompt/assistant", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        signal: controller.signal,
-        body: JSON.stringify({
-          mode,
-          prompt: mode === "optimize" ? source : "",
-          instruction: mode === "optimize" ? instruction.trim() : source,
-          language,
-          workflow,
-          context,
-          ...(skillIds.length ? { skill_ids: skillIds } : {}),
-        }),
-      });
-      let payload = null;
-      try {
-        payload = await response.json();
-      } catch {
-        payload = null;
-      }
-      if (!response.ok) {
-        throw new Error(payload?.error || `AI 请求失败（HTTP ${response.status}）`);
-      }
+      const data = await requestPromptAssistant({
+        mode,
+        prompt: mode === "optimize" ? source : "",
+        instruction: mode === "optimize" ? instruction.trim() : source,
+        language,
+        workflow,
+        context,
+        ...(skillIds.length ? { skill_ids: skillIds } : {}),
+      }, { signal: controller.signal });
       if (requestRef.current !== requestId) return;
-      const prompt = String(payload?.prompt || "").trim();
-      if (!prompt) throw new Error("AI 返回了空提示词，请重试或更换模型。");
-      setResult(prompt);
-      setUsedSkills(Array.isArray(payload?.skills) ? payload.skills : []);
+      setResult(data.prompt);
+      setUsedSkills(data.skills);
       toast(mode === "optimize" ? "提示词优化完成。" : "提示词生成完成。", "success", 3200);
     } catch (requestError) {
       if (requestRef.current !== requestId) return;
@@ -385,6 +375,32 @@ export function PromptAssistant({
             </>
           ) : (
             <>
+              <div className="brief-composer-toggle">
+                <button
+                  type="button"
+                  className={composerOpen ? "active" : ""}
+                  onClick={() => setComposerOpen((previous) => !previous)}
+                  disabled={loading}
+                >
+                  {composerOpen ? "收起结构化 Brief 构造器" : "结构化 Brief 构造器"}
+                </button>
+                <span>点选画幅、时长、机位、光影等参数，离线组装结构化 brief</span>
+              </div>
+              {composerOpen ? (
+                <BriefComposer
+                  language={language}
+                  busy={loading}
+                  onUse={(text) => {
+                    setBrief(text);
+                    setComposerOpen(false);
+                  }}
+                  onGenerate={(text) => {
+                    setBrief(text);
+                    setComposerOpen(false);
+                    run(text);
+                  }}
+                />
+              ) : null}
               <label className="prompt-ai-field">
                 <span>一句话描述你想要的画面或剧情</span>
                 <textarea

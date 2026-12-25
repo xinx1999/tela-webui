@@ -3,6 +3,7 @@ import {
   api, postJson, toast, basename,
 } from "../shared/api.js";
 import { ConfirmDialog } from "../ui/ConfirmDialog.jsx";
+import { requestPromptAssistant } from "../shared/promptAssistantClient.js";
 import { DramaDetailPage } from "./DramaDetailPage.jsx";
 import { usePagination } from "../ui/Pagination.jsx";
 import { LibraryAssetPicker } from "../library/LibraryAssetPicker.jsx";
@@ -1279,6 +1280,44 @@ export function DramaStudio({
     });
   }, [setCurrentProject]);
 
+  // 只读写本镜手写 prompt，绝不把 composeShotPrompt 拼装后的完整提示词回传，
+  // 否则每优化一次就会重复累积角色/场景/风格/状态承接前缀。
+  const optimizeShotPrompt = useCallback(async (shotId, mode = "optimize") => {
+    const current = projectRef.current;
+    const shots = current?.shots || [];
+    const shotIndex = shots.findIndex((item) => item.id === shotId);
+    const shot = shotIndex >= 0 ? shots[shotIndex] : null;
+    if (!shot) throw new Error("找不到该镜头。");
+    const source = String(shot.prompt || "").trim();
+    if (!source) throw new Error("请先填写本镜描述或一句话创意。");
+    const characters = (current.characters || [])
+      .filter((item) => (shot.character_ids || []).includes(item.id))
+      .map((item) => item.name);
+    const scenes = (current.scenes || [])
+      .filter((item) => item.id === shot.scene_id)
+      .map((item) => item.name);
+    const data = await requestPromptAssistant({
+      mode,
+      prompt: mode === "optimize" ? shot.prompt : "",
+      instruction: mode === "generate" ? source : "",
+      language: "zh",
+      workflow: "text",
+      context: {
+        drama_shot_only: true,
+        shot_index: shotIndex + 1,
+        shot_total: shots.length,
+        seconds: shot.seconds,
+        drama_characters: characters,
+        drama_scenes: scenes,
+        style: current.style || "",
+        state_carry: current.state_carry || "",
+        prev_shot_prompt: shotIndex > 0 ? String(shots[shotIndex - 1].prompt || "").slice(-300) : "",
+        next_shot_prompt: shotIndex + 1 < shots.length ? String(shots[shotIndex + 1].prompt || "").slice(0, 300) : "",
+      },
+    });
+    return data.prompt;
+  }, []);
+
   const moveShot = useCallback((id, direction) => {
     const current = projectRef.current;
     if (!current) return;
@@ -2111,7 +2150,7 @@ export function DramaStudio({
   return (
     <div className="drama-page" ref={pageRef} onScroll={handlePageScroll}>
       <DramaDetailPage
-        {...{ activeSeries, activeTab, addShot, aiSplitScript, aiSplitting, applyBatchShotSeconds, applyVideoPreset, assetProgress, backToEpisodes, batchShotSeconds, busy, changePrecision, characterPager, clearRenderOutput, clearShotOutput, continueExtension, deleteAsset, deleteProject, deleteShot, dirty, extensionPager, generateAssetImage, jumpToShot, keyframing, modelLabel, models, moveShot, onOpenJob, openNewEpisodeDialog, preflight, previewKeyframes, project, projectRef, projects, readiness, redrawAllShots, refmods, renderCheck, renderShot, requestBatchDeleteShots, runBusy, runPreflight, saveError, saveProjectNow, saving, scenePager, selectedShotIds, seriesSyncError, setActiveTab, setAssetLibraryTarget, setAssetPreview, setBatchShotSeconds, setCurrentProject, setSelectedShotIds, setSettingsOpen, setShotFilter, setShotJumpValue, setShotSelectMode, settingsOpen, shotEntries, shotFilter, shotJumpValue, shotPager, shotSelectMode, shotStats, splitCount, splitScript, submitExtension, submitStoryboard, switchProject, toggleSelectCurrentPage, toggleSelectShot, totalFrames, updateAsset, updateExtension, updateScript, updateShot, updateSplitCount, updateStateCarry, uploadAssetImage, uploadExtensionSource }}
+        {...{ activeSeries, activeTab, addShot, aiSplitScript, aiSplitting, applyBatchShotSeconds, applyVideoPreset, assetProgress, backToEpisodes, batchShotSeconds, busy, changePrecision, characterPager, clearRenderOutput, clearShotOutput, continueExtension, deleteAsset, deleteProject, deleteShot, dirty, extensionPager, generateAssetImage, jumpToShot, keyframing, modelLabel, models, moveShot, onOpenJob, openNewEpisodeDialog, preflight, previewKeyframes, project, projectRef, projects, readiness, redrawAllShots, refmods, renderCheck, renderShot, requestBatchDeleteShots, runBusy, runPreflight, saveError, saveProjectNow, saving, scenePager, selectedShotIds, seriesSyncError, setActiveTab, setAssetLibraryTarget, setAssetPreview, setBatchShotSeconds, setCurrentProject, setSelectedShotIds, setSettingsOpen, setShotFilter, setShotJumpValue, setShotSelectMode, settingsOpen, shotEntries, shotFilter, shotJumpValue, shotPager, shotSelectMode, shotStats, splitCount, splitScript, submitExtension, submitStoryboard, switchProject, toggleSelectCurrentPage, toggleSelectShot, totalFrames, optimizeShotPrompt, updateAsset, updateExtension, updateScript, updateShot, updateSplitCount, updateStateCarry, uploadAssetImage, uploadExtensionSource }}
       />
       {assetPreview ? (
         <AssetPreviewModal preview={assetPreview} onClose={closeAssetPreview} />

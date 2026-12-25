@@ -1,0 +1,227 @@
+{
+  "version": "1.0.0",
+  "max_story_chars": 3000,
+  "groups": [
+    {
+      "id": "visual_tier",
+      "label_zh": "视觉档位",
+      "label_en": "Visual tier",
+      "options": [
+        { "value": "auto", "label_zh": "由导演代选", "label_en": "Auto" },
+        { "value": "live-action", "label_zh": "真人实拍（live-action）", "label_en": "Live-action" },
+        { "value": "3DCG", "label_zh": "3DCG 三维渲染（3DCG）", "label_en": "3DCG" },
+        { "value": "cel-shaded", "label_zh": "三渲二（cel-shaded）", "label_en": "Cel-shaded" }
+      ]
+    },
+    {
+      "id": "aspect",
+      "label_zh": "画幅",
+      "label_en": "Aspect ratio",
+      "options": [
+        { "value": "auto", "label_zh": "由导演代选", "label_en": "Auto" },
+        { "value": "9:16", "label_zh": "9:16 竖屏（9:16 vertical）", "label_en": "9:16 vertical" },
+        { "value": "16:9", "label_zh": "16:9 横屏（16:9 widescreen）", "label_en": "16:9 widescreen" },
+        { "value": "1:1", "label_zh": "1:1 方形（1:1 square）", "label_en": "1:1 square" }
+      ]
+    },
+    {
+      "id": "duration",
+      "label_zh": "时长",
+      "label_en": "Duration",
+      "options": [
+        { "value": "auto", "label_zh": "由导演代选", "label_en": "Auto" },
+        { "value": "4", "label_zh": "4 秒（4 seconds long）", "label_en": "4 seconds long" },
+        { "value": "5", "label_zh": "5 秒（5 seconds long）", "label_en": "5 seconds long" },
+        { "value": "6", "label_zh": "6 秒（6 seconds long）", "label_en": "6 seconds long" },
+        { "value": "8", "label_zh": "8 秒（8 seconds long）", "label_en": "8 seconds long" },
+        { "value": "10", "label_zh": "10 秒（10 seconds long）", "label_en": "10 seconds long" },
+        { "value": "15", "label_zh": "15 秒（15 seconds long）", "label_en": "15 seconds long" }
+      ]
+    },
+    {
+      "id": "shot_structure",
+      "label_zh": "镜头结构",
+      "label_en": "Shot structure",
+      "options": [
+        { "value": "auto", "label_zh": "由导演代选", "label_en": "Auto" },
+        { "value": "one_take", "label_zh": "一镜到底（one continuous unbroken take with no cuts）", "label_en": "One continuous unbroken take with no cuts" },
+        { "value": "two_shots", "label_zh": "两镜切换（2 shots with continuous timeline）", "label_en": "2 shots with a continuous timeline" },
+        { "value": "three_shots", "label_zh": "三镜切换（3 shots with continuous timeline）", "label_en": "3 shots with a continuous timeline" }
+      ]
+    },
+    {
+      "id": "camera",
+      "label_zh": "机位与运动",
+      "label_en": "Camera",
+      "options": [
+        { "value": "auto", "label_zh": "由导演代选", "label_en": "Auto" },
+        { "value": "static", "label_zh": "固定机位（static locked-off camera）", "label_en": "Static locked-off camera" },
+        { "value": "slow_push", "label_zh": "缓慢推近（slow push-in）", "label_en": "Slow push-in" },
+        { "value": "handheld", "label_zh": "手持跟拍（handheld camera）", "label_en": "Handheld camera" },
+        { "value": "tracking", "label_zh": "平移跟拍（smooth tracking shot）", "label_en": "Smooth tracking shot" },
+        { "value": "orbit", "label_zh": "环绕运镜（slow orbiting camera）", "label_en": "Slow orbiting camera" },
+        { "value": "crane", "label_zh": "升降摇臂（crane rise）", "label_en": "Crane rise" }
+      ]
+    },
+    {
+      "id": "framing",
+      "label_zh": "景别",
+      "label_en": "Framing",
+      "options": [
+        { "value": "auto", "label_zh": "由导演代选", "label_en": "Auto" },
+        { "value": "extreme_close_up", "label_zh": "特写（extreme close-up）", "label_en": "Extreme close-up" },
+        { "value": "close_up", "label_zh": "近景（close-up）", "label_en": "Close-up" },
+        { "value": "medium", "label_zh": "中景（medium shot）", "label_en": "Medium shot" },
+        { "value": "wide", "label_zh": "全景（wide shot）", "label_en": "Wide shot" }
+      ]
+    },
+    {
+      "id": "lighting",
+      "label_zh": "光影",
+      "label_en": "Lighting",
+      "options": [
+        { "value": "auto", "label_zh": "由导演代选", "label_en": "Auto" },
+        { "value": "soft_window", "label_zh": "柔和窗光（soft diffused window light）", "label_en": "Soft diffused window light" },
+        { "value": "backlit", "label_zh": "逆光胶片（backlit 35mm film look）", "label_en": "Backlit 35mm film look" },
+        { "value": "golden_hour", "label_zh": "黄金时刻（warm golden-hour light）", "label_en": "Warm golden-hour light" },
+        { "value": "neon_night", "label_zh": "霓虹夜景（neon night illumination）", "label_en": "Neon night illumination" },
+        { "value": "low_key", "label_zh": "低调布光（low-key chiaroscuro）", "label_en": "Low-key chiaroscuro" },
+        { "value": "high_key", "label_zh": "高调棚拍（high-key studio lighting）", "label_en": "High-key studio lighting" }
+      ]
+    },
+    {
+      "id": "style",
+      "label_zh": "影像风格",
+      "label_en": "Style",
+      "options": [
+        { "value": "auto", "label_zh": "由导演代选", "label_en": "Auto" },
+        { "value": "cinematic_realism", "label_zh": "电影写实（cinematic realism）", "label_en": "Cinematic realism" },
+        { "value": "documentary", "label_zh": "纪实感（documentary look）", "label_en": "Documentary look" },
+        { "value": "film_noir", "label_zh": "黑色电影（film noir）", "label_en": "Film noir" },
+        { "value": "commercial", "label_zh": "商业广告（polished commercial look）", "label_en": "Polished commercial look" },
+        { "value": "minimal", "label_zh": "极简克制（minimalist composition）", "label_en": "Minimalist composition" }
+      ]
+    },
+    {
+      "id": "color",
+      "label_zh": "色调",
+      "label_en": "Color grade",
+      "options": [
+        { "value": "auto", "label_zh": "由导演代选", "label_en": "Auto" },
+        { "value": "desaturated", "label_zh": "低饱和冷灰（desaturated slate tones）", "label_en": "Desaturated slate tones" },
+        { "value": "warm_amber", "label_zh": "暖琥珀（warm amber grade）", "label_en": "Warm amber grade" },
+        { "value": "cool_teal", "label_zh": "冷青蓝（cool teal grade）", "label_en": "Cool teal grade" },
+        { "value": "monochrome", "label_zh": "黑白高对比（high-contrast monochrome）", "label_en": "High-contrast monochrome" }
+      ]
+    },
+    {
+      "id": "mood",
+      "label_zh": "情绪基调",
+      "label_en": "Mood",
+      "options": [
+        { "value": "auto", "label_zh": "由导演代选", "label_en": "Auto" },
+        { "value": "calm", "label_zh": "安静平和（calm, contemplative）", "label_en": "Calm, contemplative" },
+        { "value": "tense", "label_zh": "紧张压迫（tense, suspenseful）", "label_en": "Tense, suspenseful" },
+        { "value": "melancholic", "label_zh": "淡淡怅惘（quietly melancholic）", "label_en": "Quietly melancholic" },
+        { "value": "warm", "label_zh": "温暖治愈（warm, intimate）", "label_en": "Warm, intimate" },
+        { "value": "epic", "label_zh": "宏大壮阔（epic scale）", "label_en": "Epic scale" }
+      ]
+    },
+    {
+      "id": "audio",
+      "label_zh": "配乐",
+      "label_en": "Music",
+      "options": [
+        { "value": "auto", "label_zh": "由导演代选", "label_en": "Auto" },
+        { "value": "N/A", "label_zh": "无配乐（N/A）", "label_en": "No music (N/A)" },
+        { "value": "ambient", "label_zh": "克制氛围音（subtle ambient score）", "label_en": "Subtle ambient score" },
+        { "value": "piano", "label_zh": "极简钢琴（minimal piano score）", "label_en": "Minimal piano score" },
+        { "value": "rhythm", "label_zh": "节奏驱动（driving rhythmic score）", "label_en": "Driving rhythmic score" }
+      ]
+    }
+  ],
+  "presets": [
+    {
+      "id": "cinematic",
+      "label_zh": "电影写实 · 默认",
+      "label_en": "Cinematic realism",
+      "selections": {
+        "visual_tier": "live-action",
+        "aspect": "16:9",
+        "duration": "15",
+        "shot_structure": "one_take",
+        "style": "cinematic_realism",
+        "audio": "N/A"
+      }
+    },
+    {
+      "id": "vertical_pov",
+      "label_zh": "竖屏手持第一人称",
+      "label_en": "Vertical handheld POV",
+      "selections": {
+        "visual_tier": "live-action",
+        "aspect": "9:16",
+        "duration": "15",
+        "shot_structure": "one_take",
+        "camera": "handheld",
+        "framing": "close_up",
+        "style": "documentary",
+        "audio": "N/A"
+      }
+    },
+    {
+      "id": "product_ad",
+      "label_zh": "商业产品广告",
+      "label_en": "Product commercial",
+      "selections": {
+        "visual_tier": "live-action",
+        "aspect": "16:9",
+        "duration": "5",
+        "shot_structure": "one_take",
+        "camera": "slow_push",
+        "framing": "close_up",
+        "lighting": "high_key",
+        "style": "commercial",
+        "audio": "ambient"
+      }
+    },
+    {
+      "id": "night_noir",
+      "label_zh": "霓虹夜色 · 黑色电影",
+      "label_en": "Neon noir",
+      "selections": {
+        "visual_tier": "live-action",
+        "aspect": "16:9",
+        "duration": "10",
+        "camera": "tracking",
+        "lighting": "neon_night",
+        "style": "film_noir",
+        "color": "cool_teal",
+        "mood": "tense",
+        "audio": "piano"
+      }
+    },
+    {
+      "id": "stylized_3d",
+      "label_zh": "三维风格化短片",
+      "label_en": "Stylized 3D",
+      "selections": {
+        "visual_tier": "3DCG",
+        "aspect": "16:9",
+        "duration": "8",
+        "camera": "orbit",
+        "lighting": "golden_hour",
+        "style": "minimal",
+        "mood": "warm",
+        "audio": "ambient"
+      }
+    },
+    {
+      "id": "random",
+      "label_zh": "随机组合",
+      "label_en": "Surprise me",
+      "random": true,
+      "selections": {}
+    }
+  ]
+}

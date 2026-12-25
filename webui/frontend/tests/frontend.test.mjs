@@ -17,6 +17,7 @@ import {
 import { comparePairForJob } from "../src/ui/comparePair.js";
 import { resolveQuickPreset } from "../src/shared/modelPresets.js";
 import { checkSkillVersion, readSkillVersion } from "../src/shared/skillVersion.js";
+import { extractMentionTokens, protectCanvasMentions } from "../src/shared/promptAssistantClient.js";
 import { resolveCanvasVideoPreset } from "../src/canvas/canvasPayload.js";
 import {
   formatExtraLoras,
@@ -615,4 +616,16 @@ test("skillVersion detects changes without warning on first load", () => {
   } finally {
     delete globalThis.localStorage;
   }
+});
+
+test("canvas mention tokens survive AI rewriting in original order", () => {
+  const original = "@图1 中的女孩在雨夜回头，参考 @文1 的灯光氛围。";
+  assert.deepEqual(extractMentionTokens(original), ["@图1", "@文1"]);
+  const rewritten = "@图1 女孩撑伞缓缓回头，@图2 霓虹映在积水里，@文1 冷暖对比的灯光氛围。";
+  const protectedText = protectCanvasMentions(original, rewritten);
+  assert.deepEqual(extractMentionTokens(protectedText), ["@图1", "@文1"]);
+  assert.ok(protectedText.indexOf("@图1") < protectedText.indexOf("@文1"));
+  assert.ok(protectedText.includes("女孩撑伞缓缓回头"));
+  assert.ok(protectedText.includes("冷暖对比的灯光氛围"));
+  assert.equal(protectCanvasMentions("雨夜女孩回头", "雨夜霓虹街头，女孩撑伞回头。"), "雨夜霓虹街头，女孩撑伞回头。");
 });
