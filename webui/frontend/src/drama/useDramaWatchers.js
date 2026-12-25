@@ -88,8 +88,20 @@ export function useDramaWatchers({
         `/api/drama/projects/${encodeURIComponent(watch.projectId)}`,
         next
       );
+      let landed = saved;
+      if (projectRef.current === next) {
+        // 服务端会剔除引用已删除作品/失效文件的参考图；把清理结果写回当前项目，
+        // 否则卡片会继续显示旧的「已就绪」徽标。
+        landed = {
+          ...next,
+          characters: Array.isArray(saved.characters) ? saved.characters : next.characters,
+          scenes: Array.isArray(saved.scenes) ? saved.scenes : next.scenes,
+        };
+        projectRef.current = landed;
+        setProject(landed);
+      }
       setProjects((previous) => previous.map((item) => (
-        item.id === saved.id ? saved : item
+        item.id === saved.id ? landed : item
       )));
       if (projectRef.current?.id === watch.projectId && revisionRef.current === revision) {
         setDirty(false);

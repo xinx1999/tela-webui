@@ -2707,6 +2707,49 @@ class App:
         self._drama_ids_cache = (key, set(ids))
         return set(ids)
 
+    def sanitize_drama_assets(self, payload: Any) -> Any:
+        """Drop character/scene reference images whose source job or file is gone.
+
+        Deleting a work from 作品库 already detaches its refs (``delete_job_with_links``),
+        but a browser tab that still holds the pre-delete project state writes the old
+        ``ref_path`` back on its next save/autosave (and re-syncs the shared series),
+        which made 角色库/场景库 show 「已就绪」 for a deleted image. Re-validate refs on
+        every drama save and read so stale clients cannot resurrect dead references.
+        """
+        if not isinstance(payload, dict):
+            return payload
+        with self.jobs.lock:
+            known_jobs = set(self.jobs.jobs.keys())
+        result = dict(payload)
+        for key in ("characters", "scenes"):
+            assets = payload.get(key)
+            if not isinstance(assets, list):
+                continue
+            cleaned: list[Any] = []
+            changed = False
+            for raw in assets:
+                if not isinstance(raw, dict):
+                    cleaned.append(raw)
+                    continue
+                item = dict(raw)
+                job_refs = [
+                    str(item.get(field) or "").strip()
+                    for field in ("generation_job_id", "source_job_id")
+                ]
+                ref_path = str(item.get("ref_path") or "").strip()
+                dead_job = any(job_id and job_id not in known_jobs for job_id in job_refs)
+                dead_file = bool(ref_path) and not Path(ref_path).is_file()
+                if dead_job or dead_file:
+                    changed = True
+                    for field in ("ref_path", "ref_url", "generation_job_id", "source_job_id"):
+                        if field in item:
+                            item[field] = ""
+                    item["status"] = "draft"
+                cleaned.append(item)
+            if changed:
+                result[key] = cleaned
+        return result
+
     def _job_origin_for_output(self, job: dict[str, Any]) -> str:
         """Origin lookup that also works on minimal App stand-ins used in tests."""
         provider = self._drama_job_ids if hasattr(self, "drama") else None

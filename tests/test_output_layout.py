@@ -218,6 +218,96 @@ class DramaAssetDetachTests(ClassifiedOutputTests):
         self.assertEqual(saved["render_queue"], [])
 
 
+    def test_stale_client_save_cannot_restore_deleted_job_ref(self) -> None:
+        """删除作品后，仍停留在旧状态的页面再次保存不能把失效参考图写回来。"""
+        job_id = "20261225-233217-0cc4c6"
+        drama_dir = origin_output_dir(self.output_root, JOB_ORIGIN_DRAMA)
+        drama_dir.mkdir(parents=True, exist_ok=True)
+        upload = self.root / "uploads" / "suwan-ref.jpg"
+        upload.parent.mkdir(parents=True, exist_ok=True)
+        upload.write_bytes(b"jpg")
+        valid_job_id = "20261225-233938-c9b8e9"
+        valid_output = drama_dir / f"asset-{valid_job_id}.png"
+        valid_output.write_bytes(b"png")
+        with self.app.jobs.lock:
+            self.app.jobs.jobs[valid_job_id] = {
+                "id": valid_job_id, "status": "completed", "output_path": str(valid_output),
+            }
+        payload = {
+            "title": "白夜微醺·第01集",
+            "characters": [
+                {  # 作品库已删除的任务：旧页面保存时仍带着 ready 引用
+                    "id": "char-luchen", "name": "陆沉", "description": "投资律师",
+                    "ref_path": str(drama_dir / f"asset-{job_id}.png"),
+                    "ref_url": f"/api/output/drama/asset-{job_id}.png",
+                    "generation_job_id": job_id, "source_job_id": job_id, "status": "ready",
+                },
+                {  # 已删除任务但走 source_job_id 的作品库采用图
+                    "id": "char-fuyubai", "name": "傅逾白", "status": "ready",
+                    "ref_path": str(drama_dir / "asset-gone.png"), "source_job_id": "20261225-gone",
+                },
+                {  # 上传图：无任务、文件存在，应保留
+                    "id": "char-suwan", "name": "苏晚", "status": "ready",
+                    "ref_path": str(upload), "ref_url": "/api/uploads/suwan-ref.jpg",
+                    "generation_job_id": "", "source_job_id": "",
+                },
+                {
+                    "id": "char-jiyan", "name": "季砚", "status": "ready",
+                    "ref_path": str(valid_output), "ref_url": f"/api/output/drama/{valid_output.name}",
+                    "generation_job_id": valid_job_id, "source_job_id": valid_job_id,
+                },
+                {  # 任务记录还在但文件已被删
+                    "id": "char-xielin", "name": "谢临", "status": "ready",
+                    "ref_path": str(drama_dir / "missing.png"),
+                    "generation_job_id": valid_job_id,
+                },
+            ],
+            "scenes": [
+                {
+                    "id": "scene-bedroom", "name": "二楼卧室", "status": "ready",
+                    "ref_path": str(drama_dir / "asset-gone-scene.png"),
+                    "generation_job_id": "20261225-gone-scene",
+                },
+            ],
+        }
+        cleaned = self.app.sanitize_drama_assets(payload)
+        by_id = {item["id"]: item for item in cleaned["characters"]}
+        for dead_id in ("char-luchen", "char-fuyubai", "char-xielin"):
+            asset = by_id[dead_id]
+            self.assertEqual(asset.get("ref_path", ""), "", dead_id)
+            self.assertEqual(asset.get("ref_url", ""), "", dead_id)
+            self.assertEqual(asset.get("generation_job_id", ""), "", dead_id)
+            self.assertEqual(asset.get("source_job_id", ""), "", dead_id)
+            self.assertEqual(asset["status"], "draft", dead_id)
+        self.assertEqual(by_id["char-luchen"]["description"], "投资律师")
+        self.assertEqual(by_id["char-suwan"]["ref_path"], str(upload))
+        self.assertEqual(by_id["char-suwan"]["status"], "ready")
+        self.assertEqual(by_id["char-jiyan"]["ref_path"], str(valid_output))
+        self.assertEqual(by_id["char-jiyan"]["status"], "ready")
+        scene = cleaned["scenes"][0]
+        self.assertEqual(scene["ref_path"], "")
+        self.assertEqual(scene["status"], "draft")
+        # 不改写调用方传入的原对象，便于调用方比对是否发生变化。
+        self.assertEqual(payload["characters"][0]["status"], "ready")
+
+    def test_stale_series_save_is_sanitized_too(self) -> None:
+        job_id = "20261225-233217-0cc4c6"
+        saved = self.app.drama_series.create(self.app.sanitize_drama_assets({
+            "id": "series-1", "title": "白夜微醺",
+            "characters": [{
+                "id": "char-luchen", "name": "陆沉", "status": "ready",
+                "ref_path": str(self.root / "output" / "drama" / f"asset-{job_id}.png"),
+                "ref_url": f"/api/output/drama/asset-{job_id}.png",
+                "generation_job_id": job_id,
+            }],
+        }))
+        char = saved["characters"][0]
+        self.assertEqual(char["ref_path"], "")
+        self.assertEqual(char["ref_url"], "")
+        self.assertEqual(char["generation_job_id"], "")
+        self.assertEqual(char["status"], "draft")
+
+
 class EpisodeQueueTests(unittest.TestCase):
     """Whole-episode jobs are submitted at once into the FIFO worker queue."""
 

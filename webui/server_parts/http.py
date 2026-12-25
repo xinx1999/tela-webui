@@ -840,18 +840,24 @@ class WebUIHandler(BaseHTTPRequestHandler):
         self._send_json(200, self.app.canvas.get(project_id))
 
     def _get_drama_projects(self, ctx: "_RequestContext") -> None:
-        self._send_json(200, {"projects": self.app.drama.list()})
+        self._send_json(200, {
+            "projects": [self.app.sanitize_drama_assets(item) for item in self.app.drama.list()],
+        })
 
     def _get_drama_series(self, ctx: "_RequestContext") -> None:
-        self._send_json(200, {"series": self.app.drama_series.list()})
+        self._send_json(200, {
+            "series": [self.app.sanitize_drama_assets(item) for item in self.app.drama_series.list()],
+        })
 
     def _get_drama_series_item(self, ctx: "_RequestContext") -> None:
         series_id = urllib.parse.unquote(ctx.match.group(1))
-        self._send_json(200, self.app.drama_series.get(series_id))
+        self._send_json(200, self.app.sanitize_drama_assets(
+            self.app.drama_series.get(series_id)
+        ))
 
     def _get_drama_project(self, ctx: "_RequestContext") -> None:
         project_id = urllib.parse.unquote(ctx.match.group(1))
-        self._send_json(200, self.app.drama.get(project_id))
+        self._send_json(200, self.app.sanitize_drama_assets(self.app.drama.get(project_id)))
 
     def _get_model_downloads(self, ctx: "_RequestContext") -> None:
         self._send_json(200, self.app.downloads.list())
@@ -1116,18 +1122,26 @@ class WebUIHandler(BaseHTTPRequestHandler):
         self._send_json(200, self.app.canvas.update(project_id, self._read_json()))
 
     def _post_drama_project_create(self, ctx: "_RequestContext") -> None:
-        self._send_json(201, self.app.drama.create(self._read_json()))
+        self._send_json(201, self.app.drama.create(
+            self.app.sanitize_drama_assets(self._read_json())
+        ))
 
     def _post_drama_series_create(self, ctx: "_RequestContext") -> None:
-        self._send_json(201, self.app.drama_series.create(self._read_json()))
+        self._send_json(201, self.app.drama_series.create(
+            self.app.sanitize_drama_assets(self._read_json())
+        ))
 
     def _post_drama_series_update(self, ctx: "_RequestContext") -> None:
         series_id = urllib.parse.unquote(ctx.match.group(1))
-        self._send_json(200, self.app.drama_series.update(series_id, self._read_json()))
+        self._send_json(200, self.app.drama_series.update(
+            series_id, self.app.sanitize_drama_assets(self._read_json())
+        ))
 
     def _post_drama_project_update(self, ctx: "_RequestContext") -> None:
         project_id = urllib.parse.unquote(ctx.match.group(1))
-        self._send_json(200, self.app.drama.update(project_id, self._read_json()))
+        self._send_json(200, self.app.drama.update(
+            project_id, self.app.sanitize_drama_assets(self._read_json())
+        ))
 
     def _post_job_cancel(self, ctx: "_RequestContext") -> None:
         self._drain_body()

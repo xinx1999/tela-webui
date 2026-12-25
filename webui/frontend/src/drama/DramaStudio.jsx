@@ -272,7 +272,13 @@ export function DramaStudio({
         item.id === saved.id ? saved : item
       )));
       if (projectRef.current?.id === saved.id && revisionRef.current === revision) {
-        const merged = { ...projectRef.current, updated_at: saved.updated_at };
+        // 服务端可能剔除了引用已删除作品/失效文件的参考图，采用落盘结果，避免界面继续显示「已就绪」。
+        const merged = {
+          ...projectRef.current,
+          updated_at: saved.updated_at,
+          characters: Array.isArray(saved.characters) ? saved.characters : projectRef.current.characters,
+          scenes: Array.isArray(saved.scenes) ? saved.scenes : projectRef.current.scenes,
+        };
         projectRef.current = merged;
         setProject(merged);
         setDirty(false);

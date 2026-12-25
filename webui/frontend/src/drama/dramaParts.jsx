@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import { useI18n } from "../i18n/i18n.jsx";
 import Thumb from "../ui/Thumb.jsx";
 import { alignFramesUp, normalizeMegapixels } from "../shared/api.js";
@@ -439,6 +439,7 @@ export function ScriptPanel({
   script, onChangeScript, onSplit, onAiSplit, aiSplitting, splitCount, onChangeSplitCount, onRenderAll, busy,
   onPreviewKeyframes, keyframing, stateCarry, onChangeStateCarry,
 }) {
+  const splitCountId = useId();
   return (
     <section>
       <header className="drama-section-head">
@@ -448,7 +449,7 @@ export function ScriptPanel({
           <p>粘贴完整剧本，或用分隔符（空行加 --- / ===）划分场次，一键拆成分镜；也可手动维护分镜台。</p>
         </div>
         <div className="drama-section-actions">
-          <label className="drama-wide-field inline-field" htmlFor="drama-field-1">
+          <label className="drama-wide-field inline-field" htmlFor={splitCountId}>
             <span>拆分为镜头数</span>
             <input
               type="number"
@@ -456,7 +457,7 @@ export function ScriptPanel({
               max="12"
               value={splitCount}
               onChange={(event) => onChangeSplitCount(Number(event.target.value) || 1)}
-             id="drama-field-1" />
+              id={splitCountId} />
           </label>
           <button type="button" className="mini-button accent-outline" onClick={onSplit} disabled={!script.trim()}>
             拆分为分镜
@@ -522,6 +523,7 @@ export function NamePromptDialog({
 }) {
   const { t } = useI18n();
   const inputRef = useRef(null);
+  const inheritId = useId();
   const trapRef = useFocusTrap(open, () => {
     if (!busy) onCancel?.();
   });
@@ -611,13 +613,13 @@ export function NamePromptDialog({
             <span className="drama-prompt-hint">名称会作为项目标题，创建后可随时修改。</span>
           </div>
           {inheritLabel ? (
-            <label className="drama-inherit-row" htmlFor="drama-field-2">
+            <label className="drama-inherit-row" htmlFor={inheritId}>
               <input
                 type="checkbox"
                 checked={inherit}
                 onChange={(event) => onInheritChange?.(event.target.checked)}
                 disabled={busy}
-               id="drama-field-2" />
+                id={inheritId} />
               <span>
                 <strong>继承上一集资产</strong>
                 <small>{inheritLabel}</small>
@@ -1038,6 +1040,7 @@ export function AssetCard({
   onSelectLibrary,
 }) {
   const { t } = useI18n();
+  const uploadInputId = useId();
   const isCharacter = kind === "character";
   const label = assetName(kind);
   const progressStatus = progress?.status || "";
@@ -1158,7 +1161,7 @@ export function AssetCard({
           </Select>
         ) : null}
         <div className="drama-asset-actions">
-          <label className={`mini-button${busy ? " disabled" : ""}`} htmlFor="drama-field-3">
+          <label className={`mini-button${busy ? " disabled" : ""}`} htmlFor={uploadInputId}>
             上传图片
             <input
               type="file"
@@ -1170,7 +1173,7 @@ export function AssetCard({
                 event.target.value = "";
                 if (file) onUpload(file);
               }}
-             id="drama-field-3" />
+              id={uploadInputId} />
           </label>
           <button
             type="button"
@@ -1261,6 +1264,10 @@ export function ShotCard({
   selectable = false, checked = false, onToggleSelect,
 }) {
   const shotStatus = effectiveShotStatus(shot);
+  const selectId = useId();
+  const secondsId = useId();
+  const chainId = useId();
+  const chipIdBase = useId();
   const [expanded, setExpanded] = useState(() => !String(shot.prompt || "").trim());
   const [aiState, setAiState] = useState({ busy: false, draft: "", error: "" });
   const runAi = async (mode) => {
@@ -1290,13 +1297,13 @@ export function ShotCard({
     >
       <header className="drama-shot-head">
         {selectable ? (
-          <label className="drama-shot-select" title={`选择镜头 ${index + 1}`} htmlFor="drama-field-4">
+          <label className="drama-shot-select" title={`选择镜头 ${index + 1}`} htmlFor={selectId}>
             <input
               type="checkbox"
               checked={checked}
               onChange={() => onToggleSelect?.()}
               aria-label={`选择镜头 ${index + 1}`}
-             id="drama-field-4" />
+              id={selectId} />
           </label>
         ) : null}
         <button
@@ -1459,7 +1466,7 @@ export function ShotCard({
       ) : null}
 
       <div className="drama-shot-meta">
-        <label htmlFor="drama-field-5">
+        <label htmlFor={secondsId}>
           <span>时长</span>
           <input
             type="number"
@@ -1468,16 +1475,16 @@ export function ShotCard({
             step="0.5"
             value={shot.seconds}
             onChange={(event) => onChange({ seconds: Number(event.target.value) || 0.2 })}
-           id="drama-field-5" />
+            id={secondsId} />
           <em>秒</em>
         </label>
-        <label className="drama-check" htmlFor="drama-field-6">
+        <label className="drama-check" htmlFor={chainId}>
           <input
             type="checkbox"
             checked={Boolean(shot.chain)}
             disabled={index === 0}
             onChange={(event) => onChange({ chain: event.target.checked })}
-           id="drama-field-6" />
+            id={chainId} />
           <span>{index === 0 ? "首镜独立起拍" : "承接上一镜尾帧"}</span>
         </label>
       </div>
@@ -1489,7 +1496,7 @@ export function ShotCard({
             {characters.length ? characters.map((character) => {
               const checked = (shot.character_ids || []).includes(character.id);
               return (
-                <label key={character.id} className={`drama-select-chip${checked ? " active" : ""}`} htmlFor="drama-field-7">
+                <label key={character.id} className={`drama-select-chip${checked ? " active" : ""}`} htmlFor={`${chipIdBase}-${character.id}`}>
                   <input
                     type="checkbox"
                     checked={checked}
@@ -1501,7 +1508,7 @@ export function ShotCard({
                           : current.filter((id) => id !== character.id),
                       });
                     }}
-                   id="drama-field-7" />
+                    id={`${chipIdBase}-${character.id}`} />
                   {character.ref_url ? <img src={character.ref_url} alt="" /> : <span>◉</span>}
                   {character.name}
                 </label>
@@ -1573,6 +1580,10 @@ export function ShotCard({
 export function ExtensionCard({
   extension, characters, scenes, busy, onUpdate, onUpload, onRender, onDelete, onContinue,
 }) {
+  const sourceInputId = useId();
+  const chipIdBase = useId();
+  const secondsId = useId();
+  const replaceInputId = useId();
   return (
     <article className="drama-extension-card">
       <header>
@@ -1589,7 +1600,7 @@ export function ExtensionCard({
         ) : extension.source_url ? (
           <video src={extension.source_url} controls preload="metadata" />
         ) : (
-          <label className="drama-extension-drop" htmlFor="drama-field-8">
+          <label className="drama-extension-drop" htmlFor={sourceInputId}>
             <strong>上传前续视频</strong>
             <span>MP4 / MOV / WEBM / MKV</span>
             <input
@@ -1602,7 +1613,7 @@ export function ExtensionCard({
                 event.target.value = "";
                 if (file) onUpload(file);
               }}
-             id="drama-field-8" />
+              id={sourceInputId} />
           </label>
         )}
       </div>
@@ -1628,7 +1639,7 @@ export function ExtensionCard({
             {characters.length ? characters.map((character) => {
               const checked = (extension.character_ids || []).includes(character.id);
               return (
-                <label key={character.id} className={`drama-select-chip${checked ? " active" : ""}`} htmlFor="drama-field-9">
+                <label key={character.id} className={`drama-select-chip${checked ? " active" : ""}`} htmlFor={`${chipIdBase}-${character.id}`}>
                   <input
                     type="checkbox"
                     checked={checked}
@@ -1640,7 +1651,7 @@ export function ExtensionCard({
                           : current.filter((id) => id !== character.id),
                       });
                     }}
-                   id="drama-field-9" />
+                    id={`${chipIdBase}-${character.id}`} />
                   {character.ref_url ? <img src={character.ref_url} alt="" /> : <span>◉</span>}
                   {character.name}
                 </label>
@@ -1662,7 +1673,7 @@ export function ExtensionCard({
       </div>
 
       <div className="drama-extension-meta">
-        <label htmlFor="drama-field-10">
+        <label htmlFor={secondsId}>
           <span>新增时长</span>
           <input
             type="number"
@@ -1671,14 +1682,14 @@ export function ExtensionCard({
             step="0.5"
             value={extension.seconds}
             onChange={(event) => onUpdate({ seconds: Number(event.target.value) || 2 })}
-           id="drama-field-10" />
+            id={secondsId} />
           <em>秒</em>
         </label>
         <span>默认锚定前 39 帧，保持人物、空间和声音连续</span>
       </div>
       <div className="drama-extension-actions">
         {extension.source_path ? (
-          <label className="mini-button" htmlFor="drama-field-11">
+          <label className="mini-button" htmlFor={replaceInputId}>
             更换源视频
             <input
               type="file"
@@ -1690,7 +1701,7 @@ export function ExtensionCard({
                 event.target.value = "";
                 if (file) onUpload(file);
               }}
-             id="drama-field-11" />
+              id={replaceInputId} />
           </label>
         ) : null}
         <button
