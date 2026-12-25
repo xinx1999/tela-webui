@@ -1308,7 +1308,7 @@ export default function App() {
       )}
       {modelsModalOpen && (
         <Suspense fallback={<ModalLoading label="正在加载模型下载…" />}>
-        <ModelDownloadModal open modelsDir={settings?.models_dir || ""}
+        <ModelDownloadModal open modelsDir={settings?.models_dir || ""} settings={settings}
           onClose={() => setModelsModalOpen(false)}
           onRefresh={() => refresh(true)} />
         </Suspense>

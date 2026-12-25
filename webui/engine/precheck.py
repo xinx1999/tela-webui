@@ -178,6 +178,151 @@ def _precheck_float(value: Any, default: float | None = None) -> float | None:
     except (TypeError, ValueError):
         return default
 
+
+_UPSCALER_MODEL_DIRS = ("upscale_models", "video_upscale_models", "upscalers", "diffusion_models")
+
+
+def _find_local_upscaler_files(models_dir: Path, family: str, variant: str = "") -> list[Path]:
+    found: list[Path] = []
+    for folder in _UPSCALER_MODEL_DIRS:
+        directory = models_dir / folder
+        if not directory.is_dir():
+            continue
+        try:
+            candidates = list(directory.rglob("*.safetensors"))
+        except OSError:
+            continue
+        for path in candidates:
+            low = path.name.lower()
+            if family not in low:
+                continue
+            if "vae" in low or "flash" in low:
+                continue
+            if variant and variant not in low:
+                continue
+            found.append(path)
+    return found
+
+
+def _local_upscaler_vae_exists(models_dir: Path, family: str, variant: str = "") -> bool:
+    directory = models_dir / "vae"
+    if not directory.is_dir():
+        return False
+    try:
+        for path in directory.rglob("*.safetensors"):
+            low = path.name.lower()
+            if "vae" not in low:
+                continue
+            if family == "relayvsr" and "flash" in low and (not variant or variant in low):
+                return True
+            if family == "seedvr2" and ("ema" in low or "seedvr" in low):
+                return True
+    except OSError:
+        pass
+    return False
+
+
+def _local_relay_x2_available(models_dir: Path) -> bool:
+    return bool(
+        _find_local_upscaler_files(models_dir, "relayvsr", "x2")
+        and _local_upscaler_vae_exists(models_dir, "relayvsr", "x2")
+    )
+
+
+def _upscaler_issues(
+    upscaler_raw: str,
+    scale_raw: Any,
+    models_dir: Path,
+    *,
+    wrap_chained: dict[str, Any] | None = None,
+) -> list[tuple[str, str, dict[str, Any] | None, str]]:
+    """返回 (code, message, fix_patch, fix_label)。
+
+    wrap_chained 非空时，修复补丁包进 chained_upscale 对象（用于两阶段超分）。
+    """
+    def wrap(patch: dict[str, Any] | None) -> dict[str, Any] | None:
+        if not patch:
+            return None
+        if wrap_chained is None:
+            return patch
+        return {"chained_upscale": {**wrap_chained, **patch}}
+
+    raw = str(upscaler_raw or "").strip()
+    if not raw:
+        return []
+    base = _split_model_spec(raw)[0].strip()
+    low_base = base.lower()
+    family = _upscaler_family(raw)
+    scale_text = str(scale_raw if scale_raw not in (None, "") else "").strip()
+    suffix = _split_model_spec(raw)[1]
+    if not scale_text and suffix:
+        match = re.search(r"(?:^|[:])x(\d+(?:\.\d+)?)(?=:|$)", ":" + suffix, re.I)
+        if match:
+            scale_text = match.group(1)
+
+    if family == "relayvsr":
+        if low_base in {"relayvsr-x4", "relayvsr_x4"} or re.search(r"x4", low_base):
+            model_factor = "4"
+        else:
+            model_factor = "2"
+        issues: list[tuple[str, str, dict[str, Any] | None, str]] = []
+        if scale_text and scale_text not in {"2", "4"}:
+            issues.append((
+                "upscaler_scale_invalid",
+                f"RelayVSR 只提供 x2 / x4 权重，不支持 x{scale_text} 倍率。",
+                wrap({"scale": model_factor}),
+                f"改为 x{model_factor}",
+            ))
+        elif scale_text in {"2", "4"} and scale_text != model_factor:
+            issues.append((
+                "upscaler_scale_mismatch",
+                f"当前超分模型匹配 x{model_factor} 权重，不支持按 x{scale_text} 放大"
+                f"（`relayvsr` 别名固定找 x2 权重，引擎会报倍率与权重不符）。",
+                wrap({"scale": model_factor}),
+                f"改为 x{model_factor}",
+            ))
+        weights = _find_local_upscaler_files(models_dir, "relayvsr", f"x{model_factor}")
+        if not weights:
+            relay_fix = {"upscaler": "relayvsr", "scale": "2"} if _local_relay_x2_available(models_dir) else None
+            issues.append((
+                "upscaler_weights_missing",
+                f"本机模型目录未找到 RelayVSR x{model_factor} 权重（Tela 不会自动下载超分权重）。"
+                + ("可切换回已安装的 RelayVSR x2。" if relay_fix else "请先下载对应权重文件。"),
+                wrap(relay_fix),
+                "改用已安装的 RelayVSR x2" if relay_fix else "",
+            ))
+        elif not _local_upscaler_vae_exists(models_dir, "relayvsr", f"x{model_factor}"):
+            issues.append((
+                "upscaler_vae_missing",
+                f"缺少 RelayVSR x{model_factor} 配套的 Flash VAE（应放在 vae/ 目录，文件名形如 relayvsr_flash_vae_x{model_factor}_fp32.safetensors）。",
+                None,
+                "",
+            ))
+        return issues
+
+    if family == "seedvr2":
+        variant = "7b" if ("7b" in low_base or low_base == "seedvr2-7b-sharp") else "3b"
+        label_3b = variant.upper()
+        issues = []
+        if not _find_local_upscaler_files(models_dir, "seedvr2", variant):
+            relay_fix = {"upscaler": "relayvsr", "scale": "2"} if _local_relay_x2_available(models_dir) else None
+            issues.append((
+                "upscaler_weights_missing",
+                f"本机未找到 SeedVR2 {label_3b} 权重（引擎只查找本地文件，不会自动下载）。"
+                + ("可改用本机已安装的 RelayVSR x2。" if relay_fix else "请先安装 SeedVR2 权重或改用 RelayVSR。"),
+                wrap(relay_fix),
+                "改用已安装的 RelayVSR x2" if relay_fix else "",
+            ))
+        elif not _local_upscaler_vae_exists(models_dir, "seedvr2"):
+            issues.append((
+                "upscaler_vae_missing",
+                "缺少 SeedVR2 配套的 EMA VAE（seedvr2_ema_vae_fp16.safetensors，放在 vae/ 目录）。",
+                None,
+                "",
+            ))
+        return issues
+    return []
+
 def _precheck_clean(value: Any) -> str:
     text = str(value or "").strip()
     return "" if text.lower() in {"off", "none"} else text
@@ -423,6 +568,10 @@ def precheck_render_payload(
         add("error", "guidance_window_mutex",
             "分窗（长视频分窗 / --window-frames）模式不支持组合引导与 SLG（引擎会直接拒绝）。",
             "关闭分窗不支持的" + "、".join(names), patch)
+    if windowed_mode and dwd_adapter:
+        add("error", "dwd_window_mutex",
+            "长视频分窗（--window-frames）不支持 pi-H3 DWD 适配器，引擎会拒绝执行；请关闭分窗或关闭 DWD。",
+            "关闭 DWD 适配器", {"dwd_adapter": ""})
 
     spectral_raw_pre = str(payload.get("spectral") or "").strip().lower()
     spectral_active_pre = spectral_raw_pre not in {"", "off", "auto"}
@@ -745,6 +894,13 @@ def precheck_render_payload(
                 chained_config = None
             else:
                 chained_config = chained_upscale
+            for code, message, fix_patch, fix_label in _upscaler_issues(
+                chained_upscaler_raw,
+                raw_chained.get("scale"),
+                Path(settings["models_dir"]),
+                wrap_chained=raw_chained,
+            ):
+                add("error", f"chained_{code}", message, fix_label, fix_patch)
             if chained_config and isinstance(capabilities, dict) and capabilities.get("probed") and not supports_flag(capabilities, "--upscaler"):
                 add("error", "chained_upscale_unsupported",
                     "当前 Tela 不支持 --upscaler，无法执行第二阶段超分；请升级 Tela 或关闭两阶段超分。",
@@ -764,6 +920,49 @@ def precheck_render_payload(
     elif isinstance(raw_chained, dict):
         # Keep the rest of the chained config when enabling from a warning fix.
         pass
+
+    # --- Image VAE family match / duplicate LoRA / low-step no-LoRA guards ---
+    image_vae_raw = str(payload.get("image_vae") or "").strip()
+    if (
+        mode == "image"
+        and not is_ideogram
+        and image_vae_raw
+        and re.search(r"flux2[-_]vae|flux_2[-_]vae", Path(image_vae_raw).name, re.I)
+    ):
+        add(
+            "error", "h3_image_wrong_vae",
+            "H3-Image 主模型不能使用 Flux.2 VAE（属于 Ideogram 专用），否则会在最后解码 PNG 时失败。",
+            "改为自动匹配 H3 图像 VAE", {"image_vae": ""},
+        )
+
+    primary_lora_names = {
+        Path(str(item.get("path") or "")).name.lower()
+        for item in (payload.get("loras") or [])
+        if isinstance(item, dict) and item.get("path")
+    }
+    lora2_raw = str(payload.get("lora2") or "").strip()
+    if lora2_raw and Path(lora2_raw).name.lower() in primary_lora_names:
+        add(
+            "warning", "duplicate_lora2",
+            f"附加 LoRA 2（{Path(lora2_raw).name}）与上方已勾选的 LoRA 重复，提交时会被去重忽略（填写的附加强度也不会生效）。",
+            "清空附加 LoRA 2", {"lora2": "", "lora2_strength": ""},
+        )
+    raw_extra = payload.get("extra_loras")
+    if isinstance(raw_extra, list) and raw_extra and primary_lora_names:
+        kept_extra = []
+        dropped_names = []
+        for entry in raw_extra:
+            fname = str(entry.get("file") or entry.get("path") or "") if isinstance(entry, dict) else str(entry)
+            if Path(fname.split(":")[0]).name.lower() in primary_lora_names:
+                dropped_names.append(Path(fname.split(":")[0]).name)
+            else:
+                kept_extra.append(entry)
+        if dropped_names:
+            add(
+                "warning", "duplicate_extra_loras",
+                f"额外 LoRA 与主 LoRA 重复将被忽略：{'、'.join(dropped_names)}。",
+                "移除重复项", {"extra_loras": kept_extra},
+            )
 
     # --- Fixable warnings ---
     if (
@@ -836,6 +1035,10 @@ def precheck_upscale_payload(
             )
         except ApiError as error:
             add("error", "upscale_model_invalid", error.message)
+        for code, message, fix_patch, fix_label in _upscaler_issues(
+            upscaler_raw, payload.get("scale"), Path(settings["models_dir"])
+        ):
+            add("error", code, message, fix_label, fix_patch)
         if isinstance(capabilities, dict) and capabilities.get("probed") and not supports_flag(capabilities, "--upscaler"):
             add("error", "upscale_unsupported",
                 "当前 Tela 不支持 --upscaler，无法执行独立超分；请升级 Tela。")

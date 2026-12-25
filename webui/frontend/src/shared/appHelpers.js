@@ -258,6 +258,7 @@ export const FIX_PATCH_FIELD_MAP = {
   sampler: "sampler", audio: "audio", spark: "spark", frames: "frames",
   guidance: "guidance", slg: "slg", spectral: "spectral",
   latent_upscaler: "latentUpscaler", upscaler: "upscaler",
+  scale: "upscaleScale", lora2: "lora2", lora2_strength: "lora2Strength",
   latent_upscaler_mode: "latentUpscalerMode",
   latent_upscaler_s1: "latentUpscalerS1", latent_upscaler_s2: "latentUpscalerS2",
   latent_upscaler_split_sigma: "latentUpscalerSplitSigma",

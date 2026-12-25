@@ -2458,6 +2458,11 @@ def _align_h3_dit_quant(
     elif "int4" in name or "w4a4" in name:
         required = "w4a8"
         allowed = {"w4a8", "w4a4"}
+    elif "int8" in name and "ideogram" not in name:
+        # H3 INT8 主模型（含 Singularity / convrot）不能套用残留的 w4a8/w4a4/nvfp4 参数；
+        # Ideogram 由 _ideogram_quant_filter 单独处理。
+        required = "int8"
+        allowed = {"int8", "bf16"}
     else:
         return quants, ""
     aligned: list[str] = []

@@ -23,6 +23,8 @@ def tela_environment(settings: dict[str, Any]) -> dict[str, str]:
     environment = os.environ.copy()
     environment["TELA_MODELS"] = settings["models_dir"]
     environment["TELA_OUTPUT_DIR"] = settings["output_dir"]
+    if settings.get("hf_endpoint"):
+        environment["HF_ENDPOINT"] = str(settings["hf_endpoint"])
     environment["TELA_PREVIEW_PROTO"] = "off"
     environment["NO_COLOR"] = "1"
     if settings.get("vram_budget"):

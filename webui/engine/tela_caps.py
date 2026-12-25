@@ -21,6 +21,27 @@ _VERSION_CORE_RE = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 # not enumerate them. Gate these by their semantic version rule instead.
 FAMILY_OPTION_FLAGS: frozenset[str] = frozenset({"--snapback", "--vae"})
 
+# Tela 0.5.26 H3 族选项在引擎参数表注册并可用，但未写入通用 `render --help` 文本
+# （已用 tela 0.5.26 二进制逐个传非法值实测确认）。按最低版本放行，避免被 --help 漏判。
+UNENUMERATED_OPTION_MIN_VERSION: dict[str, str] = {
+    "--decode": "0.5.26",
+    "--resume-step": "0.5.26",
+    "--video-vae": "0.5.26",
+    "--video-vae-decode": "0.5.26",
+    "--audio-vae": "0.5.26",
+    "--reuse": "0.5.26",
+    "--reuse-blocks": "0.5.26",
+    "--reuse-anchor": "0.5.26",
+    "--reuse-schedule": "0.5.26",
+    "--step-cache-thresh": "0.5.26",
+    "--step-cache-alpha": "0.5.26",
+    "--spark-tau": "0.5.26",
+    "--spark-warmup": "0.5.26",
+    "--spark-min-rows": "0.5.26",
+    "--spark-topk": "0.5.26",
+    "--guides": "0.5.26",
+}
+
 # Semantic capability rules: capability name -> (min tela version, required flags).
 # Versions come from sfumato-ai/tela release notes; capabilities whose version
 # is not recorded use `None` and fall back to flag probing only.
@@ -306,14 +327,21 @@ def derive_capabilities(
     version_text = doctor_version or str(result.get("version") or "").strip()
     version_tuple = parse_version(version_text)
 
+    def _flag_present(flag: str) -> bool:
+        fl = str(flag).lower()
+        if fl in flags or fl in FAMILY_OPTION_FLAGS:
+            return True
+        if fl in UNENUMERATED_OPTION_MIN_VERSION:
+            return version_tuple is not None and version_at_least(
+                version_tuple, UNENUMERATED_OPTION_MIN_VERSION[fl]
+            )
+        return False
+
     semantic: dict[str, bool] = {}
     evidence: dict[str, str] = {}
     for name, (min_version, required_flags) in SEMANTIC_CAPABILITY_RULES.items():
         version_ok = version_at_least(version_tuple, min_version)
-        flag_ok = all(
-            flag in flags or flag in FAMILY_OPTION_FLAGS
-            for flag in required_flags
-        )
+        flag_ok = all(_flag_present(flag) for flag in required_flags)
         if probed and min_version:
             semantic[name] = bool(version_ok and flag_ok)
             evidence[name] = "version+cli"
@@ -364,6 +392,10 @@ def supports_flag(capabilities: dict[str, Any] | None, flag: str) -> bool:
                 if min_version and lowered in required_flags:
                     return version_at_least(version, min_version)
             return True
+        if lowered in UNENUMERATED_OPTION_MIN_VERSION:
+            return version is not None and version_at_least(
+                version, UNENUMERATED_OPTION_MIN_VERSION[lowered]
+            )
         return False
     if version is not None:
         for min_version, required_flags in SEMANTIC_CAPABILITY_RULES.values():

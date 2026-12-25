@@ -1158,8 +1158,8 @@ def _build_structural_warnings(
     structural_warnings: list[str] = []
     if dit_quant_aligned:
         structural_warnings.append(
-            f"主模型是预量化 {Path(checkpoint).name}，已将不匹配的 dit 量化自动纠正为 "
-            f"dit={dit_quant_aligned}。"
+            f"主模型 {Path(checkpoint).name} 的 dit 量化已自动纠正为 "
+            f"dit={dit_quant_aligned}（匹配当前主模型精度）。"
         )
     if text_quant_aligned:
         structural_warnings.append(

@@ -242,28 +242,27 @@ function TelaPullEntry({ settings, onOpen }) {
   const [summary, setSummary] = useState(null);
   useEffect(() => {
     let alive = true;
-    api("/api/tela-pull")
+    api("/api/model-requirements")
       .then((data) => {
         if (!alive) return;
-        const running = data.status?.status === "running";
-        setSummary(running ? { running: true } : { count: data.recipes?.length || 0 });
+        setSummary({ installed: data.installed || 0, total: data.total || 0 });
       })
       .catch(() => { if (alive) setSummary({ error: true }); });
     return () => { alive = false; };
   }, []);
   let summaryText = "";
-  if (summary?.running) summaryText = t("下载进行中…");
-  else if (summary && typeof summary.count === "number") summaryText = t("{n} 个官方配方可用", { n: summary.count });
-  else if (summary?.error) summaryText = t("点击打开模型下载");
+  if (summary && typeof summary.installed === "number") {
+    summaryText = t("已安装 {a} / {b}", { a: summary.installed, b: summary.total });
+  } else if (summary?.error) summaryText = t("点击打开模型下载");
 
   return (
     <div className="settings-field">
       <label>{t("模型下载与管理")}</label>
       <button type="button" className="button model-download-open" onClick={onOpen}>
-        {t("打开模型弹窗 · 要下哪些 / 本地有哪些 / 项目要用哪些")}
+        {t("打开模型管理 · 一键补齐缺失模型")}
       </button>
       <small>
-        {t("从官方配方下载模型、核对本地已有文件与项目依赖；仅提供 INT8 / INT4 / 20g 档位，已隐藏 40g 大模型。")}
+        {t("列出项目需要的模型文件：已有的标记已安装，缺失的可单独下载或一键全部补齐。")}
         {summaryText ? ` ${summaryText}` : ""}
       </small>
     </div>

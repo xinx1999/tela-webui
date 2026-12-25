@@ -190,6 +190,15 @@ class TelaCapabilitiesTests(unittest.TestCase):
             supports_flag({"probed": False, "flags": [], "version": "0.5.25"}, "--guidance")
         )
         self.assertFalse(supports_flag({"probed": True, "flags": ["--crf"]}, "--guidance"))
+        # Tela 0.5.26 中已注册但未出现在 --help 里的 H3 族参数：已知版本 >=0.5.26 放行，未知版本与旧版拒绝
+        self.assertTrue(supports_flag({"probed": True, "version": "0.5.26", "flags": ["--crf"]}, "--decode"))
+        self.assertTrue(supports_flag({"probed": True, "version": "0.5.26", "flags": ["--crf"]}, "--resume-step"))
+        self.assertFalse(supports_flag({"probed": True, "version": "0.5.25", "flags": ["--crf"]}, "--decode"))
+        self.assertFalse(supports_flag({"probed": True, "version": "", "flags": ["--crf"]}, "--decode"))
+        derived = derive_capabilities({"probed": True, "version": "0.5.26", "flags": ["--crf"]}, {})
+        self.assertTrue(derived["semantic"]["resume_step"])
+        self.assertTrue(derived["semantic"]["spark_topk"])
+        self.assertTrue(supports_flag(derived, "--video-vae-decode"))
         self.assertTrue(supports_capability({"semantic": {"guidance": False}}, "guidance") is False)
         self.assertTrue(supports_capability({"semantic": {"guidance": True}}, "guidance"))
 
@@ -297,28 +306,220 @@ class TelaPullTests(unittest.TestCase):
         plan = tela_pull.plan_pull(recipe, "off", cc=89, quant={"dit": "bf16"})
         self.assertEqual(plan[0]["format"], "int8")  # 即便 quant 指定 bf16 也回落
 
+    @staticmethod
+    def _valid_safetensors(size: int) -> bytes:
+        """构造一个大小精确、头部合法的 safetensors 文件，用于完整性测试。"""
+        import struct
+        header = json.dumps(
+            {"__metadata__": {}, "w": {"dtype": "F32", "shape": [1], "data_offsets": [0, 4]}},
+            separators=(",", ":"),
+        ).encode("utf-8")
+        payload = b"\0" * 4
+        padding = size - 8 - len(header) - len(payload)
+        if padding < 0:
+            raise ValueError("size too small")
+        header += b" " * padding
+        return struct.pack("<Q", len(header)) + header + payload
+
     def test_recipe_component_purpose_and_local_status(self) -> None:
-        """每个组件带用途说明，本地已有文件被标记 installed。"""
+        """每个组件带用途说明，完整且体积匹配的本地文件被标记 installed。"""
         models = self.root / "models"
         (models / "diffusion_models").mkdir(parents=True)
-        (models / "diffusion_models" / "a.safetensors").write_bytes(b"weights")
+        (models / "diffusion_models" / "a.safetensors").write_bytes(self._valid_safetensors(100))
         info = tela_pull.list_recipes(str(self.exe), models_dir=str(models))
         comp = info["recipes"][0]["components"][0]
         self.assertIn("主模型", comp["purpose"])
         self.assertTrue(comp["variants"][0]["installed"])
         self.assertFalse(comp["variants"][1]["installed"])
+        # 半下载/截断文件不能算已安装
+        (models / "diffusion_models" / "a.safetensors").write_bytes(b"weights")
+        comp = tela_pull.list_recipes(str(self.exe), models_dir=str(models))["recipes"][0]["components"][0]
+        self.assertFalse(comp["variants"][0]["installed"])
+
+    def test_blackwell_auto_uses_low_vram_pack(self) -> None:
+        """RTX 50 系（cc=120）自动档应沿用 w4a8，不回落到大体积 int8。"""
+        recipe = tela_pull.list_recipes(str(self.exe))["recipes"][0]
+        plan = tela_pull.plan_pull(recipe, "auto", cc=120)
+        self.assertEqual(plan[0]["format"], "w4a8")
+        self.assertEqual(recipe["components"][0]["auto"]["blackwell"], "w4a8")
 
     def test_scan_local_and_project_status(self) -> None:
-        """本地文件按角色归类，项目模型按文件名匹配安装状态。"""
+        """本地文件按角色归类，项目模型按目录+文件名+完整性判定安装状态。"""
         models = self.root / "models"
         (models / "text_encoders").mkdir(parents=True)
         (models / "text_encoders" / "qwen3vl_32b_minimax_h3_int8.safetensors").write_bytes(b"x")
         local = tela_pull.scan_local_models(str(models))
         self.assertEqual(len(local), 1)
         self.assertEqual(local[0]["role"], "文本编码器")
+        self.assertFalse(local[0]["valid"])
         project = tela_pull.project_model_status(local)
         self.assertTrue(any(item["key"] == "h3-fl2va-int8" and not item["installed"] for item in project))
+        self.assertTrue(any(item["key"] == "text-32b-int8" and item["incomplete"] and not item["installed"] for item in project))
         self.assertTrue(all(item["purpose"] and item["source"] for item in project))
+
+    def test_project_status_does_not_confuse_int4_or_lora_with_int8_dit(self) -> None:
+        """INT4 主模型、8 步 LoRA、RelayVSR 的 lightx2v 不能误报成 INT8 主模型或 turbo LoRA。"""
+        local = [
+            {"name": "minimax-h3-fl2va-int4.safetensors", "relative": "diffusion_models/minimax-h3-fl2va-int4.safetensors", "valid": True},
+            {"name": "minimax_h3_fl2v_turbo_8step_v1.0_768p_comfyui_bf16.safetensors", "relative": "loras/minimax_h3_fl2v_turbo_8step_v1.0_768p_comfyui_bf16.safetensors", "valid": True},
+            {"name": "relayvsr_x2_lightx2v_int8_convrot.safetensors", "relative": "upscale_models/relayvsr_x2_lightx2v_int8_convrot.safetensors", "valid": True},
+            {"name": "minimax_h3_image_pruned_int8_convrot.safetensors", "relative": "diffusion_models/minimax_h3_image_pruned_int8_convrot.safetensors", "valid": False},
+        ]
+        status = {item["key"]: item for item in tela_pull.project_model_status(local)}
+        self.assertFalse(status["h3-fl2va-int8"]["installed"])
+        self.assertTrue(status["h3-fl2va-int4"]["installed"])
+        self.assertTrue(status["turbo-lora"]["installed"])
+        self.assertTrue(status["upscaler"]["installed"])
+        self.assertEqual(status["upscaler"]["missing_companions"], ["RelayVSR x2 Flash VAE"])
+        # 配齐 x2 的 Flash VAE 后不再要求未安装的 x4 配套 VAE
+        local_with_vae = [*local, {
+            "name": "relayvsr_flash_vae_x2_fp32.safetensors",
+            "relative": "vae/relayvsr_flash_vae_x2_fp32.safetensors",
+            "valid": True,
+        }]
+        status2 = {item["key"]: item for item in tela_pull.project_model_status(local_with_vae)}
+        self.assertEqual(status2["upscaler"]["missing_companions"], [])
+        self.assertFalse(status["h3-image-int8"]["installed"])
+        self.assertTrue(status["h3-image-int8"]["incomplete"])
+
+    def test_required_files_status_uses_hf_mirror_and_reports_download_job(self) -> None:
+        """单页清单按真实大小+头部判定已安装，并关联 ModelDownloadManager 任务状态。"""
+        from webui.models.model_downloads import ModelDownloadManager
+
+        models = self.root / "models"
+        settings = MemorySettings({"models_dir": str(models), "hf_endpoint": "https://hf-mirror.com/"})
+        mgr = ModelDownloadManager(settings, self.root / "downloads.json")
+        try:
+            status = tela_pull.required_files_status(settings.snapshot(), mgr)
+            self.assertTrue(status["ok"])
+            self.assertEqual(status["installed"], 0)
+            self.assertEqual(status["total"], len(tela_pull.PROJECT_FILE_REQUIREMENTS))
+            self.assertEqual(status["remaining_bytes"], sum(i["size"] for i in status["items"]))
+            self.assertTrue(all(i["url"].startswith("https://hf-mirror.com/") for i in status["items"]))
+
+            entry = tela_pull.PROJECT_FILE_REQUIREMENTS[0]
+            # 残缺同名文件不算已安装
+            bad = models / entry["dest"]
+            bad.parent.mkdir(parents=True, exist_ok=True)
+            bad.write_bytes(b"broken")
+            status = tela_pull.required_files_status(settings.snapshot(), mgr)
+            self.assertFalse(status["items"][0]["installed"])
+
+            # resume_existing=True 会把残缺目标挪进 .part 以便续传
+            with patch.object(mgr, "_run", return_value=None):
+                job = mgr.start({
+                    "category": entry["category"],
+                    "url": "https://hf-mirror.com/x/y/resolve/main/z.safetensors",
+                    "filename": bad.name,
+                    "expected_bytes": entry["size"],
+                    "resume_existing": True,
+                })
+                self.assertFalse(bad.exists())
+                self.assertTrue(Path(job["part_path"]).is_file())
+                mgr.cancel(job["id"])
+                after = mgr.list()["downloads"]
+                target_job = [j for j in after if j["id"] == job["id"]][0]
+                self.assertEqual(target_job["status"], "canceled")
+        finally:
+            mgr.shutdown()
+
+    def test_optional_catalog_and_single_vs_all_download_scope(self) -> None:
+        """可选清单单独返回并可按 key 下载；一键全部下载只下必需缺失项，不带可选扩展。"""
+        import types
+        from webui.server import App
+
+        models = self.root / "models_opt"
+        models.mkdir(parents=True)
+        calls = []
+
+        class FakeDownloads:
+            def list(self):
+                return {"downloads": []}
+
+            def start(self, payload):
+                calls.append(payload)
+                return {"id": "j1", **payload}
+
+        fake = types.SimpleNamespace(
+            settings=MemorySettings({"models_dir": str(models), "hf_endpoint": "https://hf-mirror.com"}),
+            downloads=FakeDownloads(),
+        )
+        fake.model_requirements_info = lambda: tela_pull.required_files_status(
+            fake.settings.snapshot(), fake.downloads
+        )
+
+        status = fake.model_requirements_info()
+        self.assertEqual(len(status["optional"]), len(tela_pull.EXTRA_FILE_REQUIREMENTS))
+        # 全部未装时，一键全下只下必需清单数量，不含可选 9 项
+        res_all = App.start_required_models(fake, None)
+        self.assertEqual(res_all["count"], len(tela_pull.PROJECT_FILE_REQUIREMENTS))
+        self.assertEqual(len(calls), len(tela_pull.PROJECT_FILE_REQUIREMENTS))
+
+        calls.clear()
+        opt_key = status["optional"][0]["key"]
+        App.start_required_models(fake, [opt_key])
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]["url"], status["optional"][0]["url"])
+        with self.assertRaises(Exception):
+            App.start_required_models(fake, ["not-a-real-key"])
+
+    def test_extra_models_listing_and_trash_delete(self) -> None:
+        """清单外功能模型（DWD/RefMod/LoRA）受保护拒绝删除；孤立目录或损坏文件可移入回收站。"""
+        models = self.root / "models_extra"
+        (models / "loras").mkdir(parents=True)
+        (models / "diffusion_models").mkdir(parents=True)
+        (models / "refmods").mkdir(parents=True)
+        (models / "misc").mkdir(parents=True)
+        protected_lora = models / "loras" / "pi_h3_1_5_2step_dwd_adapter_int8_convrot.safetensors"
+        protected_lora.write_bytes(self._valid_safetensors(1024))
+        style_lora = models / "loras" / "my_style.safetensors"
+        style_lora.write_bytes(self._valid_safetensors(1024))
+        refmod = models / "refmods" / "hero.safetensors"
+        refmod.write_bytes(self._valid_safetensors(1024))
+        orphan = models / "misc" / "orphan.safetensors"
+        orphan.write_bytes(self._valid_safetensors(1024))
+        broken = models / "diffusion_models" / "broken_manual.safetensors"
+        broken.write_bytes(b"broken")
+
+        entry = tela_pull.PROJECT_FILE_REQUIREMENTS[0]
+        required_file = models / entry["dest"]
+        required_file.write_bytes(b"partial")
+
+        status = tela_pull.required_files_status({"models_dir": str(models), "hf_endpoint": "https://hf-mirror.com"})
+        first_item = status["items"][0]
+        self.assertTrue(first_item["target_dir"].endswith("diffusion_models"))
+        self.assertTrue(first_item["target_path"].endswith(first_item["filename"]))
+        self.assertIn("hf-mirror.com", first_item["page_url"])
+        self.assertIn("/blob/main/", first_item["page_url"])
+        extras = {item["relative"]: item for item in status["extra"]}
+        self.assertNotIn(entry["dest"].lower(), extras)
+
+        for protected in (protected_lora, style_lora, refmod):
+            rel = protected.relative_to(models).as_posix()
+            self.assertIn(rel.lower(), {k for k in extras})
+            item = next(i for i in extras.values() if i["relative"] == rel.lower())
+            self.assertFalse(item["deletable"], rel)
+            with self.assertRaises(ValueError):
+                tela_pull.delete_extra_model(str(models), rel)
+            self.assertTrue(protected.exists())
+
+        # 必需清单内文件与越界路径拒绝
+        with self.assertRaises(ValueError):
+            tela_pull.delete_extra_model(str(models), entry["dest"])
+        with self.assertRaises(ValueError):
+            tela_pull.delete_extra_model(str(models), "../outside.safetensors")
+
+        # 标准目录内的残缺文件也不在这里删除（应走下载覆盖修复）
+        broken_rel = broken.relative_to(models).as_posix()
+        self.assertFalse(next(i for i in status["extra"] if i["relative"] == broken_rel.lower())["deletable"])
+        with self.assertRaises(ValueError):
+            tela_pull.delete_extra_model(str(models), broken_rel)
+
+        # 只有完全不被项目与引擎检索的非标准目录孤立文件可真实移入回收站
+        rel = orphan.relative_to(models).as_posix()
+        result = tela_pull.delete_extra_model(str(models), rel)
+        self.assertEqual(result["deleted"], orphan.name)
+        self.assertFalse(orphan.exists())
 
     def test_quant_bf16_is_rejected_by_start_pull(self) -> None:
         """即使绕过前端，命令行指定的 bf16 也必须被拒绝。"""

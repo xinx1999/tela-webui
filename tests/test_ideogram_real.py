@@ -89,8 +89,12 @@ class FamilyOptionCapabilityTests(unittest.TestCase):
         self.assertFalse(supports_flag(caps_525, "--vae"))
         self.assertFalse(caps_525["semantic"]["snapback"])
 
-        # Generic flags absent from --help are still refused.
-        self.assertFalse(supports_flag(caps_526, "--decode"))
+        # H3 family options registered in Tela 0.5.26's option table (but omitted from
+        # generic --help text) are allowed on >=0.5.26 and refused on older engines;
+        # unknown flags remain refused even on 0.5.26.
+        self.assertTrue(supports_flag(caps_526, "--decode"))
+        self.assertFalse(supports_flag(caps_525, "--decode"))
+        self.assertFalse(supports_flag(caps_526, "--not-a-real-flag-xyz"))
 
     def test_ideogram_single_ref_emits_snapback_on(self) -> None:
         """With real capabilities, single-ref edit must emit --snapback on."""

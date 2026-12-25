@@ -48,7 +48,10 @@ class PlanCompilerTests(unittest.TestCase):
         self.executable = self.root / "tela.exe"
         self.executable.write_bytes(b"fake")
         self.models_dir = self.root / "models"
-        self.models_dir.mkdir()
+        (self.models_dir / "upscale_models").mkdir(parents=True)
+        (self.models_dir / "vae").mkdir(parents=True)
+        (self.models_dir / "upscale_models/relayvsr_x2_lightx2v_int8_convrot.safetensors").write_bytes(b"weights")
+        (self.models_dir / "vae/relayvsr_flash_vae_x2_fp32.safetensors").write_bytes(b"vae")
         self.output_dir = self.root / "outputs" / "studio"
         self.output_dir.mkdir(parents=True)
         self.checkpoint = self.root / "checkpoint.safetensors"

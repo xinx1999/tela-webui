@@ -2656,6 +2656,59 @@ class App:
         except ValueError as error:
             raise ApiError(str(error)) from error
 
+    def model_requirements_info(self) -> dict[str, Any]:
+        return tela_pull.required_files_status(self.settings.snapshot(), self.downloads)
+
+    def start_required_models(self, keys: list[str] | None = None) -> dict[str, Any]:
+        wanted = set(keys) if keys is not None else None
+        status = self.model_requirements_info()
+        # 「一键下载全部缺失」只针对必需清单；可选扩展模型按需单行点下载（显式给 key 也支持）。
+        candidates = list(status["items"])
+        if wanted is not None:
+            candidates += list(status.get("optional") or [])
+        known_keys = {item["key"] for item in status["items"]} | {
+            item["key"] for item in status.get("optional") or []
+        }
+        if wanted is not None and not (wanted <= known_keys):
+            raise ApiError("存在未知的模型标识 key。")
+        started: list[dict[str, Any]] = []
+        errors: list[str] = []
+        for item in candidates:
+            if wanted is not None and item["key"] not in wanted:
+                continue
+            if item["installed"] or item["state"] in tela_pull.ACTIVE_DOWNLOAD_STATES:
+                continue
+            payload = {
+                "category": item["category"],
+                "url": item["url"],
+                "filename": item["filename"],
+                "expected_bytes": item["size"],
+                "resume_existing": True,
+            }
+            try:
+                started.append(self.downloads.start(payload))
+            except ValueError as error:
+                errors.append(f"{item['name']}：{error}")
+        if not started and not errors and wanted is not None:
+            raise ApiError("所选模型均已安装或已在下载队列中。")
+        return {"started": started, "errors": errors, "count": len(started)}
+
+    def delete_extra_model(self, relative: str) -> dict[str, Any]:
+        settings = self.settings.snapshot()
+        root = Path(str(settings.get("models_dir") or "")).resolve()
+        target = (root / str(relative or "")).resolve()
+        if root in target.parents:
+            for job in self.downloads.list().get("downloads", []):
+                if (
+                    job.get("status") in tela_pull.ACTIVE_DOWNLOAD_STATES
+                    and Path(str(job.get("target_path") or "")).resolve() == target
+                ):
+                    raise ApiError("该文件正在下载中，请先取消下载再删除。", 409)
+        try:
+            return tela_pull.delete_extra_model(str(root), relative)
+        except ValueError as error:
+            raise ApiError(str(error)) from error
+
     def _media_cache_dirs(self) -> list[tuple[str, Path]]:
         """All directories holding adoptable material: uploads + per-origin output."""
         dirs: list[tuple[str, Path]] = [("uploads", UPLOADS_DIR)]
@@ -2796,6 +2849,7 @@ class App:
         info["local_models"] = local
         info["project_models"] = tela_pull.project_model_status(local)
         info["serve_use_local_models"] = bool(settings.get("serve_use_local_models", True))
+        info["hf_endpoint"] = str(settings.get("hf_endpoint") or "")
         return info
 
     def start_tela_pull(self, payload: dict[str, Any]) -> dict[str, Any]:

@@ -78,7 +78,10 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
 
   const loraEntries = [...loras.entries()];
   const codecEntry = loraEntries.find(([path]) => /codecopsd/i.test(path));
-  const dwdEntry = loraEntries.find(([path]) => /pi_h3.*dwd_adapter/i.test(path));
+  const dwdCandidates = loraEntries.filter(([path]) => /pi_h3.*dwd_adapter/i.test(path));
+  // 优先 4 步官方配方适配器；只有 2 步版时才用 2 步步数，避免步数与适配器错配。
+  const dwdEntry = dwdCandidates.find(([path]) => /4[-_]?step/i.test(path)) || dwdCandidates[0] || null;
+  const dwdSteps = dwdEntry && /2[-_]?step/i.test(dwdEntry[0]) && !/4[-_]?step/i.test(dwdEntry[0]) ? 2 : 4;
   const codecOn = Boolean(codecEntry?.[1]?.checked) || /codec/i.test(String(creative.refTokens || ""));
   const dwdOn = Boolean(String(creative.dwdAdapter || "").trim());
   const updateLora = (path, patch) => {
@@ -104,12 +107,17 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
     set(checked
       ? {
           sampler: "piflow",
-          steps: 4,
+          steps: dwdSteps,
           shift: "12/3",
           cfg: 1,
           dwdAdapter: dwdEntry[0],
         }
-      : { dwdAdapter: "" });
+      : {
+          dwdAdapter: "",
+          sampler: "euler",
+          steps: 8,
+          shift: "",
+        });
     if (checked && dwdEntry?.[1]?.checked) {
       updateLora(dwdEntry[0], { checked: false });
     }
@@ -205,7 +213,7 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
                     hint="选择模型别名或本地超分文件。"
                     disabled={!supports("--upscaler")}
                   />
-                  <Choice label="超分倍数" value={String(chained.scale || "2")} onChange={(v) => setChained({ scale: v || "2" })} options={[["1", "x1"], ["2", "x2"], ["4", "x4"]]} disabled={!supports("--upscaler")} />
+                  <Choice label="超分倍数" value={String(chained.scale || "2")} onChange={(v) => setChained({ scale: v || "2" })} options={chainedRelay ? [["2", "x2"], ["4", "x4"]] : [["1", "x1"], ["2", "x2"], ["4", "x4"]]} disabled={!supports("--upscaler")} />
                   <Choice label="超分量化" value={chained.upscaler_quant || "auto"} onChange={(v) => setChained({ upscaler_quant: v })} options={[["auto", "auto"], ["int8", "int8"], ["bf16", "bf16"]]} disabled={!supports("--upscaler")} />
                   <Field label="超分种子" value={chained.upscaler_seed ?? ""} onChange={(v) => setChained({ upscaler_seed: v })} placeholder="留空自动" hint="留空自动/随机；支持 0 或正整数（不支持 −1）。" />
                   {chainedRelay ? (
@@ -247,7 +255,7 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
             <label className="switch-row inline advanced-switch">
               <span>
                 <strong>{t("pi-H3 DWD 适配器")}</strong>
-                <small>{t("自动设置 piflow / 4 步 / shift 12/3 / CFG 1.0，并填入 DWD 适配器路径。")}</small>
+                <small>{t("优先使用 4 步适配器，步数跟随适配器；开启时设 piflow / shift 12/3 / CFG 1.0，关闭后恢复 euler / 8 步。")}</small>
               </span>
               <input type="checkbox" checked={dwdOn} disabled={!supports("--dwd-adapter") || !dwdEntry}
                 onChange={(event) => toggleDwd(event.target.checked)} />

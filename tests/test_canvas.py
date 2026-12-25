@@ -382,7 +382,10 @@ class CanvasPayloadPrecheckContractTests(unittest.TestCase):
         executable = self.root / "tela.exe"
         executable.write_bytes(b"fake")
         models_dir = self.root / "models"
-        models_dir.mkdir()
+        (models_dir / "upscale_models").mkdir(parents=True)
+        (models_dir / "vae").mkdir(parents=True)
+        (models_dir / "upscale_models/relayvsr_x2_lightx2v_int8_convrot.safetensors").write_bytes(b"weights")
+        (models_dir / "vae/relayvsr_flash_vae_x2_fp32.safetensors").write_bytes(b"vae")
         output_dir = self.root / "outputs"
         output_dir.mkdir()
         self.settings = {

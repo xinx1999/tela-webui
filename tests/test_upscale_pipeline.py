@@ -33,7 +33,16 @@ class UpscalePipelineTests(unittest.TestCase):
         self.executable = self.root / "tela.exe"
         self.executable.write_bytes(b"fake")
         self.models_dir = self.root / "models"
-        self.models_dir.mkdir()
+        (self.models_dir / "upscale_models").mkdir(parents=True)
+        (self.models_dir / "vae").mkdir(parents=True)
+        # 别名 relayvsr / seedvr2 在 Tela 中按文件名子串解析权重，预检也按此核对本地是否存在。
+        for rel in (
+            "upscale_models/relayvsr_x2_lightx2v_int8_convrot.safetensors",
+            "vae/relayvsr_flash_vae_x2_fp32.safetensors",
+            "upscale_models/seedvr2_3b_int8_convrot.safetensors",
+            "vae/seedvr2_ema_vae_fp16.safetensors",
+        ):
+            (self.models_dir / rel).write_bytes(b"weights")
         self.output_dir = self.root / "outputs" / "studio"
         self.output_dir.mkdir(parents=True)
         self.checkpoint = self.root / "checkpoint.safetensors"

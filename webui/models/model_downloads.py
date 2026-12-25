@@ -228,8 +228,25 @@ class ModelDownloadManager:
         except ModelDownloadError as error:
             raise ValueError(str(error)) from error
         target = Path(plan["target_path"])
+        resume_existing = bool(payload.get("resume_existing"))
+        try:
+            expected_bytes = max(0, int(payload.get("expected_bytes") or 0))
+        except (TypeError, ValueError):
+            expected_bytes = 0
         if target.exists():
-            raise ValueError(f"目标文件已存在：{target.name}。请先手动删除或重命名。")
+            if not resume_existing:
+                raise ValueError(f"目标文件已存在：{target.name}。请先手动删除或重命名。")
+            # 清单里的「不完整」目标文件：挪到 .part 走断点续传，不直接删除数据。
+            part_existing = target.with_name(f".{target.name}.part")
+            part_existing.parent.mkdir(parents=True, exist_ok=True)
+            if part_existing.exists():
+                if part_existing.stat().st_size >= target.stat().st_size:
+                    target.unlink()
+                else:
+                    os.replace(part_existing, part_existing.with_name(part_existing.name + ".bak"))
+                    os.replace(target, part_existing)
+            else:
+                os.replace(target, part_existing)
         with self.lock:
             active_duplicate = next(
                 (
@@ -250,6 +267,7 @@ class ModelDownloadManager:
         job: dict[str, Any] = {
             "id": job_id,
             "url": plan["url"],
+            "expected_bytes": expected_bytes,
             "host": urllib.parse.urlsplit(plan["url"]).hostname or "",
             "category": plan["category"],
             "filename": plan["filename"],
@@ -434,6 +452,12 @@ class ModelDownloadManager:
                         if total and received != total:
                             raise ModelDownloadError(
                                 f"下载不完整：收到 {received} / {total} 字节。"
+                            )
+                        with self.lock:
+                            expected = int((self.downloads.get(job_id) or {}).get("expected_bytes") or 0)
+                        if expected and received != expected:
+                            raise ModelDownloadError(
+                                f"文件大小与上游不符：收到 {received} / 应为 {expected} 字节。"
                             )
                         completed = True
                         break

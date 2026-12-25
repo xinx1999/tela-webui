@@ -285,6 +285,7 @@ GET_ROUTES: dict[str, str] = {
     "/api/drama/projects": "_get_drama_projects",
     "/api/drama/series": "_get_drama_series",
     "/api/model-downloads": "_get_model_downloads",
+    "/api/model-requirements": "_get_model_requirements",
     "/api/refmods": "_get_refmods",
     "/api/engine/upgrade": "_get_engine_upgrade",
     "/api/tela-pull": "_get_tela_pull",
@@ -325,6 +326,9 @@ POST_ROUTES: dict[str, str] = {
     "/api/drama/projects": "_post_drama_project_create",
     "/api/drama/series": "_post_drama_series_create",
     "/api/model-downloads": "_post_model_download",
+    "/api/model-requirements/start": "_post_model_requirements_start",
+    "/api/model-requirements/start-all": "_post_model_requirements_start_all",
+    "/api/model-requirements/delete": "_post_model_requirements_delete",
     "/api/engine/upgrade": "_post_engine_upgrade",
     "/api/tela-pull/cancel": "_post_tela_pull_cancel",
     "/api/tela-pull": "_post_tela_pull",
@@ -1080,6 +1084,25 @@ class WebUIHandler(BaseHTTPRequestHandler):
 
     def _post_model_download(self, ctx: "_RequestContext") -> None:
         self._send_json(202, self.app.start_model_download(self._read_json()))
+
+    def _get_model_requirements(self, ctx: "_RequestContext") -> None:
+        self._send_json(200, self.app.model_requirements_info())
+
+    def _post_model_requirements_start(self, ctx: "_RequestContext") -> None:
+        body = self._read_json()
+        key = str(body.get("key") or "").strip()
+        if not key:
+            raise ApiError("缺少模型标识 key。")
+        self._send_json(202, self.app.start_required_models([key]))
+
+    def _post_model_requirements_start_all(self, ctx: "_RequestContext") -> None:
+        self._drain_body()
+        self._send_json(202, self.app.start_required_models(None))
+
+    def _post_model_requirements_delete(self, ctx: "_RequestContext") -> None:
+        body = self._read_json()
+        relative = str(body.get("relative") or "").strip()
+        self._send_json(200, self.app.delete_extra_model(relative))
 
     def _post_engine_upgrade(self, ctx: "_RequestContext") -> None:
         self._send_json(202, self.app.start_engine_upgrade(self._read_json()))

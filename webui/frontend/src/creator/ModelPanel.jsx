@@ -3,7 +3,7 @@ import { toast, shortName, withDefaultVideoDecodeQuant } from "../shared/api.js"
 import { Select } from "../ui/Select.jsx";
 import { useI18n } from "../i18n/i18n.jsx";
 import {
-  QUICK_STEPS, IDEOGRAM_STEPS, QUICK_MODE_LABELS, loraModifierForPrecision, isIdeogramModel, findIdeogramModel, resolveIdeogramPreset, loraVisibleFor, loraUsageHint, loraTags, resolveQuickPreset, resolveInt4BranchPreset, modelFieldsFor,
+  QUICK_STEPS, IDEOGRAM_STEPS, QUICK_MODE_LABELS, loraModifierForPrecision, isIdeogramModel, findIdeogramModel, findFlux2Vae as findFlux2VaeSafe, resolveIdeogramPreset, loraVisibleFor, loraUsageHint, loraTags, resolveQuickPreset, resolveInt4BranchPreset, modelFieldsFor,
 } from "../shared/modelPresets.js";
 
 export function ModelStep({
@@ -64,6 +64,9 @@ export function ModelStep({
       knots: preset.recipe.knots,
       shift: preset.recipe.shift,
       textEncoder: preset.textEncoder?.path || "",
+      // H3-Image 使用引擎自动匹配的 ostris 图像 VAE，避免残留 Ideogram 的 flux2-vae。
+      imageVae: "",
+      ...(creative.mode === "image" ? { snapback: "" } : {}),
       quant: withDefaultVideoDecodeQuant(preset.quant, creative.mode),
       dwdAdapter: "",
       ...(preset.audio ? { audio: preset.audio } : {}),
@@ -219,13 +222,17 @@ export function ModelStep({
       creative.precision,
       creative.workflow
     );
+    const loraReady = creative.mode === "image"
+      ? true
+      : Boolean(preset.lora && loras.get(preset.lora.path)?.checked);
     const active = Boolean(preset.base)
+      && loraReady
       && creative.checkpoint === preset.base.path
       && creative.precision === preset.precision
       && Number(creative.steps) === preset.steps
       && (!preset.preset || creative.preset === preset.preset)
       && (preset.lora ? Boolean(loras.get(preset.lora.path)?.checked) : true);
-    return { ...preset, active };
+    return { ...preset, active, loraMissing: creative.mode !== "image" && !preset.lora };
   });
   const activeQuick = quickPresets.find((preset) => preset.active);
   const ideogramModel = creative.mode === "image" ? findIdeogramModel(models) : null;
@@ -238,9 +245,42 @@ export function ModelStep({
   const filteredLoras = visibleLoras.filter((item) =>
     item.name.toLowerCase().includes(loraQuery.trim().toLowerCase())
   );
-  const imageVaes = models.vaes.filter(
-    (item) => /image/i.test(item.name) || /flux2[-_]vae|flux_2[-_]vae/i.test(item.name)
-  );
+  const imageVaes = models.vaes.filter((item) => {
+    const isFlux = /flux2[-_]vae|flux_2[-_]vae/i.test(item.name);
+    if (isIdeogramModel(creative.checkpoint)) return isFlux;
+    return !isFlux && (/image/i.test(item.name) || item.kind === "image");
+  });
+
+  const changeCheckpoint = (value) => {
+    if (!value) {
+      set({ checkpoint: "" });
+      return;
+    }
+    const lower = value.toLowerCase();
+    const isIdeogram = isIdeogramModel(value);
+    const isInt4 = !isIdeogram && /int4|w4a8|nvfp4/i.test(lower);
+    const nextPrecision = isInt4 ? "int4" : "int8";
+    const ditQuant = isInt4 ? "dit=w4a8" : "dit=int8";
+    const encoders = models.text_encoders || [];
+    const nextEncoder = isIdeogram
+      ? encoders.find((item) => /qwen3vl.*8b/i.test(item.name))?.path || ""
+      : encoders.find((item) => new RegExp(`qwen3vl.*${nextPrecision}`, "i").test(item.name))?.path || creative.textEncoder;
+    const nextLoras = new Map(loras);
+    for (const [path, entry] of nextLoras.entries()) {
+      if (entry.checked && isInt4 && (!entry.modifier || entry.modifier === "fold")) {
+        nextLoras.set(path, { ...entry, modifier: "branch" });
+      }
+    }
+    setLoras(nextLoras);
+    set({
+      checkpoint: value,
+      precision: nextPrecision,
+      quant: isIdeogram ? "" : withDefaultVideoDecodeQuant(ditQuant, creative.mode),
+      textEncoder: nextEncoder,
+      imageVae: isIdeogram ? (findFlux2VaeSafe(models)?.path || "") : "",
+      ...(isIdeogram ? {} : { preset: creative.preset && creative.preset.includes("ideogram") ? "" : creative.preset }),
+    });
+  };
   const selectedLoras = [...loras.values()].filter((value) => value.checked).length;
   const total =
     (fields.checkpoint ? models.checkpoints.length : 0) +
@@ -308,10 +348,12 @@ export function ModelStep({
               type="button"
               className={`quick-preset-button${preset.active ? " active" : ""}`}
               onClick={() => preset.int4Branch ? applyInt4BranchPreset() : applyQuickPreset(preset.steps)}
-              disabled={!preset.base || (preset.int4Branch && !preset.lora)}
-              title={preset.base
-                ? `${t("使用")} ${preset.base.name}${preset.lora ? ` + ${preset.lora.name}${preset.int4Branch ? "（:branch）" : ""}` : ""}`
-                : t("当前模式没有可用主模型")}
+              disabled={!preset.base || preset.loraMissing || (preset.int4Branch && !preset.lora)}
+              title={preset.loraMissing
+                ? t("当前未安装匹配的加速 LoRA，跑低步数无 LoRA 画质不可靠；请先下载该 LoRA 或改用其他步数配方。")
+                : preset.base
+                  ? `${t("使用")} ${preset.base.name}${preset.lora ? ` + ${preset.lora.name}${preset.int4Branch ? "（:branch）" : ""}` : ""}`
+                  : t("当前模式没有可用主模型")}
             >
               <strong>{t("{n}步", { n: preset.steps })}</strong>
               <span>{t(preset.recipe.label)}{preset.experimental ? ` · ${t("实验性")}` : ""}</span>
@@ -350,7 +392,7 @@ export function ModelStep({
           {fields.checkpoint && (
             <div className="form-field">
               <label>{t("DiT 主模型")}</label>
-              <Select value={creative.checkpoint} onChange={(e) => set({ checkpoint: e.target.value })}>
+              <Select value={creative.checkpoint} onChange={(e) => changeCheckpoint(e.target.value)}>
                 <option value="">{models.checkpoints.length ? t("请选择主模型…") : t("未发现模型，请配置模型路径")}</option>
                 {models.checkpoints.map((item) => (
                   <option key={item.path} value={item.path} title={item.path}>{shortName(item.name)}</option>

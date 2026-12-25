@@ -307,6 +307,7 @@ class SettingsStore:
         return {
             "tela_path": self._default_tela(),
             "models_dir": os.path.abspath(os.path.expanduser(models_dir)),
+            "hf_endpoint": os.environ.get("TELA_HF_ENDPOINT", ""),
             "output_dir": str(DATA_DIR / "output"),
             "offline": os.environ.get("TELA_OFFLINE", "") == "1",
             "device": os.environ.get("TELA_DEVICE", "0"),
@@ -367,6 +368,11 @@ class SettingsStore:
                 candidate["tela_path"] = str(incoming["tela_path"]).strip()
             if "models_dir" in incoming:
                 candidate["models_dir"] = str(incoming["models_dir"]).strip()
+            if "hf_endpoint" in incoming:
+                endpoint = str(incoming["hf_endpoint"]).strip().rstrip("/")
+                if endpoint and not endpoint.startswith(("https://", "http://")):
+                    raise ApiError("模型下载镜像地址必须以 https:// 或 http:// 开头。")
+                candidate["hf_endpoint"] = endpoint
             if "output_dir" in incoming:
                 candidate["output_dir"] = str(incoming["output_dir"]).strip()
             if "offline" in incoming:
