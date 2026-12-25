@@ -30,12 +30,12 @@ export const DEFAULTS = {
   megapixels: DEFAULT_VIDEO_MEGAPIXELS,
   frames: 209,
   sampler: "euler",
-  steps: 8,
+  steps: 4,
   cfg: 1,
   seed: -1,
   audio: "generate",
   spark: true,
-  precision: "int4",
+  precision: "int8",
   prompt: "", negativePrompt: "",
   watermarkEnabled: true,
   watermarkText: "xin",
@@ -147,9 +147,10 @@ export function useCreatorForm({
 
   const applyModeDefault = useCallback((mode, { notify = false, workflowId = "" } = {}) => {
     const flow = getWorkflow(workflowId || workflowForMode(mode));
-    const isLowVramVideo = ["t2va", "fl2va", "ref2va"].includes(mode)
-      && flow.id !== "character";
-    const precision = isLowVramVideo ? "int4" : (creative.precision || "int4");
+    // 视频工作流（文生视频 / 首尾帧 / 参考生视频 / 兼容视频流程）统一默认 INT8 高画质 + 4 步极速配方；
+    // 图片创作保持 6 步，视频换人保持 Pika 6 步换人管线。
+    const isVideoFlow = ["t2va", "fl2va", "ref2va"].includes(mode) && flow.id !== "character";
+    const precision = isVideoFlow ? "int8" : (creative.precision || "int8");
     if (flow.id === "character") {
       const patch = characterPipelinePatch(models, "auto", refs);
       setCreative((prev) => ({
@@ -166,20 +167,18 @@ export function useCreatorForm({
       }
       return Boolean(patch.checkpoint);
     }
-    let preset;
-    if (isLowVramVideo) {
-      const lightx2v = resolveQuickPreset(mode, 8, models, "int4");
-      preset = lightx2v.base && lightx2v.lora
-        ? lightx2v
-        : resolveQuickPreset(mode, 6, models, "int4");
-    } else {
-      preset = resolveQuickPreset(mode, mode === "image" ? 6 : 4, models, precision);
-    }
+    const preset = resolveQuickPreset(
+      mode,
+      mode === "image" ? 6 : 4,
+      models,
+      precision,
+      flow.id
+    );
     if (!preset.base) {
       setCreative((prev) => ({
         ...prev,
         ...workflowPatch(flow.id),
-        ...(mode === "image" ? { storyboard: [], steps: "6" } : {}),
+        ...(mode === "image" ? { storyboard: [], steps: "6" } : { steps: "4" }),
         quant: withDefaultVideoDecodeQuant(prev.quant, mode),
         megapixels: defaultMegapixelsForMode(flow.mode),
       }));

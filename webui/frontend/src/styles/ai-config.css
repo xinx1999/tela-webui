@@ -159,6 +159,13 @@
 .ai-field-heading label { margin-bottom: 0; }
 
 
+.ai-field-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+
 .ai-inline-action {
   padding: 0;
   border: 0;

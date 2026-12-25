@@ -7,6 +7,7 @@ const LONG_TIMEOUT_ROUTES = [
   ["/api/drama/ai-storyboard", 300_000],
   ["/api/ai/test", 120_000],
   ["/api/ai/models", 120_000],
+  ["/api/ai/scan", 60_000],
   ["/api/settings", 120_000],
   ["/api/bootstrap", 60_000],
   ["/api/engine/upgrade", 60_000],

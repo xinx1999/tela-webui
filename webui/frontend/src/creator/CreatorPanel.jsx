@@ -395,7 +395,7 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
     window.clearTimeout(resetUndoTimerRef.current);
     set({
       mode: "t2va", workflow: "text", aspect: "16:9", megapixels: DEFAULT_VIDEO_MEGAPIXELS, frames: 209, sampler: "euler",
-      steps: 8, cfg: 1, seed: -1, audio: "generate", spark: true,
+      steps: 4, cfg: 1, seed: -1, audio: "generate", spark: true,
       prompt: "", negativePrompt: "", checkpoint: creative.checkpoint, preset: "", textEncoder: "",
       imageVae: "", upscaler: "", customRes: false, customWidth: 1312, customHeight: 736,
       pins: "", keyframeUntil: "", knots: "", shift: "",
@@ -772,7 +772,7 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
                 </div>
               </div>
 
-              <div className="custom-resolution-row">
+              <div className={`custom-resolution-row${creative.customRes ? " is-enabled" : ""}`}>
                 <label className="switch-row inline" htmlFor="custom-res-toggle">
                   <span><strong>{t("自定义分辨率")}</strong><small id="custom-res-hint">{t("直接指定宽高，自动按 32 px 对齐。")}</small></span>
                   <input id="custom-res-toggle" type="checkbox" checked={creative.customRes}
@@ -783,22 +783,30 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
                 {creative.customRes && (
                   <div className="custom-resolution-inputs">
                     <div className="form-field compact"><label htmlFor="custom-width-input">{t("宽 (W)")}</label>
-                      <input id="custom-width-input" type="number" min="64" step="32" value={creative.customWidth}
-                        onChange={(e) => set({ customWidth: e.target.value })} /></div>
+                      <div className="dimension-input">
+                        <input id="custom-width-input" type="number" min="64" step="32" value={creative.customWidth}
+                          onChange={(e) => set({ customWidth: e.target.value })} />
+                        <span aria-hidden="true">px</span>
+                      </div>
+                    </div>
                     <div className="form-field compact"><label htmlFor="custom-height-input">{t("高 (H)")}</label>
-                      <input id="custom-height-input" type="number" min="64" step="32" value={creative.customHeight}
-                        onChange={(e) => set({ customHeight: e.target.value })} /></div>
+                      <div className="dimension-input">
+                        <input id="custom-height-input" type="number" min="64" step="32" value={creative.customHeight}
+                          onChange={(e) => set({ customHeight: e.target.value })} />
+                        <span aria-hidden="true">px</span>
+                      </div>
+                    </div>
                   </div>
                 )}
               </div>
 
               {creative.mode !== "image" && creative.storyboardEnabled && (
-                <div className="frames-row storyboard-total-row">
+                <div className="frames-panel storyboard-total-row">
                   <div className="frame-length-control">
                     <span className="frame-length-control-label">{t("总长度")}</span>
                     <strong className="storyboard-total-value">{alignedFrames} {t("帧")}</strong>
                   </div>
-                  <div className="duration-box"><span>{t("总时长")}</span><strong>{(alignedFrames / 24).toFixed(2)} {t("秒")}</strong></div>
+                  <div className="duration-box"><span>{t("总时长")}</span><strong>{(alignedFrames / 24).toFixed(2)} <small>{t("秒")}</small></strong></div>
                   <div className="frame-note">
                     <span>{t("{n} 个分镜 · 每镜独立时长", { n: creative.storyboard.length })}</span>
                     <small className="long-video-hint">
@@ -809,19 +817,28 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
               )}
 
               {creative.mode !== "image" && !creative.storyboardEnabled && (
-                <div className="frames-row">
-                  <div className="frame-length-control">
-                    <label htmlFor="creator-frames-input">{t("长度")}</label>
-                    <div className="stepper">
-                      <button type="button" aria-label={t("减少帧数")} onClick={() => set({ frames: Math.max(5, Number(creative.frames) - 17) })}>−</button>
-                      <input id="creator-frames-input" value={alignedFrames} onChange={(e) => set({ frames: e.target.value })} />
-                      <button type="button" aria-label={t("增加帧数")} onClick={() => set({ frames: Number(creative.frames) + 17 })}>＋</button>
+                <div className="frames-panel">
+                  <div className="frames-controls">
+                    <div className="frame-length-control">
+                      <label htmlFor="creator-frames-input">{t("长度")}</label>
+                      <div className="stepper">
+                        <button type="button" aria-label={t("减少帧数")} onClick={() => set({ frames: Math.max(5, Number(creative.frames) - 17) })}>−</button>
+                        <input id="creator-frames-input" inputMode="numeric" value={alignedFrames} onChange={(e) => set({ frames: e.target.value })} />
+                        <button type="button" aria-label={t("增加帧数")} onClick={() => set({ frames: Number(creative.frames) + 17 })}>＋</button>
+                      </div>
                     </div>
+                    <div className="duration-box">
+                      <span>{t("时长")}</span>
+                      <strong>{(alignedFrames / 24).toFixed(2)} <small>{t("秒")}</small></strong>
+                    </div>
+                    <div className="frame-alignment-meta">{t("{n} 帧 · 17k + 5 对齐", { n: alignedFrames })}</div>
                   </div>
-                  <div className="duration-box"><span>{t("时长")}</span><strong>{(alignedFrames / 24).toFixed(2)} {t("秒")}</strong></div>
-                  <div className="frame-note">
-                    <span>{t("{n} 帧 · 17k + 5 对齐", { n: alignedFrames })}</span>
-                    <div>
+                  <div className="duration-presets">
+                    <div className="duration-presets-head">
+                      <span className="duration-presets-label">{t("快捷时长")}</span>
+                      <small className="duration-risk-hint">{t("低 ≤9 秒 · 中 ≤15 秒 · 高 ≤20 秒 · 极高 >20 秒；长视频建议拆镜。")}</small>
+                    </div>
+                    <div className="duration-preset-grid">
                       {DURATION_PRESETS.map(([frames, label]) => {
                         const risk = durationRisk(Number(frames));
                         return (
@@ -837,16 +854,15 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
                           </button>
                         );
                       })}
-                      <small className="duration-risk-hint">{t("低 ≤9 秒 · 中 ≤15 秒 · 高 ≤20 秒 · 极高 >20 秒；长视频建议拆镜。")}</small>
                     </div>
-                    {isLongVideo && (
-                      <small className={`long-video-hint${promptBeats < 2 ? " warn" : ""}`}>
-                        {promptBeats < 2
-                          ? t("超过约 22 秒需在提示词中用 || 拆分连续镜头；当前建议约 {n} 段，例如“镜头一… || 镜头二…”。", { n: recommendedBeats })
-                          : t("检测到 {n} 段提示词，提交时将自动设置长视频分窗；建议约 {m} 段（每段 8–10 秒）。", { n: promptBeats, m: recommendedBeats })}
-                      </small>
-                    )}
                   </div>
+                  {isLongVideo && (
+                    <small className={`long-video-hint${promptBeats < 2 ? " warn" : ""}`}>
+                      {promptBeats < 2
+                        ? t("超过约 22 秒需在提示词中用 || 拆分连续镜头；当前建议约 {n} 段，例如“镜头一… || 镜头二…”。", { n: recommendedBeats })
+                        : t("检测到 {n} 段提示词，提交时将自动设置长视频分窗；建议约 {m} 段（每段 8–10 秒）。", { n: promptBeats, m: recommendedBeats })}
+                    </small>
+                  )}
                 </div>
               )}
             </div>

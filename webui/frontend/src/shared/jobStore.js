@@ -235,7 +235,7 @@ export function useShutdownNow() {
   return Date.now() / 1000;
 }
 
-function computeActiveJobProgress(jobs, progressMap) {
+export function computeActiveJobProgress(jobs, progressMap) {
   const running = [];
   const queued = [];
   for (const job of jobs) {
@@ -260,6 +260,7 @@ function computeActiveJobProgress(jobs, progressMap) {
     etaSeconds = doneSteps > 0 ? Math.max(0, (effectiveSteps - doneSteps) * (elapsed / doneSteps)) : null;
   }
   return {
+    id: job.id,
     title: job.title || job.id,
     percent: Math.round(percent),
     etaSeconds: etaSeconds === null ? null : Math.ceil(etaSeconds),

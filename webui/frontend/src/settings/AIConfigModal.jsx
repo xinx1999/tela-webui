@@ -5,35 +5,34 @@ import Modal from "../ui/Modal.jsx";
 import { useI18n } from "../i18n/i18n.jsx";
 
 const DEFAULT_BASE_URL = "http://127.0.0.1:3425/v1";
-const DEFAULT_MODEL = "opencode-zen-free/deepseek-v4.1-flash-free";
-const PRESET_MODELS = [
-  "group/ds",
-  "opencode-zen-free/deepseek-v4.1-flash-free",
-  "opencode-zen-free/glm-5.3-flash-free",
-  "auto/glm-5.3-flash",
-];
+const DEFAULT_MODEL_PLACEHOLDER = "qwen3-8b-agent:latest";
 const CUSTOM_MODEL = "__custom_model__";
+const MODEL_KEY_SEP = "||";
 
 function uniqueValues(values) {
   return [...new Set(values.map((value) => String(value || "").trim()).filter(Boolean))];
 }
 
+function normalizeBase(value) {
+  return String(value || "").trim().replace(/\/+$/, "");
+}
+
 export function AIConfigModal({ settings, onClose, onSaved }) {
   const { t } = useI18n();
   const customId = useId();
-  const initialModel = String(settings?.ai_model || DEFAULT_MODEL).trim();
+  const initialModel = String(settings?.ai_model || "").trim();
   const [draft, setDraft] = useState({
     ai_base_url: settings?.ai_base_url || DEFAULT_BASE_URL,
     ai_api_key: settings?.ai_api_key || "",
     ai_model: initialModel,
     ai_auto_unload: Boolean(settings?.ai_auto_unload),
   });
-  const [customModel, setCustomModel] = useState(
-    () => !PRESET_MODELS.includes(initialModel)
-  );
+  const [customModel, setCustomModel] = useState(false);
   const [remoteModels, setRemoteModels] = useState([]);
   const [modelMessage, setModelMessage] = useState("");
   const [modelMessageError, setModelMessageError] = useState(false);
+  const [scanning, setScanning] = useState(false);
+  const [scanSources, setScanSources] = useState([]);
   const [showKey, setShowKey] = useState(false);
   const [keyCleared, setKeyCleared] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -80,10 +79,34 @@ export function AIConfigModal({ settings, onClose, onSaved }) {
     }
   };
 
-  const modelChoices = useMemo(
-    () => uniqueValues([...PRESET_MODELS, ...remoteModels, draft.ai_model]),
-    [remoteModels, draft.ai_model]
-  );
+  // 模型下拉完全由扫描 / 接口读取结果生成，不再写死预设列表。
+  const modelEntries = useMemo(() => {
+    const entries = [];
+    const seen = new Set();
+    const add = (baseUrl, id, sourceLabel = "") => {
+      const model = String(id || "").trim();
+      const base = normalizeBase(baseUrl);
+      if (!model || !base) return;
+      const key = `${base}${MODEL_KEY_SEP}${model}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      entries.push({ key, baseUrl: base, id: model, sourceLabel });
+    };
+    for (const source of scanSources) {
+      for (const id of source.models || []) add(source.base_url, id, source.label);
+    }
+    for (const id of remoteModels) add(draft.ai_base_url, id);
+    // 当前已保存/手填的模型即使未出现在扫描结果里也保留为一个选项，避免下拉显示空白。
+    if (draft.ai_model) add(draft.ai_base_url, draft.ai_model);
+    return entries;
+  }, [scanSources, remoteModels, draft.ai_base_url, draft.ai_model]);
+
+  const selectedModelKey = useMemo(() => {
+    if (customModel) return CUSTOM_MODEL;
+    const base = normalizeBase(draft.ai_base_url);
+    const match = modelEntries.find((entry) => entry.id === draft.ai_model && entry.baseUrl === base);
+    return match ? match.key : (draft.ai_model ? CUSTOM_MODEL : "");
+  }, [customModel, draft.ai_base_url, draft.ai_model, modelEntries]);
 
   const update = (key, value) => {
     setDraft((previous) => ({ ...previous, [key]: value }));
@@ -149,6 +172,46 @@ export function AIConfigModal({ settings, onClose, onSaved }) {
     }
   };
 
+  const scanModels = async () => {
+    setScanning(true);
+    setScanSources([]);
+    setModelMessage("");
+    setModelMessageError(false);
+    try {
+      const result = await postJson("/api/ai/scan", draft);
+      const sources = (result.sources || []).filter((source) => (source.models || []).length > 0);
+      setScanSources(sources);
+      const total = sources.reduce((sum, source) => sum + source.models.length, 0);
+      if (total > 0) {
+        setModelMessage(t("已扫描到 {n} 个模型，可从下拉框直接选择。", { n: total }));
+      } else {
+        setModelMessageError(true);
+        setModelMessage(t("未扫描到可用模型，请确认 Ollama / LM Studio 已启动，或手动填写接口地址和模型 ID。"));
+      }
+    } catch (error) {
+      setModelMessage(error.message);
+      setModelMessageError(true);
+      toast(error.message, "error", 7000);
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  // 打开弹窗时自动扫描一次，下拉框直接来自扫描结果。
+  useEffect(() => {
+    scanModels();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const pickModelEntry = (entry) => {
+    setCustomModel(false);
+    setDraft((previous) => ({ ...previous, ai_base_url: entry.baseUrl, ai_model: entry.id }));
+    setRemoteModels([]);
+    setTestResult(null);
+    setModelMessage(t("已选择 {model}（{url}）", { model: entry.id, url: entry.baseUrl }));
+    setModelMessageError(false);
+  };
+
   const save = async (event) => {
     event.preventDefault();
     setSaving(true);
@@ -179,7 +242,7 @@ export function AIConfigModal({ settings, onClose, onSaved }) {
   const connectionLabel = testResult
     ? (testResult.ok ? t("连接正常") : t("连接失败"))
     : (configured ? t("已配置") : t("待配置"));
-  const busy = testing || saving || loadingModels;
+  const busy = testing || saving || loadingModels || scanning;
 
   return (
     <Modal
@@ -271,35 +334,45 @@ export function AIConfigModal({ settings, onClose, onSaved }) {
               <div className="settings-field ai-model-field">
                 <div className="ai-field-heading">
                   <label htmlFor="ai-model-select">{t("模型")}</label>
-                  <button
-                    type="button"
-                    className="ai-inline-action"
-                    onClick={loadModels}
-                    disabled={busy || !draft.ai_base_url}
-                  >
-                    {loadingModels ? t("读取中…") : t("读取可用模型")}
-                  </button>
+                  <div className="ai-field-actions">
+                    <button
+                      type="button"
+                      className="ai-inline-action"
+                      onClick={scanModels}
+                      disabled={busy}
+                    >
+                      {scanning ? t("扫描中…") : t("扫描模型")}
+                    </button>
+                    <button
+                      type="button"
+                      className="ai-inline-action"
+                      onClick={loadModels}
+                      disabled={busy || !draft.ai_base_url}
+                    >
+                      {loadingModels ? t("读取中…") : t("读取可用模型")}
+                    </button>
+                  </div>
                 </div>
                 <Select
                   id="ai-model-select"
-                  value={customModel ? CUSTOM_MODEL : draft.ai_model}
+                  value={selectedModelKey}
                   onChange={(event) => {
                     const value = event.target.value;
                     setTestResult(null);
                     if (value === CUSTOM_MODEL) {
                       setCustomModel(true);
-                      if (modelChoices.includes(draft.ai_model)) {
+                      if (modelEntries.some((entry) => entry.id === draft.ai_model)) {
                         update("ai_model", "");
                       }
                       return;
                     }
-                    setCustomModel(false);
-                    update("ai_model", value);
+                    const entry = modelEntries.find((item) => item.key === value);
+                    if (entry) pickModelEntry(entry);
                   }}
                 >
-                  {modelChoices.map((model) => (
-                    <option key={model} value={model}>
-                      {model}
+                  {modelEntries.map((entry) => (
+                    <option key={entry.key} value={entry.key}>
+                      {entry.sourceLabel ? `${entry.id} · ${t(entry.sourceLabel)}` : entry.id}
                     </option>
                   ))}
                   <option value={CUSTOM_MODEL}>{t("自定义模型 ID…")}</option>
@@ -312,7 +385,7 @@ export function AIConfigModal({ settings, onClose, onSaved }) {
                     className="ai-custom-model"
                     value={draft.ai_model}
                     onChange={(event) => update("ai_model", event.target.value)}
-                    placeholder={DEFAULT_MODEL}
+                    placeholder={DEFAULT_MODEL_PLACEHOLDER}
                     spellCheck="false"
                     autoFocus
                   />
@@ -324,8 +397,7 @@ export function AIConfigModal({ settings, onClose, onSaved }) {
                 >
                   {modelMessage || (
                     <>
-                      {t("下拉框提供常用模型；也可读取接口")} <code>/models</code>{" "}
-                      {t("返回的列表，或自定义模型 ID。")}
+                      {t("点击「扫描模型」获取可用模型，或选择「自定义模型 ID」手动填写。")}
                     </>
                   )}
                 </small>

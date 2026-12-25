@@ -6,6 +6,7 @@ import re
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from webui.base.core import (
@@ -20,6 +21,7 @@ from webui.base.core import (
     json_dumps,
 )
 from webui.engine.tela_caps import probe_tela_capabilities
+from webui.base.net import urlopen_direct_if_local
 from webui.workspaces.prompt_skills import (
     CRAFT_ISSUE_KEYS,
     DIALOGUE_ISSUE_KEYS,
@@ -165,7 +167,7 @@ def call_ai_chat(
         method="POST",
     )
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with urlopen_direct_if_local(request, timeout=timeout) as response:
             raw = response.read()
     except urllib.error.HTTPError as error:
         detail = _ai_http_error_detail(error)
@@ -209,7 +211,7 @@ def fetch_ai_models(
     endpoint = _ai_models_endpoint(base_url)
     request = urllib.request.Request(endpoint, headers=headers, method="GET")
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with urlopen_direct_if_local(request, timeout=timeout) as response:
             raw = response.read()
     except urllib.error.HTTPError as error:
         detail = _ai_http_error_detail(error)
@@ -227,6 +229,72 @@ def fetch_ai_models(
     if not isinstance(parsed, dict):
         raise ApiError("模型列表接口返回格式无效。", 502)
     return _extract_ai_models(parsed)
+
+
+# 本地 OpenAI 兼容服务（Ollama / LM Studio）的默认地址；扫描时与当前配置的接口并行探测。
+LOCAL_AI_SCAN_TARGETS: tuple[tuple[str, str, str], ...] = (
+    ("ollama", "Ollama", "http://127.0.0.1:11434/v1"),
+    ("lmstudio", "LM Studio", "http://127.0.0.1:1234/v1"),
+)
+_SCAN_TIMEOUT = 6
+
+
+def scan_ai_models(
+    settings: dict[str, Any],
+    *,
+    timeout: int = _SCAN_TIMEOUT,
+) -> dict[str, Any]:
+    """扫描当前配置的接口与本地 Ollama / LM Studio，返回各来源可用模型。"""
+    configured = str(settings.get("ai_base_url") or "").strip().rstrip("/")
+    api_key = str(settings.get("ai_api_key") or "").strip()
+    targets: list[tuple[str, str, str, str]] = []
+    if configured:
+        targets.append(("configured", "当前接口", configured, api_key))
+    for source_id, label, base_url in LOCAL_AI_SCAN_TARGETS:
+        targets.append((source_id, label, base_url, ""))
+
+    def probe(target: tuple[str, str, str, str]) -> dict[str, Any]:
+        source_id, label, base_url, key = target
+        try:
+            models = fetch_ai_models(
+                {"ai_base_url": base_url, "ai_api_key": key},
+                timeout=timeout,
+            )
+        except ApiError as error:
+            return {
+                "id": source_id,
+                "label": label,
+                "base_url": base_url,
+                "ok": False,
+                "error": error.message,
+                "models": [],
+            }
+        ids = [str(item.get("id") or "").strip() for item in models]
+        ids = [model_id for model_id in ids if model_id]
+        return {
+            "id": source_id,
+            "label": label,
+            "base_url": base_url,
+            "ok": True,
+            "error": "",
+            "models": ids,
+        }
+
+    with ThreadPoolExecutor(max_workers=min(4, max(1, len(targets)))) as pool:
+        probed = list(pool.map(probe, targets))
+
+    seen: set[str] = set()
+    sources: list[dict[str, Any]] = []
+    for source in probed:
+        key = str(source["base_url"]).rstrip("/").lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        sources.append(source)
+    return {
+        "ok": any(source["models"] for source in sources),
+        "sources": sources,
+    }
 
 def clean_ai_prompt(value: Any) -> str:
     text = str(value or "").replace("\r\n", "\n").replace("\r", "\n").strip()

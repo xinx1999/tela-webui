@@ -5,74 +5,11 @@ import { comparePairForJob } from "../ui/comparePair.js";
 import { ConfirmDialog } from "../ui/ConfirmDialog.jsx";
 import { Icon } from "../ui/icons.jsx";
 import { useI18n } from "../i18n/i18n.jsx";
+import { parseHudPictureFrame } from "./hudPreview.js";
 
 const CompareView = lazy(() => import("../ui/CompareView.jsx").then((module) => ({ default: module.CompareView })));
 
-const ANSI_COLOR_RE = /\x1b\[([0-9;]*)m/g;
-const ANSI_OTHER_RE = /\x1b\[(?!\d+(?:;\d+)*m)[0-9;?]*[ -/]*[@-~]/g;
-const ANSI_16 = [
-  "#121418", "#e06868", "#6fbf73", "#e3c56b",
-  "#7aa2f7", "#c792ea", "#56c8d8", "#d7d9df",
-  "#6b7280", "#f08a8a", "#92d39a", "#f0d98a",
-  "#9dbaff", "#d9b0f5", "#85dce9", "#ffffff",
-];
-
-function applyAnsiCodes(style, codes) {
-  const next = { ...style };
-  for (let i = 0; i < codes.length; i += 1) {
-    const code = codes[i];
-    if (code === 0) {
-      Object.keys(next).forEach((key) => delete next[key]);
-    } else if (code === 1) next.fontWeight = 700;
-    else if (code === 2) next.opacity = 0.72;
-    else if (code === 22) { delete next.fontWeight; delete next.opacity; }
-    else if (code === 39) delete next.color;
-    else if (code === 49) delete next.backgroundColor;
-    else if (code >= 30 && code <= 37) next.color = ANSI_16[code - 30];
-    else if (code >= 90 && code <= 97) next.color = ANSI_16[code - 90 + 8];
-    else if (code >= 40 && code <= 47) next.backgroundColor = ANSI_16[code - 40];
-    else if (code >= 100 && code <= 107) next.backgroundColor = ANSI_16[code - 100 + 8];
-    else if ((code === 38 || code === 48) && codes[i + 1] === 2 && i + 4 < codes.length) {
-      const key = code === 38 ? "color" : "backgroundColor";
-      next[key] = `rgb(${codes[i + 2]},${codes[i + 3]},${codes[i + 4]})`;
-      i += 4;
-    } else if ((code === 38 || code === 48) && codes[i + 1] === 5 && i + 2 < codes.length) {
-      const key = code === 38 ? "color" : "backgroundColor";
-      next[key] = ANSI_16[codes[i + 2] % ANSI_16.length];
-      i += 2;
-    }
-  }
-  return next;
-}
-
-function renderAnsiLine(raw, key) {
-  const text = String(raw || "").replace(/\r/g, "").replace(ANSI_OTHER_RE, "");
-  const spans = [];
-  let cursor = 0;
-  let style = {};
-  let match;
-  ANSI_COLOR_RE.lastIndex = 0;
-  const push = (value) => { if (value) spans.push(<span style={style}>{value}</span>); };
-  while ((match = ANSI_COLOR_RE.exec(text)) !== null) {
-    push(text.slice(cursor, match.index));
-    style = applyAnsiCodes(style, (match[1] || "0").split(";").map(Number));
-    cursor = ANSI_COLOR_RE.lastIndex;
-  }
-  push(text.slice(cursor));
-  return <span className="hud-line" key={key}>{spans}</span>;
-}
-
-const PLACEHOLDER_COLORS = new Set(["31,27,24", "21,18,16"]);
 const LOG_VISIBILITY_KEY = "tela.live-logs-open";
-
-function isPlaceholderHudLine(line) {
-  const pixels = [...line.matchAll(/\x1b\[38;2;(\d+);(\d+);(\d+)m\x1b\[48;2;(\d+);(\d+);(\d+)m▀/g)];
-  if (!pixels.length) return false;
-  return pixels.every((pixel) => (
-    PLACEHOLDER_COLORS.has(`${pixel[1]},${pixel[2]},${pixel[3]}`)
-    && PLACEHOLDER_COLORS.has(`${pixel[4]},${pixel[5]},${pixel[6]}`)
-  ));
-}
 
 function previewHistoryAverage(logs, job) {
   const candidates = [
@@ -118,35 +55,23 @@ export function OutputPanel({
       return true;
     }
   });
-  const hudLines = Array.isArray(logs?.hudLines) ? logs.hudLines : [];
   const hudStatus = String(logs?.hudStatus || "").replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").trim();
-  const visibleHudLines = hudLines
-    .filter((line) => line && line.trim() && !isPlaceholderHudLine(line))
-    .slice(-24);
-  const hudFrameRef = useRef(null);
-  const [hudScale, setHudScale] = useState({ x: 1, y: 1 });
-  const hudRows = visibleHudLines.length;
-  const hudCols = hudRows ? (visibleHudLines[0].match(/▀/g) || []).length : 0;
+  const hudPicture = useMemo(() => {
+    const lines = Array.isArray(logs?.hudLines) ? logs.hudLines : [];
+    return parseHudPictureFrame(lines);
+  }, [logs?.hudLines]);
+  const hudCanvasRef = useRef(null);
   useEffect(() => {
-    const container = hudFrameRef.current;
-    if (!container || !hudRows || !hudCols || typeof ResizeObserver === "undefined") return undefined;
-    const measure = () => {
-      // 半块字符按 8px 等宽字体计算：宽约 0.6em，行高 1em。
-      const contentWidth = Math.max(1, hudCols * 4.8);
-      const contentHeight = Math.max(1, hudRows * 8);
-      const availableWidth = Math.max(80, container.clientWidth - 12);
-      const availableHeight = Math.max(60, container.clientHeight - 12);
-      // 横向、纵向独立缩放，让采样画面在面板内铺满而不是只按宽度等比放大。
-      setHudScale({
-        x: Math.max(0.4, Math.min(availableWidth / contentWidth, 8)),
-        y: Math.max(0.4, Math.min(availableHeight / contentHeight, 12)),
-      });
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(container);
-    return () => observer.disconnect();
-  }, [hudRows, hudCols]);
+    const canvas = hudCanvasRef.current;
+    if (!canvas || !hudPicture) return;
+    canvas.width = hudPicture.width;
+    canvas.height = hudPicture.height;
+    const context = canvas.getContext("2d");
+    if (!context) return;
+    const image = context.createImageData(hudPicture.width, hudPicture.height);
+    image.data.set(hudPicture.data);
+    context.putImageData(image, 0, 0);
+  }, [hudPicture]);
   const [cancelConfirmJob, setCancelConfirmJob] = useState(null);
   const [stoppedJob, setStoppedJob] = useState(null);
   useEffect(() => { setCompareOpen(false); }, [selectedJob?.id]);
@@ -169,9 +94,12 @@ export function OutputPanel({
   // B1：ETA 与步数优先取 jobStore slice / 任务字段，其次由同规格历史均值与进度推算。
   const estimate = selectedJob?.estimate || selectedJob?.preview?.estimate || logs?.estimate;
   const historyAverage = previewHistoryAverage(logs, selectedJob);
+  const liveProgress = activeJobProgress && (!activeJobProgress.id || activeJobProgress.id === selectedJob?.id)
+    ? activeJobProgress
+    : null;
   const etaSeconds = useMemo(() => {
     if (!isRunning) return null;
-    const raw = activeJobProgress?.etaSeconds ?? selectedJob?.eta_seconds ?? selectedJob?.etaSeconds;
+    const raw = liveProgress?.etaSeconds ?? selectedJob?.eta_seconds ?? selectedJob?.etaSeconds;
     if (Number.isFinite(Number(raw)) && Number(raw) >= 0) return Number(raw);
     const estimated = Number(estimate?.estimated_seconds || estimate?.estimated_total_seconds);
     if (Number.isFinite(estimated) && estimated > 0) {
@@ -181,16 +109,16 @@ export function OutputPanel({
       return Math.max(0, historyAverage * (1 - percent / 100));
     }
     return null;
-  }, [activeJobProgress?.etaSeconds, selectedJob, isRunning, estimate, elapsed, historyAverage, percent]);
+  }, [liveProgress?.etaSeconds, selectedJob, isRunning, estimate, elapsed, historyAverage, percent]);
   const stepProgress = useMemo(() => {
-    const stageText = String(selectedJob?.stage_label || activeJobProgress?.title || "");
+    const stageText = String(selectedJob?.stage_label || "");
     const stageMatch = stageText.match(/(\d+)\s*\/\s*(\d+)/);
-    const total = Number(activeJobProgress?.totalSteps ?? selectedJob?.total_steps
+    const total = Number(liveProgress?.totalSteps ?? selectedJob?.total_steps
       ?? selectedJob?.params?.steps ?? estimate?.effective_step_count ?? estimate?.steps) || 0;
     if (stageMatch) {
       return { completed: Number(stageMatch[1]), total: Number(stageMatch[2]) };
     }
-    const completed = Number(activeJobProgress?.completedSteps ?? selectedJob?.completed_steps);
+    const completed = Number(liveProgress?.completedSteps ?? selectedJob?.completed_steps);
     if (Number.isFinite(completed) && Number.isFinite(total) && total > 0) {
       return { completed, total };
     }
@@ -198,7 +126,7 @@ export function OutputPanel({
       return { completed: Math.min(total, Math.round((percent / 100) * total)), total };
     }
     return null;
-  }, [selectedJob, activeJobProgress, estimate, percent]);
+  }, [selectedJob, liveProgress, estimate, percent]);
   const toggleLogs = () => {
     const next = !logsOpen;
     setLogsOpen(next);
@@ -258,16 +186,14 @@ export function OutputPanel({
             ) : (
               <img src={selectedJob.output_url} alt={t("生成结果")} />
             )
-          ) : isRunning && visibleHudLines.length ? (
+          ) : isRunning && hudPicture ? (
             <div className="stage-hud-wrap">
               <div className="stage-hud-head">
                 <span>{t("采样预览")} · <span className="stage-live-label" role="status">{t("生成中…")}</span></span>
                 {hudStatus && <em title={hudStatus}>{hudStatus.slice(0, 90)}</em>}
               </div>
-              <div className="stage-hud-frame" ref={hudFrameRef}>
-                <pre className="stage-hud" style={{ transform: `scale(${hudScale.x}, ${hudScale.y})` }}>
-                  {visibleHudLines.map((line, index) => renderAnsiLine(line, index))}
-                </pre>
+              <div className="stage-hud-frame">
+                <canvas ref={hudCanvasRef} className="stage-hud-canvas" aria-label={t("采样预览")} />
               </div>
             </div>
           ) : isRunning ? (

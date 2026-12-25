@@ -369,6 +369,7 @@ describe("CreatorPanel split wizard rail (Phase 3)", () => {
     expect(css).toContain(".main-grid.recent-collapsed.preview-compact { grid-template-columns: minmax(0, 1fr) var(--col-stage) 44px; }");
 
     expect(block(".creator-panel")).toContain("overflow-y: auto");
+    expect(block(".creator-panel")).toContain("padding: 16px 16px 0");
     expect(block(".creator-panel")).toContain("scroll-padding-bottom: 80px");
     expect(block(".wizard-panel")).toContain("overflow-y: auto");
     expect(css).toContain(".creator-panel { container-type: inline-size; }");
@@ -382,7 +383,7 @@ describe("CreatorPanel split wizard rail (Phase 3)", () => {
       expect(decl).toContain("overflow: visible");
       expect(decl).not.toContain("overflow-y: auto");
     }
-    expect(css).toMatch(/\.wizard-footer\s*\{\s*position: sticky; bottom: var\(--sp-5\);/);
+    expect(css).toMatch(/\.wizard-footer\s*\{\s*position: sticky; bottom: 0;/);
 
     expect(css).toContain("@container (min-width: 600px)");
     expect(css).toContain("@container (min-width: 1100px)");

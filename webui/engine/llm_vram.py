@@ -19,6 +19,8 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
+from webui.base.net import urlopen_direct_if_local
+
 DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
 DEFAULT_LMSTUDIO_URL = "http://127.0.0.1:1234"
 
@@ -105,7 +107,7 @@ def _http_json(
     if data is not None:
         headers["Content-Type"] = "application/json"
     request = urllib.request.Request(url, data=data, headers=headers, method=method)
-    with urllib.request.urlopen(request, timeout=timeout) as response:
+    with urlopen_direct_if_local(request, timeout=timeout) as response:
         raw = response.read()
     if not raw:
         return {}

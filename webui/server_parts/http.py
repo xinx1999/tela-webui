@@ -368,6 +368,7 @@ POST_ROUTES: dict[str, str] = {
     "/api/ai/config": "_post_ai_config",
     "/api/ai/test": "_post_ai_test",
     "/api/ai/models": "_post_ai_models",
+    "/api/ai/scan": "_post_ai_scan",
     "/api/prompt/assistant": "_post_prompt_assistant",
     "/api/prompt/brief-compose": "_post_prompt_brief_compose",
     "/api/prompt/skills/save": "_post_prompt_skill_save",
@@ -1201,6 +1202,9 @@ class WebUIHandler(BaseHTTPRequestHandler):
 
     def _post_ai_models(self, ctx: "_RequestContext") -> None:
         self._send_json(200, self.app.list_ai_models(self._read_json()))
+
+    def _post_ai_scan(self, ctx: "_RequestContext") -> None:
+        self._send_json(200, self.app.scan_ai_models(self._read_json()))
 
     def _get_prompt_skills(self, ctx: "_RequestContext") -> None:
         self._send_json(200, self.app.prompt_skills())

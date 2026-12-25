@@ -209,11 +209,16 @@ export function Topbar({
     menuRef.current?.querySelectorAll('[role="menuitem"]')[next]?.focus?.();
   };
 
+  const activeJobTitle = String(activeJob?.title || activeJob?.id || "").trim();
+  const activeJobEta = activeJob ? formatEta(activeJob.etaSeconds, t) : "";
+  const activeJobMeta = activeJob
+    ? `${activeJob.percent}%${activeJobEta ? ` · ${activeJobEta}` : ""}`
+    : "";
   const capsuleText = activeJob
     ? t("任务 {title} {p}% · {eta}", {
-      title: activeJob.title,
+      title: activeJobTitle,
       p: activeJob.percent,
-      eta: formatEta(activeJob.etaSeconds, t),
+      eta: activeJobEta,
     }).replace(/\s*·\s*$/, "")
     : "";
 
@@ -272,11 +277,13 @@ export function Topbar({
             type="button"
             className="topbar-job-progress"
             onClick={() => onNavigate?.("create")}
-            title={t("点击查看当前任务进度")}
+            title={`${activeJobTitle}\n${t("点击查看当前任务进度")}`}
             aria-label={capsuleText}
           >
             <span className="topbar-job-dot" aria-hidden="true" />
-            <span className="topbar-job-text">{capsuleText}</span>
+            <span className="topbar-job-tag">{t("任务")}</span>
+            <span className="topbar-job-text">{activeJobTitle}</span>
+            <span className="topbar-job-meta">{activeJobMeta}</span>
           </button>
         ) : null}
         <div className="lang-switch" role="group" aria-label="Language / 语言">
