@@ -174,12 +174,25 @@ class PromptSkillsTests(unittest.TestCase):
         constraints = self.registry.constraints(self.registry.select(ctx))
         self.assertNotIn("max_chars", constraints)
 
-    def test_skill_ids_override(self) -> None:
+    def test_skill_ids_append_by_default_and_exclusive_when_requested(self) -> None:
         payload = {"mode": "generate", "instruction": "雨夜街头", "workflow": "text"}
-        messages = build_ai_prompt_messages(payload, ["base.role"], registry=self.registry)
-        self.assertEqual(messages[0]["content"], "你是一名 MiniMax H3 / Tela 视频与图片提示词专家。\n只输出最终提示词正文，不要解释、不要标题、不要 Markdown 代码块、不要包在引号里。")
+        role_body = "你是一名 MiniMax H3 / Tela 视频与图片提示词专家。\n只输出最终提示词正文，不要解释、不要标题、不要 Markdown 代码块、不要包在引号里。"
+        appended = build_ai_prompt_messages(payload, ["base.role"], registry=self.registry)[0]["content"]
+        self.assertIn(role_body, appended)
+        self.assertGreater(len(appended), len(role_body))
+        exclusive = build_ai_prompt_messages(
+            payload, ["base.role"], registry=self.registry, exclusive=True
+        )[0]["content"]
+        self.assertEqual(exclusive, role_body)
         with self.assertRaises(ApiError):
             build_ai_prompt_messages(payload, ["does.not.exist"], registry=self.registry)
+        self.registry.save_user_skill({"id": "base.role", "enabled": False})
+        try:
+            with self.assertRaises(ApiError) as caught:
+                build_ai_prompt_messages(payload, ["base.role"], registry=self.registry)
+            self.assertIn("已禁用", str(caught.exception))
+        finally:
+            self.registry.delete_user_skill("base.role")
 
     def test_guard_reads_constraints_from_skills(self) -> None:
         issues = ai_prompt_validation_issues(
@@ -375,10 +388,36 @@ class PromptSkillsTests(unittest.TestCase):
                     "language": "en",
                     "workflow": "image",
                     "skill_ids": ["base.role", "task.generate.base"],
+                    "skill_exclusive": True,
                 }
             )
         self.assertEqual(result["prompt"], candidate)
         self.assertEqual(chat.call_count, 1)
+
+    def test_ai_prompt_append_vs_exclusive_modes_agree(self) -> None:
+        try:
+            from webui.support import MemorySettings
+        except ImportError:
+            from support import MemorySettings
+        from webui.server import App
+
+        app = App.__new__(App)
+        app.settings = MemorySettings({"ai_model": "test-model"})
+        candidate = "A cat sits by a rainy window, soft natural light, cinematic still."
+        payload = {
+            "mode": "generate",
+            "instruction": "a cat by a rainy window",
+            "language": "en",
+            "workflow": "image",
+            "skill_ids": ["base.role"],
+        }
+        with patch("webui.server.call_ai_chat", return_value=(candidate, {}, "stop")):
+            appended = app.ai_prompt(payload)
+        self.assertGreater(len(appended["skills"]), 1)
+        self.assertIn("base.role", appended["skills"])
+        with patch("webui.server.call_ai_chat", return_value=(candidate, {}, "stop")):
+            exclusive = app.ai_prompt({**payload, "skill_exclusive": True})
+        self.assertEqual(exclusive["skills"], ["base.role"])
 
     def test_storyboard_split_messages_come_from_skill(self) -> None:
         payload = {
@@ -392,8 +431,12 @@ class PromptSkillsTests(unittest.TestCase):
             },
         }
         messages = build_ai_storyboard_messages(payload, registry=self.registry)
-        self.assertEqual(messages[0]["content"], self.registry.get("task.storyboard-split").body)
-        self.assertNotIn("MiniMax H3 / Tela 视频与图片提示词专家", messages[0]["content"])
+        self.assertIn(self.registry.get("task.storyboard-split").body, messages[0]["content"])
+        exclusive = build_ai_storyboard_messages(
+            payload, registry=self.registry, exclusive=True
+        )
+        self.assertEqual(exclusive[0]["content"], self.registry.get("task.storyboard-split").body)
+        self.assertNotIn("MiniMax H3 / Tela 视频与图片提示词专家", exclusive[0]["content"])
         user = messages[1]["content"]
         for expected in (
             "目标镜头数：6 个",
@@ -432,6 +475,7 @@ class PromptSkillsTests(unittest.TestCase):
                         "characters": [{"id": "character-ling", "name": "凌霜"}],
                         "scenes": [{"id": "scene-office", "name": "顶层办公室"}],
                         "style": "冷色调",
+                        "skill_exclusive": True,
                     }
                 )
             system = chat.call_args.args[1][0]["content"]

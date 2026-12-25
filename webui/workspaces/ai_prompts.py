@@ -1076,11 +1076,12 @@ def build_ai_prompt_messages(
     skill_ids: list[str] | None = None,
     *,
     registry: Any = None,
+    exclusive: bool = False,
 ) -> list[dict[str, str]]:
     """Compose system/user messages from declarative prompt skills."""
     registry = registry or REGISTRY
     ctx = PromptContext.from_payload(payload)
-    system_skills = registry.select(ctx, skill_ids)
+    system_skills = registry.select(ctx, skill_ids, exclusive=exclusive)
     system = registry.render(ctx, system_skills)
     if ctx.mode == "optimize":
         user = "\n".join(
@@ -1112,11 +1113,14 @@ def build_ai_storyboard_messages(
     skill_ids: list[str] | None = None,
     *,
     registry: Any = None,
+    exclusive: bool = False,
 ) -> list[dict[str, str]]:
     """Compose drama script-splitting messages from declarative prompt skills."""
     registry = registry or REGISTRY
     ctx = PromptContext.from_payload(payload)
-    selected = registry.select(ctx, skill_ids or ["task.storyboard-split"])
+    selected = registry.select(
+        ctx, skill_ids or ["task.storyboard-split"], exclusive=exclusive
+    )
     system = registry.render(ctx, selected)
     return [
         {"role": "system", "content": system},
@@ -1130,11 +1134,14 @@ def build_ai_repair_message(
     skill_ids: list[str] | None = None,
     *,
     registry: Any = None,
+    exclusive: bool = False,
 ) -> str:
     """Render the correction message from repair skills."""
     registry = registry or REGISTRY
     ctx = PromptContext.from_payload(payload)
-    selected = registry.select(ctx, skill_ids, layer="repair", include_repair=True)
+    selected = registry.select(
+        ctx, skill_ids, layer="repair", include_repair=True, exclusive=exclusive
+    )
     variables = ctx.variables()
     variables["issues"] = "；".join(str(issue) for issue in issues[:8])
     from webui.workspaces.prompt_skills import render_template

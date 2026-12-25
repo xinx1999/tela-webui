@@ -225,10 +225,12 @@ const SKILL_GROUP_LABELS = {
   base: "基础",
   constraint: "约束",
   schema: "结构",
+  repair: "纠偏",
   task: "任务",
 };
+const SKILL_GROUP_ORDER = ["base", "constraint", "schema", "task", "repair"];
 
-function SkillPicker({ skills, selectedIds, onChange, disabled = false }) {
+function SkillPicker({ skills, selectedIds, onChange, disabled = false, exclusive = false, onExclusiveChange }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [rect, setRect] = useState(null);
@@ -247,18 +249,22 @@ function SkillPicker({ skills, selectedIds, onChange, disabled = false }) {
   const groups = useMemo(() => {
     const map = new Map();
     visible.forEach((skill) => {
-      const prefix = String(skill.id || "").split(".")[0] || "other";
-      if (!map.has(prefix)) map.set(prefix, []);
-      map.get(prefix).push(skill);
+      const layer = String(skill.layer || "other");
+      if (!map.has(layer)) map.set(layer, []);
+      map.get(layer).push(skill);
     });
-    return [...map.entries()];
+    return [...map.entries()].sort(([a], [b]) => {
+      const ai = SKILL_GROUP_ORDER.indexOf(a);
+      const bi = SKILL_GROUP_ORDER.indexOf(b);
+      return (ai < 0 ? 99 : ai) - (bi < 0 ? 99 : bi);
+    });
   }, [visible]);
 
   const selectedNames = skills
     .filter((skill) => selectedIds.includes(skill.id))
     .map((skill) => skill.name);
   const summary = selectedIds.length
-    ? `已选 ${selectedIds.length} 项：${selectedNames.join("、")}`
+    ? `${exclusive ? "仅用勾选" : "自动匹配 + 追加"} ${selectedIds.length} 项：${selectedNames.join("、")}`
     : "按工作流自动匹配";
 
   useLayoutEffect(() => {
@@ -396,6 +402,18 @@ function SkillPicker({ skills, selectedIds, onChange, disabled = false }) {
               />
               <span>按工作流自动匹配</span>
             </label>
+            <label
+              className="prompt-ai-skills-option prompt-ai-skills-exclusive"
+              title={selectedIds.length ? "只用下面勾选的技能，不叠加自动匹配" : "请先勾选至少一个技能"}
+            >
+              <input
+                type="checkbox"
+                checked={Boolean(exclusive) && selectedIds.length > 0}
+                onChange={(event) => onExclusiveChange?.(event.target.checked)}
+                disabled={disabled || !selectedIds.length}
+              />
+              <span>仅用勾选（不叠加自动匹配）</span>
+            </label>
             {groups.length ? groups.map(([prefix, items]) => (
               <React.Fragment key={prefix}>
                 <div className="prompt-ai-skills-group">
@@ -418,7 +436,7 @@ function SkillPicker({ skills, selectedIds, onChange, disabled = false }) {
             )) : <div className="ui-select-empty">{skills.length ? "没有匹配的技能" : "暂无可用技能"}</div>}
           </div>
           <div className="prompt-ai-skills-menu-foot">
-            <small>可多选，仅本次请求生效；可在「设置 → 提示词技能（Skill）」中编辑</small>
+            <small>默认在自动匹配基础上追加，仅本次请求生效；可在「设置 → 提示词技能（Skill）」中编辑</small>
             {selectedIds.length ? (
               <button type="button" className="mini-button" onClick={() => onChange([])}>清空选择</button>
             ) : null}
@@ -449,6 +467,7 @@ export function PromptAssistant({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [skillIds, setSkillIds] = useState([]);
+  const [skillExclusive, setSkillExclusive] = useState(false);
   const [availableSkills, setAvailableSkills] = useState([]);
   const [usedSkills, setUsedSkills] = useState([]);
   const [composerOpen, setComposerOpen] = useState(false);
@@ -459,6 +478,11 @@ export function PromptAssistant({
   const resultRef = useRef(null);
   const pendingRef = useRef(null);
   const cardRef = useRef(null);
+
+  const handleSkillChange = useCallback((next) => {
+    setSkillIds(next);
+    if (!next.length) setSkillExclusive(false);
+  }, []);
 
   // 关闭时中止在途请求并让晚到的结果失效；请求最长可能等 180 秒，不该把人锁在弹窗里。
   const close = useCallback(() => {
@@ -485,6 +509,7 @@ export function PromptAssistant({
     setResult("");
     setError("");
     setSkillIds([]);
+    setSkillExclusive(false);
     setUsedSkills([]);
     setComposerOpen(false);
     setLoading(false);
@@ -602,7 +627,7 @@ export function PromptAssistant({
         language,
         workflow,
         context,
-        ...(skillIds.length ? { skill_ids: skillIds } : {}),
+        ...(skillIds.length ? { skill_ids: skillIds, skill_exclusive: skillExclusive } : {}),
       }, { signal: controller.signal });
       if (requestRef.current !== requestId) return;
       setResult(data.prompt);
@@ -759,8 +784,10 @@ export function PromptAssistant({
             <SkillPicker
               skills={availableSkills}
               selectedIds={skillIds}
-              onChange={setSkillIds}
+              onChange={handleSkillChange}
               disabled={loading}
+              exclusive={skillExclusive}
+              onExclusiveChange={setSkillExclusive}
             />
           </div>
         </div>

@@ -343,12 +343,12 @@ export function PromptSkillsPanel({ onChanged }) {
               onChange={(event) => setImportAutoApply(event.target.checked)}
               disabled={importing}
             />
-            导入后自动参与匹配（默认关闭，需在 AI 提示词助手中勾选才使用）
+            加入自动匹配（默认关闭，需在 AI 提示词助手中勾选才追加使用）
           </label>
           <div className="prompt-skills-import-actions">
             <small>自动定位 SKILL.md、补齐本项目 frontmatter，并保存为可编辑的用户技能。</small>
             <button type="button" className="mini-button accent-button" onClick={importSkill} disabled={importing}>
-              {importing ? "导入中…" : "导入并生效"}
+              {importing ? "导入中…" : "导入技能"}
             </button>
           </div>
         </div>
@@ -372,7 +372,7 @@ export function PromptSkillsPanel({ onChanged }) {
                   key={skill.id}
                   className={`prompt-skills-item${selectedId === skill.id ? " active" : ""}`}
                 >
-                  <label className="prompt-skills-toggle" title="启用或禁用该技能">
+                  <label className="prompt-skills-toggle" title="总开关：禁用后即使手动勾选也不会生效">
                     <input
                       type="checkbox"
                       checked={skill.enabled !== false}
@@ -394,6 +394,7 @@ export function PromptSkillsPanel({ onChanged }) {
                     <span className="prompt-skills-badges">
                       {skill.source === "user" ? <em className="user">自定义</em> : null}
                       {skill.overrides_builtin ? <em>覆盖内置</em> : null}
+                      {skill.auto_apply === false ? <em>仅手动</em> : null}
                     </span>
                   </button>
                 </div>
@@ -573,7 +574,7 @@ export function PromptSkillsPanel({ onChanged }) {
                     checked={Boolean(draft.enabled)}
                     onChange={(event) => update("enabled", event.target.checked)}
                   />
-                  启用
+                  启用（总开关）
                 </label>
                 <label className="prompt-skills-enabled">
                   <input
@@ -581,7 +582,7 @@ export function PromptSkillsPanel({ onChanged }) {
                     checked={Boolean(draft.auto_apply)}
                     onChange={(event) => update("auto_apply", event.target.checked)}
                   />
-                  自动匹配
+                  加入自动匹配
                 </label>
                 <span className="prompt-skills-spacer" />
                 {selectedSkill?.source === "user" ? (

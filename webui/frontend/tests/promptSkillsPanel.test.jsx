@@ -73,7 +73,7 @@ describe("提示词技能面板的守卫约束与 issue 文案编辑", () => {
   });
 
   it("从 GitHub 导入技能时提交链接并展示转换提示", async () => {
-    const imported = { ...SKILLS[0], id: "custom.camera", name: "镜头规则", source: "user" };
+    const imported = { ...SKILLS[0], id: "custom.camera", name: "镜头规则", source: "user", auto_apply: false };
     api.mockResolvedValue({ skills: SKILLS, skill_version: "skills-1" });
     postJson.mockResolvedValue({
       skills: [imported],
@@ -90,7 +90,7 @@ describe("提示词技能面板的守卫约束与 issue 文案编辑", () => {
     fireEvent.change(screen.getByPlaceholderText("custom.my-skill"), {
       target: { value: "custom.camera" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "导入并生效" }));
+    fireEvent.click(screen.getByRole("button", { name: "导入技能" }));
 
     await waitFor(() => expect(postJson).toHaveBeenCalledWith(
       "/api/prompt/skills/import",
@@ -98,6 +98,7 @@ describe("提示词技能面板的守卫约束与 issue 文案编辑", () => {
     ));
     await waitFor(() => expect(screen.getByText("已自动补齐本项目所需的 frontmatter 字段。")).toBeTruthy());
     expect(screen.getAllByText("镜头规则").length).toBeGreaterThan(0);
+    expect(screen.getByText("仅手动")).toBeTruthy();
   });
 
   it("编辑用户技能时可切换自动匹配开关并随保存提交", async () => {
@@ -108,7 +109,7 @@ describe("提示词技能面板的守卫约束与 issue 文案编辑", () => {
     await waitFor(() => expect(container.querySelector(".prompt-skills-select")).toBeTruthy());
     fireEvent.click(container.querySelector(".prompt-skills-select"));
 
-    const autoBox = screen.getByLabelText("自动匹配");
+    const autoBox = screen.getByLabelText("加入自动匹配");
     expect(autoBox.checked).toBe(false);
     fireEvent.click(autoBox);
     fireEvent.click(screen.getByRole("button", { name: "保存技能" }));

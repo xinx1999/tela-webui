@@ -3128,14 +3128,15 @@ class App:
             skill_ids = [str(item).strip() for item in raw_skill_ids if str(item).strip()]
         else:
             raise ApiError("skill_ids 必须是技能 ID 数组。")
+        exclusive = bool(payload.get("skill_exclusive", False))
         ctx = PromptContext.from_payload(payload)
         if ctx.mode not in {"optimize", "generate"}:
             raise ApiError("AI 提示词模式无效。")
-        selected_skills = REGISTRY.select(ctx, skill_ids)
+        selected_skills = REGISTRY.select(ctx, skill_ids, exclusive=exclusive)
         system_skills = [skill for skill in selected_skills if skill.layer != "repair"]
         guard_constraints = REGISTRY.constraints(system_skills)
         issue_messages = REGISTRY.issue_messages(system_skills)
-        messages = build_ai_prompt_messages(payload, skill_ids)
+        messages = build_ai_prompt_messages(payload, skill_ids, exclusive=exclusive)
         mode = ctx.mode
         language = "en" if str(payload.get("language") or "").lower() == "en" else "zh"
         instruction = str(payload.get("instruction") or "")
@@ -3221,7 +3222,7 @@ class App:
         prompt, issues = prepare(content, finish_reason)
         if issues:
             corrections = issues[:8]
-            retry_content = build_ai_repair_message(payload, corrections, skill_ids)
+            retry_content = build_ai_repair_message(payload, corrections, skill_ids, exclusive=exclusive)
             retry_messages = [
                 *messages,
                 {"role": "assistant", "content": content},
@@ -3301,6 +3302,7 @@ class App:
             skill_ids = [str(item).strip() for item in raw_skill_ids if str(item).strip()]
         else:
             raise ApiError("skill_ids 必须是技能 ID 数组。")
+        exclusive = bool(payload.get("skill_exclusive", False))
         split_payload = {
             "mode": "storyboard-split",
             "script": script,
@@ -3311,9 +3313,9 @@ class App:
                 "scene_names": scene_names,
             },
         }
-        messages = build_ai_storyboard_messages(split_payload, skill_ids)
+        messages = build_ai_storyboard_messages(split_payload, skill_ids, exclusive=exclusive)
         selected = REGISTRY.select(
-            PromptContext.from_payload(split_payload), skill_ids
+            PromptContext.from_payload(split_payload), skill_ids, exclusive=exclusive
         )
         settings = self.settings.snapshot()
         content, usage, finish_reason = call_ai_chat(

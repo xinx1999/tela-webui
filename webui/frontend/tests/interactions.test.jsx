@@ -608,9 +608,9 @@ describe("appPayload", () => {
 
 describe("AI 提示词助手的技能下拉框", () => {
   const SKILLS = [
-    { id: "base.role", name: "角色与输出格式", enabled: true },
-    { id: "constraint.timeline", name: "时间轴写法", enabled: true },
-    { id: "schema.h3-edit", name: "局部重绘约束", enabled: false },
+    { id: "base.role", name: "角色与输出格式", layer: "base", enabled: true },
+    { id: "constraint.timeline", name: "时间轴写法", layer: "constraint", enabled: true, auto_apply: false },
+    { id: "schema.h3-edit", name: "局部重绘约束", layer: "schema", enabled: false },
   ];
 
   function stubAssistantFetch() {
@@ -648,7 +648,7 @@ describe("AI 提示词助手的技能下拉框", () => {
     fireEvent.click(view.getByRole("checkbox", { name: /时间轴写法/ }));
     fireEvent.change(view.getByLabelText("搜索提示词技能"), { target: { value: "角色" } });
     fireEvent.click(view.getByRole("checkbox", { name: /角色与输出格式/ }));
-    expect(trigger.textContent).toContain("已选 2 项");
+    expect(trigger.textContent).toContain("自动匹配 + 追加 2 项");
 
     fireEvent.change(view.getByPlaceholderText("例如：雨夜霓虹街头，女孩撑着透明伞回头看向镜头，慢动作，电影感…"), {
       target: { value: "雨夜街头" },
@@ -656,10 +656,31 @@ describe("AI 提示词助手的技能下拉框", () => {
     fireEvent.click(view.getByRole("button", { name: "生成提示词" }));
     await waitFor(() => expect(assistant).toHaveBeenCalled());
     expect(JSON.parse(assistant.mock.calls[0][1].body).skill_ids).toEqual(["constraint.timeline", "base.role"]);
+    expect(JSON.parse(assistant.mock.calls[0][1].body).skill_exclusive).toBe(false);
 
     fireEvent.click(trigger);
+    fireEvent.click(view.getByRole("checkbox", { name: /仅用勾选/ }));
+    expect(trigger.textContent).toContain("仅用勾选 2 项");
     fireEvent.click(view.getByRole("button", { name: "清空选择" }));
     expect(trigger.textContent).toContain("按工作流自动匹配");
+  });
+
+  it("仅用勾选模式随请求发送 skill_exclusive，并标记仅手动技能", async () => {
+    const assistant = stubAssistantFetch();
+    const view = render(<PromptAssistant open onClose={vi.fn()} currentPrompt="" workflow="text" />);
+    fireEvent.click(view.getByRole("combobox", { name: "指定提示词技能" }));
+    await waitFor(() => expect(view.getByRole("checkbox", { name: /时间轴写法/ })).toBeTruthy());
+    expect(view.getByRole("checkbox", { name: /仅用勾选/ }).disabled).toBe(true);
+    expect(view.getByText("仅手动")).toBeTruthy();
+
+    fireEvent.click(view.getByRole("checkbox", { name: /时间轴写法/ }));
+    fireEvent.click(view.getByRole("checkbox", { name: /仅用勾选/ }));
+    fireEvent.change(view.getByPlaceholderText("例如：雨夜霓虹街头，女孩撑着透明伞回头看向镜头，慢动作，电影感…"), {
+      target: { value: "雨夜街头" },
+    });
+    fireEvent.click(view.getByRole("button", { name: "生成提示词" }));
+    await waitFor(() => expect(assistant).toHaveBeenCalled());
+    expect(JSON.parse(assistant.mock.calls[0][1].body).skill_exclusive).toBe(true);
   });
 
   it("优化结果与原提示词并排对照、自动滚入视野，主操作固定在底部", async () => {
@@ -792,14 +813,14 @@ describe("AI 提示词助手的技能下拉框", () => {
     expect(document.activeElement).toBe(items[0]);
   });
 
-  it("技能下拉按前缀分组，示例默认只露 3 条并可换一批", async () => {
+  it("技能下拉按层级分组，与技能面板一致，示例默认只露 3 条并可换一批", async () => {
     stubAssistantFetch();
     const view = render(<PromptAssistant open onClose={vi.fn()} currentPrompt="" workflow="text" />);
     expect(view.getByRole("combobox", { name: "指定提示词技能" })).toBeTruthy();
     fireEvent.click(view.getByRole("combobox", { name: "指定提示词技能" }));
     await waitFor(() => expect(document.querySelector(".prompt-ai-skills-group")).toBeTruthy());
     expect([...document.querySelectorAll(".prompt-ai-skills-group")].map((el) => el.textContent))
-      .toEqual(expect.arrayContaining(["基础base", "约束constraint", "结构schema"]));
+      .toEqual(["基础base", "约束constraint", "结构schema"]);
     fireEvent.keyDown(document, { key: "Escape" });
 
     const examples = view.container.querySelector(".prompt-ai-examples");

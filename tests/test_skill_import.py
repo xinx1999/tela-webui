@@ -181,8 +181,13 @@ metadata:
         })
         auto_ids = [skill.id for skill in self.registry.select(ctx)]
         self.assertNotIn("custom.opt-in", auto_ids)
-        picked = [skill.id for skill in self.registry.select(ctx, ["custom.opt-in"])]
-        self.assertEqual(picked, ["custom.opt-in"])
+        appended = [skill.id for skill in self.registry.select(ctx, ["custom.opt-in"])]
+        self.assertIn("custom.opt-in", appended)
+        self.assertTrue(set(auto_ids) <= set(appended))
+        exclusive = [
+            skill.id for skill in self.registry.select(ctx, ["custom.opt-in"], exclusive=True)
+        ]
+        self.assertEqual(exclusive, ["custom.opt-in"])
         self.assertTrue(any("手动勾选" in item for item in result["warnings"]))
 
     def test_import_can_opt_in_to_auto_apply(self) -> None:

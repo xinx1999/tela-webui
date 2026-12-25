@@ -864,23 +864,39 @@ class SkillRegistry:
         *,
         layer: str | None = None,
         include_repair: bool = False,
+        exclusive: bool = False,
     ) -> list[Skill]:
-        all_skills = [
+        """Resolve active skills.
+
+        ``enabled`` is the master switch: disabled skills never take effect, even
+        when explicitly picked. By default auto-applied skills form the base and
+        explicitly picked skills are appended on top; ``exclusive=True`` uses only
+        the picked skills.
+        """
+        catalog = [
             skill for skill in self.list_skills()
             if include_repair or skill.layer != "repair"
         ]
-        if skill_ids is not None:
-            requested = [str(item).strip() for item in skill_ids if str(item).strip()]
-            by_id = {skill.id: skill for skill in all_skills}
-            unknown = [item for item in requested if item not in by_id]
-            if unknown:
-                raise ApiError(f"未知的提示词技能：{'、'.join(unknown)}")
+        by_id = {skill.id: skill for skill in catalog}
+        requested = [str(item).strip() for item in (skill_ids or []) if str(item).strip()]
+        unknown = [item for item in requested if item not in by_id]
+        if unknown:
+            raise ApiError(f"未知的提示词技能：{'、'.join(unknown)}")
+        disabled = [item for item in requested if not by_id[item].enabled]
+        if disabled:
+            raise ApiError(
+                f"技能已禁用，请先在「设置 → 提示词技能（Skill）」中启用：{'、'.join(disabled)}"
+            )
+        active = [skill for skill in catalog if skill.enabled]
+        if exclusive and requested:
             selected = [by_id[item] for item in dict.fromkeys(requested)]
         else:
+            picked = [by_id[item] for item in dict.fromkeys(requested)]
+            picked_ids = {skill.id for skill in picked}
             selected = [
-                skill for skill in all_skills
-                if skill.enabled and skill.auto_apply and skill.matches(ctx)
-            ]
+                skill for skill in active
+                if skill.auto_apply and skill.matches(ctx) and skill.id not in picked_ids
+            ] + picked
         if layer:
             selected = [skill for skill in selected if skill.layer == layer]
         return sorted(

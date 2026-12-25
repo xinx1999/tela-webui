@@ -655,6 +655,15 @@
   border-radius: 6px 6px 0 0;
   margin-bottom: 4px;
 }
+.prompt-ai-skills-option.prompt-ai-skills-exclusive {
+  grid-column: 1 / -1;
+  border-bottom: 1px solid var(--border-soft);
+  border-radius: 0;
+  margin-bottom: 4px;
+  color: var(--prompt-ai-muted);
+  font-size: 11.5px;
+}
+.prompt-ai-skills-option.prompt-ai-skills-exclusive input:disabled { cursor: not-allowed; }
 .prompt-ai-skills-options .ui-select-empty { grid-column: 1 / -1; }
 .prompt-ai-skills-option input { flex: none; margin: 0; accent-color: var(--accent); cursor: pointer; }
 .prompt-ai-skills-option span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
