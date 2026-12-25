@@ -45,7 +45,7 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
   fileInputRef, preview, previewMeta, precheck = null, onApplyFix, onPrecheckJump,
   modelReadiness, invalidModels,
   onSubmit, submitting, jobs, onCancel,
-  settings, system, models, onOpenSettings, onRamAutoCleanChange, onModeChange, onWorkflowChange,
+  settings, system, models, onOpenSettings, onRamAutoCleanChange, onModeChange, onWorkflowChange, onConfirmWorkflow,
   refmods = [], onOpenRefModManager, onUseRefmod, step = 1, setStep,
   recipes = [], onSaveRecipe, onApplyRecipe, onDeleteRecipe, onImportRecipes, loading = false,
   promptLanguage = "zh", onPromptLanguageChange, onOpenAIConfig }) {
@@ -172,6 +172,11 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
           return;
         }
       }
+    }
+    // 从「选择创作工作流」点下一步（或跳到后续步骤）时确认工作流切换：
+    // 清空上一个工作流的提示词、参考素材、LoRA 与参数，再按新工作流套用默认值。
+    if (!options.force && step === 1 && target > 1 && typeof onConfirmWorkflow === "function") {
+      onConfirmWorkflow();
     }
     setStepNavNotice(null);
     setStep(target);

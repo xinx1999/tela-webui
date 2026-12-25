@@ -1,7 +1,7 @@
 import React from "react";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../src/shared/api.js", async (importOriginal) => {
@@ -12,6 +12,7 @@ vi.mock("../src/shared/api.js", async (importOriginal) => {
 import { api } from "../src/shared/api.js";
 import { PreflightMemory } from "../src/creator/PreflightMemory.jsx";
 import { CreatorPanel } from "../src/creator/CreatorPanel.jsx";
+import { useCreatorForm } from "../src/creator/useCreatorForm.js";
 import { OutputPanel } from "../src/creator/OutputPanel.jsx";
 import {
   TEMPLATE_INDEX,
@@ -227,6 +228,24 @@ describe("CreatorPanel wizard gates and reset undo (P0-4 / P0-7 / B2 / B9)", () 
     expect(screen.getByText("✓ 可生成")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "开始生成" }));
     expect(onSubmit).toHaveBeenCalledTimes(1);
+  });
+
+  it("confirms workflow switch when advancing from step 1 but not when going back", () => {
+    const onConfirmWorkflow = vi.fn();
+    const setStep = vi.fn();
+    const { rerender, props } = renderCreator({ step: 1, setStep, onConfirmWorkflow });
+    fireEvent.click(screen.getByRole("button", { name: "下一步 →" }));
+    expect(onConfirmWorkflow).toHaveBeenCalledTimes(1);
+    expect(setStep).toHaveBeenCalledWith(2);
+    expect(onConfirmWorkflow.mock.invocationCallOrder[0])
+      .toBeLessThan(setStep.mock.invocationCallOrder[0]);
+
+    onConfirmWorkflow.mockClear();
+    setStep.mockClear();
+    rerender(<CreatorPanel {...props} step={2} />);
+    fireEvent.click(screen.getByRole("button", { name: "← 上一步" }));
+    expect(onConfirmWorkflow).not.toHaveBeenCalled();
+    expect(setStep).toHaveBeenCalledWith(1);
   });
 
   it("disables next step with the missing requirement and supports undo after reset", () => {
@@ -494,3 +513,89 @@ describe("OutputPanel ETA, SSE badge and cancel confirmation (B1 / B3 / D2)", ()
     expect(screen.getByRole("button", { name: "重新排队" })).toBeTruthy();
   });
 });
+
+describe("useCreatorForm workflow switch reset", () => {
+  const MODELS = {
+    checkpoints: [],
+    loras: [{ path: "l1.safetensors", name: "l1.safetensors" }],
+    text_encoders: [],
+    vaes: [],
+  };
+
+  function setup() {
+    return renderHook(() => useCreatorForm({
+      settings: null,
+      models: MODELS,
+      navigate: vi.fn(),
+      setDramaImport: vi.fn(),
+      onToast: vi.fn(),
+    }));
+  }
+
+  it("clears previous workflow prompt, refs, loras and params on confirm", () => {
+    const { result } = setup();
+    act(() => {
+      result.current.setCreative((prev) => ({
+        ...prev,
+        workflow: "text",
+        mode: "t2va",
+        prompt: "上一个工作流的提示词",
+        negativePrompt: "旧负向",
+        seed: 42,
+        guidance: "apg",
+        steps: 12,
+        windowFrames: "90",
+        watermarkText: "mymark",
+        expertMode: true,
+      }));
+      result.current.setRefs([{ path: "a.png", name: "a.png", kind: "image", url: "/api/uploads/a.png" }]);
+      result.current.setFirstFrame({ path: "f.png", name: "f.png", url: "/api/uploads/f.png" });
+      result.current.setLoras(new Map([["l1.safetensors", { checked: true, strength: 1, modifier: "" }]]));
+    });
+
+    // 未切换工作流时点下一步：保留当前表单数据。
+    let changed = true;
+    act(() => { changed = result.current.confirmWorkflowSwitch(); });
+    expect(changed).toBe(false);
+    expect(result.current.creative.prompt).toBe("上一个工作流的提示词");
+
+    // 选择新工作流后点下一步：清空上一个工作流的提示词/素材/LoRA/参数，套用新工作流默认值。
+    act(() => { result.current.applyWorkflow("frames"); });
+    act(() => { changed = result.current.confirmWorkflowSwitch(); });
+    expect(changed).toBe(true);
+    const next = result.current.creative;
+    expect(next.workflow).toBe("frames");
+    expect(next.mode).toBe("fl2va");
+    expect(next.prompt).toBe("");
+    expect(next.negativePrompt).toBe("");
+    expect(next.seed).toBe(-1);
+    expect(next.guidance).toBe("");
+    expect(next.windowFrames).toBe("");
+    expect(next.steps).toBe("4");
+    expect(next.quant).toContain("vae-video-dec=int8");
+    expect(next.watermarkText).toBe("mymark");
+    expect(next.expertMode).toBe(true);
+    expect(result.current.refs).toEqual([]);
+    expect(result.current.firstFrame).toBeNull();
+    expect([...result.current.loras.values()].some((item) => item.checked)).toBe(false);
+
+    // 同一工作流再次确认不再清空。
+    act(() => { changed = result.current.confirmWorkflowSwitch(); });
+    expect(changed).toBe(false);
+  });
+
+  it("keeps data loaded from examples when confirming the same workflow", () => {
+    const { result } = setup();
+    act(() => {
+      result.current.applyExample({
+        id: "ex1", workflow: "frames", title: "示例", promptZh: "示例提示词",
+      }, "zh");
+    });
+    expect(result.current.creative.prompt).toBe("示例提示词");
+    let changed = true;
+    act(() => { changed = result.current.confirmWorkflowSwitch(); });
+    expect(changed).toBe(false);
+    expect(result.current.creative.prompt).toBe("示例提示词");
+  });
+});
+

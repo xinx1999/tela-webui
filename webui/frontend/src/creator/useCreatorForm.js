@@ -115,6 +115,8 @@ export function useCreatorForm({
   const [precheckState, setPrecheckState] = useState(PRECHECK_EMPTY);
   const fileInputRef = useRef(null);
   const previewRequest = useRef(0);
+  // 当前提示词/参数所属的工作流；切换工作流后点「下一步」时据此清空上一工作流的数据。
+  const workflowDraftRef = useRef(DEFAULTS.workflow);
 
   const set = useCallback((patch) => setCreative((prev) => ({ ...prev, ...patch })), []);
 
@@ -145,14 +147,19 @@ export function useCreatorForm({
     });
   }, [creative, models, loras]);
 
-  const applyModeDefault = useCallback((mode, { notify = false, workflowId = "" } = {}) => {
+  const applyModeDefault = useCallback((mode, {
+    notify = false,
+    workflowId = "",
+    refsOverride = null,
+    precisionOverride = "",
+  } = {}) => {
     const flow = getWorkflow(workflowId || workflowForMode(mode));
     // 视频工作流（文生视频 / 首尾帧 / 参考生视频 / 兼容视频流程）统一默认 INT8 高画质 + 4 步极速配方；
     // 图片创作保持 6 步，视频换人保持 Pika 6 步换人管线。
     const isVideoFlow = ["t2va", "fl2va", "ref2va"].includes(mode) && flow.id !== "character";
-    const precision = isVideoFlow ? "int8" : (creative.precision || "int8");
+    const precision = precisionOverride || (isVideoFlow ? "int8" : (creative.precision || "int8"));
     if (flow.id === "character") {
-      const patch = characterPipelinePatch(models, "auto", refs);
+      const patch = characterPipelinePatch(models, "auto", refsOverride || refs);
       setCreative((prev) => ({
         ...prev,
         ...workflowPatch(flow.id),
@@ -225,6 +232,8 @@ export function useCreatorForm({
 
   const applyWorkflow = useCallback((workflowId) => {
     const flow = getWorkflow(workflowId);
+    // 仅切换所选工作流，保留当前表单数据；点「下一步」时由 confirmWorkflowSwitch
+    // 统一清空上一个工作流的提示词与参数，避免在卡片间浏览时误清空。
     if (flow.upscale) {
       setCreative((prev) => ({
         ...prev,
@@ -276,7 +285,9 @@ export function useCreatorForm({
       onToast(`已在新短剧项目中导入「${example.title}」，可继续补充角色、场景与分镜。`, "success", 6200);
       return;
     }
-    applyWorkflow(example.workflow || "text");
+    const exampleWorkflowId = getWorkflow(example.workflow || "text").id;
+    applyWorkflow(exampleWorkflowId);
+    workflowDraftRef.current = exampleWorkflowId;
     const exampleMode = getWorkflow(example.workflow || "text").mode;
     const examplePrompt = promptLanguage === "en"
       ? (example.prompt || example.promptZh || "")
@@ -299,6 +310,55 @@ export function useCreatorForm({
       document.querySelector(".creator-panel")?.scrollTo({ top: 0, behavior: "smooth" });
     }, 0);
   }, [applyWorkflow, navigate, setDramaImport, onToast]);
+
+  // 选择新工作流后点「下一步」：把上一个工作流的提示词、参考素材、LoRA 与高级参数全部清空，
+  // 只保留输出偏好（水印/专家模式）并按新工作流套用默认模型与采样参数。
+  const confirmWorkflowSwitch = useCallback(() => {
+    const targetFlow = getWorkflow(creative.workflow || DEFAULTS.workflow);
+    if (targetFlow.id === workflowDraftRef.current) return false;
+    const preserved = {
+      expertMode: creative.expertMode,
+      watermarkEnabled: creative.watermarkEnabled,
+      watermarkText: creative.watermarkText,
+      watermarkImage: creative.watermarkImage,
+      watermarkVideo: creative.watermarkVideo,
+    };
+    setCreative({
+      ...DEFAULTS,
+      ...workflowPatch(targetFlow.id),
+      ...preserved,
+      ...(targetFlow.upscale ? { upscaler: "relayvsr" } : {}),
+    });
+    setRefs([]);
+    setFirstFrame(null);
+    setLastFrame(null);
+    const clearedLoras = new Map();
+    for (const item of models.loras) {
+      clearedLoras.set(item.path, { checked: false, strength: 1, modifier: "" });
+    }
+    setLoras(clearedLoras);
+    workflowDraftRef.current = targetFlow.id;
+    if (!targetFlow.upscale) {
+      applyModeDefault(targetFlow.mode, {
+        workflowId: targetFlow.id,
+        notify: true,
+        refsOverride: [],
+        precisionOverride: DEFAULTS.precision,
+      });
+    }
+    onToast(`已切换到「${targetFlow.title}」，已清空上一个工作流的提示词与参数。`, "success", 3600);
+    return true;
+  }, [
+    applyModeDefault,
+    creative.workflow,
+    creative.expertMode,
+    creative.watermarkEnabled,
+    creative.watermarkText,
+    creative.watermarkImage,
+    creative.watermarkVideo,
+    models,
+    onToast,
+  ]);
 
   const modeInitialized = useRef(false);
   useEffect(() => {
@@ -555,6 +615,7 @@ export function useCreatorForm({
       setRefs([]);
       setFirstFrame(null);
       setLastFrame(null);
+      workflowDraftRef.current = "upscale";
       setStep(3);
       navigate("create");
       onToast("已复用超分任务的源文件与参数。", "success");
@@ -766,6 +827,7 @@ export function useCreatorForm({
     }
     if (characterPatch) setLoras(pipelineLoraMap(models, characterPatch));
     else setLoras(nextLoras);
+    workflowDraftRef.current = workflow;
     setStep(3);
     navigate("create");
     const missingLoras = savedLoras.filter((lora) => !models.loras.some((item) => item.path === lora.path));
@@ -795,6 +857,7 @@ export function useCreatorForm({
       };
     });
     setLoras(pipelineLoraMap(models, pipeline));
+    workflowDraftRef.current = "character";
     setRefModManagerOpen(false);
     setStep(3);
     navigate("create");
@@ -804,6 +867,13 @@ export function useCreatorForm({
       onToast(`已加入 RefMod「${name}」，但没有找到可用的 H3 Ref2VA 换人模型；请先安装主模型。`, "warning", 8000);
     }
   }, [models, refs, navigate, onToast]);
+
+  const applyRecipeTracked = useCallback((recipe) => {
+    applyRecipe(recipe);
+    if (recipe?.creative) {
+      workflowDraftRef.current = getWorkflow(recipe.creative.workflow || DEFAULTS.workflow).id;
+    }
+  }, [applyRecipe]);
 
   return {
     DEFAULTS,
@@ -819,8 +889,8 @@ export function useCreatorForm({
     previewState, setPreviewState,
     precheckState, setPrecheckState,
     applyPrecheckFix,
-    applyModeDefault, applyWorkflow, applyExample,
+    applyModeDefault, applyWorkflow, confirmWorkflowSwitch, applyExample,
     reuseJob, applyRefmod,
-    recipes, saveRecipe, applyRecipe, importRecipes, deleteRecipe,
+    recipes, saveRecipe, applyRecipe: applyRecipeTracked, importRecipes, deleteRecipe,
   };
 }

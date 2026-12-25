@@ -179,7 +179,7 @@ export default function App() {
     fileInputRef, resolution, effectiveFrames,
     collectPayload, validate, hardwarePayload,
     previewState, precheckState, setPrecheckState,
-    applyPrecheckFix, applyModeDefault, applyWorkflow, applyExample,
+    applyPrecheckFix, applyModeDefault, applyWorkflow, confirmWorkflowSwitch, applyExample,
     reuseJob, applyRefmod, recipes, saveRecipe, applyRecipe, importRecipes, deleteRecipe,
   } = useCreatorForm({
     settings,
@@ -523,6 +523,7 @@ export default function App() {
               onUseRefmod={handleUseRefmod}
               onModeChange={(mode) => applyModeDefault(mode, { notify: true })}
               onWorkflowChange={applyWorkflow}
+              onConfirmWorkflow={confirmWorkflowSwitch}
               recipes={recipes}
               onSaveRecipe={saveRecipe}
               onApplyRecipe={applyRecipe}
