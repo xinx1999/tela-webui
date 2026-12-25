@@ -1008,3 +1008,88 @@ class RenderHostMemoryWatchTests(unittest.TestCase):
             thread.join(timeout=3.0)
         self.assertIn("[mem] 警告", text)
         self.assertIn("解码阶段失败", text)
+
+
+class SamplingDoneCleanupTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        self.settings = MemorySettings({
+            "models_dir": str(self.root / "models"),
+            "output_dir": str(self.root / "output"),
+            "offline": True,
+        })
+        self.manager = JobManager(self.settings, jobs_file=self.root / "jobs.json")
+        self.job = {"id": "watch-job", "log_path": str(self.root / "watch.log")}
+        self.need = int(0.56 * (1 << 30))
+
+    def tearDown(self) -> None:
+        self.manager.shutdown()
+        self.temporary.cleanup()
+
+    def _snapshot(self, headroom_gib: float):
+        from webui.engine import memory_guard
+
+        gib = 1 << 30
+        return memory_guard.HostMemory(
+            physical_total_bytes=int(15.8 * gib),
+            physical_available_bytes=int(2.0 * gib),
+            commit_limit_bytes=int(90 * gib),
+            commit_available_bytes=int(78 * gib),
+            reserve_bytes=int(1.97 * gib),
+            headroom_bytes=int(headroom_gib * gib),
+            budget_bytes=None,
+        )
+
+    def test_hud_lines_detect_sampling_completion(self) -> None:
+        from webui.server import _hud_marks_sampling_done
+
+        self.assertFalse(_hud_marks_sampling_done("step 3/12  ██ 100.0 s"))
+        self.assertFalse(_hud_marks_sampling_done("encode     0.0 s"))
+        self.assertFalse(_hud_marks_sampling_done(""))
+        self.assertTrue(_hud_marks_sampling_done("step 12/12  ██ 413.8 s"))
+        self.assertTrue(_hud_marks_sampling_done("step 6/6  ██ 382.4 s"))
+        self.assertTrue(_hud_marks_sampling_done("decode  ██ 431.3 s"))
+        self.assertTrue(_hud_marks_sampling_done("done 3/3"))
+
+    def _run_sampling_done(self, snapshot, cleanup_result):
+        stop = threading.Event()
+        sampling_done = threading.Event()
+        with patch("webui.server.memory_guard.host_memory_snapshot", return_value=snapshot), \
+                patch("webui.server.auto_cleanup_for_memory", return_value=cleanup_result) as cleanup:
+            thread = threading.Thread(
+                target=self.manager._watch_render_host_memory,
+                args=(self.job, self.settings.snapshot(), {"command": []}, self.need, stop),
+                kwargs={"sampling_done": sampling_done, "interval": 30.0},
+            )
+            thread.start()
+            time.sleep(0.05)
+            self.assertFalse(cleanup.called)
+            sampling_done.set()
+            deadline = time.monotonic() + 3.0
+            text = ""
+            while time.monotonic() < deadline:
+                log = Path(self.job["log_path"])
+                if log.is_file():
+                    text = log.read_text(encoding="utf-8", errors="replace")
+                    if "采样完成" in text:
+                        break
+                time.sleep(0.02)
+            stop.set()
+            thread.join(timeout=3.0)
+        return text, cleanup
+
+    def test_sampling_done_event_runs_pre_decode_cleanup(self) -> None:
+        text, cleanup = self._run_sampling_done(
+            self._snapshot(2.5), ["卸载本地 LLM 模型 1 个"]
+        )
+        self.assertEqual(cleanup.call_count, 1)
+        self.assertIn("采样完成，解码前已清理主机内存", text)
+        self.assertIn("卸载本地 LLM 模型 1 个", text)
+        self.assertIn("满足解码安全线", text)
+
+    def test_sampling_done_with_insufficient_headroom_logs_warning(self) -> None:
+        text, cleanup = self._run_sampling_done(self._snapshot(0.34), [])
+        self.assertEqual(cleanup.call_count, 1)
+        self.assertIn("采样完成，但解码前主机内存仍不足", text)
+        self.assertIn("请立即关闭浏览器", text)

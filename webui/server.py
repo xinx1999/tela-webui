@@ -292,6 +292,20 @@ def extract_video_frame(
 # 与前端 workflows.js 的 workflowLabel(shortTitle) 保持一致，供作品库服务端筛选。
 
 
+_SAMPLING_STEP_RE = re.compile(r"\bstep\s+(\d+)\s*/\s*(\d+)\b", re.IGNORECASE)
+_SAMPLING_DONE_RE = re.compile(r"\b(?:decode|done\s+\d+\s*/\s*\d+)\b", re.IGNORECASE)
+
+
+def _hud_marks_sampling_done(text: str) -> bool:
+    """Whether a HUD/log line means Tela finished sampling (final step / decode)."""
+    if not text:
+        return False
+    match = _SAMPLING_STEP_RE.search(text)
+    if match:
+        return int(match.group(1)) >= int(match.group(2))
+    return bool(_SAMPLING_DONE_RE.search(text))
+
+
 class JobManager:
     def __init__(
         self,
@@ -1844,6 +1858,7 @@ class JobManager:
         need: int,
         stop_event: threading.Event,
         *,
+        sampling_done: threading.Event | None = None,
         interval: float = 15.0,
     ) -> None:
         """Watch host headroom while Tela samples; warn/clean before decode fails.
@@ -1854,6 +1869,10 @@ class JobManager:
         drop, so poll at a low frequency: if headroom falls below the decode
         safety line, try the existing reversible cleanup once and log a clear
         early warning so the user can free physical memory before sampling ends.
+
+        When ``sampling_done`` fires (final step / decode phase reached), run
+        one more cleanup pass right before decode to reclaim whatever WebUI,
+        local LLMs or stale spill dirs still hold.
         """
         required = memory_guard.required_headroom_bytes(need)
         budget = ""
@@ -1864,46 +1883,87 @@ class JobManager:
                 budget = str(stage_command[index + 1])
         warned = False
         cleaned = False
-        while not stop_event.wait(interval):
+        decode_cleaned = False
+
+        def log(line: str) -> None:
+            with self.lock:
+                self._append_log(job, line)
+                self._emit_progress(job, force=True)
+
+        def cleanup_notes() -> list[str]:
+            if not memory_guard.auto_cleanup_enabled(settings.get("ram_auto_clean", True)):
+                return []
+            return auto_cleanup_for_memory(settings)
+
+        while not stop_event.is_set():
+            if sampling_done is not None and not decode_cleaned:
+                triggered = sampling_done.wait(interval)
+            else:
+                triggered = False
+                if stop_event.wait(interval):
+                    return
+            if stop_event.is_set():
+                return
             snapshot = memory_guard.host_memory_snapshot(budget)
             if snapshot is None:
                 return
+
+            # 采样刚结束（进入最终步 / decode 阶段）：立刻再清理一次主机内存，
+            # 尽量在 Tela 执行 require_host_ram 解码检查前腾出物理内存。
+            if triggered and not decode_cleaned:
+                decode_cleaned = True
+                notes = cleanup_notes()
+                refreshed = memory_guard.host_memory_snapshot(budget)
+                if refreshed is not None:
+                    snapshot = refreshed
+                if snapshot.headroom_bytes >= required:
+                    detail = "；".join(notes) if notes else "无可清理项"
+                    log(
+                        "[mem] 采样完成，解码前已清理主机内存："
+                        f"{detail}。当前余量 {memory_guard.gib_text(snapshot.headroom_bytes)}，"
+                        f"满足解码安全线 {memory_guard.mib_text(required)}（解码需 {memory_guard.mib_text(need)}）。"
+                    )
+                else:
+                    suffix = ("已自动清理：" + "；".join(notes) + "。") if notes else ""
+                    log(
+                        "[mem] 采样完成，但解码前主机内存仍不足：余量 "
+                        f"{memory_guard.gib_text(snapshot.headroom_bytes)} < 安全线 "
+                        f"{memory_guard.mib_text(required)}（解码需 {memory_guard.mib_text(need)}）。"
+                        f"{suffix}请立即关闭浏览器、本地 LLM 等占内存程序释放物理内存。"
+                    )
+                    warned = True
+                continue
+
             if snapshot.headroom_bytes >= required:
                 continue
+
             notes: list[str] = []
             if not cleaned:
                 cleaned = True
-                if memory_guard.auto_cleanup_enabled(settings.get("ram_auto_clean", True)):
-                    notes = auto_cleanup_for_memory(settings)
-                    if notes:
-                        refreshed = memory_guard.host_memory_snapshot(budget)
-                        if refreshed is not None:
-                            snapshot = refreshed
-                        if snapshot.headroom_bytes >= required:
-                            with self.lock:
-                                self._append_log(
-                                    job,
-                                    "[mem] 采样期间内存余量一度低于解码安全线，已自动清理："
-                                    + "；".join(notes)
-                                    + f"。当前余量恢复至 {memory_guard.gib_text(snapshot.headroom_bytes)}，"
-                                    "可继续解码。",
-                                )
-                                self._emit_progress(job, force=True)
-                            return
+                notes = cleanup_notes()
+                if notes:
+                    refreshed = memory_guard.host_memory_snapshot(budget)
+                    if refreshed is not None:
+                        snapshot = refreshed
+                    if snapshot.headroom_bytes >= required:
+                        log(
+                            "[mem] 采样期间内存余量一度低于解码安全线，已自动清理："
+                            + "；".join(notes)
+                            + f"。当前余量恢复至 {memory_guard.gib_text(snapshot.headroom_bytes)}，"
+                            "可继续解码。"
+                        )
+                        continue
             if warned:
                 continue
             warned = True
             suffix = ("已自动清理：" + "；".join(notes) + "。") if notes else ""
-            with self.lock:
-                self._append_log(
-                    job,
-                    "[mem] 警告：渲染过程中主机内存余量降至 "
-                    f"{memory_guard.gib_text(snapshot.headroom_bytes)}，低于解码安全线 "
-                    f"{memory_guard.mib_text(required)}（解码需 {memory_guard.mib_text(need)}）。"
-                    f"{suffix}Tela 采样结束后可能在 VAE 解码阶段失败；"
-                    "请立即关闭浏览器、本地 LLM 等占内存程序释放物理内存。",
-                )
-                self._emit_progress(job, force=True)
+            log(
+                "[mem] 警告：渲染过程中主机内存余量降至 "
+                f"{memory_guard.gib_text(snapshot.headroom_bytes)}，低于解码安全线 "
+                f"{memory_guard.mib_text(required)}（解码需 {memory_guard.mib_text(need)}）。"
+                f"{suffix}Tela 采样结束后可能在 VAE 解码阶段失败；"
+                "请立即关闭浏览器、本地 LLM 等占内存程序释放物理内存。"
+            )
 
     def _run_tela_stage(
         self,
@@ -1939,6 +1999,11 @@ class JobManager:
             job["pid"] = process.pid
             self._persist()
         logged_hud_keys: set[str] = set()
+        sampling_done = threading.Event()
+
+        def mark_sampling_done(text: str) -> None:
+            if not sampling_done.is_set() and _hud_marks_sampling_done(text):
+                sampling_done.set()
 
         def hud_log_key(text: str) -> str:
             match = re.search(r"\b(step|done)\s+\d+\s*/\s*\d+\b", text, re.IGNORECASE)
@@ -1958,6 +2023,7 @@ class JobManager:
                 plain = strip_ansi(text).replace("▀", "").strip()
                 if plain:
                     texts.append(plain)
+                    mark_sampling_done(plain)
             with self.lock:
                 if should_replace_hud_frame(job.get("hud_lines"), pictures):
                     job["hud_lines"] = pictures
@@ -1972,6 +2038,7 @@ class JobManager:
 
         def on_hud_status(raw: str) -> None:
             plain = strip_ansi(raw).strip()[:200]
+            mark_sampling_done(plain)
             with self.lock:
                 job["hud_status"] = plain
                 if plain:
@@ -1982,6 +2049,7 @@ class JobManager:
             line = strip_ansi(raw).strip()
             if not line:
                 return
+            mark_sampling_done(line)
             with self.lock:
                 self._append_log(job, line)
                 self._update_progress(job, line)
@@ -2001,6 +2069,7 @@ class JobManager:
             threading.Thread(
                 target=self._watch_render_host_memory,
                 args=(job, settings, stage, memory_need, memory_stop),
+                kwargs={"sampling_done": sampling_done},
                 name="tela-host-memory-watch",
                 daemon=True,
             ).start()
@@ -2023,6 +2092,9 @@ class JobManager:
                     output_error = str(error)
         finally:
             memory_stop.set()
+            if memory_need > 0:
+                # 渲染结束后顺手修整 WebUI 自身工作集，避免残留内存影响下一次任务。
+                memory_guard.trim_process_working_set()
             try:
                 if process.stdout is not None:
                     process.stdout.close()
