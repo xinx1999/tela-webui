@@ -1863,4 +1863,11 @@ export const EN_MESSAGES = {
   "打开网页": "Open page",
   "已重新扫描本地模型": "Rescanned local models",
   "模型目录中存在但未收录进清单的本地文件：只要项目或引擎可能用到就标「已安装」并禁止删除；只有完全不落在引擎与界面检索目录内的孤立文件才提供删除（移入回收站）。": "Local files in the models folder not in the catalogs: anything the project or engine might use is marked Installed and cannot be deleted here; only orphan files outside engine/UI search directories can be deleted (to Recycle Bin).",
+  "专家调试参数": "Expert debug parameters",
+  "开启后显示全部底层与实验性参数；关闭时专家参数一律按默认值提交（忽略之前填过的残留值，但内容会暂存方便切回）。": "Show all low-level and experimental parameters when on; when off, expert parameters are submitted as defaults (stale values ignored but kept in state for switching back).",
+  "优先 4 步适配器并按适配器定步数；关闭后恢复 euler / 8 步。": "Prefers 4-step adapter with matching steps; disabling restores euler / 8 steps.",
+  "阶段 1 正常生成，完成后自动做 AI 超分；阶段 2 失败会保留阶段 1 成片。": "Stage 1 renders normally, then AI upscale runs; if stage 2 fails the stage 1 output is kept.",
+  "采样微调": "Sampling tweaks",
+  "编码输出": "Encoding output",
+  "遮罩微调": "Mask tweaks",
 };

@@ -66,7 +66,7 @@ import {
   useBootstrap,
   payloadFixToCreative,
 } from "./shared/appHelpers.js";
-import { buildRenderPayload, validateCreative } from "./shared/appPayload.js";
+import { buildRenderPayload, creativeForSubmission, jobParamsUseExpertMode, validateCreative } from "./shared/appPayload.js";
 import { formatExtraLoras, parseControlnetSpec, parseMaskSpec } from "./shared/paramParsers.js";
 
 const DEFAULTS = {
@@ -625,7 +625,7 @@ export default function App() {
   });
 
   const collectPayload = useCallback(
-    () => buildRenderPayload({ creative, resolution, effectiveFrames, refs, firstFrame, lastFrame, selectedLoras }),
+    () => buildRenderPayload({ creative: creativeForSubmission(creative), resolution, effectiveFrames, refs, firstFrame, lastFrame, selectedLoras }),
     [creative, resolution, effectiveFrames, refs, firstFrame, lastFrame, selectedLoras],
   );
 
@@ -730,7 +730,7 @@ export default function App() {
   }, [collectPayload, settings, step, previewReady]);
 
   const validate = useCallback(
-    () => validateCreative({ settings, creative, refs, firstFrame, lastFrame, effectiveFrames, models }),
+    () => validateCreative({ settings, creative: creativeForSubmission(creative), refs, firstFrame, lastFrame, effectiveFrames, models }),
     [settings, creative, refs, firstFrame, lastFrame, effectiveFrames, models],
   );
 
@@ -913,6 +913,7 @@ export default function App() {
     );
     setCreative((prev) => ({
       ...prev,
+      expertMode: jobParamsUseExpertMode(params),
       mode,
       workflow,
       precision,

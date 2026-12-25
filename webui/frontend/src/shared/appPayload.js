@@ -42,6 +42,75 @@ export function buildChainedUpscalePayload(config) {
   };
 }
 
+// 非专家（精简）模式下隐藏的字段，提交与预检一律按初始默认值处理，避免旧状态残留暗中生效。
+const NON_EXPERT_FIELD_DEFAULTS = {
+  loraMode: "", lora2: "", lora2Strength: "", extraLoras: "",
+  platoKey: "",
+  pins: "", keyframeUntil: "",
+  guidance: "", slg: "", spectral: "", diffDiffusion: "", dials: "",
+  latentUpscaler: "", latentUpscalerMode: "split",
+  latentUpscalerS1: "", latentUpscalerS2: "", latentUpscalerSplitSigma: "",
+  latentUpscalerDenoise: "", latentUpscalerScale: "", latentUpscalerSize: "", latentUpscalerSteps: "",
+  dualPassEnabled: false, dualPassSplitStep: "", dualPassSampler: "",
+  dualPassSparkMode: "", dualPassLora: "", dualPassLoraStrength: "", dualPassExtraLoras: [],
+  refMask: "", refVlmDrop: "", refCache: "",
+  pixFmt: "", videoPreset: "", previewMode: "", metadata: "", name: "",
+  videoVae: "", videoVaeDecode: "", audioVae: "", stepCache: "",
+  windowFrames: "", windowOverlap: "", windowRope: "", windowBlend: "",
+  cudaGraph: "auto", swiglu: "", sparkReblock: "", gpuLimit: "", qkvChunk: "",
+  preloadCodecs: "", refinerResidency: "",
+  sparkTau: "", sparkWarmup: "", sparkMinRows: "", sparkTopk: "",
+  fromPath: "", requestPath: "", saveRequest: "", decode: "",
+  stopAfterStep: "", stopPreview: "", resumeStep: "", saveDtype: "",
+  stepCacheThresh: "", stepCacheAlpha: "", reuse: "", reuseBlocks: "",
+  reuseAnchor: "", reuseSchedule: "", prefixNoiseAug: "", strictFastpath: "", guides: "",
+  audioFile: "", keepRawPrompt: false, colorMatch: "", remake: "",
+  controlnet: "", controlnetStrength: "", controlnetStart: "", controlnetEnd: "",
+  control: "", facefix: false,
+  extraArgs: "",
+};
+
+/**
+ * 精简模式下返回仅保留常规参数的有效 creative；专家模式（creative.expertMode）原样返回。
+ * 只在前端提交/预检入口调用，buildRenderPayload 本身保持纯序列化不变。
+ */
+export function creativeForSubmission(creative) {
+  if (!creative || creative.expertMode) return creative;
+  const chained = { ...DEFAULT_CHAINED_UPSCALE, ...(creative.chainedUpscale || {}) };
+  return {
+    ...creative,
+    ...NON_EXPERT_FIELD_DEFAULTS,
+    refTokens: /codec/i.test(String(creative.refTokens || "")) ? creative.refTokens : "",
+    chainedUpscale: {
+      ...DEFAULT_CHAINED_UPSCALE,
+      enabled: Boolean(chained.enabled),
+      upscaler: chained.enabled ? (chained.upscaler || "relayvsr") : "",
+      scale: String(chained.scale || "2"),
+    },
+  };
+}
+
+export function jobParamsUseExpertMode(params) {
+  if (!params || typeof params !== "object") return false;
+  const nonEmpty = (v) => v !== undefined && v !== null && v !== "" && v !== false && !(Array.isArray(v) && v.length === 0);
+  return [
+    "lora2", "lora_mode", "extra_loras", "plato_key", "pins", "keyframe_until",
+    "guidance", "slg", "spectral", "diff_diffusion", "dials",
+    "latent_upscaler", "dual_pass_enabled",
+    "ref_mask", "ref_cache", "pix_fmt", "video_preset", "metadata", "name",
+    "video_vae", "video_vae_decode", "audio_vae", "step_cache",
+    "window_frames", "window_overlap", "window_blend", "swiglu_quant", "spark_reblock_reuse",
+    "gpu_limit", "qkv_chunk", "preload_codecs", "refiner_residency",
+    "spark_tau", "spark_warmup", "spark_min_rows", "spark_topk",
+    "from_path", "request_path", "save_request", "decode",
+    "stop_after_step", "stop_preview", "resume_step", "save_dtype",
+    "step_cache_thresh", "step_cache_alpha", "reuse", "reuse_blocks",
+    "reuse_anchor", "reuse_schedule", "prefix_noise_aug", "strict_fastpath", "guides",
+    "audio_file", "color_match", "remake", "controlnet", "control", "facefix", "extra_args",
+  ].some((key) => nonEmpty(params[key]))
+    || (Array.isArray(params.dials) && params.dials.length > 0);
+}
+
 export function buildRenderPayload({ creative, resolution, effectiveFrames, refs, firstFrame, lastFrame, selectedLoras }) {
     const mode = creative.mode;
     if (creative.workflow === "upscale" || mode === "upscale") {

@@ -247,10 +247,26 @@ describe("language switch UI and preflight integration", () => {
     render(renderBoth());
     expect(screen.getByText("Text-to-Video · Advanced Options")).toBeTruthy();
     expect(screen.getByText("Batch Generation")).toBeTruthy();
-    expect(screen.getByText("Two-stage upscale (auto upscale after generation)")).toBeTruthy();
+    expect(screen.getByText("Two-stage Upscale")).toBeTruthy();
+    expect(screen.getByText("Expert debug parameters")).toBeTruthy();
     expect(screen.getByText("Define the shot goal first")).toBeTruthy();
     expect(screen.getByText("Materials to Prepare")).toBeTruthy();
     expect(screen.queryByText("准备素材")).toBeNull();
     expect(screen.queryByText("先确定镜头目标")).toBeNull();
+    cleanup();
+
+    // Expert mode still renders the full original group titles in English.
+    render(
+      <I18nProvider>
+        <AdvancedPanel
+          creative={{ mode: "t2va", workflow: "text", cfg: 1, expertMode: true }}
+          set={vi.fn()}
+          system={{ capabilities: { probed: true, version: "0.5.26", flags: ["--lora"] }, fieldMeta: {} }}
+          workflow={workflow}
+          models={{}}
+        />
+      </I18nProvider>
+    );
+    expect(screen.getByText("Two-stage upscale (auto upscale after generation)")).toBeTruthy();
   });
 });

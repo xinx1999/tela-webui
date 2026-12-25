@@ -72,6 +72,7 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
   const isCharacter = flow.id === "character";
   const isReference = flow.id === "reference" || isCharacter;
   const isLocalEdit = flow.id === "edit";
+  const expertMode = Boolean(creative.expertMode);
   const showKeyframes = flow.id === "text" || flow.id === "frames";
   const showWindows = isVideo && !isStoryboard;
   const showModelIntegration = ["text", "reference", "character"].includes(flow.id);
@@ -130,6 +131,19 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
         <small>{t("只显示当前工作流相关的参数")}</small>
       </summary>
       <div className="advanced-body">
+        <div className="expert-switch-bar">
+          <label className="switch-row inline advanced-switch">
+            <span>
+              <strong>{t("专家调试参数")}</strong>
+              <small>{t("开启后显示全部底层与实验性参数；关闭时专家参数一律按默认值提交（忽略之前填过的残留值，但内容会暂存方便切回）。")}</small>
+            </span>
+            <input type="checkbox" checked={expertMode} onChange={(e) => set({ expertMode: e.target.checked })} />
+            <span className="switch-track" />
+          </label>
+        </div>
+
+        {expertMode ? (
+        <>
         {flow.id !== "upscale" && (
           <>
             <Group title="批量出片">
@@ -522,6 +536,112 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
             <Field label="Plato 密钥" value={creative.platoKey} onChange={(v) => set({ platoKey: v })} hint="可选密钥文件路径。" disabled={!supports("--plato-key")} />
             <Field label="DWD 适配器" value={creative.dwdAdapter} onChange={(v) => set({ dwdAdapter: v })} hint="可选适配器路径。" disabled={!supports("--dwd-adapter")} />
           </Group>
+        )}
+        </>
+        ) : (
+        <>
+        {flow.id !== "upscale" && (
+          <Group title="批量出片">
+            <Field label={<>{t("批量数量")} <FieldCode>batch_count</FieldCode></>} value={creative.batchCount ?? "1"} onChange={(v) => set({ batchCount: v })} type="number" placeholder="1" hint="1–10；提交时按每张种子展开为多个独立任务。" />
+            <Choice
+              label={<>{t("批量种子模式")} <FieldCode>batch_seed_mode</FieldCode></>}
+              value={creative.batchSeedMode || "random"}
+              onChange={(v) => set({ batchSeedMode: v || "random" })}
+              options={enumOptions("batch_seed_modes", [["random", "random（每张独立随机）"], ["increment", "increment（起始种子递增）"], ["same", "same（全部同种子）"]])}
+              emptyLabel={false}
+            />
+          </Group>
+        )}
+
+        {showKeyframes && (
+          <Group title="采样微调">
+            <Field label="关键帧间隔 knots" value={creative.knots} onChange={(v) => set({ knots: v })} placeholder="0.3,0.6" hint="留空按配方；填写后按 knots 数量定步数。" disabled={!supports("--knots")} />
+            <Choice label="偏移校正 shift" value={creative.shift} onChange={(v) => set({ shift: v })} options={[["", "跟随配方"], ["12/3", "12/3（默认）"], ["6/3", "6/3（8步加速）"], ["3/3", "3/3（静帧）"]]} disabled={!supports("--shift")} />
+            <div className="form-field compact span-full">
+              <label className="switch-row inline advanced-switch">
+                <span>
+                  <strong>{t("pi-H3 DWD 适配器")}</strong>
+                  <small>{t("优先 4 步适配器并按适配器定步数；关闭后恢复 euler / 8 步。")}</small>
+                </span>
+                <input type="checkbox" checked={dwdOn} disabled={!supports("--dwd-adapter") || !dwdEntry}
+                  onChange={(event) => toggleDwd(event.target.checked)} />
+                <span className="switch-track" />
+              </label>
+            </div>
+          </Group>
+        )}
+
+        {flow.id !== "upscale" && (
+          <Group title="两阶段超分">
+            <label className="switch-row inline advanced-switch span-full">
+              <span>
+                <strong>{t("启用第二阶段超分")}</strong>
+                <small>{t("阶段 1 正常生成，完成后自动做 AI 超分；阶段 2 失败会保留阶段 1 成片。")}</small>
+              </span>
+              <input type="checkbox" checked={Boolean(chained.enabled)} disabled={!supports("--upscaler")}
+                onChange={(event) => setChained({ enabled: event.target.checked, ...(event.target.checked && !chained.upscaler ? { upscaler: "relayvsr" } : {}) })} />
+              <span className="switch-track" />
+            </label>
+            {chained.enabled ? (
+              <>
+                <ComboField
+                  label="第二阶段超分模型"
+                  value={chained.upscaler || ""}
+                  onChange={(v) => setChained({ upscaler: v })}
+                  placeholder="relayvsr"
+                  options={[
+                    { value: "relayvsr", label: "RelayVSR（快速、低显存）" },
+                    { value: "relayvsr-x4", label: "RelayVSR x4（需本地有 x4 权重）" },
+                    ...(models?.upscalers || []).map((item) => ({ value: item.path, label: item.name, title: item.path })),
+                  ]}
+                  hint="默认使用本机已安装的 RelayVSR；更多修饰符在专家模式调整。"
+                  disabled={!supports("--upscaler")}
+                />
+                <Choice label="超分倍数" value={String(chained.scale || "2")} onChange={(v) => setChained({ scale: v || "2" })}
+                  options={chainedRelay ? [["2", "x2"], ["4", "x4"]] : [["2", "x2"], ["4", "x4"]]} disabled={!supports("--upscaler")} />
+              </>
+            ) : null}
+          </Group>
+        )}
+
+        {flow.id !== "upscale" && creative.mode !== "image" && (
+          <Group title="编码输出">
+            <Field label="CRF" value={creative.crf} onChange={(v) => set({ crf: v })} type="number" hint="留空默认；数值越小越清晰、体积越大（0–51）。" disabled={!supports("--crf")} />
+            <Choice label="视频编码器" value={creative.videoCodec} onChange={(v) => set({ videoCodec: v })} options={enumOptions("video_codec_modes", [["auto", "auto（默认）"], ["libx264", "libx264（CPU）"], ["h264_nvenc", "h264_nvenc（显卡）"]])} disabled={!supports("--video-codec")} />
+          </Group>
+        )}
+
+        {isReference && (
+          <Group title="参考编码">
+            <label className="switch-row inline advanced-switch span-full">
+              <span>
+                <strong>{t("CodecOPSD 参考编码")}</strong>
+                <small>{t("自动设置参考编码为 codec，并把 CodecOPSD LoRA 修饰符设为 ref。")}</small>
+              </span>
+              <input type="checkbox" checked={codecOn} disabled={!supports("--ref-tokens")}
+                onChange={(event) => toggleCodec(event.target.checked)} />
+              <span className="switch-track" />
+            </label>
+          </Group>
+        )}
+
+        {isLocalEdit && (
+          <Group title="遮罩微调">
+            <Field label="重绘强度" value={creative.denoise} onChange={(v) => set({ denoise: v })} type="number" step="0.05" hint="0–1，越高越自由；画布与遮罩在上方上传卡片添加。" disabled={!supports("--denoise")} />
+            <div className="form-field compact">
+              <label>{t("反选遮罩 mask_invert")}</label>
+              <label className="switch-row inline">
+                <span><small>{t("反转黑白编辑区域。")}</small></span>
+                <input type="checkbox" checked={Boolean(creative.maskInvert)} disabled={!supportsFeature("mask")}
+                  onChange={(e) => set({ maskInvert: e.target.checked })} />
+                <span className="switch-track" />
+              </label>
+            </div>
+            <Field label="遮罩扩展 mask_grow" value={creative.maskGrow ?? ""} onChange={(v) => set({ maskGrow: v })} type="number" placeholder="0" hint="向外膨胀像素，0–4096。" disabled={!supportsFeature("mask")} />
+            <Field label="遮罩羽化 mask_feather" value={creative.maskFeather ?? ""} onChange={(v) => set({ maskFeather: v })} type="number" placeholder="0" hint="边缘羽化像素，0–4096。" disabled={!supportsFeature("mask")} />
+          </Group>
+        )}
+        </>
         )}
 
         <div className="advanced-note">

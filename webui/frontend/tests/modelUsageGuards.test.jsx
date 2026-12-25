@@ -10,6 +10,7 @@ vi.mock("../src/shared/api.js", async (importOriginal) => {
 import { ModelStep } from "../src/creator/ModelPanel.jsx";
 import { AdvancedPanel } from "../src/creator/AdvancedPanel.jsx";
 import { payloadFixToCreative } from "../src/shared/appHelpers.js";
+import { creativeForSubmission, jobParamsUseExpertMode } from "../src/shared/appPayload.js";
 
 const MODELS = {
   checkpoints: [
@@ -131,5 +132,31 @@ describe("AdvancedPanel DWD toggle & fix patch mapping", () => {
   it("maps scale and lora2 fix patches back to creative keys", () => {
     expect(payloadFixToCreative({ upscaler: "relayvsr", scale: "2" })).toEqual({ upscaler: "relayvsr", upscaleScale: "2" });
     expect(payloadFixToCreative({ lora2: "", lora2_strength: "" })).toEqual({ lora2: "", lora2Strength: "" });
+  });
+
+  it("strips hidden expert stale values in compact mode while keeping visible/quant/DWD fields", () => {
+    const base = {
+      expertMode: false, lora2: "x.safetensors", guidance: "apg:0.5", quant: "dit=w4a8",
+      dwdAdapter: "dwd.safetensors", refTokens: "pcrg:0.5",
+      chainedUpscale: { enabled: true, upscaler: "relayvsr", scale: "4", upscaler_detail: "0.3", upscaler_quant: "bf16" },
+    };
+    const clean = creativeForSubmission(base);
+    expect(clean.lora2).toBe("");
+    expect(clean.guidance).toBe("");
+    expect(clean.quant).toBe("dit=w4a8");
+    expect(clean.dwdAdapter).toBe("dwd.safetensors");
+    expect(clean.refTokens).toBe("");
+    expect(clean.chainedUpscale.scale).toBe("4");
+    expect(clean.chainedUpscale.upscaler_detail).toBe("1");
+    expect(clean.chainedUpscale.upscaler_quant).toBe("auto");
+
+    const expert = creativeForSubmission({ ...base, expertMode: true });
+    expect(expert.lora2).toBe("x.safetensors");
+    expect(expert.chainedUpscale.upscaler_detail).toBe("0.3");
+  });
+
+  it("detects expert-only job params when reusing saved jobs", () => {
+    expect(jobParamsUseExpertMode({ prompt: "hi", steps: 8, quant: ["dit=int8"], guidance: "apg:0.5" })).toBe(true);
+    expect(jobParamsUseExpertMode({ prompt: "hi", steps: 8, quant: ["dit=int8"] })).toBe(false);
   });
 });
