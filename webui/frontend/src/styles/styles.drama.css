@@ -486,6 +486,36 @@
   font-size: 11.5px;
 }
 .prompt-ai-run-row > span { color: var(--faint); font-size: 10.5px; }
+.prompt-ai-skills {
+  margin: 10px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
+  background: var(--bg-soft);
+}
+.prompt-ai-skills > summary { color: var(--faint); font-size: 11px; cursor: pointer; }
+.prompt-ai-skills-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 4px 10px;
+  max-height: 170px;
+  overflow-y: auto;
+  margin: 8px 0;
+}
+.prompt-ai-skills-list label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: 10.5px;
+  color: var(--text);
+  cursor: pointer;
+}
+.prompt-ai-skills-list label span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prompt-ai-skills-list label code { margin-left: auto; color: var(--faint); font-size: 9.5px; flex: none; }
+.prompt-ai-skills-list label em { color: var(--error); font-size: 9.5px; font-style: normal; flex: none; }
+.prompt-ai-skills > small { display: block; color: var(--faint); font-size: 10px; line-height: 1.5; }
+.prompt-ai-skills-empty { color: var(--faint); font-size: 10.5px; }
 .prompt-ai-error {
   padding: 9px 11px;
   border: 1px solid rgba(239, 111, 111, .42);
@@ -1982,4 +2012,118 @@
   .drama-skeleton-grid { grid-template-columns: 1fr; }
   .drama-settings > summary { flex-wrap: wrap; gap: 4px; }
   .drama-settings > summary em { text-align: left; }
+}
+
+.prompt-skills-section {
+  margin: 14px 0;
+  border: 1px solid var(--border-soft);
+  border-radius: 10px;
+  background: var(--bg-soft);
+}
+.prompt-skills-section-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.prompt-skills-section-toggle strong { display: block; font-size: 12px; }
+.prompt-skills-section-toggle small { display: block; margin-top: 3px; color: var(--faint); font-size: 11px; }
+.prompt-skills-section-toggle i { font-style: normal; color: var(--accent); font-size: 11px; white-space: nowrap; }
+.prompt-skills-panel { border-top: 1px solid var(--border-soft); padding: 12px; }
+.prompt-skills-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.prompt-skills-head strong { display: block; font-size: 12px; }
+.prompt-skills-head small { display: block; margin-top: 3px; color: var(--faint); font-size: 11px; line-height: 1.5; }
+.prompt-skills-head-actions { display: flex; gap: 6px; flex: none; }
+.prompt-skills-grid { display: grid; grid-template-columns: 230px 1fr; gap: 12px; }
+.prompt-skills-list {
+  max-height: 380px;
+  overflow-y: auto;
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
+  padding: 6px;
+}
+.prompt-skills-group { margin-bottom: 8px; }
+.prompt-skills-group-label {
+  padding: 4px 6px;
+  color: var(--faint);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+}
+.prompt-skills-item { display: flex; align-items: flex-start; gap: 4px; border-radius: 6px; }
+.prompt-skills-item.active { background: var(--bg-hover); }
+.prompt-skills-toggle { padding: 7px 2px; cursor: pointer; }
+.prompt-skills-select {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 6px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.prompt-skills-name { display: block; font-size: 11px; }
+.prompt-skills-select code { display: block; margin-top: 2px; color: var(--faint); font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prompt-skills-badges em {
+  display: inline-block;
+  margin-top: 3px;
+  margin-right: 4px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--border-soft);
+  color: var(--faint);
+  font-size: 10px;
+  font-style: normal;
+}
+.prompt-skills-badges em.user { color: var(--accent); border-color: var(--accent); }
+.prompt-skills-editor {
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
+  padding: 10px;
+  min-width: 0;
+}
+.prompt-skills-empty { padding: 30px 10px; color: var(--faint); font-size: 12px; text-align: center; }
+.prompt-skills-form-head { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 10px; align-items: baseline; }
+.prompt-skills-form-head strong { font-size: 12px; }
+.prompt-skills-source { color: var(--faint); font-size: 10px; }
+.prompt-skills-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.prompt-skills-form .settings-field { margin-bottom: 8px; }
+.prompt-skills-form .settings-field label { display: block; margin-bottom: 4px; color: var(--faint); font-size: 11px; }
+.prompt-skills-form .settings-field input,
+.prompt-skills-form .settings-field textarea,
+.prompt-skills-form .settings-field .ui-select {
+  width: 100%;
+  box-sizing: border-box;
+  font-size: 11px;
+}
+.prompt-skills-body { font-family: var(--mono, monospace); line-height: 1.5; resize: vertical; }
+.prompt-skills-error {
+  margin: 6px 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--danger);
+  color: var(--danger);
+  font-size: 11px;
+}
+.prompt-skills-actions { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.prompt-skills-enabled { display: flex; align-items: center; gap: 5px; font-size: 11px; color: var(--faint); cursor: pointer; }
+.prompt-skills-spacer { flex: 1; }
+@media (max-width: 720px) {
+  .prompt-skills-grid { grid-template-columns: 1fr; }
+  .prompt-skills-row { grid-template-columns: 1fr; }
+  .prompt-skills-head { flex-direction: column; }
 }

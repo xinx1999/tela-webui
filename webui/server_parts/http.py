@@ -291,6 +291,7 @@ GET_ROUTES: dict[str, str] = {
     "/api/tela-pull": "_get_tela_pull",
     "/api/system/power": "_get_system_power",
     "/api/llm/status": "_get_llm_status",
+    "/api/prompt/skills": "_get_prompt_skills",
     "/api/uploads/stats": "_get_uploads_stats",
     "/favicon.ico": "_get_favicon",
 }
@@ -339,6 +340,9 @@ POST_ROUTES: dict[str, str] = {
     "/api/ai/test": "_post_ai_test",
     "/api/ai/models": "_post_ai_models",
     "/api/prompt/assistant": "_post_prompt_assistant",
+    "/api/prompt/skills/save": "_post_prompt_skill_save",
+    "/api/prompt/skills/delete": "_post_prompt_skill_delete",
+    "/api/prompt/skills/reload": "_post_prompt_skill_reload",
     "/api/drama/ai-storyboard": "_post_drama_ai_storyboard",
     "/api/settings": "_post_settings",
     "/api/browse-paths": "_post_browse_paths",
@@ -1132,6 +1136,18 @@ class WebUIHandler(BaseHTTPRequestHandler):
 
     def _post_ai_models(self, ctx: "_RequestContext") -> None:
         self._send_json(200, self.app.list_ai_models(self._read_json()))
+
+    def _get_prompt_skills(self, ctx: "_RequestContext") -> None:
+        self._send_json(200, self.app.prompt_skills())
+
+    def _post_prompt_skill_save(self, ctx: "_RequestContext") -> None:
+        self._send_json(200, self.app.save_prompt_skill(self._read_json()))
+
+    def _post_prompt_skill_delete(self, ctx: "_RequestContext") -> None:
+        self._send_json(200, self.app.delete_prompt_skill(self._read_json()))
+
+    def _post_prompt_skill_reload(self, ctx: "_RequestContext") -> None:
+        self._send_json(200, self.app.reload_prompt_skills())
 
     def _post_prompt_assistant(self, ctx: "_RequestContext") -> None:
         self._send_json(

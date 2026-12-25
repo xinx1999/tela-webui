@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "../shared/api.js";
+import { checkSkillVersion } from "../shared/skillVersion.js";
 
 const WORKFLOW_LABELS = {
   text: "文生视频",
@@ -173,6 +174,9 @@ export function PromptAssistant({
   const [result, setResult] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [skillIds, setSkillIds] = useState([]);
+  const [availableSkills, setAvailableSkills] = useState([]);
+  const [usedSkills, setUsedSkills] = useState([]);
   const requestRef = useRef(0);
   const abortRef = useRef(null);
 
@@ -192,10 +196,30 @@ export function PromptAssistant({
     setInstruction("");
     setResult("");
     setError("");
+    setSkillIds([]);
+    setUsedSkills([]);
     setLoading(false);
     requestRef.current += 1;
     abortRef.current?.abort();
     abortRef.current = null;
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    fetch("/api/prompt/skills")
+      .then((response) => (response.ok ? response.json() : { skills: [] }))
+      .then((data) => {
+        if (cancelled) return;
+        if (checkSkillVersion(data.skill_version)) {
+          toast("检测到提示词技能变更，请刷新页面以同步最新技能。", "success", 4200);
+        }
+        setAvailableSkills(data.skills || []);
+      })
+      .catch(() => {
+        if (!cancelled) setAvailableSkills([]);
+      });
+    return () => { cancelled = true; };
   }, [open]);
 
   useEffect(() => () => abortRef.current?.abort(), []);
@@ -237,6 +261,7 @@ export function PromptAssistant({
           language,
           workflow,
           context,
+          ...(skillIds.length ? { skill_ids: skillIds } : {}),
         }),
       });
       let payload = null;
@@ -252,6 +277,7 @@ export function PromptAssistant({
       const prompt = String(payload?.prompt || "").trim();
       if (!prompt) throw new Error("AI 返回了空提示词，请重试或更换模型。");
       setResult(prompt);
+      setUsedSkills(Array.isArray(payload?.skills) ? payload.skills : []);
       toast(mode === "optimize" ? "提示词优化完成。" : "提示词生成完成。", "success", 3200);
     } catch (requestError) {
       if (requestRef.current !== requestId) return;
@@ -381,6 +407,33 @@ export function PromptAssistant({
             </>
           )}
 
+          <details className="prompt-ai-skills">
+            <summary>
+              指定提示词技能
+              {skillIds.length ? `（已选 ${skillIds.length} 项）` : "（按工作流自动匹配）"}
+            </summary>
+            <div className="prompt-ai-skills-list">
+              {availableSkills.length ? availableSkills.map((skill) => (
+                <label key={skill.id} title={skill.id}>
+                  <input
+                    type="checkbox"
+                    checked={skillIds.includes(skill.id)}
+                    disabled={loading}
+                    onChange={(event) => setSkillIds((previous) => (
+                      event.target.checked
+                        ? [...previous, skill.id]
+                        : previous.filter((item) => item !== skill.id)
+                    ))}
+                  />
+                  <span>{skill.name}</span>
+                  <code>{skill.id}</code>
+                  {skill.enabled === false ? <em>已禁用</em> : null}
+                </label>
+              )) : <span className="prompt-ai-skills-empty">暂无可用技能。</span>}
+            </div>
+            <small>勾选后本次请求只使用所选技能；不勾选则按工作流自动组合。可在「AI 模型配置 → 提示词技能」中在线编辑。</small>
+          </details>
+
           <div className="prompt-ai-run-row">
             <button type="button" className="mini-button accent-button prompt-ai-run" onClick={run} disabled={loading || (mode === "generate" && !brief.trim())}>
               {loading ? "AI 正在写提示词…" : mode === "optimize" ? "开始优化" : "生成提示词"}
@@ -394,7 +447,9 @@ export function PromptAssistant({
             <div className="prompt-ai-result">
               <div className="prompt-ai-block-head">
                 <span>AI 结果</span>
-                <small>{resultLength} 字符</small>
+                <small>
+                  {resultLength} 字符{usedSkills.length ? ` · ${usedSkills.length} 个技能` : ""}
+                </small>
               </div>
               <textarea
                 rows="9"

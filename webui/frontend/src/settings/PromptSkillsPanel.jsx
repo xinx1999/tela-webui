@@ -1,0 +1,434 @@
+import React, { useEffect, useMemo, useState } from "react";
+import { api, postJson, toast } from "../shared/api.js";
+import { checkSkillVersion } from "../shared/skillVersion.js";
+import { Select } from "../ui/Select.jsx";
+
+const LAYERS = ["base", "constraint", "schema", "task", "repair"];
+const LAYER_LABELS = {
+  base: "基础",
+  constraint: "约束",
+  schema: "结构",
+  task: "任务",
+  repair: "纠偏",
+};
+
+function parseList(value) {
+  return String(value || "")
+    .split(/[,，\n]/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+function toDraft(skill) {
+  return {
+    id: skill.id,
+    name: skill.name,
+    version: skill.version || "1.0.0",
+    layer: skill.layer,
+    priority: Number(skill.priority ?? 50),
+    enabled: skill.enabled !== false,
+    modes: (skill.modes || []).join(", "),
+    workflows: (skill.workflows || []).join(", "),
+    languages: (skill.languages || []).join(", "),
+    when_all: (skill.when_all || []).join(", "),
+    when_any: (skill.when_any || []).join(", "),
+    body: skill.body || "",
+  };
+}
+
+function newDraft() {
+  return {
+    id: "custom.my-rule",
+    name: "自定义提示词规则",
+    version: "1.0.0",
+    layer: "task",
+    priority: 85,
+    enabled: true,
+    modes: "",
+    workflows: "",
+    languages: "",
+    when_all: "",
+    when_any: "",
+    body: "在这里写要追加到系统提示词中的规则。",
+  };
+}
+
+export function PromptSkillsPanel({ onChanged }) {
+  const [skills, setSkills] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [selectedId, setSelectedId] = useState(null);
+  const [draft, setDraft] = useState(null);
+  const [error, setError] = useState("");
+
+  const load = async (keepSelection = true, checkVersion = false) => {
+    setLoading(true);
+    setError("");
+    try {
+      const data = await api("/api/prompt/skills");
+      if (checkVersion && checkSkillVersion(data.skill_version)) {
+        toast("检测到提示词技能变更，请刷新页面以同步全部设置。", "success", 4200);
+      }
+      const next = data.skills || [];
+      setSkills(next);
+      if (keepSelection && selectedId && selectedId !== "__new__") {
+        const found = next.find((item) => item.id === selectedId);
+        if (found) setDraft(toDraft(found));
+      }
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    load(false, true);
+  }, []);
+
+  const grouped = useMemo(
+    () => LAYERS.map((layer) => ({
+      layer,
+      items: skills.filter((skill) => skill.layer === layer),
+    })).filter((group) => group.items.length),
+    [skills]
+  );
+
+  const selectedSkill = useMemo(
+    () => skills.find((skill) => skill.id === selectedId) || null,
+    [skills, selectedId]
+  );
+
+  const update = (key, value) => {
+    setDraft((previous) => ({ ...previous, [key]: value }));
+    setError("");
+  };
+
+  const save = async () => {
+    if (!draft) return;
+    setSaving(true);
+    setError("");
+    try {
+      const payload = {
+        id: draft.id.trim(),
+        name: draft.name.trim(),
+        version: draft.version.trim(),
+        layer: draft.layer,
+        priority: Number(draft.priority),
+        enabled: Boolean(draft.enabled),
+        modes: parseList(draft.modes),
+        workflows: parseList(draft.workflows),
+        languages: parseList(draft.languages),
+        when_all: parseList(draft.when_all),
+        when_any: parseList(draft.when_any),
+        body: draft.body,
+      };
+      const data = await postJson("/api/prompt/skills/save", payload);
+      setSkills(data.skills || []);
+      setSelectedId(payload.id);
+      const saved = (data.skills || []).find((item) => item.id === payload.id);
+      if (saved) setDraft(toDraft(saved));
+      toast("提示词技能已保存并生效。", "success", 3600);
+      onChanged?.(data.skills || []);
+    } catch (requestError) {
+      setError(requestError.message);
+      toast(requestError.message, "error", 7000);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const toggleEnabled = async (skill) => {
+    setSaving(true);
+    setError("");
+    try {
+      const data = await postJson("/api/prompt/skills/save", {
+        id: skill.id,
+        enabled: !skill.enabled,
+      });
+      setSkills(data.skills || []);
+      if (selectedId === skill.id) {
+        const updated = (data.skills || []).find((item) => item.id === skill.id);
+        if (updated) setDraft(toDraft(updated));
+      }
+      toast(updatedToast(skill.id, !skill.enabled), "success", 3000);
+      onChanged?.(data.skills || []);
+    } catch (requestError) {
+      setError(requestError.message);
+      toast(requestError.message, "error", 7000);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const removeOverride = async () => {
+    if (!draft) return;
+    setSaving(true);
+    setError("");
+    try {
+      const data = await postJson("/api/prompt/skills/delete", { id: draft.id });
+      setSkills(data.skills || []);
+      setSelectedId(null);
+      setDraft(null);
+      toast("已恢复内置技能默认内容。", "success", 3400);
+      onChanged?.(data.skills || []);
+    } catch (requestError) {
+      setError(requestError.message);
+      toast(requestError.message, "error", 7000);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const reload = async () => {
+    setSaving(true);
+    try {
+      const data = await postJson("/api/prompt/skills/reload", {});
+      setSkills(data.skills || []);
+      if (selectedId && selectedId !== "__new__") {
+        const found = (data.skills || []).find((item) => item.id === selectedId);
+        if (found) setDraft(toDraft(found));
+      }
+      toast("已重新读取技能文件。", "success", 3000);
+      onChanged?.(data.skills || []);
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="prompt-skills-panel">
+      <div className="prompt-skills-head">
+        <div>
+          <strong>提示词技能（Skill）</strong>
+          <small>
+            系统提示词按技能文件组合；修改后即时生效，无需重启。用户技能保存在 <code>webui/data/skills/</code>。
+          </small>
+        </div>
+        <div className="prompt-skills-head-actions">
+          <button type="button" className="mini-button" onClick={reload} disabled={saving || loading}>
+            {loading ? "读取中…" : "重新读取"}
+          </button>
+          <button
+            type="button"
+            className="mini-button accent-outline"
+            onClick={() => {
+              setSelectedId("__new__");
+              setDraft(newDraft());
+              setError("");
+            }}
+            disabled={saving}
+          >
+            新建技能
+          </button>
+        </div>
+      </div>
+
+      <div className="prompt-skills-grid">
+        <div className="prompt-skills-list">
+          {grouped.map((group) => (
+            <div key={group.layer} className="prompt-skills-group">
+              <div className="prompt-skills-group-label">
+                {LAYER_LABELS[group.layer]} · {group.layer}
+              </div>
+              {group.items.map((skill) => (
+                <div
+                  key={skill.id}
+                  className={`prompt-skills-item${selectedId === skill.id ? " active" : ""}`}
+                >
+                  <label className="prompt-skills-toggle" title="启用或禁用该技能">
+                    <input
+                      type="checkbox"
+                      checked={skill.enabled !== false}
+                      onChange={() => toggleEnabled(skill)}
+                      disabled={saving}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    className="prompt-skills-select"
+                    onClick={() => {
+                      setSelectedId(skill.id);
+                      setDraft(toDraft(skill));
+                      setError("");
+                    }}
+                  >
+                    <span className="prompt-skills-name">{skill.name}</span>
+                    <code>{skill.id}</code>
+                    <span className="prompt-skills-badges">
+                      {skill.source === "user" ? <em className="user">自定义</em> : null}
+                      {skill.overrides_builtin ? <em>覆盖内置</em> : null}
+                    </span>
+                  </button>
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
+
+        <div className="prompt-skills-editor">
+          {!draft ? (
+            <div className="prompt-skills-empty">选择左侧技能进行在线编辑，或点击「新建技能」。</div>
+          ) : (
+            <div className="prompt-skills-form">
+              <div className="prompt-skills-form-head">
+                <strong>{selectedId === "__new__" ? "新建技能" : draft.name}</strong>
+                {selectedSkill ? (
+                  <span className="prompt-skills-source">
+                    {selectedSkill.source === "user" ? "用户覆盖" : "内置只读 · 保存后生成用户覆盖"}
+                  </span>
+                ) : null}
+              </div>
+
+              <div className="prompt-skills-row">
+                <div className="settings-field">
+                  <label htmlFor="skill-id">技能 ID</label>
+                  <input
+                    id="skill-id"
+                    value={draft.id}
+                    onChange={(event) => update("id", event.target.value)}
+                    disabled={selectedId !== "__new__"}
+                    spellCheck="false"
+                  />
+                </div>
+                <div className="settings-field">
+                  <label htmlFor="skill-name">名称</label>
+                  <input
+                    id="skill-name"
+                    value={draft.name}
+                    onChange={(event) => update("name", event.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div className="prompt-skills-row">
+                <div className="settings-field">
+                  <label htmlFor="skill-layer">层级</label>
+                  <Select
+                    id="skill-layer"
+                    value={draft.layer}
+                    onChange={(event) => update("layer", event.target.value)}
+                  >
+                    {LAYERS.map((layer) => (
+                      <option key={layer} value={layer}>
+                        {LAYER_LABELS[layer]} ({layer})
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+                <div className="settings-field">
+                  <label htmlFor="skill-priority">优先级（0-999）</label>
+                  <input
+                    id="skill-priority"
+                    type="number"
+                    min="0"
+                    max="999"
+                    value={draft.priority}
+                    onChange={(event) => update("priority", event.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div className="prompt-skills-row">
+                <div className="settings-field">
+                  <label htmlFor="skill-modes">适用模式（逗号分隔）</label>
+                  <input
+                    id="skill-modes"
+                    value={draft.modes}
+                    onChange={(event) => update("modes", event.target.value)}
+                    placeholder="optimize, generate"
+                  />
+                </div>
+                <div className="settings-field">
+                  <label htmlFor="skill-workflows">适用工作流</label>
+                  <input
+                    id="skill-workflows"
+                    value={draft.workflows}
+                    onChange={(event) => update("workflows", event.target.value)}
+                    placeholder="text, character, frames, image"
+                  />
+                </div>
+              </div>
+
+              <div className="prompt-skills-row">
+                <div className="settings-field">
+                  <label htmlFor="skill-when-all">必须满足条件</label>
+                  <input
+                    id="skill-when-all"
+                    value={draft.when_all}
+                    onChange={(event) => update("when_all", event.target.value)}
+                    placeholder="is_video_prompt, frames_workflow"
+                  />
+                </div>
+                <div className="settings-field">
+                  <label htmlFor="skill-when-any">满足任一条件</label>
+                  <input
+                    id="skill-when-any"
+                    value={draft.when_any}
+                    onChange={(event) => update("when_any", event.target.value)}
+                    placeholder="reference_workflow, source_has_reference_sections"
+                  />
+                </div>
+              </div>
+
+              <div className="settings-field">
+                <label htmlFor="skill-body">技能正文（支持 {"{{变量}}"} 与 {"{{#if 标志}}...{{/if}}"}</label>
+                <textarea
+                  id="skill-body"
+                  className="prompt-skills-body"
+                  rows={9}
+                  value={draft.body}
+                  onChange={(event) => update("body", event.target.value)}
+                  spellCheck="false"
+                />
+                <small>
+                  可用变量：language_label、dialogue_language、source_segments、explicit_segments、frame_alignment、
+                  workflow_label；可用标志：is_video_prompt、reference_workflow、frames_workflow、edit_workflow、
+                  has_explicit_segments、source_has_sections 及其 not_ 取反。
+                </small>
+              </div>
+
+              {error ? <div className="prompt-skills-error" role="alert">{error}</div> : null}
+
+              <div className="prompt-skills-actions">
+                <label className="prompt-skills-enabled">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(draft.enabled)}
+                    onChange={(event) => update("enabled", event.target.checked)}
+                  />
+                  启用
+                </label>
+                <span className="prompt-skills-spacer" />
+                {selectedSkill?.source === "user" ? (
+                  <button
+                    type="button"
+                    className="mini-button danger-button"
+                    onClick={removeOverride}
+                    disabled={saving}
+                  >
+                    删除 / 恢复默认
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="mini-button accent-button"
+                  onClick={save}
+                  disabled={saving || !draft.body.trim()}
+                >
+                  {saving ? "保存中…" : "保存技能"}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function updatedToast(id, enabled) {
+  return enabled ? `已启用技能 ${id}。` : `已禁用技能 ${id}。`;
+}

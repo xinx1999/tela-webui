@@ -141,7 +141,10 @@ from webui.workspaces.ai_prompts import (
     ai_prompt_validation_issues,
     normalize_explicit_ai_segments,
     build_ai_prompt_messages,
+    build_ai_repair_message,
+    build_ai_storyboard_messages,
 )
+from webui.workspaces.prompt_skills import PromptContext, REGISTRY, USER_SKILLS_DIR
 from webui.engine.llm_vram import (
     auto_unload_local_llms,
     status_local_llms,
@@ -3067,13 +3070,54 @@ class App:
                 "latency_ms": int(round((time.monotonic() - started) * 1000)),
             }
 
+    def prompt_skills(self, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        return {
+            "ok": True,
+            "skills": [skill.public_dict() for skill in REGISTRY.list_skills()],
+            "skill_version": REGISTRY.version(),
+            "user_dir": str(USER_SKILLS_DIR),
+        }
+
+    def save_prompt_skill(self, payload: dict[str, Any]) -> dict[str, Any]:
+        skill = REGISTRY.save_user_skill(payload)
+        return {
+            "ok": True,
+            "skill": skill.public_dict(),
+            **self.prompt_skills(),
+        }
+
+    def delete_prompt_skill(self, payload: dict[str, Any]) -> dict[str, Any]:
+        removed = REGISTRY.delete_user_skill(str(payload.get("id") or ""))
+        return {
+            "ok": True,
+            "removed": removed,
+            **self.prompt_skills(),
+        }
+
+    def reload_prompt_skills(self) -> dict[str, Any]:
+        REGISTRY.refresh(force=True)
+        return self.prompt_skills()
+
     def ai_prompt(self, payload: dict[str, Any]) -> dict[str, Any]:
         settings = self.settings.snapshot()
-        messages = build_ai_prompt_messages(payload)
-        mode = str(payload.get("mode") or "optimize").strip().lower()
+        raw_skill_ids = payload.get("skill_ids")
+        if raw_skill_ids is None:
+            skill_ids = None
+        elif isinstance(raw_skill_ids, list):
+            skill_ids = [str(item).strip() for item in raw_skill_ids if str(item).strip()]
+        else:
+            raise ApiError("skill_ids 必须是技能 ID 数组。")
+        ctx = PromptContext.from_payload(payload)
+        if ctx.mode not in {"optimize", "generate"}:
+            raise ApiError("AI 提示词模式无效。")
+        selected_skills = REGISTRY.select(ctx, skill_ids)
+        system_skills = [skill for skill in selected_skills if skill.layer != "repair"]
+        guard_constraints = REGISTRY.constraints(system_skills)
+        issue_messages = REGISTRY.issue_messages(system_skills)
+        messages = build_ai_prompt_messages(payload, skill_ids)
+        mode = ctx.mode
         language = "en" if str(payload.get("language") or "").lower() == "en" else "zh"
         instruction = str(payload.get("instruction") or "")
-        workflow = str(payload.get("workflow") or "text").strip().lower()
         source_prompt = (
             str(payload.get("prompt") or "") if mode == "optimize" else ""
         )
@@ -3086,23 +3130,6 @@ class App:
             explicit_segments is not None
             or ai_generate_allows_segments(instruction)
         )
-        source_section_names = ai_prompt_section_names(source_prompt)
-        requires_sections = (
-            workflow not in {"image", "upscale", "storyboard"}
-            or bool(source_section_names)
-        )
-        required_schema = (
-            "reference"
-            if workflow in {"character", "reference"}
-            else ""
-        )
-        require_frame_alignment = workflow == "frames"
-        forbid_sections = (
-            workflow in {"image", "upscale", "storyboard"}
-            and not source_section_names
-        )
-        require_nondiegetic_na = workflow == "edit"
-        forbid_reference_tags = workflow == "frames"
 
         def prepare(
             raw_content: str,
@@ -3145,12 +3172,8 @@ class App:
                 source_prompt=source_prompt,
                 mode=mode,
                 explicit_segments=explicit_segments,
-                require_sections=requires_sections,
-                required_schema=required_schema,
-                require_frame_alignment=require_frame_alignment,
-                forbid_sections=forbid_sections,
-                require_nondiegetic_na=require_nondiegetic_na,
-                forbid_reference_tags=forbid_reference_tags,
+                constraints=guard_constraints,
+                issue_messages=issue_messages,
             )
             return candidate, issues
 
@@ -3164,48 +3187,11 @@ class App:
         prompt, issues = prepare(content, finish_reason)
         if issues:
             corrections = issues[:8]
-            if workflow in {"character", "reference"} or (
-                {"subject_definitions", "retention_analysis"}
-                & set(source_section_names)
-            ):
-                schema_retry_rule = "参考/换人工作流必须写参考六段式；"
-            elif workflow in {"image", "upscale", "storyboard"} and not source_section_names:
-                schema_retry_rule = (
-                    "图片/风格提示词只输出纯自然语言，不要任何 H3 字段；"
-                )
-            else:
-                schema_retry_rule = "视频工作流写基础三段式；"
-            retry_rules = (
-                schema_retry_rule
-                + "每个 || 分段内的 [Shot N] 各自从 [Shot 1] 重新编号；"
-                + "对白写成 (S1) 加 <d>[语种]台词</d>，不要写成 <S1> 或省略 <d>；"
-                + (
-                    "首尾帧工作流最上方必须有「关键帧对齐」指令行；"
-                    if workflow == "frames"
-                    else ""
-                )
-                + (
-                    "时间码区间必须从 00:00.000 起首尾相接、不重叠，"
-                    "零散动作节点改用 At 00:02.500 写法；"
-                    if workflow not in {"image", "upscale", "storyboard"}
-                    else ""
-                )
-            )
+            retry_content = build_ai_repair_message(payload, corrections, skill_ids)
             retry_messages = [
                 *messages,
                 {"role": "assistant", "content": content},
-                {
-                    "role": "user",
-                    "content": (
-                        "上一次输出不符合要求："
-                        + "；".join(corrections)
-                        + "。请只重新输出修正后的完整提示词，"
-                        "保留参考语法、字段名、用户原意和已有分段内容；"
-                        "每个分段字段顺序固定、不缺失、不重复、不留空；"
-                        + retry_rules
-                        + "不要解释，不要输出前言。"
-                    ),
-                },
+                {"role": "user", "content": retry_content},
             ]
             content, usage, finish_reason = call_ai_chat(
                 settings,
@@ -3244,6 +3230,8 @@ class App:
             "prompt": prompt,
             "model": str(settings.get("ai_model") or ""),
             "usage": usage,
+            "skills": [skill.id for skill in system_skills],
+            "skill_version": REGISTRY.version(),
         }
 
     def ai_storyboard(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -3266,25 +3254,27 @@ class App:
             for item in scenes if isinstance(item, dict) and item.get("name")
         ]
         style = _drama_text(payload.get("style"), 2000)
-        system = (
-            "你是短剧分镜师。把剧本拆成可生成的镜头列表，只输出 JSON 数组，不要任何解释文字。"
-            "每个元素字段：prompt（画面描述，含动作/景别/光线/氛围，不含角色外貌，因为外貌由参考图提供）、"
-            "dialogue（该镜台词，没有则空字符串）、characters（出场角色名数组，只能从给定角色名单里选）、"
-            "scene（场景名，只能从给定场景名单里选，没有则空字符串）、seconds（镜头时长，数字，2-8）。"
-            "镜头之间要能连成连贯剧情，节奏紧凑。"
+        raw_skill_ids = payload.get("skill_ids")
+        if raw_skill_ids is None:
+            skill_ids = ["task.storyboard-split"]
+        elif isinstance(raw_skill_ids, list):
+            skill_ids = [str(item).strip() for item in raw_skill_ids if str(item).strip()]
+        else:
+            raise ApiError("skill_ids 必须是技能 ID 数组。")
+        split_payload = {
+            "mode": "storyboard-split",
+            "script": script,
+            "context": {
+                "shot_count": shot_count,
+                "style": style,
+                "character_names": char_names,
+                "scene_names": scene_names,
+            },
+        }
+        messages = build_ai_storyboard_messages(split_payload, skill_ids)
+        selected = REGISTRY.select(
+            PromptContext.from_payload(split_payload), skill_ids
         )
-        context_lines = [f"目标镜头数：{shot_count} 个。"]
-        if style:
-            context_lines.append(f"统一影像风格：{style}")
-        if char_names:
-            context_lines.append("可用角色名单：" + "、".join(char_names))
-        if scene_names:
-            context_lines.append("可用场景名单：" + "、".join(scene_names))
-        context_lines.append("只使用上面名单里的角色名和场景名，不要自造新名字。")
-        messages = [
-            {"role": "system", "content": system},
-            {"role": "user", "content": "\n".join(context_lines) + "\n\n剧本：\n" + script},
-        ]
         settings = self.settings.snapshot()
         content, usage, finish_reason = call_ai_chat(
             settings, messages, temperature=0.4, max_tokens=6000, timeout=240,
@@ -3299,6 +3289,8 @@ class App:
             "shots": shots,
             "model": str(settings.get("ai_model") or ""),
             "usage": usage,
+            "skills": [skill.id for skill in selected],
+            "skill_version": REGISTRY.version(),
         }
 
     def refmods_info(self) -> dict[str, Any]:

@@ -1,0 +1,614 @@
+"""Tests for declarative prompt skills and their guard constraints."""
+from __future__ import annotations
+
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from webui.base.core import ApiError
+from webui.workspaces.ai_prompts import (
+    ai_prompt_validation_issues,
+    build_ai_prompt_messages,
+    build_ai_repair_message,
+    build_ai_storyboard_messages,
+)
+from webui.workspaces.prompt_skills import (
+    BUILTIN_SKILLS_DIR,
+    ISSUE_MESSAGE_KEYS,
+    PromptContext,
+    SkillRegistry,
+    dump_skill_doc,
+    parse_skill_doc,
+    render_template,
+)
+
+
+class PromptSkillsTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = Path(tempfile.mkdtemp(prefix="tela-skills-"))
+        self.user_dir = self.temp / "user"
+        self.registry = SkillRegistry(BUILTIN_SKILLS_DIR, self.user_dir)
+
+    def tearDown(self) -> None:
+        shutil.rmtree(self.temp, ignore_errors=True)
+
+    def test_builtin_skills_load_and_roundtrip(self) -> None:
+        skills = self.registry.list_skills()
+        self.assertGreaterEqual(len(skills), 30)
+        ids = {skill.id for skill in skills}
+        for expected in (
+            "base.role",
+            "constraint.output-format",
+            "schema.h3-reference-six",
+            "schema.h3-video-basic.general",
+            "schema.image-natural",
+            "task.optimize.base",
+            "task.generate.base",
+            "repair.base",
+        ):
+            self.assertIn(expected, ids)
+        for skill in skills:
+            parsed = parse_skill_doc(dump_skill_doc(skill))
+            self.assertEqual(parsed.id, skill.id)
+            self.assertEqual(parsed.body, skill.body)
+            self.assertEqual(parsed.layer, skill.layer)
+            self.assertEqual(parsed.constraints, skill.constraints)
+            self.assertEqual(parsed.issue_messages, skill.issue_messages)
+
+    def test_selection_and_constraints_by_workflow(self) -> None:
+        ctx = PromptContext.from_payload(
+            {
+                "mode": "generate",
+                "instruction": "雨夜街头",
+                "language": "zh",
+                "workflow": "text",
+            }
+        )
+        selected = self.registry.select(ctx)
+        ids = {skill.id for skill in selected}
+        self.assertIn("schema.h3-video-basic.general", ids)
+        self.assertNotIn("schema.h3-reference-six", ids)
+        self.assertNotIn("repair.base", ids)
+        constraints = self.registry.constraints(selected)
+        self.assertEqual(
+            constraints["required_sections"],
+            ["integrated_multimodal_description", "overall_soundscape", "non_diegetic_music"],
+        )
+        self.assertEqual(constraints["max_chars"], 7000)
+        self.assertFalse(constraints.get("forbid_sections", False))
+
+        ref_ctx = PromptContext.from_payload(
+            {
+                "mode": "generate",
+                "instruction": "换人",
+                "language": "zh",
+                "workflow": "character",
+            }
+        )
+        ref_constraints = self.registry.constraints(self.registry.select(ref_ctx))
+        self.assertIn("subject_definitions", ref_constraints["required_sections"])
+
+        image_ctx = PromptContext.from_payload(
+            {
+                "mode": "generate",
+                "instruction": "手冲咖啡",
+                "language": "zh",
+                "workflow": "image",
+            }
+        )
+        image_constraints = self.registry.constraints(self.registry.select(image_ctx))
+        self.assertTrue(image_constraints["forbid_sections"])
+
+    def test_template_rendering(self) -> None:
+        self.assertEqual(
+            render_template("{{#if ok}}yes{{/if}}{{#if no}}no{{/if}} {{name}}", {"ok": True, "no": False, "name": "A"}),
+            "yes A",
+        )
+
+    def test_user_override_and_delete(self) -> None:
+        payload = {"mode": "generate", "instruction": "雨夜街头", "language": "zh", "workflow": "text"}
+        original = build_ai_prompt_messages(payload, registry=self.registry)[0]["content"]
+        saved = self.registry.save_user_skill(
+            {
+                "id": "base.role",
+                "body": "你是专属提示词专家。只输出正文。",
+            }
+        )
+        self.assertEqual(saved.source, "user")
+        self.assertTrue(saved.overrides_builtin)
+        updated = build_ai_prompt_messages(payload, registry=self.registry)[0]["content"]
+        self.assertIn("你是专属提示词专家。", updated)
+        self.assertNotIn("MiniMax H3 / Tela 视频与图片提示词专家", updated)
+        self.assertTrue(self.registry.delete_user_skill("base.role"))
+        restored = build_ai_prompt_messages(payload, registry=self.registry)[0]["content"]
+        self.assertEqual(restored, original)
+
+    def test_disable_builtin_skill(self) -> None:
+        ctx = PromptContext.from_payload(
+            {"mode": "generate", "instruction": "雨夜街头", "language": "zh", "workflow": "text"}
+        )
+        self.registry.save_user_skill({"id": "constraint.output-format", "enabled": False})
+        ids = {skill.id for skill in self.registry.select(ctx)}
+        self.assertNotIn("constraint.output-format", ids)
+        constraints = self.registry.constraints(self.registry.select(ctx))
+        self.assertNotIn("max_chars", constraints)
+
+    def test_skill_ids_override(self) -> None:
+        payload = {"mode": "generate", "instruction": "雨夜街头", "workflow": "text"}
+        messages = build_ai_prompt_messages(payload, ["base.role"], registry=self.registry)
+        self.assertEqual(messages[0]["content"], "你是一名 MiniMax H3 / Tela 视频与图片提示词专家。\n只输出最终提示词正文，不要解释、不要标题、不要 Markdown 代码块、不要包在引号里。")
+        with self.assertRaises(ApiError):
+            build_ai_prompt_messages(payload, ["does.not.exist"], registry=self.registry)
+
+    def test_guard_reads_constraints_from_skills(self) -> None:
+        issues = ai_prompt_validation_issues(
+            "x" * 7001,
+            language="en",
+            constraints={"max_chars": 7000},
+        )
+        self.assertTrue(any("7000" in item for item in issues))
+        bad_token = "summary: <Picture 1> fully_copy from source."
+        self.assertTrue(
+            any("非标准保留词" in item for item in ai_prompt_validation_issues(bad_token, language="en"))
+        )
+        issues = ai_prompt_validation_issues(
+            bad_token,
+            language="en",
+            constraints={"retention_tokens": ["fully_preserved", "weak_reference"]},
+        )
+        self.assertTrue(any("非标准保留词" in item for item in issues))
+        allowed = ai_prompt_validation_issues(
+            bad_token,
+            language="en",
+            constraints={"retention_tokens": ["fully_copy"]},
+        )
+        self.assertFalse(any("非标准保留词" in item for item in allowed))
+
+    def test_repair_message_uses_repair_skills(self) -> None:
+        payload = {"mode": "optimize", "prompt": "A shot.", "language": "en", "workflow": "text"}
+        message = build_ai_repair_message(payload, ["缺少字段：overall_soundscape"])
+        self.assertIn("缺少字段", message)
+        self.assertIn("[Shot 1] 重新编号", message)
+        self.assertIn("视频工作流写基础三段式", message)
+
+    def _guard(self, payload: dict[str, object]) -> dict[str, object]:
+        ctx = PromptContext.from_payload(payload)
+        constraints = self.registry.constraints(self.registry.select(ctx))
+        return ctx.guard(constraints)
+
+    def test_guard_switches_come_from_skill_constraints(self) -> None:
+        text = self._guard(
+            {"mode": "generate", "instruction": "雨夜街头", "language": "zh", "workflow": "text"}
+        )
+        self.assertTrue(text["require_sections"])
+        self.assertEqual(text["required_schema"], "basic")
+        self.assertFalse(text["forbid_sections"])
+        self.assertFalse(text["require_frame_alignment"])
+        self.assertFalse(text["forbid_reference_tags"])
+
+        ref = self._guard(
+            {"mode": "generate", "instruction": "换人", "language": "zh", "workflow": "reference"}
+        )
+        self.assertEqual(ref["required_schema"], "reference")
+
+        image = self._guard(
+            {"mode": "generate", "instruction": "手冲咖啡", "language": "zh", "workflow": "image"}
+        )
+        self.assertFalse(image["require_sections"])
+        self.assertTrue(image["forbid_sections"])
+
+        edit = self._guard(
+            {"mode": "generate", "instruction": "换伞", "language": "zh", "workflow": "edit"}
+        )
+        self.assertTrue(edit["require_nondiegetic_na"])
+
+        frames = self._guard(
+            {
+                "mode": "generate",
+                "instruction": "首尾帧衔接",
+                "language": "zh",
+                "workflow": "frames",
+                "context": {"seconds": 5, "has_first_frame": True, "has_last_frame": True},
+            }
+        )
+        self.assertTrue(frames["forbid_reference_tags"])
+        self.assertTrue(frames["require_frame_alignment"])
+
+        frames_plain = self._guard(
+            {
+                "mode": "generate",
+                "instruction": "首尾帧衔接",
+                "language": "zh",
+                "workflow": "frames",
+            }
+        )
+        self.assertTrue(frames_plain["forbid_reference_tags"])
+        self.assertTrue(frames_plain["require_frame_alignment"])
+
+    def test_disabling_skills_changes_guard_behavior(self) -> None:
+        image_payload = {
+            "mode": "generate",
+            "instruction": "手冲咖啡",
+            "language": "zh",
+            "workflow": "image",
+        }
+        self.assertTrue(self._guard(image_payload)["forbid_sections"])
+        self.registry.save_user_skill({"id": "schema.image-natural", "enabled": False})
+        self.assertFalse(self._guard(image_payload)["forbid_sections"])
+        self.registry.delete_user_skill("schema.image-natural")
+
+        frames_payload = {
+            "mode": "generate",
+            "instruction": "首尾帧衔接",
+            "language": "zh",
+            "workflow": "frames",
+        }
+        self.assertTrue(self._guard(frames_payload)["forbid_reference_tags"])
+        self.registry.save_user_skill({"id": "constraint.reference-syntax.frames", "enabled": False})
+        self.assertFalse(self._guard(frames_payload)["forbid_reference_tags"])
+        self.registry.delete_user_skill("constraint.reference-syntax.frames")
+
+        ref_payload = {
+            "mode": "generate",
+            "instruction": "换人",
+            "language": "zh",
+            "workflow": "reference",
+        }
+        self.assertEqual(self._guard(ref_payload)["required_schema"], "reference")
+        self.registry.save_user_skill({"id": "schema.h3-reference-six", "enabled": False})
+        ref_guard = self._guard(ref_payload)
+        self.assertEqual(ref_guard["required_schema"], "")
+        self.assertFalse(ref_guard["require_sections"])
+        self.registry.delete_user_skill("schema.h3-reference-six")
+
+    def test_every_optimize_workflow_has_dedicated_task_skill(self) -> None:
+        expected = {
+            "text": "task.optimize.base",
+            "frames": "task.optimize.frames",
+            "reference": "task.optimize.reference",
+            "character": "task.optimize.reference",
+            "storyboard": "task.optimize.storyboard",
+            "extend": "task.optimize.extend",
+            "dub": "task.optimize.dub",
+            "edit": "task.optimize.edit",
+            "image": "task.optimize.image",
+            "upscale": "task.optimize.image",
+        }
+        workflow_task_ids = {
+            "task.optimize.image",
+            "task.optimize.edit",
+            "task.optimize.extend",
+            "task.optimize.dub",
+            "task.optimize.storyboard",
+        }
+        for workflow, skill_id in expected.items():
+            payload = {
+                "mode": "optimize",
+                "prompt": "一只猫坐在窗边",
+                "language": "zh",
+                "workflow": workflow,
+            }
+            ctx = PromptContext.from_payload(payload)
+            ids = {skill.id for skill in self.registry.select(ctx)}
+            self.assertIn(skill_id, ids, workflow)
+            self.assertEqual(ids & workflow_task_ids, {skill_id} if skill_id in workflow_task_ids else set(), workflow)
+            system = build_ai_prompt_messages(payload, registry=self.registry)[0]["content"]
+            self.assertIn(self.registry.get(skill_id).body.splitlines()[0], system)
+
+    def test_optimize_workflow_skill_override_changes_system_prompt(self) -> None:
+        payload = {
+            "mode": "optimize",
+            "prompt": "一只猫坐在窗边。",
+            "language": "zh",
+            "workflow": "extend",
+        }
+        before = build_ai_prompt_messages(payload, registry=self.registry)[0]["content"]
+        self.assertIn("从上一段结尾的动作", before)
+        self.registry.save_user_skill(
+            {"id": "task.optimize.extend", "body": "续写只写新动作，不重复旧剧情。"}
+        )
+        after = build_ai_prompt_messages(payload, registry=self.registry)[0]["content"]
+        self.assertIn("续写只写新动作，不重复旧剧情。", after)
+        self.assertNotIn("从上一段结尾的动作", after)
+        self.registry.delete_user_skill("task.optimize.extend")
+
+    def test_ai_prompt_guard_follows_skill_ids_without_workflow_fallback(self) -> None:
+        try:
+            from webui.support import MemorySettings
+        except ImportError:
+            from support import MemorySettings
+        from webui.server import App
+
+        app = App.__new__(App)
+        app.settings = MemorySettings({"ai_model": "test-model"})
+        candidate = (
+            "integrated_multimodal_description: [Shot 1] A cat sits by a rainy window.\n\n"
+            "overall_soundscape: Steady rain and soft room tone.\n\n"
+            "non_diegetic_music: N/A"
+        )
+        with patch("webui.server.call_ai_chat", return_value=(candidate, {}, "stop")) as chat:
+            result = app.ai_prompt(
+                {
+                    "mode": "generate",
+                    "instruction": "a cat by a rainy window",
+                    "language": "en",
+                    "workflow": "image",
+                    "skill_ids": ["base.role", "task.generate.base"],
+                }
+            )
+        self.assertEqual(result["prompt"], candidate)
+        self.assertEqual(chat.call_count, 1)
+
+    def test_storyboard_split_messages_come_from_skill(self) -> None:
+        payload = {
+            "mode": "storyboard-split",
+            "script": "凌霜走进办公室，苏屿抬头看她。",
+            "context": {
+                "shot_count": 6,
+                "style": "冷色调写实",
+                "character_names": ["凌霜", "苏屿"],
+                "scene_names": ["顶层办公室"],
+            },
+        }
+        messages = build_ai_storyboard_messages(payload, registry=self.registry)
+        self.assertEqual(messages[0]["content"], self.registry.get("task.storyboard-split").body)
+        self.assertNotIn("MiniMax H3 / Tela 视频与图片提示词专家", messages[0]["content"])
+        user = messages[1]["content"]
+        for expected in (
+            "目标镜头数：6 个",
+            "统一影像风格：冷色调写实",
+            "可用角色名单：凌霜、苏屿",
+            "可用场景名单：顶层办公室",
+            "剧本：\n凌霜走进办公室，苏屿抬头看她。",
+        ):
+            self.assertIn(expected, user)
+
+    def test_ai_storyboard_uses_overridden_skill(self) -> None:
+        try:
+            from webui.support import MemorySettings
+        except ImportError:
+            from support import MemorySettings
+        from webui.server import App
+
+        from webui.workspaces.prompt_skills import REGISTRY
+
+        saved = REGISTRY.save_user_skill(
+            {
+                "id": "task.storyboard-split",
+                "body": "你是专属分镜师。只输出不超过 3 个镜头的 JSON 数组。",
+            }
+        )
+        self.assertEqual(saved.source, "user")
+        try:
+            app = App.__new__(App)
+            app.settings = MemorySettings({"ai_model": "test-model"})
+            raw = '[{"prompt": "她走进办公室", "dialogue": "", "characters": ["凌霜"], "scene": "顶层办公室", "seconds": 5}]'
+            with patch("webui.server.call_ai_chat", return_value=(raw, {}, "stop")) as chat:
+                result = app.ai_storyboard(
+                    {
+                        "script": "凌霜走进办公室。",
+                        "shot_count": 3,
+                        "characters": [{"id": "character-ling", "name": "凌霜"}],
+                        "scenes": [{"id": "scene-office", "name": "顶层办公室"}],
+                        "style": "冷色调",
+                    }
+                )
+            system = chat.call_args.args[1][0]["content"]
+            self.assertIn("你是专属分镜师。", system)
+            self.assertNotIn("你是短剧分镜师。", system)
+            self.assertEqual(result["skills"], ["task.storyboard-split"])
+            self.assertEqual(result["shots"][0]["character_ids"], ["character-ling"])
+            self.assertEqual(result["shots"][0]["scene_id"], "scene-office")
+        finally:
+            REGISTRY.delete_user_skill("task.storyboard-split")
+
+    def test_every_generate_workflow_has_dedicated_task_skill(self) -> None:
+        expected = {
+            "text": "task.generate.video",
+            "frames": "task.generate.frames",
+            "reference": "task.generate.reference",
+            "character": "task.generate.character-swap",
+            "storyboard": "task.generate.storyboard",
+            "extend": "task.generate.extend",
+            "dub": "task.generate.dub",
+            "edit": "task.generate.video-edit",
+            "image": "task.generate.image",
+            "upscale": "task.generate.upscale",
+        }
+        workflow_task_ids = {
+            "task.generate.extend",
+            "task.generate.dub",
+            "task.generate.storyboard",
+            "task.generate.upscale",
+        }
+        for workflow, skill_id in expected.items():
+            payload = {
+                "mode": "generate",
+                "instruction": "雨夜霓虹街头，女孩撑伞回头",
+                "language": "zh",
+                "workflow": workflow,
+            }
+            ctx = PromptContext.from_payload(payload)
+            ids = {skill.id for skill in self.registry.select(ctx)}
+            self.assertIn(skill_id, ids, workflow)
+            self.assertEqual(ids & workflow_task_ids, {skill_id} if skill_id in workflow_task_ids else set(), workflow)
+            system = build_ai_prompt_messages(payload, registry=self.registry)[0]["content"]
+            static_line = next(
+                line.strip()
+                for line in self.registry.get(skill_id).body.splitlines()
+                if line.strip() and "{{" not in line
+            )
+            self.assertIn(static_line, system, workflow)
+
+    def test_generate_workflow_skill_override_changes_system_prompt(self) -> None:
+        payload = {
+            "mode": "generate",
+            "instruction": "雨夜街头，男子推门走进便利店",
+            "language": "zh",
+            "workflow": "extend",
+        }
+        before = build_ai_prompt_messages(payload, registry=self.registry)[0]["content"]
+        self.assertIn("从上一段结尾的动作、朝向与情绪直接接续", before)
+        self.registry.save_user_skill(
+            {"id": "task.generate.extend", "body": "续写只写下一秒的新动作。"}
+        )
+        after = build_ai_prompt_messages(payload, registry=self.registry)[0]["content"]
+        self.assertIn("续写只写下一秒的新动作。", after)
+        self.assertNotIn("从上一段结尾的动作、朝向与情绪直接接续", after)
+        self.registry.delete_user_skill("task.generate.extend")
+
+    def test_issue_messages_come_from_skills(self) -> None:
+        default_messages = self.registry.issue_messages()
+        self.assertEqual(set(default_messages), set(ISSUE_MESSAGE_KEYS))
+        self.assertIn("提示词为空", default_messages["empty_prompt"])
+
+        basic = (
+            "integrated_multimodal_description: [Shot 1] A cat sits.\n\n"
+            "overall_soundscape: Rain.\n\n"
+            "non_diegetic_music: N/A"
+        )
+        numbered = basic.replace("[Shot 1]", "[Shot 1] [Shot 1]")
+        self.assertTrue(
+            any("编号重复" in item for item in ai_prompt_validation_issues(numbered, language="en"))
+        )
+        # Removing the timeline skill message keys disables that check group.
+        without_timeline = {
+            key: value for key, value in default_messages.items()
+            if not key.startswith("timeline_")
+        }
+        self.assertFalse(
+            any("编号重复" in item for item in ai_prompt_validation_issues(
+                numbered, language="en", issue_messages=without_timeline
+            ))
+        )
+        # Overriding a message directly changes the emitted issue text.
+        custom = {**default_messages, "max_chars_exceeded": "长度超限 {max_chars}"}
+        self.assertIn(
+            "长度超限 10",
+            ai_prompt_validation_issues("x" * 11, language="en", constraints={"max_chars": 10}, issue_messages=custom),
+        )
+        # Overriding a skill's frontmatter changes merged messages.
+        self.registry.save_user_skill(
+            {
+                "id": "constraint.dialogue",
+                "issue_messages": {"dialogue_empty": "自定义空对白提示"},
+            }
+        )
+        self.assertEqual(
+            self.registry.issue_messages(self.registry.select(PromptContext.from_payload(
+                {"mode": "generate", "instruction": "雨夜街头", "language": "zh", "workflow": "text"}
+            )))["dialogue_empty"],
+            "自定义空对白提示",
+        )
+
+    def test_skill_version_tracks_directory_signature(self) -> None:
+        builtin = self.temp / "builtin"
+        user = self.temp / "user"
+        builtin.mkdir()
+        user.mkdir()
+        (builtin / "base.role.md").write_text(
+            "---\nid: base.role\nname: 角色\nlayer: base\n---\n输出正文。\n",
+            encoding="utf-8",
+        )
+        registry = SkillRegistry(builtin, user)
+        initial = registry.version()
+        self.assertTrue(initial.startswith("skills-"))
+        self.assertEqual(initial, registry.version())
+
+        (user / "custom.rule.md").write_text(
+            "---\nid: custom.rule\nname: 自定义\nlayer: task\n---\n只写动作。\n",
+            encoding="utf-8",
+        )
+        changed = registry.version()
+        self.assertNotEqual(initial, changed)
+        self.assertEqual(changed, registry.version())
+
+        (user / "custom.rule.md").unlink()
+        self.assertEqual(initial, registry.version())
+
+    def test_ai_prompt_returns_signature_skill_version(self) -> None:
+        from webui.workspaces.prompt_skills import REGISTRY
+        try:
+            from webui.support import MemorySettings
+        except ImportError:
+            from support import MemorySettings
+        from webui.server import App
+
+        app = App.__new__(App)
+        app.settings = MemorySettings({"ai_model": "test-model"})
+        self.assertEqual(app.prompt_skills()["skill_version"], REGISTRY.version())
+        candidate = (
+            "integrated_multimodal_description: [Shot 1] A cat sits by a rainy window.\n\n"
+            "overall_soundscape: Steady rain and soft room tone.\n\n"
+            "non_diegetic_music: N/A"
+        )
+        with patch("webui.server.call_ai_chat", return_value=(candidate, {}, "stop")):
+            result = app.ai_prompt(
+                {
+                    "mode": "generate",
+                    "instruction": "a cat by a rainy window",
+                    "language": "en",
+                    "workflow": "text",
+                }
+            )
+        self.assertEqual(result["skill_version"], REGISTRY.version())
+        self.assertNotEqual(result["skill_version"], "1.0.0")
+
+    def test_storyboard_uses_natural_schema_with_audio_allowed(self) -> None:
+        for mode in ("generate", "optimize"):
+            payload = {
+                "mode": mode,
+                "workflow": "storyboard",
+                "language": "zh",
+                "prompt": "雨夜便利店门口，女孩撑伞等车，自然环境声。",
+                "instruction": "雨夜便利店门口，女孩撑伞等车",
+            }
+            ctx = PromptContext.from_payload(payload)
+            ids = {skill.id for skill in self.registry.select(ctx)}
+            self.assertIn("schema.storyboard-natural", ids)
+            self.assertNotIn("schema.image-natural", ids)
+            self.assertNotIn("task.generate.image", ids)
+            system = build_ai_prompt_messages(payload, registry=self.registry)[0]["content"]
+            self.assertIn("可以写自然环境声", system)
+            self.assertIn("对白按 (S1)", system)
+            self.assertNotIn("不要写声音、静音、配乐等音频描述", system)
+            guard = ctx.guard(self.registry.constraints(self.registry.select(ctx)))
+            self.assertTrue(guard["forbid_sections"])
+            self.assertFalse(guard["require_sections"])
+            self.assertIn(
+                "分镜提示词不使用 MiniMax H3 字段",
+                self.registry.issue_messages(self.registry.select(ctx))["forbid_sections"],
+            )
+
+        # 图片/超分仍保持禁音频描述
+        payload = {"mode": "generate", "workflow": "image", "language": "zh", "instruction": "雨夜街头"}
+        system = build_ai_prompt_messages(payload, registry=self.registry)[0]["content"]
+        self.assertIn("不要写声音、静音、配乐等音频描述", system)
+
+        # 原文已带 H3 字段时保留结构，不强制自然语言
+        payload = {
+            "mode": "optimize",
+            "workflow": "storyboard",
+            "language": "zh",
+            "prompt": "integrated_multimodal_description: 女孩撑伞。\noverall_soundscape: 雨声。\nnon_diegetic_music: N/A",
+            "instruction": "加强光线",
+        }
+        ids = {skill.id for skill in self.registry.select(PromptContext.from_payload(payload))}
+        self.assertIn("schema.image-preserve-h3", ids)
+        self.assertNotIn("schema.storyboard-natural", ids)
+
+    def test_invalid_skill_inputs_rejected(self) -> None:
+        with self.assertRaises(ApiError):
+            self.registry.save_user_skill({"id": "../escape", "body": "x"})
+        with self.assertRaises(ApiError):
+            self.registry.save_user_skill({"id": "bad.id", "layer": "unknown", "body": "x"})
+        with self.assertRaises(ApiError):
+            self.registry.save_user_skill({"id": "bad.id", "when_all": ["arbitrary_flag"], "body": "x"})
+        with self.assertRaises(ApiError):
+            self.registry.save_user_skill({"id": "bad.id", "body": "x" * 9000})
+
+
+if __name__ == "__main__":
+    unittest.main()

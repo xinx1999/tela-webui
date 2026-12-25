@@ -16,6 +16,7 @@ import {
 } from "../src/shared/api.js";
 import { comparePairForJob } from "../src/ui/comparePair.js";
 import { resolveQuickPreset } from "../src/shared/modelPresets.js";
+import { checkSkillVersion, readSkillVersion } from "../src/shared/skillVersion.js";
 import { resolveCanvasVideoPreset } from "../src/canvas/canvasPayload.js";
 import {
   formatExtraLoras,
@@ -594,4 +595,24 @@ test("INT8 video presets uniformly prefer Singularity Ref2VA across creator, dra
     resolveCanvasVideoPreset(models, "t2va", { checkpoint: singularity }).base?.path,
     singularity
   );
+});
+
+test("skillVersion detects changes without warning on first load", () => {
+  const store = new Map();
+  globalThis.localStorage = {
+    getItem: (key) => store.get(key) ?? null,
+    setItem: (key, value) => store.set(key, String(value)),
+  };
+  try {
+    assert.equal(readSkillVersion(), "");
+    assert.equal(checkSkillVersion(""), false);
+    assert.equal(checkSkillVersion("skills-aaa"), false);
+    assert.equal(readSkillVersion(), "skills-aaa");
+    assert.equal(checkSkillVersion("skills-aaa"), false);
+    assert.equal(checkSkillVersion("skills-bbb"), true);
+    assert.equal(readSkillVersion(), "skills-bbb");
+    assert.equal(checkSkillVersion("skills-bbb"), false);
+  } finally {
+    delete globalThis.localStorage;
+  }
 });
