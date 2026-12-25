@@ -324,10 +324,10 @@ export default function App() {
       if (payload && payload.settings) setData(payload);
       toast(
         enabled
-          ? "已开启低内存自动清理：渲染前余量不足时会先自动释放可清理的内存。"
-          : "已关闭低内存自动清理：渲染前余量不足时只等待，不自动清理。",
+          ? "已开启低内存实时清理：渲染前检查余量，渲染中实时守护并自动释放可清理的内存。"
+          : "已关闭低内存实时清理：渲染前余量不足时只等待，不自动清理。",
         "success",
-        3200
+        3600
       );
     } catch (error) {
       toast(error.message, "error", 5000);

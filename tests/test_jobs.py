@@ -1052,10 +1052,18 @@ class SamplingDoneCleanupTests(unittest.TestCase):
         self.assertTrue(_hud_marks_sampling_done("decode  ██ 431.3 s"))
         self.assertTrue(_hud_marks_sampling_done("done 3/3"))
 
-    def _run_sampling_done(self, snapshot, cleanup_result):
+    def _run_sampling_done(self, snapshots, cleanup_result):
         stop = threading.Event()
         sampling_done = threading.Event()
-        with patch("webui.server.memory_guard.host_memory_snapshot", return_value=snapshot), \
+        seq = snapshots if isinstance(snapshots, list) else [snapshots]
+        state = {"index": 0}
+
+        def snap(*_args, **_kwargs):
+            index = min(state["index"], len(seq) - 1)
+            state["index"] += 1
+            return seq[index]
+
+        with patch("webui.server.memory_guard.host_memory_snapshot", side_effect=snap), \
                 patch("webui.server.auto_cleanup_for_memory", return_value=cleanup_result) as cleanup:
             thread = threading.Thread(
                 target=self.manager._watch_render_host_memory,
@@ -1072,7 +1080,7 @@ class SamplingDoneCleanupTests(unittest.TestCase):
                 log = Path(self.job["log_path"])
                 if log.is_file():
                     text = log.read_text(encoding="utf-8", errors="replace")
-                    if "采样完成" in text:
+                    if "（解码前）" in text:
                         break
                 time.sleep(0.02)
             stop.set()
@@ -1081,17 +1089,25 @@ class SamplingDoneCleanupTests(unittest.TestCase):
 
     def test_sampling_done_event_runs_pre_decode_cleanup(self) -> None:
         text, cleanup = self._run_sampling_done(
-            self._snapshot(2.5), ["卸载本地 LLM 模型 1 个"]
+            [self._snapshot(0.34), self._snapshot(2.5)], ["卸载本地 LLM 模型 1 个"]
         )
         self.assertEqual(cleanup.call_count, 1)
-        self.assertIn("采样完成，解码前已清理主机内存", text)
+        self.assertIn("实时清理（解码前）", text)
         self.assertIn("卸载本地 LLM 模型 1 个", text)
         self.assertIn("满足解码安全线", text)
+
+    def test_sampling_done_skips_cleanup_when_headroom_is_comfortable(self) -> None:
+        text, cleanup = self._run_sampling_done(
+            self._snapshot(2.5), ["卸载本地 LLM 模型 1 个"]
+        )
+        self.assertEqual(cleanup.call_count, 0)
+        self.assertIn("实时清理（解码前）", text)
+        self.assertIn("无需清理", text)
 
     def test_sampling_done_with_insufficient_headroom_logs_warning(self) -> None:
         text, cleanup = self._run_sampling_done(self._snapshot(0.34), [])
         self.assertEqual(cleanup.call_count, 1)
-        self.assertIn("采样完成，但解码前主机内存仍不足", text)
+        self.assertIn("实时清理（解码前）仍不足", text)
         self.assertIn("请立即关闭浏览器", text)
 
 
@@ -1131,7 +1147,7 @@ class PreLaunchMemoryCleanupTests(unittest.TestCase):
         )
 
     def test_low_available_physical_triggers_prelaunch_cleanup(self) -> None:
-        before = self._snapshot(8.30, 6.34)
+        before = self._snapshot(1.90, 1.50)
         after = self._snapshot(10.30, 8.34)
         stage = {"role": "generate", "command": ["tela", "render"]}
         with patch("webui.server.memory_guard.host_memory_snapshot", side_effect=[before, after]), \
@@ -1143,6 +1159,15 @@ class PreLaunchMemoryCleanupTests(unittest.TestCase):
         self.assertIn("渲染前可用物理内存偏低", text)
         self.assertIn("已预先清理：卸载本地 LLM 模型 1 个", text)
         self.assertIn("清理后可用物理 10.30 GiB", text)
+
+    def test_comfortable_headroom_skips_prelaunch_cleanup(self) -> None:
+        snapshot = self._snapshot(8.30, 6.34)
+        stage = {"role": "generate", "command": ["tela", "render"]}
+        with patch("webui.server.memory_guard.host_memory_snapshot", return_value=snapshot), \
+                patch("webui.server.auto_cleanup_for_memory", return_value=["卸载本地 LLM 模型 1 个"]) as cleanup:
+            canceled = self.manager._wait_for_host_memory(self.job, self.settings.snapshot(), stage)
+        self.assertFalse(canceled)
+        self.assertEqual(cleanup.call_count, 0)
 
     def test_high_available_physical_skips_prelaunch_cleanup(self) -> None:
         snapshot = self._snapshot(14.0, 12.0)

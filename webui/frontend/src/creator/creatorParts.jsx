@@ -768,11 +768,11 @@ export function PreflightPanel({
         </div>
       ) : null}
       {creative?.mode !== "image" ? (
-        <label className="switch-row preflight-switch" htmlFor="preflight-ram-auto-clean" title={t("低于安全线时自动释放 WebUI 可安全清理的主机内存")}>
+        <label className="switch-row preflight-switch" htmlFor="preflight-ram-auto-clean" title={t("低内存时实时释放可安全清理的主机内存")}>
           <span>
-            <strong>{t("低内存时自动清理")}</strong>
+            <strong>{t("低内存实时清理")}</strong>
             <small id="preflight-ram-auto-clean-hint">
-              {t("渲染前余量低于安全线时，自动卸载本地 LLM 模型、清理残留溢出目录并修整本进程工作集；不会结束其它程序。关闭后只等待内存释放。")}
+              {t("渲染前检查余量（不足时先等待释放），渲染中每 1~2 秒实时守护：余量偏低就自动卸载本地 LLM、清理残留溢出目录、整理工作集并清缓存；以管理员启动时启用内核级深度整理（等价电脑管家一键清理），普通启动自动降级。不结束其它程序（白名单除外），也不删文件。关闭后只等待内存释放。")}
             </small>
           </span>
           <input

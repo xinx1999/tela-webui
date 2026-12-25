@@ -198,6 +198,7 @@ from webui.engine.commands import (
 from webui.base.field_meta import BATCH_COUNT_MAX, BATCH_COUNT_MIN, payload_meta
 from webui.base.payload_schema import normalize_payload, payload_kind
 from webui.engine import memory_guard
+from webui.engine.deep_clean import deep_clean
 from webui.engine import vram_guard
 
 
@@ -1789,18 +1790,19 @@ class JobManager:
                 # 读不到系统内存时交给 Tela 自己判定，不阻塞渲染。
                 return False
             if snapshot.headroom_bytes >= required:
-                # 即使当前余量够解码线，若可用物理内存本身偏低（例如本地 LLM 模型仍驻留），
-                # 渲染前也主动清理一次，尽量给 Tela 采样阶段的主机内存占用留出空间。
-                pre_clean_floor = snapshot.reserve_bytes + required + 10 * memory_guard.GIB
+                # 与实时守护同一判定：只有余量进入“接近安全线”区间才预先清理；
+                # 余量充足时什么都不做，避免无意义的缺页与缓存清空。
                 if (
                     not first_wait_logged
                     and memory_guard.auto_cleanup_enabled(settings.get("ram_auto_clean", True))
-                    and snapshot.physical_available_bytes < pre_clean_floor
+                    and snapshot.headroom_bytes
+                    < required + memory_guard.CLEAN_TRIGGER_MARGIN_BYTES
                 ):
                     before_clean = snapshot
                     notes = auto_cleanup_for_memory(
                         settings,
                         exclude_pids={int(job["pid"])} if job.get("pid") else None,
+                        include_diagnostics=True,
                     )
                     if notes:
                         refreshed = memory_guard.host_memory_snapshot(budget)
@@ -1835,6 +1837,8 @@ class JobManager:
                     notes = auto_cleanup_for_memory(
                         settings,
                         exclude_pids={int(job["pid"])} if job.get("pid") else None,
+                        include_diagnostics=True,
+                        deep_emergency=True,
                     )
                     if notes:
                         with self.lock:
@@ -1889,22 +1893,20 @@ class JobManager:
         stop_event: threading.Event,
         *,
         sampling_done: threading.Event | None = None,
-        interval: float = 15.0,
+        interval: float = 1.5,
     ) -> None:
-        """Watch host headroom while Tela samples; warn/clean before decode fails.
+        """Real-time host memory guard while Tela samples and decodes.
 
-        Newer Tela builds enforce ``os::require_host_ram()`` right before VAE
-        decode, but Tela itself keeps large weights/streaming buffers resident
-        in host RAM during sampling.  The pre-launch check cannot see that
-        drop, so poll at a low frequency: if headroom falls below the decode
-        safety line, try the existing reversible cleanup once and log a clear
-        early warning so the user can free physical memory before sampling ends.
-
-        When ``sampling_done`` fires (final step / decode phase reached), run
-        one more cleanup pass right before decode to reclaim whatever WebUI,
-        local LLMs or stale spill dirs still hold.
+        Polls every 0.5-2s (instead of a coarse 15s tick) so cleanup lands
+        *while* memory is collapsing:
+        * pre-warning (``required + 1 GiB``) -> light proactive tidy (max 3);
+        * danger (``< required``) -> emergency tidy at most every 2s (max 12),
+          including kernel ``MemoryEmptyWorkingSets`` + full standby purge when
+          WebUI runs elevated, matching a PC manager's cleanup button;
+        * ``sampling_done`` -> forced emergency pass right before decode.
         """
         required = memory_guard.required_headroom_bytes(need)
+        pre_warn_line = required + memory_guard.CLEAN_TRIGGER_MARGIN_BYTES
         budget = ""
         stage_command = stage.get("command") or []
         if "--ram-budget" in stage_command:
@@ -1912,28 +1914,59 @@ class JobManager:
             if index + 1 < len(stage_command):
                 budget = str(stage_command[index + 1])
         warned = False
-        cleaned = False
+        pre_warned = False
         decode_cleaned = False
+        danger_passes = 0
+        pre_passes = 0
+        last_cleanup_at = 0.0
+        min_danger_interval = 2.0
+        min_pre_interval = 10.0
+        max_danger_passes = 12
+        max_pre_passes = 3
+        poll_s = max(0.5, min(float(interval), 2.0))
 
         def log(line: str) -> None:
             with self.lock:
                 self._append_log(job, line)
                 self._emit_progress(job, force=True)
 
-        def cleanup_notes() -> list[str]:
+        def cleanup_notes(*, force: bool = False, tier: str = "danger") -> list[str]:
+            nonlocal danger_passes, pre_passes, last_cleanup_at
             if not memory_guard.auto_cleanup_enabled(settings.get("ram_auto_clean", True)):
                 return []
+            now = time.monotonic()
+            if tier == "pre":
+                if pre_passes >= max_pre_passes and not force:
+                    return []
+                if not force and now - last_cleanup_at < min_pre_interval:
+                    return []
+                pre_passes += 1
+            else:
+                if danger_passes >= max_danger_passes and not force:
+                    return []
+                if not force and now - last_cleanup_at < min_danger_interval:
+                    return []
+                danger_passes += 1
+            last_cleanup_at = now
             return auto_cleanup_for_memory(
                 settings,
                 exclude_pids={int(job["pid"])} if job.get("pid") else None,
+                include_diagnostics=True,
+                deep_emergency=(tier == "danger"),
             )
 
         while not stop_event.is_set():
-            if sampling_done is not None and not decode_cleaned:
-                triggered = sampling_done.wait(interval)
-            else:
-                triggered = False
-                if stop_event.wait(interval):
+            triggered = False
+            wait_until = time.monotonic() + poll_s
+            while not stop_event.is_set():
+                remaining = wait_until - time.monotonic()
+                if remaining <= 0:
+                    break
+                if sampling_done is not None and not decode_cleaned:
+                    if sampling_done.wait(min(0.2, remaining)):
+                        triggered = True
+                        break
+                elif stop_event.wait(min(0.2, remaining)):
                     return
             if stop_event.is_set():
                 return
@@ -1941,15 +1974,30 @@ class JobManager:
             if snapshot is None:
                 return
 
-            # 采样刚结束（进入最终步 / decode 阶段）：立刻再清理一次主机内存，
-            # 尽量在 Tela 执行 require_host_ram 解码检查前腾出物理内存。
+            # 采样刚结束（进入最终步 / decode 阶段）：只在余量不够时兜底清理；
+            # 余量充足就跳过，避免白白清空 Tela 工作集导致解码缺页变慢。
             if triggered and not decode_cleaned:
                 decode_cleaned = True
                 before = snapshot
-                notes = cleanup_notes()
+                if snapshot.headroom_bytes >= required + memory_guard.CLEAN_TRIGGER_MARGIN_BYTES:
+                    log(
+                        "[mem] 实时清理（解码前）：当前余量 "
+                        f"{memory_guard.gib_text(snapshot.headroom_bytes)} 已高于安全线 "
+                        f"{memory_guard.mib_text(required)}（解码需 {memory_guard.mib_text(need)}），"
+                        "无需清理，直接进入解码。"
+                    )
+                    continue
+                tier = "danger" if snapshot.headroom_bytes < required else "pre"
+                notes = cleanup_notes(force=True, tier=tier)
                 refreshed = memory_guard.host_memory_snapshot(budget)
                 if refreshed is not None:
                     snapshot = refreshed
+                if snapshot.headroom_bytes < required and tier != "danger":
+                    # 轻度整理仍未过线，升级为内核级紧急清理。
+                    notes = notes + cleanup_notes(force=True, tier="danger")
+                    refreshed = memory_guard.host_memory_snapshot(budget)
+                    if refreshed is not None:
+                        snapshot = refreshed
                 delta = (
                     f"可用物理 {memory_guard.gib_text(before.physical_available_bytes)} → "
                     f"{memory_guard.gib_text(snapshot.physical_available_bytes)}"
@@ -1957,7 +2005,7 @@ class JobManager:
                 if snapshot.headroom_bytes >= required:
                     detail = "；".join(notes) if notes else "无可清理项"
                     log(
-                        "[mem] 采样完成，解码前已清理主机内存："
+                        "[mem] 实时清理（解码前）："
                         f"{detail}；{delta}，当前余量 {memory_guard.gib_text(snapshot.headroom_bytes)}，"
                         f"满足解码安全线 {memory_guard.mib_text(required)}（解码需 {memory_guard.mib_text(need)}）。"
                     )
@@ -1968,7 +2016,7 @@ class JobManager:
                         else "无可清理项（自动清理未开启或无占用可释放）"
                     )
                     log(
-                        "[mem] 采样完成，但解码前主机内存仍不足："
+                        "[mem] 实时清理（解码前）仍不足："
                         f"{detail}；{delta}，余量 {memory_guard.gib_text(snapshot.headroom_bytes)} "
                         f"< 安全线 {memory_guard.mib_text(required)}（解码需 {memory_guard.mib_text(need)}）。"
                         "请立即关闭浏览器、本地 LLM 等占内存程序释放物理内存。"
@@ -1976,37 +2024,64 @@ class JobManager:
                     warned = True
                 continue
 
-            if snapshot.headroom_bytes >= required:
+            headroom = snapshot.headroom_bytes
+            if headroom >= pre_warn_line:
+                prev_warned = warned
+                warned = False
+                pre_warned = False
+                if prev_warned:
+                    log(
+                        "[mem] 内存余量已回到安全区间："
+                        f"{memory_guard.gib_text(headroom)}，实时守护继续。"
+                    )
                 continue
 
-            notes: list[str] = []
-            if not cleaned:
-                cleaned = True
-                notes = cleanup_notes()
-                if notes:
-                    refreshed = memory_guard.host_memory_snapshot(budget)
-                    if refreshed is not None:
-                        snapshot = refreshed
-                    if snapshot.headroom_bytes >= required:
+            if headroom < required:
+                notes = cleanup_notes(tier="danger")
+                refreshed = memory_guard.host_memory_snapshot(budget)
+                if refreshed is not None:
+                    snapshot = refreshed
+                if snapshot.headroom_bytes >= required:
+                    if notes or not warned:
                         log(
-                            "[mem] 采样期间内存余量一度低于解码安全线，已自动清理："
-                            + "；".join(notes)
-                            + f"。当前余量恢复至 {memory_guard.gib_text(snapshot.headroom_bytes)}，"
-                            "可继续解码。"
+                            "[mem] 实时清理（紧急）：已自动清理："
+                            + ("；".join(notes) if notes else "无额外可清理项")
+                            + f"；当前余量恢复至 {memory_guard.gib_text(snapshot.headroom_bytes)}，继续守护。"
                         )
-                        continue
-            if warned:
+                    warned = False
+                    continue
+                if warned:
+                    continue
+                warned = True
+                suffix = ("已自动清理：" + "；".join(notes) + "。") if notes else ""
+                log(
+                    "[mem] 警告：渲染过程中主机内存余量降至 "
+                    f"{memory_guard.gib_text(snapshot.headroom_bytes)}"
+                    f"（可用物理 {memory_guard.gib_text(snapshot.physical_available_bytes)}），低于解码安全线 "
+                    f"{memory_guard.mib_text(required)}（解码需 {memory_guard.mib_text(need)}）。"
+                    f"{suffix}Tela 采样结束后可能在 VAE 解码阶段失败；"
+                    "实时守护会继续整理，请立即关闭浏览器、本地 LLM 等占内存程序释放物理内存。"
+                )
                 continue
-            warned = True
-            suffix = ("已自动清理：" + "；".join(notes) + "。") if notes else ""
-            log(
-                "[mem] 警告：渲染过程中主机内存余量降至 "
-                f"{memory_guard.gib_text(snapshot.headroom_bytes)}"
-                f"（可用物理 {memory_guard.gib_text(snapshot.physical_available_bytes)}），低于解码安全线 "
-                f"{memory_guard.mib_text(required)}（解码需 {memory_guard.mib_text(need)}）。"
-                f"{suffix}Tela 采样结束后可能在 VAE 解码阶段失败；"
-                "请立即关闭浏览器、本地 LLM 等占内存程序释放物理内存。"
-            )
+
+            # 预警区：required <= headroom < required + 1 GiB，提前轻量整理。
+            notes = cleanup_notes(tier="pre")
+            if notes:
+                refreshed = memory_guard.host_memory_snapshot(budget)
+                if refreshed is not None:
+                    snapshot = refreshed
+                if not pre_warned:
+                    pre_warned = True
+                    state = (
+                        "，已低于安全线，继续守护"
+                        if snapshot.headroom_bytes < required
+                        else ""
+                    )
+                    log(
+                        "[mem] 实时清理（预警）："
+                        + "；".join(notes)
+                        + f"；当前余量 {memory_guard.gib_text(snapshot.headroom_bytes)}{state}。"
+                    )
 
     def _run_tela_stage(
         self,
@@ -2108,14 +2183,16 @@ class JobManager:
         canceled = False
         memory_need = memory_guard.decode_need_bytes_for_job(job.get("params") or {})
         memory_stop = threading.Event()
+        memory_thread: threading.Thread | None = None
         if memory_need > 0:
-            threading.Thread(
+            memory_thread = threading.Thread(
                 target=self._watch_render_host_memory,
                 args=(job, settings, stage, memory_need, memory_stop),
                 kwargs={"sampling_done": sampling_done},
                 name="tela-host-memory-watch",
                 daemon=True,
-            ).start()
+            )
+            memory_thread.start()
         try:
             if process.stdout is not None:
                 reader = process.stdout
@@ -2135,6 +2212,8 @@ class JobManager:
                     output_error = str(error)
         finally:
             memory_stop.set()
+            if memory_thread is not None:
+                memory_thread.join(timeout=0.5)
             if memory_need > 0:
                 # 渲染结束后顺手修整 WebUI 自身工作集，避免残留内存影响下一次任务。
                 memory_guard.trim_process_working_set()
@@ -3778,42 +3857,27 @@ def auto_cleanup_for_memory(
     settings: dict[str, Any],
     *,
     exclude_pids: set[int] | None = None,
+    include_diagnostics: bool = False,
+    deep_emergency: bool = False,
 ) -> list[str]:
     """Best-effort, reversible cleanup when host headroom is below the line.
 
-    Never kills user processes or deletes outputs.  It releases what the WebUI
-    and helper runtimes hold plus PC-manager style working-set trimming of
-    other user processes: Python garbage and own working set, idle working
-    sets of other non-critical apps (browser/Electron/etc., never ``tela.exe``,
-    system-critical processes or the active render PID), stale spill folders
-    left by dead renders, and models loaded inside local LLM servers
-    (Ollama / LM Studio), which reload on next use.
-    The optional ``tela serve`` daemon is intentionally left untouched so its
-    warm weights/cache stay resident while it is enabled.
-    Set ``TELA_WEBUI_RAM_AUTO_CLEAN=0`` to disable.
+    Order matters: first release real *commit* (unload local LLM models, close
+    whitelisted background apps if any, delete stale spill folders), then trim
+    this process, then run a PC-manager style tidy of other processes' working
+    sets, then (when WebUI runs elevated) the kernel-level deep tidy.  When
+    ``deep_emergency`` is set, the deep pass also issues ``MemoryEmptyWorkingSets``
+    and a full standby-list purge -- the same weight as clicking a PC manager's
+    cleanup button -- which is what saves a tight 16 GiB machine at decode.
+
+    Never kills processes outside the explicit user whitelist and never deletes
+    outputs.  Never touches ``tela serve`` warm weights.  Set
+    ``TELA_WEBUI_RAM_AUTO_CLEAN=0`` to disable.
     """
     notes: list[str] = []
     if not memory_guard.auto_cleanup_enabled(settings.get("ram_auto_clean", True)):
         return notes
-    gc.collect()
-    if memory_guard.trim_process_working_set():
-        notes.append("已修整 WebUI 工作集")
-    try:
-        trimmed, freed = memory_guard.trim_other_processes_working_set(exclude_pids)
-    except Exception as error:  # noqa: BLE001 - cleanup must never fail the job
-        notes.append(f"整理其它程序内存失败：{error}")
-    else:
-        if trimmed > 0:
-            notes.append(
-                f"已整理其它程序内存：{trimmed} 个进程，释放约 {memory_guard.mib_text(freed)}"
-            )
-    try:
-        removed = cleanup_orphan_spill_dirs(settings)
-    except Exception as error:  # noqa: BLE001 - cleanup must never fail the job
-        notes.append(f"清理残留溢出目录失败：{error}")
-    else:
-        if removed:
-            notes.append(f"清理残留溢出目录 {len(removed)} 个")
+    before = memory_guard.host_memory_snapshot() if include_diagnostics else None
     try:
         result = unload_local_llms(settings)
     except Exception as error:  # noqa: BLE001 - cleanup must never fail the job
@@ -3822,6 +3886,91 @@ def auto_cleanup_for_memory(
         unloaded = int(result.get("unloaded_count") or 0)
         if unloaded:
             notes.append(f"卸载本地 LLM 模型 {unloaded} 个")
+    kill_list = memory_guard.parse_kill_list(settings.get("ram_clean_kill_list"))
+    if kill_list:
+        try:
+            killed = memory_guard.terminate_whitelisted_processes(
+                kill_list, exclude_pids=exclude_pids
+            )
+        except Exception as error:  # noqa: BLE001 - cleanup must never fail the job
+            notes.append(f"按白名单结束后台进程失败：{error}")
+        else:
+            if killed:
+                names = sorted({item.split("(")[0] for item in killed})
+                notes.append(
+                    f"已按白名单结束后台进程 {len(killed)} 个（{'、'.join(names)}）"
+                )
+    try:
+        removed = cleanup_orphan_spill_dirs(settings)
+    except Exception as error:  # noqa: BLE001 - cleanup must never fail the job
+        notes.append(f"清理残留溢出目录失败：{error}")
+    else:
+        if removed:
+            notes.append(f"清理残留溢出目录 {len(removed)} 个")
+    gc.collect()
+    if memory_guard.trim_process_working_set():
+        notes.append("已修整 WebUI 工作集")
+    try:
+        report = memory_guard.trim_other_processes_working_set_report(exclude_pids)
+    except Exception as error:  # noqa: BLE001 - cleanup must never fail the job
+        notes.append(f"整理其它程序内存失败：{error}")
+    else:
+        if report.trimmed > 0:
+            notes.append(
+                f"已整理其它程序内存：{report.trimmed} 个进程，释放约 {memory_guard.mib_text(report.freed_bytes)}"
+            )
+        if include_diagnostics:
+            if report.denied and not report.privileged:
+                notes.append(
+                    f"{report.denied} 个进程无权限整理（以管理员身份启动 WebUI 可覆盖更多进程）"
+                )
+            elif report.denied:
+                notes.append(f"另有 {report.denied} 个受保护进程跳过")
+            if report.skipped_foreground:
+                notes.append(f"已跳过前台窗口进程 {report.skipped_foreground} 个")
+    if deep_clean.is_elevated():
+        try:
+            deep = deep_clean.clean(exclude_pids, emergency=deep_emergency)
+        except Exception as error:  # noqa: BLE001 - cleanup must never fail the job
+            notes.append(f"管理员深度整理失败：{error}")
+        else:
+            if deep.get("ok"):
+                parts: list[str] = []
+                if deep.get("trimmed"):
+                    parts.append(
+                        f"{deep['trimmed']} 个进程，释放约 "
+                        f"{memory_guard.mib_text(int(deep.get('freed_bytes') or 0))}"
+                    )
+                if deep.get("standby_purged"):
+                    parts.append("已清低优先缓存")
+                if deep.get("kernel_empty_working_sets"):
+                    parts.append("已内核清空全部工作集")
+                if deep.get("standby_full_purged"):
+                    parts.append("已清系统缓存列表")
+                if (
+                    deep.get("emergency")
+                    and not deep.get("kernel_empty_working_sets")
+                    and deep.get("kernel_empty_status")
+                ):
+                    parts.append(
+                        f"内核清空工作集未成功（0x{int(deep['kernel_empty_status']) & 0xFFFFFFFF:08X}）"
+                    )
+                notes.append("内核级整理：" + ("；".join(parts) or "无可清理项"))
+    if include_diagnostics:
+        after = memory_guard.host_memory_snapshot()
+        if before is not None and after is not None:
+            bottleneck = memory_guard.headroom_bottleneck(after)
+            if bottleneck == "commit":
+                notes.append(
+                    "当前瓶颈是提交内存（页面文件余量），工作集整理不减少提交量；"
+                    "请关闭占内存程序或调大 Windows 虚拟内存"
+                )
+            delta_phys = after.physical_available_bytes - before.physical_available_bytes
+            if abs(delta_phys) >= 16 * memory_guard.MIB:
+                notes.append(
+                    f"可用物理 {memory_guard.gib_text(before.physical_available_bytes)} → "
+                    f"{memory_guard.gib_text(after.physical_available_bytes)}"
+                )
     return notes
 
 
@@ -3873,6 +4022,8 @@ def main() -> int:
             return 1
 
     app = App()
+    if deep_clean.is_elevated():
+        print("[mem] 已以管理员权限运行：低内存实时清理将启用内核级整理。")
     try:
         cleanup = app.serve.cleanup_orphan()
         if cleanup.get("stopped"):

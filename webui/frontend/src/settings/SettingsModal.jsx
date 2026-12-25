@@ -298,6 +298,7 @@ export function SettingsModal({ settings, system, models, onClose, onSaved, onOp
   const vramId = useId();
   const ramId = useId();
   const spillId = useId();
+  const killId = useId();
   const shutdownId = useId();
   const delayId = useId();
   const [draft, setDraft] = useState({
@@ -309,6 +310,7 @@ export function SettingsModal({ settings, system, models, onClose, onSaved, onOp
     vram_budget: settings?.vram_budget || "",
     ram_budget: settings?.ram_budget || "",
     spill_dir: settings?.spill_dir || "",
+    ram_clean_kill_list: settings?.ram_clean_kill_list || "",
     auto_shutdown: settings?.auto_shutdown || "",
     shutdown_delay_s: String(settings?.shutdown_delay_s || "60"),
     desktop_notify: settings?.desktop_notify !== false,
@@ -600,6 +602,17 @@ export function SettingsModal({ settings, system, models, onClose, onSaved, onOp
                 />
               ) : null}
               <small>{t("显存不足时的换出目录（--spill-dir），请指向 NVMe/SSD 而不是内存盘。留空自动使用输出目录下的 spill 子目录。")}</small>
+            </div>
+            <div className="settings-field">
+              <label htmlFor={killId}>{t("渲染内存不足时允许自动结束的后台程序")}</label>
+              <input
+                id={killId}
+                value={draft.ram_clean_kill_list}
+                onChange={(e) => setDraft({ ...draft, ram_clean_kill_list: e.target.value })}
+                spellCheck="false"
+                placeholder={t("留空不结束任何程序，例如：chrome.exe, WorkBuddy-app.exe")}
+              />
+              <small>{t("仅在渲染内存不足时按 exe 名精确匹配结束后台进程，真正释放被占用的内存；不会结束 tela.exe、系统关键进程、当前前台程序和 WebUI 自身。")}</small>
             </div>
           </div>
 

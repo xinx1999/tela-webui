@@ -319,6 +319,8 @@ class SettingsStore:
                 os.environ.get("TELA_WEBUI_RAM_AUTO_CLEAN", "1").strip().lower()
                 not in {"0", "off", "false", "no", "disabled"}
             ),
+            # 低内存实时清理时允许自动结束的后台 exe 白名单（逗号分隔，留空=不结束任何程序）。
+            "ram_clean_kill_list": "",
             "ai_base_url": os.environ.get("TELA_AI_BASE_URL", DEFAULT_AI_BASE_URL),
             "ai_api_key": os.environ.get("TELA_AI_API_KEY", ""),
             "ai_model": os.environ.get("TELA_AI_MODEL", DEFAULT_AI_MODEL),
@@ -387,6 +389,12 @@ class SettingsStore:
                 candidate["spill_dir"] = str(incoming["spill_dir"]).strip()
             if "ram_auto_clean" in incoming:
                 candidate["ram_auto_clean"] = bool(incoming["ram_auto_clean"])
+            if "ram_clean_kill_list" in incoming:
+                from webui.engine.memory_guard import normalize_kill_list
+
+                candidate["ram_clean_kill_list"] = normalize_kill_list(
+                    incoming["ram_clean_kill_list"]
+                )
             if "auto_shutdown" in incoming:
                 mode = str(incoming.get("auto_shutdown") or "").strip().lower()
                 if mode not in {"", "success", "always"}:

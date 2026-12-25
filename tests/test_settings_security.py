@@ -353,6 +353,7 @@ class LocalLlmVramTests(unittest.TestCase):
                 self.assertFalse(SettingsStore().snapshot()["ram_auto_clean"])
 
     def test_auto_cleanup_respects_ram_auto_clean_setting(self) -> None:
+        from webui.engine import memory_guard
         from webui.server import auto_cleanup_for_memory
 
         with patch(
@@ -363,8 +364,8 @@ class LocalLlmVramTests(unittest.TestCase):
         ) as cleanup, patch(
             "webui.server.memory_guard.trim_process_working_set", return_value=True
         ) as trim, patch(
-            "webui.server.memory_guard.trim_other_processes_working_set",
-            return_value=(0, 0),
+            "webui.server.memory_guard.trim_other_processes_working_set_report",
+            return_value=memory_guard.TrimReport(),
         ) as trim_others:
             with patch.dict("os.environ", {"TELA_WEBUI_RAM_AUTO_CLEAN": "1"}):
                 self.assertEqual(auto_cleanup_for_memory({"ram_auto_clean": False}), [])
@@ -379,9 +380,17 @@ class LocalLlmVramTests(unittest.TestCase):
             trim_others.assert_called_once()
 
     def test_auto_cleanup_trims_other_processes_like_pc_manager(self) -> None:
+        from webui.engine import memory_guard
         from webui.server import auto_cleanup_for_memory
 
         gib = 1 << 30
+        report = memory_guard.TrimReport(
+            trimmed=3,
+            freed_bytes=int(0.5 * gib),
+            denied=42,
+            privileged=False,
+            skipped_foreground=2,
+        )
         with patch(
             "webui.server.unload_local_llms", return_value={"unloaded_count": 0}
         ), patch(
@@ -389,12 +398,17 @@ class LocalLlmVramTests(unittest.TestCase):
         ), patch(
             "webui.server.memory_guard.trim_process_working_set", return_value=False
         ), patch(
-            "webui.server.memory_guard.trim_other_processes_working_set",
-            return_value=(3, int(0.5 * gib)),
+            "webui.server.memory_guard.trim_other_processes_working_set_report",
+            return_value=report,
         ) as trim_others, patch.dict("os.environ", {"TELA_WEBUI_RAM_AUTO_CLEAN": "1"}):
-            notes = auto_cleanup_for_memory({"ram_auto_clean": True}, exclude_pids={1234})
+            notes = auto_cleanup_for_memory(
+                {"ram_auto_clean": True}, exclude_pids={1234}, include_diagnostics=True
+            )
         trim_others.assert_called_once_with({1234})
-        self.assertIn("已整理其它程序内存：3 个进程，释放约 512 MiB", notes)
+        text = "；".join(notes)
+        self.assertIn("已整理其它程序内存：3 个进程，释放约 512 MiB", text)
+        self.assertIn("42 个进程无权限整理", text)
+        self.assertIn("已跳过前台窗口进程 2 个", text)
 
     def test_should_trim_process_skips_system_and_tela(self) -> None:
         from webui.engine import memory_guard
@@ -409,6 +423,67 @@ class LocalLlmVramTests(unittest.TestCase):
         self.assertFalse(memory_guard.should_trim_process("", 202))
         self.assertTrue(memory_guard.should_trim_process("chrome.exe", 203))
         self.assertTrue(memory_guard.should_trim_process("WorkBuddyAI-app.exe", 204))
+
+    def test_headroom_bottleneck_identifies_commit_vs_physical(self) -> None:
+        from webui.engine import memory_guard
+
+        gib = 1 << 30
+        base = dict(
+            physical_total_bytes=32 * gib,
+            commit_limit_bytes=90 * gib,
+            reserve_bytes=4 * gib,
+            headroom_bytes=1 * gib,
+            budget_bytes=None,
+        )
+        commit_tight = memory_guard.HostMemory(
+            physical_available_bytes=10 * gib,
+            commit_available_bytes=5 * gib,
+            **base,
+        )
+        physical_tight = memory_guard.HostMemory(
+            physical_available_bytes=5 * gib,
+            commit_available_bytes=50 * gib,
+            **base,
+        )
+        balanced = memory_guard.HostMemory(
+            physical_available_bytes=10 * gib,
+            commit_available_bytes=10 * gib,
+            **base,
+        )
+        self.assertEqual(memory_guard.headroom_bottleneck(commit_tight), "commit")
+        self.assertEqual(memory_guard.headroom_bottleneck(physical_tight), "physical")
+        self.assertEqual(memory_guard.headroom_bottleneck(balanced), "balanced")
+
+    def test_auto_cleanup_reports_commit_bottleneck(self) -> None:
+        from webui.engine import memory_guard
+        from webui.server import auto_cleanup_for_memory
+
+        gib = 1 << 30
+        snapshot = memory_guard.HostMemory(
+            physical_total_bytes=32 * gib,
+            physical_available_bytes=10 * gib,
+            commit_limit_bytes=90 * gib,
+            commit_available_bytes=5 * gib,
+            reserve_bytes=4 * gib,
+            headroom_bytes=1 * gib,
+            budget_bytes=None,
+        )
+        with patch(
+            "webui.server.unload_local_llms", return_value={"unloaded_count": 0}
+        ), patch(
+            "webui.server.cleanup_orphan_spill_dirs", return_value=[]
+        ), patch(
+            "webui.server.memory_guard.trim_process_working_set", return_value=False
+        ), patch(
+            "webui.server.memory_guard.trim_other_processes_working_set_report",
+            return_value=memory_guard.TrimReport(trimmed=2, freed_bytes=300 << 20, denied=40),
+        ), patch(
+            "webui.server.memory_guard.host_memory_snapshot", return_value=snapshot
+        ), patch.dict("os.environ", {"TELA_WEBUI_RAM_AUTO_CLEAN": "1"}):
+            notes = auto_cleanup_for_memory(
+                {"ram_auto_clean": True}, include_diagnostics=True
+            )
+        self.assertTrue(any("当前瓶颈是提交内存" in note for note in notes))
 
     def test_auto_cleanup_leaves_tela_serve_untouched(self) -> None:
         from webui.server import auto_cleanup_for_memory
