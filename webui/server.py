@@ -1789,6 +1789,30 @@ class JobManager:
                 # 读不到系统内存时交给 Tela 自己判定，不阻塞渲染。
                 return False
             if snapshot.headroom_bytes >= required:
+                # 即使当前余量够解码线，若可用物理内存本身偏低（例如本地 LLM 模型仍驻留），
+                # 渲染前也主动清理一次，尽量给 Tela 采样阶段的主机内存占用留出空间。
+                pre_clean_floor = snapshot.reserve_bytes + required + 10 * memory_guard.GIB
+                if (
+                    not first_wait_logged
+                    and memory_guard.auto_cleanup_enabled(settings.get("ram_auto_clean", True))
+                    and snapshot.physical_available_bytes < pre_clean_floor
+                ):
+                    before_clean = snapshot
+                    notes = auto_cleanup_for_memory(settings)
+                    if notes:
+                        refreshed = memory_guard.host_memory_snapshot(budget)
+                        if refreshed is not None:
+                            snapshot = refreshed
+                        with self.lock:
+                            self._append_log(
+                                job,
+                                "[mem] 渲染前可用物理内存偏低（"
+                                f"{memory_guard.gib_text(before_clean.physical_available_bytes)}），"
+                                "已预先清理：" + "；".join(notes)
+                                + f"；清理后可用物理 {memory_guard.gib_text(snapshot.physical_available_bytes)}，"
+                                f"余量 {memory_guard.gib_text(snapshot.headroom_bytes)}。",
+                            )
+                            self._emit_progress(job, force=True)
                 with self.lock:
                     if job.get("cancel_requested") or self.stop_event.is_set():
                         return True
@@ -1912,24 +1936,33 @@ class JobManager:
             # 尽量在 Tela 执行 require_host_ram 解码检查前腾出物理内存。
             if triggered and not decode_cleaned:
                 decode_cleaned = True
+                before = snapshot
                 notes = cleanup_notes()
                 refreshed = memory_guard.host_memory_snapshot(budget)
                 if refreshed is not None:
                     snapshot = refreshed
+                delta = (
+                    f"可用物理 {memory_guard.gib_text(before.physical_available_bytes)} → "
+                    f"{memory_guard.gib_text(snapshot.physical_available_bytes)}"
+                )
                 if snapshot.headroom_bytes >= required:
                     detail = "；".join(notes) if notes else "无可清理项"
                     log(
                         "[mem] 采样完成，解码前已清理主机内存："
-                        f"{detail}。当前余量 {memory_guard.gib_text(snapshot.headroom_bytes)}，"
+                        f"{detail}；{delta}，当前余量 {memory_guard.gib_text(snapshot.headroom_bytes)}，"
                         f"满足解码安全线 {memory_guard.mib_text(required)}（解码需 {memory_guard.mib_text(need)}）。"
                     )
                 else:
-                    suffix = ("已自动清理：" + "；".join(notes) + "。") if notes else ""
+                    detail = (
+                        "已自动清理：" + "；".join(notes)
+                        if notes
+                        else "无可清理项（自动清理未开启或无占用可释放）"
+                    )
                     log(
-                        "[mem] 采样完成，但解码前主机内存仍不足：余量 "
-                        f"{memory_guard.gib_text(snapshot.headroom_bytes)} < 安全线 "
-                        f"{memory_guard.mib_text(required)}（解码需 {memory_guard.mib_text(need)}）。"
-                        f"{suffix}请立即关闭浏览器、本地 LLM 等占内存程序释放物理内存。"
+                        "[mem] 采样完成，但解码前主机内存仍不足："
+                        f"{detail}；{delta}，余量 {memory_guard.gib_text(snapshot.headroom_bytes)} "
+                        f"< 安全线 {memory_guard.mib_text(required)}（解码需 {memory_guard.mib_text(need)}）。"
+                        "请立即关闭浏览器、本地 LLM 等占内存程序释放物理内存。"
                     )
                     warned = True
                 continue
@@ -1959,7 +1992,8 @@ class JobManager:
             suffix = ("已自动清理：" + "；".join(notes) + "。") if notes else ""
             log(
                 "[mem] 警告：渲染过程中主机内存余量降至 "
-                f"{memory_guard.gib_text(snapshot.headroom_bytes)}，低于解码安全线 "
+                f"{memory_guard.gib_text(snapshot.headroom_bytes)}"
+                f"（可用物理 {memory_guard.gib_text(snapshot.physical_available_bytes)}），低于解码安全线 "
                 f"{memory_guard.mib_text(required)}（解码需 {memory_guard.mib_text(need)}）。"
                 f"{suffix}Tela 采样结束后可能在 VAE 解码阶段失败；"
                 "请立即关闭浏览器、本地 LLM 等占内存程序释放物理内存。"

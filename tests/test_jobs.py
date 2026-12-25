@@ -1093,3 +1093,62 @@ class SamplingDoneCleanupTests(unittest.TestCase):
         self.assertEqual(cleanup.call_count, 1)
         self.assertIn("采样完成，但解码前主机内存仍不足", text)
         self.assertIn("请立即关闭浏览器", text)
+
+
+class PreLaunchMemoryCleanupTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        self.settings = MemorySettings({
+            "models_dir": str(self.root / "models"),
+            "output_dir": str(self.root / "output"),
+            "offline": True,
+            "ram_auto_clean": True,
+        })
+        self.manager = JobManager(self.settings, jobs_file=self.root / "jobs.json")
+        self.job = {
+            "id": "prelaunch-job",
+            "log_path": str(self.root / "prelaunch.log"),
+            "params": {"frames": 209, "width": 1312, "height": 736},
+        }
+
+    def tearDown(self) -> None:
+        self.manager.shutdown()
+        self.temporary.cleanup()
+
+    def _snapshot(self, avail_gib: float, headroom_gib: float):
+        from webui.engine import memory_guard
+
+        gib = 1 << 30
+        return memory_guard.HostMemory(
+            physical_total_bytes=int(15.73 * gib),
+            physical_available_bytes=int(avail_gib * gib),
+            commit_limit_bytes=int(93.73 * gib),
+            commit_available_bytes=int(77.83 * gib),
+            reserve_bytes=int(1.97 * gib),
+            headroom_bytes=int(headroom_gib * gib),
+            budget_bytes=None,
+        )
+
+    def test_low_available_physical_triggers_prelaunch_cleanup(self) -> None:
+        before = self._snapshot(8.30, 6.34)
+        after = self._snapshot(10.30, 8.34)
+        stage = {"role": "generate", "command": ["tela", "render"]}
+        with patch("webui.server.memory_guard.host_memory_snapshot", side_effect=[before, after]), \
+                patch("webui.server.auto_cleanup_for_memory", return_value=["卸载本地 LLM 模型 1 个"]) as cleanup:
+            canceled = self.manager._wait_for_host_memory(self.job, self.settings.snapshot(), stage)
+        self.assertFalse(canceled)
+        self.assertEqual(cleanup.call_count, 1)
+        text = Path(self.job["log_path"]).read_text(encoding="utf-8", errors="replace")
+        self.assertIn("渲染前可用物理内存偏低", text)
+        self.assertIn("已预先清理：卸载本地 LLM 模型 1 个", text)
+        self.assertIn("清理后可用物理 10.30 GiB", text)
+
+    def test_high_available_physical_skips_prelaunch_cleanup(self) -> None:
+        snapshot = self._snapshot(14.0, 12.0)
+        stage = {"role": "generate", "command": ["tela", "render"]}
+        with patch("webui.server.memory_guard.host_memory_snapshot", return_value=snapshot), \
+                patch("webui.server.auto_cleanup_for_memory", return_value=["卸载本地 LLM 模型 1 个"]) as cleanup:
+            canceled = self.manager._wait_for_host_memory(self.job, self.settings.snapshot(), stage)
+        self.assertFalse(canceled)
+        self.assertEqual(cleanup.call_count, 0)
