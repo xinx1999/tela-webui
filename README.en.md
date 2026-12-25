@@ -25,16 +25,16 @@ Use the **`中` / `EN`** buttons on the right side of the top bar to switch the 
 - **Default is Simplified Chinese (`zh-CN`)**, even if your browser language is English. English is enabled only when you explicitly click `EN`.
 - Your choice is saved in browser `localStorage` under the key **`tela.ui.language`** (`"zh-CN"` or `"en"`) and restored on the next visit. The page `<html lang>` attribute updates to match.
 - **Coverage in English mode:**
-  - Top bar, status badges, and navigation labels for the main workbench;
-  - Studio five-step wizard (workflow & model selection, step presets, prompt & reference assets, first/last frames, output specs, review & preflight), **Advanced Options panel**, **Workflow Guide (steps, materials, tips)**, stage preview / recent tasks / live log panels, standalone upscale options, and watermark controls;
-  - Settings dialog, Model Download / Model Management dialogs, Engine Upgrade dialog, and AI/hardware status panels;
+  - Top bar, language switch, hardware dock (memory / VRAM), environment status badge, **active-job capsule** (title / progress / ETA), "Free VRAM" button, and the grouped settings menu (Environment & Engine / Models / AI & Prompts / Storage);
+  - Studio five-step **left-rail wizard** (workflow & model selection, prompt & reference assets, output specs, review & preflight) with sticky footer and step gating, **Advanced Options** cards including the "Expert debug parameters" switch, HUD sampling preview canvas, stage preview / recent tasks / live log panels, standalone upscale options, and watermark controls;
+  - Settings dialog (Models & Paths, VRAM & Memory, Notifications & Automation, Serve), Model Management dialog, Engine Upgrade dialog, AI configuration with model scanning, and prompt skills dialog;
   - Library page (filters, cards, detail actions) and the "pick from Library" asset picker;
   - Shared dropdowns (`Select`), `ComboField` popups, pagination, confirmation dialogs, and loading indicators;
   - Pre-render checks (**precheck conflicts + one-click fix button labels** and `memory_guard` red/yellow/green memory summaries). Translation happens purely on the frontend, so deduplication still matches the original Chinese messages.
 - **What intentionally stays unchanged:**
   - **Prompt template language is independent of UI language.** Prompt templates have their own 中文 / English switch on the template card; switching the UI to English does not rewrite prompt templates, LLM prompt instructions, or H3 field constraints.
   - Your own prompt text, file paths and filenames, model names, `[CMD]` command lines, and engine logs / sampling HUD are never translated.
-  - The **Canvas** workspace UI, **Drama** workspace UI, and Example inspiration-library content remain in Chinese for now. Untranslated strings fall back to Chinese rather than breaking the UI.
+  - **Canvas**, **Drama**, and the Example Gallery are partially localized; remaining strings fall back to Chinese rather than breaking the UI.
 
 ## Supported Workflows
 
@@ -47,7 +47,13 @@ Use the **`中` / `EN`** buttons on the right side of the top bar to switch the 
 | **Image Studio** | H3-Image / Ideogram 4.6 | Text-to-image, outfit/face swap posters, refinement, layout & zero-mask edit | Multi-reference, H3-Image 6-step PDD or Ideogram 4.6 12-step CFG-free Euler, Snapback |
 | **Standalone Upscale** | RelayVSR / SeedVR2 | Upscale existing images or videos | No main DiT checkpoint loaded, preserves video FPS and audio track |
 
-Drama creation (series/episodes/shots, `--shots` batch queueing, previous-shot tail-frame chaining) and Infinite Canvas are available in the app and documented in the [Chinese README](README.md); their workspace UI text remains Chinese in the current i18n scope.
+Drama creation (series/episodes/shots, `--shots` batch queueing, previous-shot tail-frame chaining) and Infinite Canvas are available in the app and documented in the [Chinese README](README.md).
+
+## UI at a glance
+
+The Studio uses a **left-rail five-step wizard + content pane + sticky action bar**: you can jump back freely, while moving forward is gated by missing required fields; precheck status and blocking reasons stay visible in the footer. The right column holds the **STAGE** preview (including a canvas rendering of Tela's ANSI 24-bit half-block sampling HUD, ETA, and step progress) and **RECENT** tasks. The top bar provides the 中 / EN switch, hardware and environment status pills, a live job capsule, one-click VRAM release, and a grouped settings menu. Views are addressable via `#/create`, `#/drama`, `#/canvas`, `#/library`, and `#/examples` hash routes, so refreshing or using browser Back keeps your workspace.
+
+![Tela WebUI Studio](docs/screenshots/creator.png)
 
 ## Requirements
 
@@ -70,24 +76,24 @@ cd tela-webui
 
 The engine is the inference program, **not** the model weights.
 
-- **Option A — in-app Engine Upgrade (recommended):** launch the WebUI (step 4), open **Settings → Engine Upgrade**. It downloads the right Windows package (`cu134` for CUDA 13.0+ drivers, otherwise `cu128`) from [Tela Releases](https://github.com/sfumato-ai/tela/releases/latest), verifies `SHA256SUMS.txt`, and extracts it **without touching your models**.
+- **Option A — in-app Engine Upgrade (recommended):** launch the WebUI (step 4), open **Settings → Upgrade Engine** in the top bar. It downloads the right Windows package (`cu134` for CUDA 13.0+ drivers, otherwise `cu128`) from [Tela Releases](https://github.com/sfumato-ai/tela/releases/latest), verifies `SHA256SUMS.txt`, and extracts it **without touching your models**.
 - **Option B — official install script:**
   ```powershell
   irm https://raw.githubusercontent.com/sfumato-ai/tela/main/install.ps1 | iex
   ```
-- **Option C — manual:** download the Windows zip from [Tela Releases](https://github.com/sfumato-ai/tela/releases/latest), verify SHA-256, extract it, and point **Model Paths** to `tela.exe`.
+- **Option C — manual:** download the Windows zip from [Tela Releases](https://github.com/sfumato-ai/tela/releases/latest), verify SHA-256, extract it, and point **Models & Paths** to `tela.exe`.
 
 ### 3. Download model weights
 
 Weights are `.safetensors` files (typically 10–27 GB per main model). Keep plenty of disk space and read each model's license. Most MiniMax-H3 repositories use the MiniMax-H3 Community License (`other`); AnyFlow2 LoRA is Apache-2.0; Ideogram 4.6 requires accepting its Hugging Face terms.
 
 - **Option A — in-app official recipe download (`tela pull`, recommended, requires Tela v0.5.26+):**
-  Open **Settings → Model Download & Management → Open model dialog**. Pick a recipe (e.g. `ref2va`, `t2va`, `image`) and a GPU tier (`auto` chooses quantization by GPU architecture), then click the recipe download button. `tela pull` reads Tela's official `presets/recipes.json`, verifies per-file SHA-256, and places files into the right subdirectories. The dialog shows three tabs (components to download, local files already present, models required by Studio).
+  Open **Settings → Model Management** in the top bar. Pick a recipe (e.g. `ref2va`, `t2va`, `image`) and a GPU tier (`auto` chooses quantization by GPU architecture), then click the recipe download button. `tela pull` reads Tela's official `presets/recipes.json`, verifies per-file SHA-256, and places files into the right subdirectories. The dialog shows three tabs (components to download, local files already present, models required by Studio).
   - Only INT8 / INT4 (w4a8) / NVFP4 tiers (~20 GB and under) are offered; 40 GB BF16 tiers are hidden and rejected.
   - You can also paste an HTTPS direct link in Model Management to download an individual `.safetensors` / `.pth` / `.pt` / `.gguf` file.
 
 - **Option B — manual `hf download`:**
-  Default model root is `~/.tela/models` (override with `TELA_MODELS` env var or **Model Paths** in the UI). Install and log in to the Hugging Face CLI first:
+  Default model root is `~/.tela/models` (override with `TELA_MODELS` env var or **Models & Paths** in the UI). Install and log in to the Hugging Face CLI first:
 
   ```powershell
   pip install -U huggingface_hub
@@ -142,17 +148,18 @@ python webui\server.py --port 8791 --open
 Open **`http://127.0.0.1:8790/`** in your browser (default port is `8790`).
 
 First-run checklist:
-1. Click **Model Paths** (模型路径) and confirm the path to `tela.exe` and your model root directory are correct.
-2. Click the **environment status badge** (Ready / No models found) in the top bar to inspect engine, GPU, checkpoint, and AI-assistant status; click re-detect after changing paths.
+1. Click **Settings → Settings** (top right), open the **Models & Paths** tab, and confirm the path to `tela.exe` and your model root directory are correct.
+2. Click the **environment status badge** (Ready / No models found) in the top bar to inspect engine, GPU, checkpoint, and AI-assistant status; click re-detect after changing paths. The adjacent hardware dock shows live memory and VRAM usage.
 3. Click **`EN`** in the top bar if you want the English UI.
-4. Start a task from **Studio** (文生视频 / 首尾帧 / 参考生视频 / 视频换人 / 图片创作 / 独立超分). The wizard runs preflight checks before submission and offers one-click fixes for parameter conflicts.
+4. Start a task from **Studio** (Text-to-Video / First-Last Frame / Reference-to-Video / Character Replacement / Image Studio / Standalone Upscale). The wizard runs preflight checks before submission and offers one-click fixes for parameter conflicts.
 
 ## Outputs, Library, and Memory Guard
 
-- Generated files are stored by origin under `webui/data/output/` by default: `studio/`, `drama/`, and `canvas/`. The output root is configurable via **Output Directory** (`output_dir`) in Settings → Model Paths; the subfolders above are relative to that root. Uploads go to `webui/data/uploads/`, and job history is recorded in `webui/data/jobs.json` with `.log` and `.meta.json` files per job.
+- Generated files are stored by origin under `webui/data/output/` by default: `studio/`, `drama/`, and `canvas/`. The output root is configurable via **Output Directory** (`output_dir`) in Settings → Models & Paths; the subfolders above are relative to that root. Uploads go to `webui/data/uploads/`, and job history is recorded in `webui/data/jobs.json` with `.log` and `.meta.json` files per job.
 - Jobs run on a **single-worker FIFO queue** so multiple Tela processes do not compete for VRAM. Studio calls `tela render` directly (not `tela serve`) so you see full CLI logs on failure.
 - **Library deletion** cleans up associated task outputs, logs, parameter snapshots, adopted assets, and canvas node references. **Clean asset cache** removes only unreferenced `asset-*` uploads/copies after a confirmation breakdown.
 - **Commit-memory guard:** preflight shows red/yellow/green summaries based on Windows commit headroom vs. the VAE decode requirement. On 16 GB RAM machines, setting a Windows page file of 45–65 GB on an SSD (or explicit RAM budget around `6gb` for small renders) avoids decode-time OOM failures.
+- **Low-memory realtime cleanup:** during sampling, a tiered daemon polls memory every 0.5–2 s and only trims when headroom drops toward the safety line; when launched elevated, it can use kernel-level working-set / standby-cache trimming and trim other processes' working sets (falling back gracefully without elevation). An optional `ram_clean_kill_list` whitelist targets specific background executables only when cleanup runs.
 
 ## Privacy & Security
 
@@ -161,7 +168,7 @@ First-run checklist:
 - Invokes local `tela.exe` with argument arrays — user input is never interpolated into a shell command string.
 - Static files, uploads, and media outputs have directory-boundary checks and sanitized filenames.
 - Model downloads only accept HTTPS URLs and known model file extensions.
-- Prompts are sent to your configured AI endpoint only when you actively use the AI prompt assistant (optimize, generate from brief, canvas/drama shot assistant, or script splitting) or click "Test Connection" / "Load Models".
+- Prompts are sent to your configured AI endpoint only when you actively use the AI prompt assistant (optimize, generate from brief, canvas/drama shot assistant, or script splitting) or click "Test Connection" / "Load Models" / "Scan Models". `/api/ai/scan` and local LLM VRAM unloading connect directly to loopback addresses so system proxies do not interfere.
 - "Import from GitHub" in the prompt skills panel is the only feature that contacts `github.com` / `raw.githubusercontent.com` (HTTPS only, 8s timeout, 200 KB limit).
 
 ## Licenses
@@ -179,9 +186,9 @@ The backend uses Python's standard library only. Frontend source lives in `webui
 ```powershell
 cd webui\frontend
 npm install
-npm run lint
-npm test          # i18n dictionary coverage check + node --test unit tests + vitest UI/i18n tests
-npm run build     # outputs to webui/static/
+npm run lint      # ESLint (--max-warnings 0) + CSS token check
+npm test          # i18n dictionary coverage + node --test unit tests + vitest UI/i18n tests
+npm run build     # outputs to webui/static/ and generates .gz precompressed assets
 ```
 
 Backend tests (run from repository root; make sure `ffmpeg` is on `PATH`):
@@ -193,7 +200,7 @@ python -X utf8 -m unittest discover -s tests -p "test_*.py"
 ### i18n architecture (frontend)
 
 - Zero runtime dependencies: `src/i18n/i18nCore.js` + `src/i18n/i18n.jsx` provide `I18nProvider`, `useI18n()`, and `t(source, vars)`. Chinese source text is the lookup key; `zh-CN` returns the source (with `{var}` interpolation), and `en` resolves `EN_MESSAGES` → dynamic message rules → dynamic label rules → source fallback.
-- Static translations live in `src/i18n/locales/en.js` (~1,400 keys, including backend precheck and `ApiError` strings). Parameterized messages and button labels are matched in `src/i18n/locales/messageEn.js`.
+- Static translations live in `src/i18n/locales/en.js` (~2,200 keys, including backend precheck, `ApiError`, and partial Canvas/Drama/Example strings). Parameterized messages and button labels are matched in `src/i18n/locales/messageEn.js`.
 - When adding new UI strings, wrap them with `t("中文原文")` and add the English entry to `src/i18n/locales/en.js` (or a dynamic rule in `messageEn.js`). Never wrap LLM prompt templates or user content.
 
 `src/` keeps only `main.jsx` and `App.jsx` at the root and groups modules by domain: `shared/`, `ui/`, `i18n/`, `creator/`, `storyboard/`, `library/`, `drama/`, `canvas/`, `models/`, `settings/`, `layout/`, `examples/`, and `styles/`. Use relative imports to the concrete file (no re-export shim barrels).
