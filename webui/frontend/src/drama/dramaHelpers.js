@@ -532,8 +532,26 @@ function characterLine(character) {
   ].filter(Boolean).join("；");
 }
 
+// 场景设定只描述空间、陈设、材质与光线。人物外观/神态/表演、剧情用途（「适合摊牌」）
+// 以及「群像构图」「多人同框」这类词句，既会把人物画进场景参考图，也会污染分镜提示词，
+// 所以拼装前按分句剔除，不改动用户保存的原文。
+const SCENE_CHARACTER_CUE = /(人物|角色|主角|配角|群像|多人|人群|众人|人影|剪影|身影|同框|肖像|人脸|面孔|背影|肩膀|手指|指尖|眼神|目光|神情|表情|神态|肤色|肤质|皮肤|肌肤|发型|发丝|头发|服装|衣着|服饰|穿搭|妆容|站姿|坐姿|姿态|姿势|表演|对白|台词|擦肩|对视|对峙|摊牌|暧昧|慵懒|妩媚)/;
+const SCENE_USAGE_CUE = /^(?:适合|适于|用于|便于|可作|作为|方便|专门)/;
+
+export function sceneSafeText(value, limit = 1400) {
+  const kept = [];
+  for (const raw of String(value || "").split(/[；;。\n]+/)) {
+    for (const piece of raw.split(/[，,]/)) {
+      const clause = piece.trim();
+      if (!clause || SCENE_USAGE_CUE.test(clause) || SCENE_CHARACTER_CUE.test(clause)) continue;
+      if (!kept.includes(clause)) kept.push(clause);
+    }
+  }
+  return kept.join("，").slice(0, limit);
+}
+
 function sceneLine(scene) {
-  return [scene.description, scene.style].filter(Boolean).join("；");
+  return [sceneSafeText(scene.description), sceneSafeText(scene.style)].filter(Boolean).join("；");
 }
 
 export function composeShotPrompt(project, shot) {
@@ -614,20 +632,31 @@ export function buildAssetImagePayload(project, asset, kind, models) {
     asset.style ? `造型风格：${compact(asset.style, 600)}` : "",
     "单人清晰可见，正面或四分之三视角，自然站姿，面部、发型、年龄和服装细节明确，背景简洁，不出现文字与水印。",
   ];
+  // 场景图必须是空镜：项目统一风格里常带「肤质/神态/暧昧」等人物向词句，场景描述里
+  // 也可能写着人物用途或群像构图，直接拼进场景提示词就会把角色画进空场景。
+  const sceneStyle = sceneSafeText(
+    [project.style, asset.style].filter(Boolean).join("；"),
+    1000
+  );
   const scenePrompt = [
-    project.style ? `统一风格：${compact(project.style, 1000)}` : "",
-    `电影短剧场景概念图，场景名「${asset.name}」。`,
-    asset.description ? `空间与陈设：${compact(asset.description, 1400)}` : "",
-    asset.style ? `场景风格：${compact(asset.style, 800)}` : "",
-    "无主要人物，广角建立镜头，空间布局、光线方向、材质与时间氛围明确，不出现文字与水印。",
+    sceneStyle ? `统一美术风格：${sceneStyle}` : "",
+    `电影场景设定图，空镜，场景「${asset.name}」。`,
+    asset.description ? `空间与陈设：${sceneSafeText(asset.description, 1400)}` : "",
+    "纯环境空镜：空无一人，画面只表现建筑空间、家具陈设、材质与道具。",
+    "广角全景，空间布局、光线方向、时间与天气氛围明确，不出现文字与水印。",
   ];
+  const characterNegative = "低清晰度，畸形，多余肢体，错误手指，文字，字幕，标志，水印，模糊";
+  const sceneNegative = "人物，人像，人影，人群，群像，肖像，面孔，身体，肢体，手，角色，低清晰度，文字，字幕，标志，水印，模糊";
+  // 作品库直接显示「剧名 · 角色名/场景名」，与分镜任务的命名方式保持一致。
+  const dramaLabel = `${dramaJobLabel(project).series} · ${String(asset.name || "").trim() || (kind === "scene" ? "场景" : "角色")}`;
   return {
     mode: "image",
     origin: "drama",
     drama_project_id: project?.id || "",
+    drama_label: dramaLabel,
     precision: preset.precision,
     prompt: (kind === "character" ? characterPrompt : scenePrompt).filter(Boolean).join("\n"),
-    negative_prompt: "低清晰度，畸形，多余肢体，错误手指，文字，字幕，标志，水印，模糊",
+    negative_prompt: kind === "character" ? characterNegative : sceneNegative,
     checkpoint,
     preset: "",
     text_encoder: preset.textEncoder?.path || "",
