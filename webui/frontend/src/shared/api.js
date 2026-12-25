@@ -413,12 +413,10 @@ function renderToasts() {
     item.addEventListener("focusin", pause);
     item.addEventListener("focusout", resume);
     stack.appendChild(item);
-    if (toastExpanded) startToastTimer(entry);
   });
 
-  if (!toastExpanded) {
-    toastQueue.slice(TOAST_MAX_VISIBLE).forEach(stopToastTimer);
-  }
+  // All queued toasts auto-dismiss, including ones folded into "还有 N 条提示".
+  toastQueue.forEach(startToastTimer);
 
   if (hiddenCount > 0) {
     const summary = document.createElement("button");
@@ -446,23 +444,37 @@ function renderToasts() {
 
 let toastSeq = 0;
 
-export function toast(message, kind = "success", duration = 4200) {
+export function toast(message, kind = "success", duration) {
   const text = String(message ?? "").trim();
   if (!text || typeof document === "undefined") return;
   const safeKind = ["success", "warning", "error", "info"].includes(kind) ? kind : "info";
+  const ms = Number(duration);
+  const resolvedDuration = Number.isFinite(ms) && ms > 0
+    ? ms
+    : (safeKind === "error" ? 4500 : 2400);
+  // Same message again: refresh the existing toast instead of stacking duplicates.
+  const existing = toastQueue.find((entry) => entry.kind === safeKind && entry.message === text);
+  if (existing) {
+    stopToastTimer(existing);
+    existing.duration = resolvedDuration;
+    existing.remaining = resolvedDuration;
+    startToastTimer(existing);
+    renderToasts();
+    return;
+  }
   const entry = {
     id: ++toastSeq,
     message: text,
     kind: safeKind,
-    duration: Math.max(0, Number(duration) || 4200),
-    remaining: Math.max(0, Number(duration) || 4200),
+    duration: resolvedDuration,
+    remaining: resolvedDuration,
     startedAt: 0,
     timer: null,
   };
   toastQueue.push(entry);
   if (toastQueue.length > 24) {
     const dropped = toastQueue.shift();
-    stopToastTimer(dropped.timer);
+    stopToastTimer(dropped);
   }
   renderToasts();
 }
