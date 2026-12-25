@@ -345,6 +345,7 @@ POST_ROUTES: dict[str, str] = {
     "/api/prompt/skills/save": "_post_prompt_skill_save",
     "/api/prompt/skills/delete": "_post_prompt_skill_delete",
     "/api/prompt/skills/reload": "_post_prompt_skill_reload",
+    "/api/prompt/skills/import": "_post_prompt_skill_import",
     "/api/drama/ai-storyboard": "_post_drama_ai_storyboard",
     "/api/settings": "_post_settings",
     "/api/browse-paths": "_post_browse_paths",
@@ -1156,6 +1157,9 @@ class WebUIHandler(BaseHTTPRequestHandler):
 
     def _post_prompt_skill_reload(self, ctx: "_RequestContext") -> None:
         self._send_json(200, self.app.reload_prompt_skills())
+
+    def _post_prompt_skill_import(self, ctx: "_RequestContext") -> None:
+        self._send_json(200, self.app.import_prompt_skill(self._read_json()))
 
     def _post_prompt_assistant(self, ctx: "_RequestContext") -> None:
         self._send_json(

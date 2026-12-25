@@ -1884,4 +1884,6 @@ export const EN_MESSAGES = {
   "填写原文后自动生成，可直接填入「一句话描述」或交给 AI 生成提示词。": "Enter the story above to compose a brief automatically; fill it into the description or generate directly.",
   "填入一句话描述": "Fill in description",
   "直接用它生成提示词": "Generate from brief",
+  "提示词技能（Skill）": "Prompt Skills",
+  "在线编辑或添加自定义提示词规则": "Edit or add custom prompt rules",
 };

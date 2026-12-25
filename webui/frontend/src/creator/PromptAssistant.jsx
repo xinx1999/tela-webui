@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { toast } from "../shared/api.js";
 import { checkSkillVersion } from "../shared/skillVersion.js";
 import { requestPromptAssistant } from "../shared/promptAssistantClient.js";
@@ -160,6 +161,275 @@ const WORKFLOW_BRIEF_PLACEHOLDERS_EN = {
   image: "e.g. Morning pour-over coffee by a window, steam rising, backlit, photorealistic…",
 };
 
+function diffChars(before, after) {
+  const n = before.length;
+  const m = after.length;
+  const dp = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+  for (let i = n - 1; i >= 0; i -= 1) {
+    for (let j = m - 1; j >= 0; j -= 1) {
+      dp[i][j] = before[i] === after[j]
+        ? dp[i + 1][j + 1] + 1
+        : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+  const keepBefore = new Uint8Array(n);
+  const keepAfter = new Uint8Array(m);
+  let i = 0;
+  let j = 0;
+  while (i < n && j < m) {
+    if (before[i] === after[j]) {
+      keepBefore[i] = 1;
+      keepAfter[j] = 1;
+      i += 1;
+      j += 1;
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+      i += 1;
+    } else {
+      j += 1;
+    }
+  }
+  return { keepBefore, keepAfter };
+}
+
+function diffPieces(text, keepMask) {
+  const pieces = [];
+  let buffer = "";
+  let changed = null;
+  for (let i = 0; i < text.length; i += 1) {
+    const isChanged = !keepMask[i];
+    if (changed !== null && isChanged !== changed) {
+      pieces.push({ text: buffer, changed });
+      buffer = "";
+    }
+    changed = isChanged;
+    buffer += text[i];
+  }
+  if (buffer) pieces.push({ text: buffer, changed: Boolean(changed) });
+  return pieces;
+}
+
+function diffPrompt(before, after) {
+  const { keepBefore, keepAfter } = diffChars(before, after);
+  const source = before || "当前为空";
+  const keep = before ? keepBefore : new Uint8Array(source.length).fill(1);
+  return {
+    originalPieces: diffPieces(source, keep),
+    added: diffPieces(after, keepAfter)
+      .filter((piece) => piece.changed)
+      .map((piece) => piece.text.trim())
+      .filter(Boolean),
+  };
+}
+
+const SKILL_GROUP_LABELS = {
+  base: "基础",
+  constraint: "约束",
+  schema: "结构",
+  task: "任务",
+};
+
+function SkillPicker({ skills, selectedIds, onChange, disabled = false }) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [rect, setRect] = useState(null);
+  const triggerRef = useRef(null);
+  const menuRef = useRef(null);
+
+  const visible = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    if (!needle) return skills;
+    return skills.filter((skill) => (
+      String(skill.name || "").toLowerCase().includes(needle)
+      || String(skill.id || "").toLowerCase().includes(needle)
+    ));
+  }, [skills, query]);
+
+  const groups = useMemo(() => {
+    const map = new Map();
+    visible.forEach((skill) => {
+      const prefix = String(skill.id || "").split(".")[0] || "other";
+      if (!map.has(prefix)) map.set(prefix, []);
+      map.get(prefix).push(skill);
+    });
+    return [...map.entries()];
+  }, [visible]);
+
+  const selectedNames = skills
+    .filter((skill) => selectedIds.includes(skill.id))
+    .map((skill) => skill.name);
+  const summary = selectedIds.length
+    ? `已选 ${selectedIds.length} 项：${selectedNames.join("、")}`
+    : "按工作流自动匹配";
+
+  useLayoutEffect(() => {
+    if (!open) return undefined;
+    const measure = () => {
+      const el = triggerRef.current;
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      const below = window.innerHeight - r.bottom - 16;
+      const above = r.top - 16;
+      const wanted = 300;
+      const placement = below < wanted && above > below ? "top" : "bottom";
+      const available = placement === "bottom" ? below : above;
+      const width = Math.min(window.innerWidth - 16, Math.max(r.width, 480));
+      setRect({
+        left: Math.max(8, Math.min(r.left, window.innerWidth - width - 8)),
+        top: placement === "bottom" ? r.bottom + 6 : r.top - 6,
+        width,
+        maxHeight: Math.max(160, Math.min(300, available)),
+        placement,
+      });
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    window.addEventListener("scroll", measure, true);
+    return () => {
+      window.removeEventListener("resize", measure);
+      window.removeEventListener("scroll", measure, true);
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (disabled) {
+      setOpen(false);
+      setQuery("");
+    }
+  }, [disabled]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const onPointerDown = (event) => {
+      if (triggerRef.current?.contains(event.target)) return;
+      if (menuRef.current?.contains(event.target)) return;
+      setOpen(false);
+      setQuery("");
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKeyDown = (event) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        setOpen(false);
+        setQuery("");
+        triggerRef.current?.focus();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => document.removeEventListener("keydown", onKeyDown, true);
+  }, [open]);
+
+  const toggle = () => {
+    if (disabled) return;
+    if (open) {
+      setOpen(false);
+      setQuery("");
+      return;
+    }
+    setQuery("");
+    setOpen(true);
+  };
+
+  const toggleSkill = (id, checked) => {
+    onChange(checked ? [...selectedIds, id] : selectedIds.filter((item) => item !== id));
+  };
+
+  return (
+    <div className="prompt-ai-skills">
+      <button
+        ref={triggerRef}
+        type="button"
+        className={`ui-select ui-select--sm prompt-ai-skills-trigger${open ? " is-open" : ""}`}
+        role="combobox"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-label="指定提示词技能"
+        disabled={disabled}
+        onClick={toggle}
+      >
+        <span className="ui-select-value">
+          <span className="prompt-ai-skills-name">指定提示词技能</span>
+          <span className={`prompt-ai-skills-summary${selectedIds.length ? " has-selection" : ""}`}>{summary}</span>
+        </span>
+        <svg className="ui-select-chevron" viewBox="0 0 12 12" aria-hidden="true">
+          <path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </button>
+      {open && rect && createPortal(
+        <div
+          ref={menuRef}
+          className={`prompt-ai-skills-menu${rect.placement === "top" ? " is-top" : ""}`}
+          style={{
+            left: rect.left,
+            top: rect.top,
+            width: rect.width,
+            maxHeight: rect.maxHeight,
+            transform: rect.placement === "top" ? "translateY(-100%)" : undefined,
+          }}
+          role="dialog"
+          aria-label="选择提示词技能"
+        >
+          <div className="ui-select-search">
+            <svg viewBox="0 0 14 14" aria-hidden="true">
+              <circle cx="6" cy="6" r="4" fill="none" stroke="currentColor" strokeWidth="1.5" />
+              <path d="M9 9l3.2 3.2" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+            </svg>
+            <input
+              autoFocus
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="搜索技能名称或 ID…"
+              aria-label="搜索提示词技能"
+            />
+          </div>
+          <div className="prompt-ai-skills-options">
+            <label className="prompt-ai-skills-option prompt-ai-skills-auto">
+              <input
+                type="radio"
+                name="prompt-skill-auto"
+                checked={!selectedIds.length}
+                onChange={() => onChange([])}
+              />
+              <span>按工作流自动匹配</span>
+            </label>
+            {groups.length ? groups.map(([prefix, items]) => (
+              <React.Fragment key={prefix}>
+                <div className="prompt-ai-skills-group">
+                  {SKILL_GROUP_LABELS[prefix] || prefix}<code>{prefix}</code>
+                </div>
+                {items.map((skill) => (
+                  <label key={skill.id} className="prompt-ai-skills-option" title={skill.id}>
+                    <input
+                      type="checkbox"
+                      checked={selectedIds.includes(skill.id)}
+                      onChange={(event) => toggleSkill(skill.id, event.target.checked)}
+                    />
+                    <span>{skill.name}</span>
+                    <code>{skill.id}</code>
+                    {skill.auto_apply === false ? <em>仅手动</em> : null}
+                    {skill.enabled === false ? <em>已禁用</em> : null}
+                  </label>
+                ))}
+              </React.Fragment>
+            )) : <div className="ui-select-empty">{skills.length ? "没有匹配的技能" : "暂无可用技能"}</div>}
+          </div>
+          <div className="prompt-ai-skills-menu-foot">
+            <small>可多选，仅本次请求生效；可在「设置 → 提示词技能（Skill）」中编辑</small>
+            {selectedIds.length ? (
+              <button type="button" className="mini-button" onClick={() => onChange([])}>清空选择</button>
+            ) : null}
+          </div>
+        </div>,
+        document.body,
+      )}
+    </div>
+  );
+}
+
 export function PromptAssistant({
   open,
   onClose,
@@ -169,6 +439,8 @@ export function PromptAssistant({
   workflow = "text",
   context = {},
   onApply,
+  aiReady = true,
+  onOpenAIConfig,
 }) {
   const [mode, setMode] = useState("optimize");
   const [brief, setBrief] = useState("");
@@ -180,8 +452,13 @@ export function PromptAssistant({
   const [availableSkills, setAvailableSkills] = useState([]);
   const [usedSkills, setUsedSkills] = useState([]);
   const [composerOpen, setComposerOpen] = useState(false);
+  const [elapsed, setElapsed] = useState(0);
+  const [exampleOffset, setExampleOffset] = useState(0);
   const requestRef = useRef(0);
   const abortRef = useRef(null);
+  const resultRef = useRef(null);
+  const pendingRef = useRef(null);
+  const cardRef = useRef(null);
 
   // 关闭时中止在途请求并让晚到的结果失效；请求最长可能等 180 秒，不该把人锁在弹窗里。
   const close = useCallback(() => {
@@ -191,6 +468,14 @@ export function PromptAssistant({
     setLoading(false);
     onClose?.();
   }, [onClose]);
+
+  const cancel = useCallback(() => {
+    requestRef.current += 1;
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setLoading(false);
+    toast("已取消本次 AI 请求。", "success", 2600);
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -229,17 +514,71 @@ export function PromptAssistant({
   useEffect(() => () => abortRef.current?.abort(), []);
 
   useEffect(() => {
+    if (!loading) {
+      setElapsed(0);
+      return undefined;
+    }
+    const started = Date.now();
+    const timer = setInterval(() => {
+      setElapsed(Math.floor((Date.now() - started) / 1000));
+    }, 500);
+    return () => clearInterval(timer);
+  }, [loading]);
+
+  useEffect(() => {
+    if (!open || !result) return;
+    resultRef.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+  }, [open, result]);
+
+  useEffect(() => {
+    if (!open || !loading) return;
+    pendingRef.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+  }, [open, loading]);
+
+  useEffect(() => {
     if (!open) return undefined;
+    const selector = "button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex='-1'])";
+    const focusables = () => {
+      const scope = document.querySelector(".prompt-ai-skills-menu") || cardRef.current;
+      return scope ? [...scope.querySelectorAll(selector)] : [];
+    };
+    const focusTimer = setTimeout(() => {
+      (focusables()[0] || cardRef.current)?.focus?.();
+    }, 0);
     const onKeyDown = (event) => {
-      if (event.key === "Escape") close();
+      if (event.key === "Escape") {
+        close();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const items = focusables();
+      if (!items.length) return;
+      const first = items[0];
+      const last = items[items.length - 1];
+      const inScope = cardRef.current?.contains(document.activeElement)
+        || document.querySelector(".prompt-ai-skills-menu")?.contains(document.activeElement);
+      if (event.shiftKey && (document.activeElement === first || !inScope)) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    return () => {
+      clearTimeout(focusTimer);
+      window.removeEventListener("keydown", onKeyDown);
+    };
   }, [open, close]);
 
   if (!open) return null;
 
   const run = async (briefOverride) => {
+    if (!aiReady) {
+      setError("尚未配置 AI 模型，请先在顶栏「AI 模型」中配置接口与模型。");
+      return;
+    }
     const source = mode === "optimize"
       ? String(currentPrompt || "").trim()
       : String(briefOverride ?? brief).trim();
@@ -284,6 +623,16 @@ export function PromptAssistant({
     onClose?.();
   };
 
+  const copyResult = async () => {
+    if (!result || loading) return;
+    try {
+      await navigator.clipboard.writeText(result);
+      toast("已复制 AI 结果。", "success", 2200);
+    } catch {
+      toast("复制失败，请手动选中结果文本。", "error", 3200);
+    }
+  };
+
   const switchMode = (nextMode) => {
     setMode(nextMode);
     setResult("");
@@ -300,6 +649,58 @@ export function PromptAssistant({
   )[workflow] || (language === "en"
     ? WORKFLOW_BRIEF_PLACEHOLDERS_EN.text
     : WORKFLOW_BRIEF_PLACEHOLDERS.text);
+  const showCompare = Boolean(result);
+  const promptSource = String(currentPrompt || "").trim();
+  const diff = showCompare && mode === "optimize"
+    ? diffPrompt(promptSource, result)
+    : { originalPieces: [{ text: promptSource || "当前为空", changed: false }], added: [] };
+  const originalTokens = diff.originalPieces.map((piece, index) => piece.changed
+    ? <del key={index} className="prompt-ai-diff-del">{piece.text}</del>
+    : <React.Fragment key={index}>{piece.text}</React.Fragment>);
+  const shownExamples = examples.length
+    ? Array.from({ length: Math.min(3, examples.length) }, (_, i) => examples[(exampleOffset + i) % examples.length])
+    : [];
+  const resultActions = (
+    <div className="prompt-ai-result-actions">
+      <button type="button" className="mini-button" onClick={run} disabled={loading}>重新生成</button>
+      <button type="button" className="mini-button accent-button" onClick={apply} disabled={loading || !result.trim()}>
+        使用并替换当前提示词
+      </button>
+    </div>
+  );
+  const resultBlock = result ? (
+    <div className="prompt-ai-result" ref={resultRef}>
+      <div className="prompt-ai-block-head">
+        <span>AI 结果<em className="prompt-ai-tag">可编辑</em></span>
+        <div className="prompt-ai-block-tools">
+          <small>
+            {resultLength} 字符{usedSkills.length ? ` · ${usedSkills.length} 个技能` : ""}
+          </small>
+          <button type="button" className="mini-button" onClick={copyResult} disabled={loading}>复制</button>
+        </div>
+      </div>
+      {mode === "optimize" && diff.added.length ? (
+        <div className="prompt-ai-diff-summary">
+          <span>新增 {diff.added.length} 处</span>
+          {diff.added.filter((part) => part.length >= 2).slice(0, 3).map((part) => <mark key={part}>{part}</mark>)}
+          {diff.added.length > 3 ? <small>等 {diff.added.length} 处</small> : null}
+        </div>
+      ) : null}
+      <textarea
+        rows="9"
+        value={result}
+        onChange={(event) => setResult(event.target.value)}
+        spellCheck="false"
+        disabled={loading}
+        aria-label="AI 结果，可编辑"
+      />
+      {!showCompare ? resultActions : null}
+    </div>
+  ) : null;
+  const openAIConfig = () => {
+    close();
+    onOpenAIConfig?.();
+  };
 
   return (
     <div
@@ -309,12 +710,19 @@ export function PromptAssistant({
         if (event.target === event.currentTarget) close();
       }}
     >
-      <section className="prompt-ai-card" role="dialog" aria-modal="true" aria-label="AI 提示词助手">
+      <section className="prompt-ai-card" ref={cardRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="AI 提示词助手">
         <header className="prompt-ai-head">
           <div>
             <span className="eyebrow">AI PROMPT</span>
             <h2>AI 提示词助手</h2>
-            <p>{WORKFLOW_LABELS[workflow] || workflow} · 使用顶栏「AI 模型」中配置的接口</p>
+            <p>
+              {WORKFLOW_LABELS[workflow] || workflow} · 使用顶栏「AI 模型」中配置的接口
+              {aiReady ? (
+                <span className="prompt-ai-model-state is-ready">已连接</span>
+              ) : (
+                <button type="button" className="prompt-ai-model-state is-missing" onClick={openAIConfig}>未配置模型 · 去配置</button>
+              )}
+            </p>
           </div>
           <button type="button" className="icon-button" onClick={close} aria-label="关闭">×</button>
         </header>
@@ -347,17 +755,29 @@ export function PromptAssistant({
             <button type="button" className={language === "zh" ? "active" : ""} onClick={() => onLanguageChange?.("zh")} disabled={loading}>中文</button>
             <button type="button" className={language === "en" ? "active" : ""} onClick={() => onLanguageChange?.("en")} disabled={loading}>English</button>
           </div>
+          <div className="prompt-ai-skills-inline">
+            <SkillPicker
+              skills={availableSkills}
+              selectedIds={skillIds}
+              onChange={setSkillIds}
+              disabled={loading}
+            />
+          </div>
         </div>
 
         <div className="prompt-ai-body">
           {mode === "optimize" ? (
             <>
-              <div className="prompt-ai-current">
-                <div className="prompt-ai-block-head">
-                  <span>当前提示词</span>
-                  <small>{promptLength} 字符</small>
+              <div className={`prompt-ai-compare${showCompare ? " has-result" : ""}`}>
+                <div className="prompt-ai-current">
+                  <div className="prompt-ai-block-head">
+                    <span>当前提示词<em className="prompt-ai-tag is-readonly">只读原文</em></span>
+                    <small>{promptLength} 字符</small>
+                  </div>
+                  <pre title="只读原文，请回到主页面修改后重新优化">{originalTokens}</pre>
                 </div>
-                <pre>{String(currentPrompt || "").trim() || "当前为空"}</pre>
+                {showCompare ? resultBlock : null}
+                {showCompare ? <div className="prompt-ai-compare-actions">{resultActions}</div> : null}
               </div>
               <label className="prompt-ai-field">
                 <span>补充优化要求（可选）</span>
@@ -369,9 +789,6 @@ export function PromptAssistant({
                   disabled={loading}
                 />
               </label>
-              <p className="prompt-ai-note">
-                会保留原有意图、参考语法与 <code>||</code> 分段，补全主体动作、镜头、光线与声音。
-              </p>
             </>
           ) : (
             <>
@@ -401,92 +818,65 @@ export function PromptAssistant({
                   }}
                 />
               ) : null}
-              <label className="prompt-ai-field">
-                <span>一句话描述你想要的画面或剧情</span>
-                <textarea
-                  rows="3"
-                  value={brief}
-                  onChange={(event) => setBrief(event.target.value)}
-                  placeholder={briefPlaceholder}
-                  maxLength="4000"
-                  disabled={loading}
-                />
-              </label>
+              <div className={`prompt-ai-compare${showCompare ? " has-result" : ""}`}>
+                <label className="prompt-ai-field">
+                  <span>一句话描述你想要的画面或剧情</span>
+                  <textarea
+                    rows="3"
+                    value={brief}
+                    onChange={(event) => setBrief(event.target.value)}
+                    placeholder={briefPlaceholder}
+                    maxLength="4000"
+                    disabled={loading}
+                  />
+                </label>
+                {showCompare ? resultBlock : null}
+                {showCompare ? <div className="prompt-ai-compare-actions">{resultActions}</div> : null}
+              </div>
               <div className="prompt-ai-examples">
                 <span>试试：</span>
-                {examples.map((example) => (
+                {shownExamples.map((example) => (
                   <button key={example} type="button" onClick={() => setBrief(example)} disabled={loading}>
                     {example}
                   </button>
                 ))}
+                {examples.length > 3 ? (
+                  <button type="button" className="prompt-ai-examples-more" onClick={() => setExampleOffset((previous) => (previous + 3) % examples.length)} disabled={loading}>
+                    换一批
+                  </button>
+                ) : null}
               </div>
             </>
           )}
 
-          <details className="prompt-ai-skills">
-            <summary>
-              指定提示词技能
-              {skillIds.length ? `（已选 ${skillIds.length} 项）` : "（按工作流自动匹配）"}
-            </summary>
-            <div className="prompt-ai-skills-list">
-              {availableSkills.length ? availableSkills.map((skill) => (
-                <label key={skill.id} title={skill.id}>
-                  <input
-                    type="checkbox"
-                    checked={skillIds.includes(skill.id)}
-                    disabled={loading}
-                    onChange={(event) => setSkillIds((previous) => (
-                      event.target.checked
-                        ? [...previous, skill.id]
-                        : previous.filter((item) => item !== skill.id)
-                    ))}
-                  />
-                  <span>{skill.name}</span>
-                  <code>{skill.id}</code>
-                  {skill.enabled === false ? <em>已禁用</em> : null}
-                </label>
-              )) : <span className="prompt-ai-skills-empty">暂无可用技能。</span>}
-            </div>
-            <small>勾选后本次请求只使用所选技能；不勾选则按工作流自动组合。可在「AI 模型配置 → 提示词技能」中在线编辑。</small>
-          </details>
-
-          <div className="prompt-ai-run-row">
-            <button type="button" className="mini-button accent-button prompt-ai-run" onClick={run} disabled={loading || (mode === "generate" && !brief.trim())}>
-              {loading ? "AI 正在写提示词…" : mode === "optimize" ? "开始优化" : "生成提示词"}
-            </button>
-            <span>结果会先放在下方预览，不会立即覆盖当前提示词。</span>
-          </div>
-
-          {error ? <div className="prompt-ai-error">{error}</div> : null}
-
-          {result ? (
-            <div className="prompt-ai-result">
-              <div className="prompt-ai-block-head">
-                <span>AI 结果</span>
-                <small>
-                  {resultLength} 字符{usedSkills.length ? ` · ${usedSkills.length} 个技能` : ""}
-                </small>
-              </div>
-              <textarea
-                rows="9"
-                value={result}
-                onChange={(event) => setResult(event.target.value)}
-                spellCheck="false"
-                disabled={loading}
-              />
-              <div className="prompt-ai-result-actions">
-                <button type="button" className="mini-button" onClick={run} disabled={loading}>重新生成</button>
-                <button type="button" className="mini-button accent-button" onClick={apply} disabled={loading || !result.trim()}>
-                  使用并替换当前提示词
-                </button>
-              </div>
+          {loading ? (
+            <div className="prompt-ai-pending" ref={pendingRef} role="status" aria-live="polite">
+              <span className="prompt-ai-pending-dots" aria-hidden="true"><i /><i /><i /></span>
+              <span>AI 正在{mode === "optimize" ? "优化" : "生成"}提示词，已等待 {elapsed} 秒…（最长约 180 秒，可随时取消）</span>
             </div>
           ) : null}
+          {error ? <div className="prompt-ai-error">{error}</div> : null}
         </div>
 
         <footer className="prompt-ai-foot">
-          <span>AI 生成的内容建议检查后再提交渲染。</span>
-          <button type="button" className="mini-button" onClick={onClose} disabled={loading}>关闭</button>
+          <span>结果会先预览、不会覆盖当前提示词；保留 <code>||</code> 分段，AI 生成内容建议检查后再提交渲染。</span>
+          <div className="prompt-ai-foot-actions">
+            <button type="button" className="mini-button" onClick={onClose}>关闭</button>
+            {!aiReady && !loading ? (
+              <button type="button" className="mini-button accent-button prompt-ai-run" onClick={openAIConfig}>
+                去配置 AI 模型
+              </button>
+            ) : (
+              <button
+                type="button"
+                className={`mini-button prompt-ai-run${loading ? " is-cancel" : " accent-button"}`}
+                onClick={loading ? cancel : run}
+                disabled={!loading && mode === "generate" && !brief.trim()}
+              >
+                {loading ? "取消请求" : mode === "optimize" ? "开始优化" : "生成提示词"}
+              </button>
+            )}
+          </div>
         </footer>
       </section>
     </div>

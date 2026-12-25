@@ -45,7 +45,7 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
   settings, system, models, onOpenSettings, onRamAutoCleanChange, onModeChange, onWorkflowChange,
   refmods = [], onOpenRefModManager, onUseRefmod, step = 1, setStep,
   recipes = [], onSaveRecipe, onApplyRecipe, onDeleteRecipe, onImportRecipes, loading = false,
-  promptLanguage = "zh", onPromptLanguageChange }) {
+  promptLanguage = "zh", onPromptLanguageChange, onOpenAIConfig }) {
   const { t } = useI18n();
   const hasLive = jobs.some((j) => ["queued", "running"].includes(j.status));
   const selectedLoraList = [...loras.entries()]
@@ -926,6 +926,8 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
         set({ prompt: value });
         toast(t("已用 AI 结果替换当前提示词。"), "success", 3600);
       }}
+      aiReady={Boolean(settings?.ai_base_url && settings?.ai_model)}
+      onOpenAIConfig={onOpenAIConfig}
     />
     </Suspense>
     )}

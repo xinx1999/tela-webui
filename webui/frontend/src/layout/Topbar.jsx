@@ -4,7 +4,7 @@ import { useI18n } from "../i18n/i18n.jsx";
 
 export function Topbar({
   system, models, view = "create", onNavigate, jobCount = 0,
-  onRefresh, onOpenSettings, onUpgrade, onOpenAIConfig, onCleanupUploads, onFreeVram, settings,
+  onRefresh, onOpenSettings, onUpgrade, onOpenAIConfig, onOpenPromptSkills, onCleanupUploads, onFreeVram, settings,
   updateAvailable = false, loading = false, renderPayload = null,
 }) {
   const { lang, setLang, t } = useI18n();
@@ -270,6 +270,10 @@ export function Topbar({
                   {aiReady ? <span className="menu-badge ok">{t("已配置")}</span> : null}
                 </strong>
                 <small>{t("配置提示词助手使用的模型")}</small>
+              </button>
+              <button type="button" role="menuitem" onClick={() => runAction(onOpenPromptSkills)}>
+                <strong>{t("提示词技能（Skill）")}</strong>
+                <small>{t("在线编辑或添加自定义提示词规则")}</small>
               </button>
               <button type="button" role="menuitem" onClick={() => runAction(onCleanupUploads)}>
                 <strong>{t("清理素材缓存")}</strong>

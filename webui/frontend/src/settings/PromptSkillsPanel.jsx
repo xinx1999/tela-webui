@@ -42,6 +42,7 @@ function toDraft(skill) {
     layer: skill.layer,
     priority: Number(skill.priority ?? 50),
     enabled: skill.enabled !== false,
+    auto_apply: skill.auto_apply !== false,
     modes: (skill.modes || []).join(", "),
     workflows: (skill.workflows || []).join(", "),
     languages: (skill.languages || []).join(", "),
@@ -61,6 +62,7 @@ function newDraft() {
     layer: "task",
     priority: 85,
     enabled: true,
+    auto_apply: true,
     modes: "",
     workflows: "",
     languages: "",
@@ -79,6 +81,12 @@ export function PromptSkillsPanel({ onChanged }) {
   const [selectedId, setSelectedId] = useState(null);
   const [draft, setDraft] = useState(null);
   const [error, setError] = useState("");
+  const [importOpen, setImportOpen] = useState(false);
+  const [importSource, setImportSource] = useState("");
+  const [importId, setImportId] = useState("");
+  const [importAutoApply, setImportAutoApply] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [importWarnings, setImportWarnings] = useState([]);
 
   const load = async (keepSelection = true, checkVersion = false) => {
     setLoading(true);
@@ -146,6 +154,7 @@ export function PromptSkillsPanel({ onChanged }) {
         layer: draft.layer,
         priority: Number(draft.priority),
         enabled: Boolean(draft.enabled),
+        auto_apply: Boolean(draft.auto_apply),
         modes: parseList(draft.modes),
         workflows: parseList(draft.workflows),
         languages: parseList(draft.languages),
@@ -167,6 +176,41 @@ export function PromptSkillsPanel({ onChanged }) {
       toast(requestError.message, "error", 7000);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const importSkill = async () => {
+    const source = importSource.trim();
+    if (!source) {
+      setError("请填写 GitHub 链接或粘贴 SKILL.md 原文。");
+      return;
+    }
+    setImporting(true);
+    setError("");
+    setImportWarnings([]);
+    try {
+      const data = await postJson("/api/prompt/skills/import", {
+        source,
+        auto_apply: importAutoApply,
+        ...(importId.trim() ? { id: importId.trim() } : {}),
+      });
+      const next = data.skills || [];
+      setSkills(next);
+      setSelectedId(data.skill.id);
+      const imported = next.find((item) => item.id === data.skill.id);
+      if (imported) setDraft(toDraft(imported));
+      setImportWarnings(data.warnings || []);
+      setImportSource("");
+      setImportId("");
+      setImportAutoApply(false);
+      setImportOpen(false);
+      toast(`已导入技能「${data.skill.name}」并生效。`, "success", 4200);
+      onChanged?.(next);
+    } catch (requestError) {
+      setError(requestError.message);
+      toast(requestError.message, "error", 7000);
+    } finally {
+      setImporting(false);
     }
   };
 
@@ -245,6 +289,18 @@ export function PromptSkillsPanel({ onChanged }) {
           </button>
           <button
             type="button"
+            className="mini-button"
+            onClick={() => {
+              setImportOpen((value) => !value);
+              setError("");
+              setImportWarnings([]);
+            }}
+            disabled={saving || importing}
+          >
+            {importOpen ? "收起导入" : "从 GitHub 导入"}
+          </button>
+          <button
+            type="button"
             className="mini-button accent-outline"
             onClick={() => {
               setSelectedId("__new__");
@@ -257,6 +313,52 @@ export function PromptSkillsPanel({ onChanged }) {
           </button>
         </div>
       </div>
+
+      {importOpen ? (
+        <div className="prompt-skills-import">
+          <label>
+            <span>GitHub 链接或 SKILL.md 原文</span>
+            <textarea
+              value={importSource}
+              onChange={(event) => setImportSource(event.target.value)}
+              placeholder="https://github.com/owner/repo（自动定位 SKILL.md），或直接粘贴 SKILL.md 全文"
+              rows={5}
+              disabled={importing}
+            />
+          </label>
+          <label>
+            <span>技能 ID（可选，留空自动从 name 生成）</span>
+            <input
+              type="text"
+              value={importId}
+              onChange={(event) => setImportId(event.target.value)}
+              placeholder="custom.my-skill"
+              disabled={importing}
+            />
+          </label>
+          <label className="prompt-skills-enabled">
+            <input
+              type="checkbox"
+              checked={importAutoApply}
+              onChange={(event) => setImportAutoApply(event.target.checked)}
+              disabled={importing}
+            />
+            导入后自动参与匹配（默认关闭，需在 AI 提示词助手中勾选才使用）
+          </label>
+          <div className="prompt-skills-import-actions">
+            <small>自动定位 SKILL.md、补齐本项目 frontmatter，并保存为可编辑的用户技能。</small>
+            <button type="button" className="mini-button accent-button" onClick={importSkill} disabled={importing}>
+              {importing ? "导入中…" : "导入并生效"}
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {importWarnings.length ? (
+        <div className="prompt-skills-import-warnings">
+          {importWarnings.map((warning) => <div key={warning}>{warning}</div>)}
+        </div>
+      ) : null}
 
       <div className="prompt-skills-grid">
         <div className="prompt-skills-list">
@@ -472,6 +574,14 @@ export function PromptSkillsPanel({ onChanged }) {
                     onChange={(event) => update("enabled", event.target.checked)}
                   />
                   启用
+                </label>
+                <label className="prompt-skills-enabled">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(draft.auto_apply)}
+                    onChange={(event) => update("auto_apply", event.target.checked)}
+                  />
+                  自动匹配
                 </label>
                 <span className="prompt-skills-spacer" />
                 {selectedSkill?.source === "user" ? (

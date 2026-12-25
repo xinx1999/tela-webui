@@ -147,6 +147,7 @@ from webui.workspaces.ai_prompts import (
 )
 from webui.workspaces.prompt_skills import PromptContext, REGISTRY, USER_SKILLS_DIR
 from webui.workspaces.brief_composer import brief_options, compose_brief
+from webui.workspaces.skill_import import import_skill
 from webui.engine.llm_vram import (
     auto_unload_local_llms,
     status_local_llms,
@@ -3099,6 +3100,18 @@ class App:
     def reload_prompt_skills(self) -> dict[str, Any]:
         REGISTRY.refresh(force=True)
         return self.prompt_skills()
+
+    def import_prompt_skill(self, payload: dict[str, Any]) -> dict[str, Any]:
+        result = import_skill(
+            str(payload.get("source") or ""),
+            registry=REGISTRY,
+            id_override=str(payload.get("id") or ""),
+            layer=str(payload.get("layer") or ""),
+            priority=payload.get("priority"),
+            when_all=payload.get("when_all"),
+            auto_apply=payload.get("auto_apply"),
+        )
+        return {"ok": True, **result, **self.prompt_skills()}
 
     def brief_options(self) -> dict[str, Any]:
         return brief_options()

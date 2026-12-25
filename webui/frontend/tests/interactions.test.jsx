@@ -10,6 +10,7 @@ vi.mock("../src/shared/api.js", async (importOriginal) => {
 import { api, postJson, toast } from "../src/shared/api.js";
 import { buildRenderPayload, validateCreative } from "../src/shared/appPayload.js";
 import { CreatorStepReview } from "../src/creator/CreatorStepReview.jsx";
+import { PromptAssistant } from "../src/creator/PromptAssistant.jsx";
 import { DramaStudio } from "../src/drama/DramaStudio.jsx";
 import { useCreatorUploads } from "../src/creator/creatorUploads.js";
 
@@ -602,5 +603,231 @@ describe("appPayload", () => {
       ...base,
       creative: { ...base.creative, storyboardEnabled: true, storyboard: [{ prompt: "a", seconds: 500 }] },
     })).toThrow("故事板总帧数过大，请控制在 5000 帧以内。");
+  });
+});
+
+describe("AI 提示词助手的技能下拉框", () => {
+  const SKILLS = [
+    { id: "base.role", name: "角色与输出格式", enabled: true },
+    { id: "constraint.timeline", name: "时间轴写法", enabled: true },
+    { id: "schema.h3-edit", name: "局部重绘约束", enabled: false },
+  ];
+
+  function stubAssistantFetch() {
+    const assistant = vi.fn(async (_url, _options) => ({
+      ok: true,
+      json: async () => ({ prompt: "雨夜霓虹街头，女孩撑伞回头", skills: ["base.role"], skill_version: "1.0" }),
+    }));
+    vi.stubGlobal("fetch", vi.fn(async (url, options) => {
+      if (url === "/api/prompt/skills") {
+        return { ok: true, json: async () => ({ skills: SKILLS, skill_version: "1.0" }) };
+      }
+      if (url === "/api/prompt/assistant") return assistant(url, options);
+      return { ok: false, status: 404, json: async () => ({}) };
+    }));
+    return assistant;
+  }
+
+  it("下拉框支持搜索、多选与清空，并把所选技能发往后端", async () => {
+    const assistant = stubAssistantFetch();
+    const onApply = vi.fn();
+    const view = render(
+      <PromptAssistant open onClose={vi.fn()} currentPrompt="" workflow="text" onApply={onApply} />,
+    );
+    const trigger = view.getByRole("combobox", { name: "指定提示词技能" });
+    expect(trigger.textContent).toContain("按工作流自动匹配");
+
+    fireEvent.click(trigger);
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    expect(view.getByRole("dialog", { name: "选择提示词技能" })).toBeTruthy();
+    expect(view.getByLabelText("搜索提示词技能")).toBeTruthy();
+    await waitFor(() => expect(view.getByRole("checkbox", { name: /时间轴写法/ })).toBeTruthy());
+
+    fireEvent.change(view.getByLabelText("搜索提示词技能"), { target: { value: "timeline" } });
+    expect(view.queryByText("角色与输出格式")).toBeNull();
+    fireEvent.click(view.getByRole("checkbox", { name: /时间轴写法/ }));
+    fireEvent.change(view.getByLabelText("搜索提示词技能"), { target: { value: "角色" } });
+    fireEvent.click(view.getByRole("checkbox", { name: /角色与输出格式/ }));
+    expect(trigger.textContent).toContain("已选 2 项");
+
+    fireEvent.change(view.getByPlaceholderText("例如：雨夜霓虹街头，女孩撑着透明伞回头看向镜头，慢动作，电影感…"), {
+      target: { value: "雨夜街头" },
+    });
+    fireEvent.click(view.getByRole("button", { name: "生成提示词" }));
+    await waitFor(() => expect(assistant).toHaveBeenCalled());
+    expect(JSON.parse(assistant.mock.calls[0][1].body).skill_ids).toEqual(["constraint.timeline", "base.role"]);
+
+    fireEvent.click(trigger);
+    fireEvent.click(view.getByRole("button", { name: "清空选择" }));
+    expect(trigger.textContent).toContain("按工作流自动匹配");
+  });
+
+  it("优化结果与原提示词并排对照、自动滚入视野，主操作固定在底部", async () => {
+    stubAssistantFetch();
+    const scrollIntoView = vi.fn();
+    const hadScrollIntoView = Object.prototype.hasOwnProperty.call(Element.prototype, "scrollIntoView");
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrollIntoView;
+    try {
+      const view = render(
+        <PromptAssistant open onClose={vi.fn()} currentPrompt="雨夜街头，女孩撑伞" workflow="text" />,
+      );
+      const body = view.container.querySelector(".prompt-ai-body");
+      const foot = view.container.querySelector(".prompt-ai-foot");
+      expect(foot.querySelector(".prompt-ai-run")).toBeTruthy();
+      expect(body.querySelector(".prompt-ai-run")).toBeNull();
+
+      fireEvent.click(view.getByRole("button", { name: "开始优化" }));
+      await waitFor(() => expect(view.container.querySelector(".prompt-ai-compare.has-result")).toBeTruthy());
+      const compare = view.container.querySelector(".prompt-ai-compare.has-result");
+      expect(compare.querySelector(".prompt-ai-current pre").textContent).toContain("雨夜街头");
+      expect(compare.querySelector(".prompt-ai-result textarea").value).toContain("雨夜霓虹街头");
+      expect(scrollIntoView).toHaveBeenCalled();
+    } finally {
+      if (hadScrollIntoView) Element.prototype.scrollIntoView = original;
+      else delete Element.prototype.scrollIntoView;
+    }
+  });
+
+  it("下拉框宽度对齐触发器，靠近底部时仍向下展开", async () => {
+    stubAssistantFetch();
+    const view = render(<PromptAssistant open onClose={vi.fn()} currentPrompt="" workflow="text" />);
+    const trigger = view.getByRole("combobox", { name: "指定提示词技能" });
+    trigger.getBoundingClientRect = () => ({ top: 520, bottom: 554, left: 40, right: 920, width: 880, height: 34 });
+    const originalHeight = window.innerHeight;
+    Object.defineProperty(window, "innerHeight", { value: 1200, configurable: true });
+    try {
+      fireEvent.click(trigger);
+      const menu = view.getByRole("dialog", { name: "选择提示词技能" });
+      expect(menu.style.width).toBe("880px");
+      expect(menu.style.left).toBe("40px");
+      expect(menu.style.transform).toBe("");
+      expect(menu.style.top).toBe("560px");
+    } finally {
+      Object.defineProperty(window, "innerHeight", { value: originalHeight, configurable: true });
+    }
+  });
+
+  it("Escape 仅关闭技能下拉框，不关闭助手弹窗", async () => {
+    stubAssistantFetch();
+    const onClose = vi.fn();
+    const view = render(<PromptAssistant open onClose={onClose} currentPrompt="" workflow="text" />);
+    const trigger = view.getByRole("combobox", { name: "指定提示词技能" });
+    fireEvent.click(trigger);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("区分只读原文与可编辑结果，提供复制入口", async () => {
+    stubAssistantFetch();
+    const view = render(
+      <PromptAssistant open onClose={vi.fn()} currentPrompt="雨夜街头，女孩撑伞" workflow="text" />,
+    );
+    fireEvent.click(view.getByRole("button", { name: "开始优化" }));
+    await waitFor(() => expect(view.container.querySelector(".prompt-ai-compare.has-result")).toBeTruthy());
+    const compare = view.container.querySelector(".prompt-ai-compare.has-result");
+    expect(compare.querySelector(".prompt-ai-current .prompt-ai-tag.is-readonly").textContent).toBe("只读原文");
+    expect(compare.querySelector(".prompt-ai-result .prompt-ai-tag").textContent).toBe("可编辑");
+    expect(view.getByRole("button", { name: "复制" })).toBeTruthy();
+    expect(view.getByRole("textbox", { name: "AI 结果，可编辑" })).toBeTruthy();
+  });
+
+  it("加载态显示等待秒数，可随时取消在途请求", async () => {
+    const pendingFetch = vi.fn((_url, options) => new Promise((resolve, reject) => {
+      options.signal.addEventListener("abort", () => {
+        const error = new Error("aborted");
+        error.name = "AbortError";
+        reject(error);
+      });
+    }));
+    vi.stubGlobal("fetch", vi.fn(async (url, options) => {
+      if (url === "/api/prompt/skills") {
+        return { ok: true, json: async () => ({ skills: SKILLS, skill_version: "1.0" }) };
+      }
+      return pendingFetch(url, options);
+    }));
+    const onApply = vi.fn();
+    const view = render(
+      <PromptAssistant open onClose={vi.fn()} currentPrompt="雨夜街头，女孩撑伞" workflow="text" onApply={onApply} />,
+    );
+    fireEvent.click(view.getByRole("button", { name: "开始优化" }));
+    expect(view.getByRole("status").textContent).toContain("已等待 0 秒");
+    expect(view.getByRole("button", { name: "取消请求" })).toBeTruthy();
+
+    fireEvent.click(view.getByRole("button", { name: "取消请求" }));
+    expect(view.queryByRole("status")).toBeNull();
+    expect(view.getByRole("button", { name: "开始优化" })).toBeTruthy();
+    expect(view.container.querySelector(".prompt-ai-error")).toBeNull();
+    expect(onApply).not.toHaveBeenCalled();
+  });
+
+  it("未配置 AI 模型时显示状态并引导去配置，不发起请求", async () => {
+    const assistant = stubAssistantFetch();
+    const onClose = vi.fn();
+    const onOpenAIConfig = vi.fn();
+    const view = render(
+      <PromptAssistant
+        open onClose={onClose} currentPrompt="雨夜街头" workflow="text"
+        aiReady={false} onOpenAIConfig={onOpenAIConfig}
+      />,
+    );
+    expect(view.getByRole("button", { name: "未配置模型 · 去配置" })).toBeTruthy();
+    expect(view.getByRole("button", { name: "去配置 AI 模型" })).toBeTruthy();
+    fireEvent.click(view.getByRole("button", { name: "去配置 AI 模型" }));
+    expect(onClose).toHaveBeenCalled();
+    expect(onOpenAIConfig).toHaveBeenCalled();
+    expect(assistant).not.toHaveBeenCalled();
+  });
+
+  it("打开时聚焦弹框内元素，Tab 在弹框内循环", async () => {
+    stubAssistantFetch();
+    const view = render(<PromptAssistant open onClose={vi.fn()} currentPrompt="" workflow="text" />);
+    const card = view.container.querySelector(".prompt-ai-card");
+    await waitFor(() => expect(card.contains(document.activeElement)).toBe(true));
+    const selector = "button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled)";
+    const items = [...card.querySelectorAll(selector)];
+    items[items.length - 1].focus();
+    fireEvent.keyDown(window, { key: "Tab" });
+    expect(document.activeElement).toBe(items[0]);
+  });
+
+  it("技能下拉按前缀分组，示例默认只露 3 条并可换一批", async () => {
+    stubAssistantFetch();
+    const view = render(<PromptAssistant open onClose={vi.fn()} currentPrompt="" workflow="text" />);
+    expect(view.getByRole("combobox", { name: "指定提示词技能" })).toBeTruthy();
+    fireEvent.click(view.getByRole("combobox", { name: "指定提示词技能" }));
+    await waitFor(() => expect(document.querySelector(".prompt-ai-skills-group")).toBeTruthy());
+    expect([...document.querySelectorAll(".prompt-ai-skills-group")].map((el) => el.textContent))
+      .toEqual(expect.arrayContaining(["基础base", "约束constraint", "结构schema"]));
+    fireEvent.keyDown(document, { key: "Escape" });
+
+    const examples = view.container.querySelector(".prompt-ai-examples");
+    expect(examples.querySelectorAll("button:not(.prompt-ai-examples-more)").length).toBe(3);
+    const first = examples.querySelector("button").textContent;
+    fireEvent.click(view.getByRole("button", { name: "换一批" }));
+    expect(examples.querySelector("button").textContent).not.toBe(first);
+  });
+
+  it("优化结果带差异高亮、操作行跨两栏；一句话生成也切换为等高双栏", async () => {
+    stubAssistantFetch();
+    const view = render(
+      <PromptAssistant open onClose={vi.fn()} currentPrompt="雨夜街头，女孩撑伞，慢镜头" workflow="text" />,
+    );
+    fireEvent.click(view.getByRole("button", { name: "开始优化" }));
+    await waitFor(() => expect(view.container.querySelector(".prompt-ai-compare.has-result")).toBeTruthy());
+    expect(view.container.querySelector(".prompt-ai-current .prompt-ai-diff-del")).toBeTruthy();
+    expect(view.container.querySelector(".prompt-ai-diff-summary mark")).toBeTruthy();
+    expect(view.container.querySelector(".prompt-ai-compare-actions .prompt-ai-result-actions")).toBeTruthy();
+
+    fireEvent.click(view.getByRole("tab", { name: "一句话生成" }));
+    fireEvent.change(view.getByPlaceholderText("例如：雨夜霓虹街头，女孩撑着透明伞回头看向镜头，慢动作，电影感…"), {
+      target: { value: "清晨厨房，手冲咖啡" },
+    });
+    fireEvent.click(view.getByRole("button", { name: "生成提示词" }));
+    await waitFor(() => expect(view.container.querySelector(".prompt-ai-compare.has-result")).toBeTruthy());
+    const compare = view.container.querySelector(".prompt-ai-compare.has-result");
+    expect(compare.querySelectorAll("textarea").length).toBe(2);
+    expect(compare.querySelector(".prompt-ai-compare-actions")).toBeTruthy();
   });
 });

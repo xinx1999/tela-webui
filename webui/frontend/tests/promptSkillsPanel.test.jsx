@@ -71,4 +71,50 @@ describe("提示词技能面板的守卫约束与 issue 文案编辑", () => {
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("不是有效的 JSON"));
     expect(postJson).not.toHaveBeenCalled();
   });
+
+  it("从 GitHub 导入技能时提交链接并展示转换提示", async () => {
+    const imported = { ...SKILLS[0], id: "custom.camera", name: "镜头规则", source: "user" };
+    api.mockResolvedValue({ skills: SKILLS, skill_version: "skills-1" });
+    postJson.mockResolvedValue({
+      skills: [imported],
+      skill: imported,
+      warnings: ["已自动补齐本项目所需的 frontmatter 字段。"],
+    });
+    const { container } = render(<PromptSkillsPanel />);
+    await waitFor(() => expect(container.querySelector(".prompt-skills-select")).toBeTruthy());
+
+    fireEvent.click(screen.getByRole("button", { name: "从 GitHub 导入" }));
+    fireEvent.change(screen.getByPlaceholderText(/github.com\/owner\/repo/), {
+      target: { value: "https://github.com/owner/repo/blob/main/SKILL.md" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("custom.my-skill"), {
+      target: { value: "custom.camera" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "导入并生效" }));
+
+    await waitFor(() => expect(postJson).toHaveBeenCalledWith(
+      "/api/prompt/skills/import",
+      { source: "https://github.com/owner/repo/blob/main/SKILL.md", id: "custom.camera", auto_apply: false }
+    ));
+    await waitFor(() => expect(screen.getByText("已自动补齐本项目所需的 frontmatter 字段。")).toBeTruthy());
+    expect(screen.getAllByText("镜头规则").length).toBeGreaterThan(0);
+  });
+
+  it("编辑用户技能时可切换自动匹配开关并随保存提交", async () => {
+    const userSkill = { ...SKILLS[0], id: "custom.opt-in", name: "手动技能", source: "user", auto_apply: false };
+    api.mockResolvedValue({ skills: [userSkill], skill_version: "skills-2" });
+    postJson.mockResolvedValue({ skills: [{ ...userSkill, auto_apply: true }] });
+    const { container } = render(<PromptSkillsPanel />);
+    await waitFor(() => expect(container.querySelector(".prompt-skills-select")).toBeTruthy());
+    fireEvent.click(container.querySelector(".prompt-skills-select"));
+
+    const autoBox = screen.getByLabelText("自动匹配");
+    expect(autoBox.checked).toBe(false);
+    fireEvent.click(autoBox);
+    fireEvent.click(screen.getByRole("button", { name: "保存技能" }));
+    await waitFor(() => expect(postJson).toHaveBeenCalledWith(
+      "/api/prompt/skills/save",
+      expect.objectContaining({ id: "custom.opt-in", auto_apply: true })
+    ));
+  });
 });

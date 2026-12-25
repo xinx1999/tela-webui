@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { api, formatBytes, postJson, toast } from "../shared/api.js";
 import { Select } from "../ui/Select.jsx";
-import { PromptSkillsPanel } from "./PromptSkillsPanel.jsx";
 
 const DEFAULT_BASE_URL = "http://127.0.0.1:3425/v1";
 const DEFAULT_MODEL = "opencode-zen-free/deepseek-v4.1-flash-free";
@@ -41,7 +40,6 @@ export function AIConfigModal({ settings, onClose, onSaved }) {
   const [vramLoading, setVramLoading] = useState(false);
   const [vramUnloading, setVramUnloading] = useState(false);
   const [vramMessage, setVramMessage] = useState(null);
-  const [skillsOpen, setSkillsOpen] = useState(false);
 
   const loadedCount = Number(vramInfo?.loaded_count || 0);
 
@@ -445,22 +443,6 @@ export function AIConfigModal({ settings, onClose, onSaved }) {
                   {vramUnloading ? "释放中…" : "释放本地 LLM 显存"}
                 </button>
               </div>
-            </div>
-
-            <div className="prompt-skills-section">
-              <button
-                type="button"
-                className="prompt-skills-section-toggle"
-                onClick={() => setSkillsOpen((value) => !value)}
-                aria-expanded={skillsOpen}
-              >
-                <span>
-                  <strong>提示词技能（Skill）</strong>
-                  <small>在线编辑/保存系统提示词规则，支持自定义与覆盖内置技能</small>
-                </span>
-                <i>{skillsOpen ? "收起" : "展开管理"}</i>
-              </button>
-              {skillsOpen ? <PromptSkillsPanel /> : null}
             </div>
 
             <div className="ai-endpoint-preview">

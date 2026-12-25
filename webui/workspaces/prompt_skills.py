@@ -502,6 +502,7 @@ class Skill:
     priority: int
     body: str
     enabled: bool = True
+    auto_apply: bool = True
     modes: tuple[str, ...] = ()
     workflows: tuple[str, ...] = ()
     languages: tuple[str, ...] = ()
@@ -535,6 +536,7 @@ class Skill:
             "layer": self.layer,
             "priority": self.priority,
             "enabled": self.enabled,
+            "auto_apply": self.auto_apply,
             "modes": list(self.modes),
             "workflows": list(self.workflows),
             "languages": list(self.languages),
@@ -658,6 +660,9 @@ def build_skill(meta: dict[str, Any], body: str, *, source: str, path: str = "")
     enabled = meta.get("enabled", True)
     if not isinstance(enabled, bool):
         raise ApiError("技能 enabled 必须是布尔值。")
+    auto_apply = meta.get("auto_apply", True)
+    if not isinstance(auto_apply, bool):
+        raise ApiError("技能 auto_apply 必须是布尔值。")
     return Skill(
         id=skill_id,
         name=str(meta.get("name") or skill_id).strip(),
@@ -666,6 +671,7 @@ def build_skill(meta: dict[str, Any], body: str, *, source: str, path: str = "")
         priority=priority,
         body=body,
         enabled=enabled,
+        auto_apply=auto_apply,
         constraints=constraints,
         issue_messages=issue_messages,
         source=source,
@@ -691,6 +697,8 @@ def dump_skill_doc(skill: Skill) -> str:
         ("priority", skill.priority),
         ("enabled", skill.enabled),
     ]
+    if not skill.auto_apply:
+        meta.append(("auto_apply", False))
     for key in APPLIES_LIST_KEYS:
         values = getattr(skill, key)
         if values:
@@ -871,7 +879,7 @@ class SkillRegistry:
         else:
             selected = [
                 skill for skill in all_skills
-                if skill.enabled and skill.matches(ctx)
+                if skill.enabled and skill.auto_apply and skill.matches(ctx)
             ]
         if layer:
             selected = [skill for skill in selected if skill.layer == layer]
@@ -920,6 +928,7 @@ class SkillRegistry:
             "layer": str(payload.get("layer") or base_dict.get("layer") or "task").strip(),
             "priority": payload.get("priority", base_dict.get("priority", 50)),
             "enabled": payload.get("enabled", base_dict.get("enabled", True)),
+            "auto_apply": payload.get("auto_apply", base_dict.get("auto_apply", True)),
             "modes": payload.get("modes", base_dict.get("modes", [])),
             "workflows": payload.get("workflows", base_dict.get("workflows", [])),
             "languages": payload.get("languages", base_dict.get("languages", [])),

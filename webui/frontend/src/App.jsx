@@ -26,6 +26,7 @@ const DramaStudio = lazy(() => loadDramaStudio().then((module) => ({ default: mo
 const CanvasPage = lazy(() => loadCanvasPage().then((module) => ({ default: module.CanvasPage })));
 const SettingsModal = lazy(() => import("./settings/SettingsModal.jsx").then((module) => ({ default: module.SettingsModal })));
 const AIConfigModal = lazy(() => import("./settings/AIConfigModal.jsx").then((module) => ({ default: module.AIConfigModal })));
+const PromptSkillsModal = lazy(() => import("./settings/PromptSkillsModal.jsx").then((module) => ({ default: module.PromptSkillsModal })));
 const EngineUpgradeModal = lazy(() => import("./models/EngineUpgradeModal.jsx").then((module) => ({ default: module.EngineUpgradeModal })));
 const RefModManager = lazy(() => import("./models/RefModManager.jsx").then((module) => ({ default: module.RefModManager })));
 const ModelDownloadModal = lazy(() => import("./models/ModelDownloadModal.jsx").then((module) => ({ default: module.ModelDownloadModal })));
@@ -158,6 +159,7 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [modelsModalOpen, setModelsModalOpen] = useState(false);
   const [aiConfigOpen, setAiConfigOpen] = useState(false);
+  const [promptSkillsOpen, setPromptSkillsOpen] = useState(false);
   const [refModManagerOpen, setRefModManagerOpen] = useState(false);
   const [step, setStep] = useState(1);
   const [view, setView] = useState("create");
@@ -1159,7 +1161,7 @@ export default function App() {
       <Topbar system={system} models={models} settings={settings} view={view} onNavigate={navigate} jobCount={jobTotal}
         renderPayload={hardwarePayload}
         onRefresh={() => refresh(true)} onOpenSettings={() => setSettingsOpen(true)}
-        onOpenAIConfig={() => setAiConfigOpen(true)} onCleanupUploads={cleanupUploads}
+        onOpenAIConfig={() => setAiConfigOpen(true)} onOpenPromptSkills={() => setPromptSkillsOpen(true)} onCleanupUploads={cleanupUploads}
         onFreeVram={freeVram}
         onUpgrade={() => { setUpgradeInfo(null); setUpgradeOpen(true); }}
         updateAvailable={Boolean(upgradeInfo?.update_available)} loading={loading} />
@@ -1287,6 +1289,7 @@ export default function App() {
               loading={loading}
               promptLanguage={promptLanguage}
               onPromptLanguageChange={changePromptLanguage}
+              onOpenAIConfig={() => setAiConfigOpen(true)}
               step={step} setStep={setStep} />
             <OutputPanel selectedJobId={selectedJobId} setSelectedJobId={selectJob}
               logs={logs} logRef={logRef} onLogScroll={onLogScroll} stickLogsToBottom={stickLogsToBottom}
@@ -1324,6 +1327,11 @@ export default function App() {
             setAiConfigOpen(false);
           }}
         />
+        </Suspense>
+      )}
+      {promptSkillsOpen && (
+        <Suspense fallback={<ModalLoading label="正在加载提示词技能…" />}>
+        <PromptSkillsModal onClose={() => setPromptSkillsOpen(false)} />
         </Suspense>
       )}
       {refModManagerOpen && (
