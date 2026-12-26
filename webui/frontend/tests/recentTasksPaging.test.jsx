@@ -58,14 +58,14 @@ describe("RecentTasksPanel load more", () => {
 
   it("points to the library when the server only returns the latest 200 tasks", () => {
     const onNavigate = vi.fn();
-    let now = 1000000;
-    vi.spyOn(Date, "now").mockImplementation(() => (now += 200));
     render(
-      <RecentTasksPanel jobs={makeJobs(200)} total={260} onNavigate={onNavigate} />,
+      <RecentTasksPanel
+        jobs={makeJobs(200)}
+        total={260}
+        selectedJobId="job-200"
+        onNavigate={onNavigate}
+      />,
     );
-    for (let i = 0; i < 19; i += 1) {
-      fireEvent.click(screen.getByRole("button", { name: /加载更多/ }));
-    }
     const allButton = screen.getByRole("button", { name: /仅显示最近 200 条，查看全部/ });
     fireEvent.click(allButton);
     expect(onNavigate).toHaveBeenCalledWith("library");
