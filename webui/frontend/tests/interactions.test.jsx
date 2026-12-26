@@ -617,6 +617,114 @@ describe("DramaStudio", () => {
     expect(await screen.findByText("镜头 1")).toBeTruthy();
   });
 
+  it("AI 扩写本集读取系列规划与承接状态，确认预览后才写入当前集", async () => {
+    const characters = [{ id: "character-plan", name: "沈砚" }];
+    const scenes = [{ id: "scene-plan", name: "长安御街" }];
+    const seriesPlan = {
+      ...SERIES,
+      id: "series-plan",
+      title: "长安夜行",
+      name: "长安夜行",
+      logline: "女捕快追查密室案",
+      genre: "古装权谋",
+      style: "国漫 3D",
+      aspect: "9:16",
+      shots_per_episode: 6,
+      characters,
+      scenes,
+      episodes: [
+        { number: 1, title: "雨夜密令", synopsis: "收到密令", hook: "密令落款是她自己" },
+        { number: 2, title: "旧案重启", synopsis: "重查十年前旧案", hook: "证人称凶手早已死去" },
+      ],
+    };
+    const firstEpisode = {
+      ...PROJECT,
+      id: "project-plan-1",
+      series_id: seriesPlan.id,
+      title: "长安夜行·第一集",
+      characters,
+      scenes,
+      shots: [{ id: "shot-first", prompt: "第一集镜头。", seconds: 5 }],
+    };
+    const secondEpisode = {
+      ...PROJECT,
+      id: "project-plan-2",
+      series_id: seriesPlan.id,
+      title: "长安夜行·第二集",
+      script: "【第2集】\n\n剧情梗概：重查十年前旧案。",
+      state_carry: "沈砚左肩有伤，不能提重物。",
+      characters,
+      scenes,
+      shots: [],
+    };
+    let expandPayload = null;
+    mockDramaApi({
+      api: (path, options) => {
+        if (path === "/api/drama/projects") {
+          return Promise.resolve({ projects: [firstEpisode, secondEpisode] });
+        }
+        if (path === "/api/drama/series") {
+          return Promise.resolve({ series: [seriesPlan] });
+        }
+        if (path === "/api/drama/projects/project-plan-2" && !options?.method) {
+          return Promise.resolve(secondEpisode);
+        }
+        return undefined;
+      },
+      postJson: (path, payload) => {
+        if (path === "/api/drama/ai-episode") {
+          expandPayload = payload;
+          return Promise.resolve({
+            episode_number: 2,
+            title: "旧案重启",
+            script: "第二集，沈砚带伤重查旧案。",
+            shots: [{
+              prompt: "沈砚在御街翻看旧案卷宗。",
+              seconds: 5,
+              character_ids: ["character-plan"],
+              scene_id: "scene-plan",
+            }],
+            model: "episode-model",
+          });
+        }
+        if (path === "/api/drama/projects/project-plan-2") {
+          return Promise.resolve({ ...secondEpisode, ...payload });
+        }
+        return undefined;
+      },
+    });
+    render(
+      <DramaStudio
+        settings={{}}
+        initialTarget={{ projectId: "project-plan-2", token: "open-episode-2" }}
+      />
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: /^剧本/ }));
+    const expandButton = await screen.findByRole("button", { name: "AI 扩写本集" });
+    await waitFor(() => expect(expandButton.disabled).toBe(false));
+    fireEvent.click(expandButton);
+
+    expect(await screen.findByRole("region", { name: "AI 本集扩写预览" })).toBeTruthy();
+    expect(expandPayload).toEqual({
+      series_id: "series-plan",
+      episode_number: 2,
+      shot_count: 6,
+      state_carry: "沈砚左肩有伤，不能提重物。",
+      script: "【第2集】\n\n剧情梗概：重查十年前旧案。",
+    });
+    expect(screen.getByText("第二集，沈砚带伤重查旧案。")).toBeTruthy();
+    expect(screen.getByText("沈砚在御街翻看旧案卷宗。")).toBeTruthy();
+    expect(postJson).not.toHaveBeenCalledWith(
+      "/api/drama/projects/project-plan-2",
+      expect.objectContaining({ script: "第二集，沈砚带伤重查旧案。" })
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "确认应用到本集" }));
+    expect(await screen.findByText("镜头 1")).toBeTruthy();
+    expect(screen.getByText("沈砚在御街翻看旧案卷宗。")).toBeTruthy();
+  });
+
   it("AI 多集起稿中途失败会回滚已创建的分集和系列", async () => {
     const draft = {
       title: "雨夜回滚",

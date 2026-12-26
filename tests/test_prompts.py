@@ -1314,6 +1314,80 @@ class AiStoryboardTests(unittest.TestCase):
         self.assertEqual(result["draft"]["aspect"], "9:16")
         self.assertEqual(len(result["draft"]["shots"]), 1)
 
+    def test_ai_drama_episode_expands_from_series_plan_with_continuity(self) -> None:
+        from webui.server import App
+        from webui.workspaces.drama import DramaSeriesStore
+        try:
+            from webui.support import MemorySettings
+        except ImportError:
+            from support import MemorySettings
+
+        with tempfile.TemporaryDirectory() as temporary:
+            app = App.__new__(App)
+            app.settings = MemorySettings({"ai_model": "episode-model"})
+            app.drama_series = DramaSeriesStore(Path(temporary) / "series")
+            series = app.drama_series.create({
+                "title": "长安夜行",
+                "logline": "女捕快追查密室案",
+                "genre": "古装权谋",
+                "style": "国漫 3D",
+                "aspect": "9:16",
+                "shots_per_episode": 4,
+                "state_carry": "沈砚左肩有伤",
+                "characters": [{"name": "沈砚", "description": "女捕快"}],
+                "scenes": [{"name": "长安御街"}],
+                "episodes": [
+                    {
+                        "number": 1,
+                        "title": "雨夜密令",
+                        "synopsis": "收到密令",
+                        "hook": "密令落款竟是她自己",
+                    },
+                    {
+                        "number": 2,
+                        "title": "旧案重启",
+                        "synopsis": "重查十年前旧案",
+                        "hook": "证人称凶手早已死去",
+                    },
+                ],
+            })
+            content = (
+                '{"script":"第二集，沈砚带伤重查旧案。",'
+                '"shots":[{"prompt":"沈砚在御街翻看旧案卷宗","characters":["沈砚"],'
+                '"scene":"长安御街","seconds":4}]}'
+            )
+            with patch(
+                "webui.server.call_ai_chat",
+                return_value=(content, {"total_tokens": 64}, "stop"),
+            ) as chat:
+                result = app.ai_drama_episode({
+                    "series_id": series["id"],
+                    "episode_number": 2,
+                    "shot_count": 4,
+                    "state_carry": "沈砚左肩有伤，不能提重物",
+                    "script": "本集备注：旧案卷宗来自宫中。",
+                })
+
+            messages = chat.call_args.args[1]
+            self.assertIn("生成第 2 集详细剧本与分镜", messages[0]["content"])
+            self.assertIn("承接上一集结尾钩子", messages[0]["content"])
+            self.assertIn("密令落款竟是她自己", messages[1]["content"])
+            self.assertIn("重查十年前旧案", messages[1]["content"])
+            self.assertIn("沈砚左肩有伤，不能提重物", messages[1]["content"])
+            self.assertIn("旧案卷宗来自宫中", messages[1]["content"])
+            self.assertEqual(result["episode_number"], 2)
+            self.assertEqual(result["title"], "旧案重启")
+            self.assertEqual(result["script"], "第二集，沈砚带伤重查旧案。")
+            self.assertEqual(
+                result["shots"][0]["character_ids"],
+                [series["characters"][0]["id"]],
+            )
+            self.assertEqual(
+                result["shots"][0]["scene_id"],
+                series["scenes"][0]["id"],
+            )
+            self.assertEqual(result["model"], "episode-model")
+
 
 class AIWorkflowComplianceTests(unittest.TestCase):
     BASIC_PROMPT = (

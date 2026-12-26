@@ -223,6 +223,62 @@ describe("短剧 AI 起稿与拆镜确认", () => {
     fireEvent.click(view.getByRole("button", { name: "放弃预览" }));
     expect(onCancel).toHaveBeenCalledTimes(1);
   });
+
+  it("AI 本集扩写先展示剧本与分镜预览，确认前不写入当前集", () => {
+    const onExpand = vi.fn();
+    const onApply = vi.fn();
+    const onCancel = vi.fn();
+    const view = render(
+      <ScriptPanel
+        script="第二集梗概：重查十年前旧案。"
+        onChangeScript={() => {}}
+        onSplit={() => {}}
+        onAiSplit={() => {}}
+        aiSplitting={false}
+        splitCount={6}
+        onChangeSplitCount={() => {}}
+        onRenderAll={() => {}}
+        busy={false}
+        onPreviewKeyframes={() => {}}
+        keyframing={false}
+        stateCarry=""
+        onChangeStateCarry={() => {}}
+        canExpandEpisode
+        onAiExpandEpisode={onExpand}
+        aiEpisodeExpanding={false}
+        aiEpisodePreview={{
+          projectId: "episode-2",
+          episodeNumber: 2,
+          title: "旧案重启",
+          script: "第二集，沈砚带伤重查旧案。",
+          model: "episode-model",
+          shots: [{
+            id: "shot-episode-2",
+            prompt: "沈砚在御街翻看旧案卷宗。",
+            seconds: 5,
+            character_ids: ["character-1"],
+            scene_id: "scene-1",
+          }],
+        }}
+        onApplyAiEpisode={onApply}
+        onCancelAiEpisode={onCancel}
+        characters={[{ id: "character-1", name: "沈砚" }]}
+        scenes={[{ id: "scene-1", name: "长安御街" }]}
+      />
+    );
+
+    fireEvent.click(view.getByRole("button", { name: "AI 扩写本集" }));
+    expect(onExpand).toHaveBeenCalledTimes(1);
+    expect(view.getByRole("region", { name: "AI 本集扩写预览" })).toBeTruthy();
+    expect(view.getByText("第二集，沈砚带伤重查旧案。")).toBeTruthy();
+    expect(view.getByText("沈砚在御街翻看旧案卷宗。")).toBeTruthy();
+    expect(onApply).not.toHaveBeenCalled();
+
+    fireEvent.click(view.getByRole("button", { name: "确认应用到本集" }));
+    expect(onApply).toHaveBeenCalledTimes(1);
+    fireEvent.click(view.getAllByRole("button", { name: "放弃预览" })[0]);
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("分镜稳定 id (E3)", () => {

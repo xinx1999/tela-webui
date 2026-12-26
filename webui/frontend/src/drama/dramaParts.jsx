@@ -447,9 +447,12 @@ export function ScriptPanel({
   script, onChangeScript, onSplit, onAiSplit, aiSplitting, splitCount, onChangeSplitCount, onRenderAll, busy, locked = false, canRender = true,
   onPreviewKeyframes, keyframing, stateCarry, onChangeStateCarry,
   aiPreview, onApplyAiSplit, onReplaceAiSplit, onCancelAiSplit, characters = [], scenes = [],
+  onAiExpandEpisode, aiEpisodeExpanding = false, canExpandEpisode = false,
+  aiEpisodePreview, onApplyAiEpisode, onCancelAiEpisode,
 }) {
   const splitCountId = useId();
   const previewShots = Array.isArray(aiPreview?.shots) ? aiPreview.shots : [];
+  const episodePreviewShots = Array.isArray(aiEpisodePreview?.shots) ? aiEpisodePreview.shots : [];
   const characterNames = new Map(
     (Array.isArray(characters) ? characters : []).map((item) => [item.id, item.name])
   );
@@ -457,6 +460,10 @@ export function ScriptPanel({
     (Array.isArray(scenes) ? scenes : []).map((item) => [item.id, item.name])
   );
   const previewSeconds = previewShots.reduce(
+    (sum, shot) => sum + dramaShotSeconds(shot),
+    0,
+  );
+  const episodePreviewSeconds = episodePreviewShots.reduce(
     (sum, shot) => sum + dramaShotSeconds(shot),
     0,
   );
@@ -491,6 +498,19 @@ export function ScriptPanel({
             title="调用已配置的 AI 模型，按角色和场景智能拆解为结构化分镜"
           >
             {aiSplitting ? "AI 拆解中…" : "AI 智能拆解"}
+          </button>
+          <button
+            type="button"
+            className="mini-button accent-outline"
+            onClick={onAiExpandEpisode}
+            disabled={locked || !canExpandEpisode || aiEpisodeExpanding}
+            title={
+              canExpandEpisode
+                ? "根据系列规划、上一集钩子和剧情状态，先生成本集剧本与分镜预览"
+                : "当前短剧没有可用的分集规划，请先使用 AI 帮我起稿"
+            }
+          >
+            {aiEpisodeExpanding ? "AI 扩写中…" : "AI 扩写本集"}
           </button>
           <button
             type="button"
@@ -585,6 +605,74 @@ export function ScriptPanel({
               disabled={locked || busy}
             >
               确认追加到分镜
+            </button>
+          </footer>
+        </section>
+      ) : null}
+      {episodePreviewShots.length ? (
+        <section className="drama-ai-episode-preview" aria-label="AI 本集扩写预览">
+          <header>
+            <div>
+              <span className="eyebrow">AI EPISODE PREVIEW</span>
+              <strong>
+                第 {aiEpisodePreview.episodeNumber || 1} 集扩写预览
+                {aiEpisodePreview.title ? ` · ${aiEpisodePreview.title}` : ""}
+              </strong>
+              <p>
+                {String(aiEpisodePreview.script || "").length} 字剧本，{episodePreviewShots.length} 个分镜，
+                约 {episodePreviewSeconds.toFixed(1)} 秒；确认前不会修改本集。
+                {aiEpisodePreview.model ? ` 模型：${aiEpisodePreview.model}` : ""}
+              </p>
+            </div>
+            <button
+              type="button"
+              className="icon-button"
+              onClick={() => onCancelAiEpisode?.()}
+              disabled={locked || busy}
+              aria-label="放弃 AI 本集扩写预览"
+            >
+              ×
+            </button>
+          </header>
+          <div className="drama-ai-episode-script">
+            <span>剧本预览</span>
+            <pre>{aiEpisodePreview.script}</pre>
+          </div>
+          <ol className="drama-ai-split-list">
+            {episodePreviewShots.map((shot, index) => (
+              <li key={shot.id || index}>
+                <div className="drama-ai-split-index">{String(index + 1).padStart(2, "0")}</div>
+                <div className="drama-ai-split-copy">
+                  <p>{shot.prompt}</p>
+                  <div>
+                    <span>{dramaShotSeconds(shot).toFixed(1)} 秒</span>
+                    {(shot.character_ids || []).map((characterId) => (
+                      characterNames.get(characterId) ? (
+                        <span key={characterId}>{characterNames.get(characterId)}</span>
+                      ) : null
+                    ))}
+                    {sceneNames.get(shot.scene_id) ? <span>{sceneNames.get(shot.scene_id)}</span> : null}
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ol>
+          <footer>
+            <button
+              type="button"
+              className="mini-button"
+              onClick={() => onCancelAiEpisode?.()}
+              disabled={locked || busy}
+            >
+              放弃预览
+            </button>
+            <button
+              type="button"
+              className="button model-path-button"
+              onClick={() => onApplyAiEpisode?.()}
+              disabled={locked || busy}
+            >
+              确认应用到本集
             </button>
           </footer>
         </section>

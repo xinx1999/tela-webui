@@ -7,7 +7,7 @@ import { PreflightPanel } from "../creator/creatorParts.jsx";
 import { DRAMA_TABS, alignDramaModelForCheckpoint, createCharacter, createExtension, createScene, dramaChainedUpscale, dramaJobLabel, dramaStoryboardBusy, dramaUpscaleLabel, quantForCheckpoint } from "./dramaHelpers.js";
 import { AssetCard, DramaHeadMoreMenu, ExtensionCard, FilterChips, ScriptPanel, ShotCard, assetProgressKey, effectiveRenderStatus, effectiveShotStatus, episodeNumber, parseDramaTitle, rememberSettingsOpen } from "./dramaParts.jsx";
 
-export function DramaDetailPage({ activeSeries, activeTab, addShot, aiSplitPreview, aiSplitScript, aiSplitting, applyAiSplit, applyBatchShotSeconds, applyVideoPreset, assetProgress, backToEpisodes, batchShotSeconds, busy, cancelAiSplit, changePrecision, characterPager, clearRenderOutput, clearShotOutput, continueExtension, deleteAsset, deleteProject, deleteShot, dirty, extensionPager, generateAssetImage, jumpToShot, keyframing, modelLabel, models, moveShot, onOpenJob, optimizeShotPrompt, openNewEpisodeDialog, preflight, previewKeyframes, project, projectRef, projects, readiness, redrawAllShots, refmods, renderCheck, renderShot, replaceWithAiSplit, requestBatchDeleteShots, runBusy, runPreflight, saveError, saveProjectNow, saving, scenePager, selectedShotIds, seriesSyncError, setActiveTab, setAssetLibraryTarget, setAssetPreview, setBatchShotSeconds, setCurrentProject, setSelectedShotIds, setSettingsOpen, setShotFilter, setShotJumpValue, setShotSelectMode, settingsOpen, shotEntries, shotFilter, shotJumpValue, shotPager, shotSelectMode, shotStats, splitCount, splitScript, submitExtension, submitStoryboard, switchProject, toggleSelectCurrentPage, toggleSelectShot, totalFrames, updateAsset, updateExtension, updateScript, updateShot, updateSplitCount, updateStateCarry, uploadAssetImage, uploadExtensionSource }) {
+export function DramaDetailPage({ activeSeries, activeTab, addShot, aiEpisodeExpanding, aiEpisodePreview, aiExpandEpisode, aiSplitPreview, aiSplitScript, aiSplitting, applyAiSplit, applyBatchShotSeconds, applyVideoPreset, assetProgress, backToEpisodes, batchShotSeconds, busy, canExpandEpisode, cancelAiEpisode, cancelAiSplit, changePrecision, characterPager, clearRenderOutput, clearShotOutput, continueExtension, deleteAsset, deleteProject, deleteShot, dirty, extensionPager, generateAssetImage, jumpToShot, keyframing, modelLabel, models, moveShot, onOpenJob, optimizeShotPrompt, openNewEpisodeDialog, preflight, previewKeyframes, project, projectRef, projects, readiness, redrawAllShots, refmods, renderCheck, renderShot, replaceWithAiSplit, requestApplyAiEpisode, requestBatchDeleteShots, runBusy, runPreflight, saveError, saveProjectNow, saving, scenePager, selectedShotIds, seriesSyncError, setActiveTab, setAssetLibraryTarget, setAssetPreview, setBatchShotSeconds, setCurrentProject, setSelectedShotIds, setSettingsOpen, setShotFilter, setShotJumpValue, setShotSelectMode, settingsOpen, shotEntries, shotFilter, shotJumpValue, shotPager, shotSelectMode, shotStats, splitCount, splitScript, submitExtension, submitStoryboard, switchProject, toggleSelectCurrentPage, toggleSelectShot, totalFrames, updateAsset, updateExtension, updateScript, updateShot, updateSplitCount, updateStateCarry, uploadAssetImage, uploadExtensionSource }) {
   const { t } = useI18n();
   const chainedUpscale = dramaChainedUpscale(project);
   const upscaleLabel = dramaUpscaleLabel(project);
@@ -463,6 +463,9 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiSplitPrevi
             onSplit={(count) => splitScript(count)}
             onAiSplit={aiSplitScript}
             aiSplitting={aiSplitting}
+            onAiExpandEpisode={aiExpandEpisode}
+            aiEpisodeExpanding={aiEpisodeExpanding}
+            canExpandEpisode={canExpandEpisode}
             splitCount={splitCount}
             onChangeSplitCount={updateSplitCount}
             onRenderAll={submitStoryboard}
@@ -477,6 +480,9 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiSplitPrevi
             onApplyAiSplit={() => applyAiSplit?.("append")}
             onReplaceAiSplit={(project.shots || []).length ? replaceWithAiSplit : undefined}
             onCancelAiSplit={cancelAiSplit}
+            aiEpisodePreview={aiEpisodePreview}
+            onApplyAiEpisode={requestApplyAiEpisode}
+            onCancelAiEpisode={cancelAiEpisode}
             characters={project.characters || []}
             scenes={project.scenes || []}
           />

@@ -380,6 +380,7 @@ POST_ROUTES: dict[str, str] = {
     "/api/prompt/skills/import": "_post_prompt_skill_import",
     "/api/drama/ai-storyboard": "_post_drama_ai_storyboard",
     "/api/drama/ai-draft": "_post_drama_ai_draft",
+    "/api/drama/ai-episode": "_post_drama_ai_episode",
     "/api/settings": "_post_settings",
     "/api/browse-paths": "_post_browse_paths",
     "/api/open-output": "_post_open_output",
@@ -539,6 +540,18 @@ class WebUIHandler(BaseHTTPRequestHandler):
                 "局域网访问默认只读；设置 TELA_WEBUI_TOKEN 后可使用访问令牌启用远程操作。",
                 403,
             )
+
+    def _reject_request(self, error: ApiError) -> None:
+        self.close_connection = True
+        self._send_json(error.status, {"error": error.message})
+        if str(self.headers.get("Expect") or "").strip().lower() == "100-continue":
+            return
+        try:
+            length = self._content_length()
+            if 0 < length <= MAX_JSON_BYTES:
+                self._drain_body()
+        except (ApiError, OSError):
+            pass
 
     def _send_bytes(
         self,
@@ -1362,6 +1375,16 @@ class WebUIHandler(BaseHTTPRequestHandler):
             ),
         )
 
+    def _post_drama_ai_episode(self, ctx: "_RequestContext") -> None:
+        self._send_json(
+            200,
+            _run_ai_request_local(
+                self.app.ai_drama_episode,
+                self._read_json(),
+                self.app.settings.snapshot(),
+            ),
+        )
+
     def _post_job_delete(self, ctx: "_RequestContext") -> None:
         self._drain_body()
         job_id = urllib.parse.unquote(ctx.match.group(1))
@@ -1421,6 +1444,10 @@ class WebUIHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         try:
             self._guard_request(unsafe=True)
+        except ApiError as error:
+            self._reject_request(error)
+            return
+        try:
             self._handle_post()
         except ApiError as error:
             self.close_connection = True
@@ -1434,6 +1461,10 @@ class WebUIHandler(BaseHTTPRequestHandler):
     def do_DELETE(self) -> None:
         try:
             self._guard_request(unsafe=True)
+        except ApiError as error:
+            self._reject_request(error)
+            return
+        try:
             path = urllib.parse.urlsplit(self.path).path
             canvas_match = re.fullmatch(r"/api/canvas/projects/([^/]+)", path)
             if canvas_match:

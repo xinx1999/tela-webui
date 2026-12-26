@@ -1767,7 +1767,8 @@
 .drama-ai-draft-shot > div:empty { display: none; }
 .drama-ai-draft-model { margin: 0; color: var(--text-muted); font-family: var(--mono); font-size: var(--fs-caption); text-align: right; }
 
-.drama-ai-split-preview {
+.drama-ai-split-preview,
+.drama-ai-episode-preview {
   margin: 12px 0;
   padding: 12px;
   border: 1px solid var(--accent-border);
@@ -1776,16 +1777,42 @@
 }
 
 .drama-ai-split-preview > header,
-.drama-ai-split-preview > footer {
+.drama-ai-split-preview > footer,
+.drama-ai-episode-preview > header,
+.drama-ai-episode-preview > footer {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
 }
 
-.drama-ai-split-preview > header strong { display: block; margin-top: 2px; color: var(--text); }
-.drama-ai-split-preview > header p { margin: 3px 0 0; color: var(--text-muted); font-size: var(--fs-caption); }
-.drama-ai-split-preview > footer { justify-content: flex-end; flex-wrap: wrap; margin-top: 10px; }
+.drama-ai-split-preview > header strong,
+.drama-ai-episode-preview > header strong { display: block; margin-top: 2px; color: var(--text); }
+.drama-ai-split-preview > header p,
+.drama-ai-episode-preview > header p { margin: 3px 0 0; color: var(--text-muted); font-size: var(--fs-caption); }
+.drama-ai-split-preview > footer,
+.drama-ai-episode-preview > footer { justify-content: flex-end; flex-wrap: wrap; margin-top: 10px; }
+
+.drama-ai-episode-script {
+  margin-top: 10px;
+  padding: 10px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-sm);
+  background: var(--bg-soft);
+}
+
+.drama-ai-episode-script > span { color: var(--text-muted); font-size: var(--fs-caption); font-weight: 600; }
+.drama-ai-episode-script pre {
+  max-height: 220px;
+  margin: 7px 0 0;
+  overflow: auto;
+  color: var(--text-soft);
+  font-family: inherit;
+  font-size: var(--fs-caption);
+  line-height: var(--lh-relaxed);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
 
 .drama-ai-split-list {
   display: flex;

@@ -4060,6 +4060,78 @@ class App:
             },
         }
 
+    def ai_drama_episode(self, payload: dict[str, Any]) -> dict[str, Any]:
+        series_id = _drama_text(payload.get("series_id"), 120)
+        if not series_id:
+            raise ApiError("缺少短剧系列 ID，无法扩写本集。", 400)
+        series = self.drama_series.get(series_id)
+        episodes = series.get("episodes") if isinstance(series.get("episodes"), list) else []
+        if not episodes:
+            raise ApiError("当前短剧缺少分集规划，请先使用 AI 帮我起稿。", 409)
+        try:
+            episode_number = int(payload.get("episode_number") or 1)
+        except (TypeError, ValueError):
+            episode_number = 1
+        if episode_number < 1 or episode_number > len(episodes):
+            raise ApiError("当前集数不在短剧规划范围内。", 400)
+        try:
+            shot_count = int(
+                payload.get("shot_count")
+                or series.get("shots_per_episode")
+                or 6
+            )
+        except (TypeError, ValueError):
+            shot_count = 6
+        shot_count = min(12, max(1, shot_count))
+        episode = episodes[episode_number - 1]
+        previous_episode = episodes[episode_number - 2] if episode_number > 1 else {}
+        messages = build_ai_drama_episode_messages(
+            {
+                "idea": _drama_text(series.get("logline"), 2000),
+                "plan": series,
+                "episode": episode,
+                "episode_number": episode_number,
+                "previous_episode": previous_episode,
+                "state_carry": _drama_text(
+                    payload.get("state_carry") or series.get("state_carry"),
+                    4000,
+                ),
+                "current_script": _drama_text(payload.get("script"), 12000),
+                "shot_count": shot_count,
+            }
+        )
+        settings = self.settings.snapshot()
+        content, usage, finish_reason = call_ai_chat(
+            settings,
+            messages,
+            temperature=0.55,
+            max_tokens=6000,
+            timeout=240,
+        )
+        if finish_reason == "length":
+            raise ApiError("AI 本集扩写达到长度上限，请减少镜头数后重试。", 502)
+        raw_episode = _extract_json_object(content)
+        script = _drama_text(raw_episode.get("script"), 12000)
+        if not script:
+            raise ApiError("AI 没有返回可用的本集剧本，请重试或换模型。", 502)
+        raw_shots = raw_episode.get("shots") if isinstance(raw_episode.get("shots"), list) else []
+        shots = _normalize_ai_storyboard(
+            raw_shots,
+            series.get("characters") if isinstance(series.get("characters"), list) else [],
+            series.get("scenes") if isinstance(series.get("scenes"), list) else [],
+            max_shots=shot_count,
+        )
+        if not shots:
+            raise ApiError("AI 没有返回可用的本集分镜，请重试或换模型。", 502)
+        return {
+            "episode_number": episode_number,
+            "title": _drama_text(episode.get("title"), 80),
+            "script": script,
+            "shots": shots,
+            "model": str(settings.get("ai_model") or ""),
+            "usage": usage,
+        }
+
     def ai_storyboard(self, payload: dict[str, Any]) -> dict[str, Any]:
         script = _drama_text(payload.get("script"), 12000)
         if not script:

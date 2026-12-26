@@ -1251,7 +1251,7 @@ def build_ai_drama_plan_messages(payload: dict[str, Any]) -> list[dict[str, str]
 
 
 def build_ai_drama_episode_messages(payload: dict[str, Any]) -> list[dict[str, str]]:
-    """Build messages for the first episode script and shots from a fixed series plan."""
+    """Build messages for one episode script and shots from a fixed series plan."""
     idea = str(payload.get("idea") or "").strip()
     plan = payload.get("plan") if isinstance(payload.get("plan"), dict) else {}
     shot_count = int(payload.get("shot_count") or 6)
@@ -1290,12 +1290,48 @@ def build_ai_drama_episode_messages(payload: dict[str, Any]) -> list[dict[str, s
         ],
     }
     plan_json = json.dumps(plan_context, ensure_ascii=False, separators=(",", ":"))
+    episodes = plan_context["episodes"]
+    raw_episode = payload.get("episode") if isinstance(payload.get("episode"), dict) else {}
+    try:
+        episode_number = int(raw_episode.get("number") or payload.get("episode_number") or 1)
+    except (TypeError, ValueError):
+        episode_number = 1
+    episode_number = max(1, episode_number)
+    episode_context = next(
+        (item for item in episodes if item.get("number") == episode_number),
+        episodes[episode_number - 1] if episode_number <= len(episodes) else {},
+    )
+    if raw_episode:
+        episode_context = {
+            "number": episode_number,
+            "title": str(raw_episode.get("title") or episode_context.get("title") or ""),
+            "synopsis": str(raw_episode.get("synopsis") or episode_context.get("synopsis") or ""),
+            "hook": str(raw_episode.get("hook") or episode_context.get("hook") or ""),
+        }
+    previous_episode = payload.get("previous_episode")
+    if not isinstance(previous_episode, dict):
+        previous_episode = next(
+            (item for item in episodes if item.get("number") == episode_number - 1),
+            {},
+        )
+    previous_json = json.dumps(previous_episode, ensure_ascii=False, separators=(",", ":"))
+    episode_json = json.dumps(episode_context, ensure_ascii=False, separators=(",", ":"))
+    state_carry = str(payload.get("state_carry") or "").strip()[:4000]
+    current_script = str(payload.get("current_script") or "").strip()[:12000]
+    episode_label = f"第 {episode_number} 集"
+    continuity_line = (
+        "必须承接上一集结尾钩子，同时推进本集冲突，不能重置人物关系或已经发生的事件。"
+        if episode_number > 1
+        else "这是第一集，需要建立人物、核心冲突和本集结尾钩子。"
+    )
     system = "\n".join(
         [
-            "你是短剧编剧和分镜师。严格基于已确定的系列规划，生成第一集详细剧本与分镜；只输出一个 JSON 对象，不要输出 Markdown 或解释。",
+            f"你是短剧编剧和分镜师。严格基于已确定的系列规划，生成{episode_label}详细剧本与分镜；只输出一个 JSON 对象，不要输出 Markdown 或解释。",
             "JSON 必须包含且只包含 script 和 shots 字段：",
-            "script（第一集可继续修改的详细剧本，600-1200 字，包含场次、动作和台词，必须完成第一集 synopsis 并落到 hook）。",
+            f"script（{episode_label}可继续修改的详细剧本，600-1200 字，包含场次、动作和台词，必须完成本集 synopsis 并落到 hook）。",
             f"shots（恰好 {shot_count} 个镜头，元素字段 prompt、dialogue、characters、scene、seconds）。",
+            continuity_line,
+            "如果提供了剧情状态承接或本集已有草稿，必须优先保持其中的人物状态、伤势、服装、时间、关系和关键设定。",
             "不要改动系列标题、角色、场景、分集数量或后续分集规划。",
             "prompt 写主体动作、景别、机位、光线和环境，不重复角色固定外貌；characters 只填规划 characters 中的名字，scene 只填规划 scenes 中的场景名。",
             "镜头之间要有清楚的剧情推进和视觉承接，seconds 为 2-8 的数字，dialogue 没有台词时用空字符串。",
@@ -1306,10 +1342,20 @@ def build_ai_drama_episode_messages(payload: dict[str, Any]) -> list[dict[str, s
         f"原始故事创意：{idea}",
         "系列规划：",
         plan_json,
+        "当前分集：",
+        episode_json,
+    ]
+    if episode_number > 1 and previous_episode:
+        user_lines.extend(["上一集：", previous_json])
+    if state_carry:
+        user_lines.extend(["必须延续的剧情状态：", state_carry])
+    if current_script:
+        user_lines.extend(["本集已有草稿或备注（优先保持其中设定）：", current_script])
+    user_lines.extend([
         f"本集目标镜头数：{shot_count}",
         "",
-        "请生成第一集详细剧本和分镜。",
-    ]
+        f"请生成{episode_label}详细剧本和分镜。",
+    ])
     return [
         {"role": "system", "content": system},
         {"role": "user", "content": "\n".join(user_lines)},
