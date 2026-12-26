@@ -62,7 +62,7 @@ function LatentChainModal({ open, initialJobId, onClose, onCreated }) {
           onChange={(e) => setInputs(e.target.value)}
           placeholder={t("每行一个任务 ID 或 .latent.safetensors 路径，按顺序连续解码")}
         />
-        <small>{t("仅支持 Tela 0.6.0+ 导出的最终 AV 潜变量；多段连续解码需要段间存在真实重叠（5+17k 帧相位对齐）。")}</small>
+        <small>{t("仅支持 Tela 0.6.0+ 导出的最终视频潜变量；多段连续解码需要段间存在真实重叠（5+17k 帧相位对齐）。")}</small>
         <label htmlFor="latent-chain-overlap">{t("重叠帧数（--overlap）")}</label>
         <input
           id="latent-chain-overlap"
@@ -358,7 +358,7 @@ export function OutputPanel({
               <button type="button" className="mini-button accent-outline" onClick={() => setLatentChainOpen(true)}>{t("连续解码导出")}</button>
             )}
             {selectedJob?.latent_available && (
-              <a className="mini-button" href={selectedJob.latent_url} target="_blank" rel="noreferrer">{t("下载 AV 潜变量")}</a>
+              <a className="mini-button" href={selectedJob.latent_url} target="_blank" rel="noreferrer">{t("下载视频潜变量")}</a>
             )}
             {canReuseJob && (
               <button className="mini-button" onClick={() => onReuse(selectedJob)}>{t("复用此任务参数")}</button>

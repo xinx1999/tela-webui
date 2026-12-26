@@ -1218,7 +1218,7 @@ class JobManager:
             )
         if latent_path is not None:
             log_lines.append(
-                "[stage] 最终潜变量链路：阶段 1 导出 AV 潜变量 → 阶段 2 连续解码导出 MP4"
+                "[stage] 最终潜变量链路：阶段 1 导出视频潜变量 → 阶段 2 连续解码导出 MP4"
             )
         log_path.write_text("\n".join(log_lines) + "\n\n", encoding="utf-8")
         with self.lock:
@@ -1759,11 +1759,11 @@ class JobManager:
                 {
                     "kind": "tela",
                     "role": "generate_latent",
-                    "label": "阶段 1/2 · 生成最终 AV 潜变量",
+                    "label": "阶段 1/2 · 生成最终视频潜变量",
                     "command": [tela, *job["command"]],
                     "output": latent_path,
                     "weight": 1.0,
-                    "missing_message": f"未生成最终 AV 潜变量：{latent_path.name}",
+                    "missing_message": f"未生成最终视频潜变量：{latent_path.name}",
                 },
                 {
                     "kind": "tela",
@@ -2586,7 +2586,7 @@ class JobManager:
                         if latent_path_str and Path(latent_path_str).is_file():
                             self._append_log(
                                 job,
-                                f"[latent] 已保存最终 AV 潜变量：{Path(latent_path_str).name}"
+                                f"[latent] 已保存最终视频潜变量：{Path(latent_path_str).name}"
                                 "（可用于连续解码导出）",
                             )
                         if watermark_applied:
@@ -2909,7 +2909,7 @@ class App:
         if isinstance(raw_latents, str):
             raw_latents = [raw_latents]
         if not isinstance(raw_latents, list) or not raw_latents:
-            raise ApiError("请选择至少一个最终 AV 潜变量文件。")
+            raise ApiError("请选择至少一个最终视频潜变量文件。")
         if len(raw_latents) > latent_chain.MAX_CHAIN_SEGMENTS:
             raise ApiError(
                 f"一次最多连续解码 {latent_chain.MAX_CHAIN_SEGMENTS} 段潜变量。"
@@ -2937,7 +2937,7 @@ class App:
                 raise ApiError(str(error)) from error
             resolved.append(str(path))
         if not resolved:
-            raise ApiError("请选择至少一个最终 AV 潜变量文件。")
+            raise ApiError("请选择至少一个最终视频潜变量文件。")
         overlap = payload.get("overlap") or "auto"
         try:
             latent_chain.normalize_overlap(overlap)

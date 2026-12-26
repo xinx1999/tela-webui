@@ -326,7 +326,7 @@ class SettingsStore:
                 os.environ.get("TELA_WEBUI_RAM_KILL_ENABLED", "0").strip().lower()
                 in {"1", "on", "true", "yes"}
             ),
-            # Tela 0.6.0+：额外保留最终 AV 潜变量，并用 tela decode 连续解码导出分镜链。
+            # Tela 0.6.0+：额外保留最终视频潜变量，并用 tela decode 连续解码导出分镜链。
             "latent_chain_export": (
                 os.environ.get("TELA_WEBUI_LATENT_CHAIN", "0").strip().lower()
                 in {"1", "on", "true", "yes"}

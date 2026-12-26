@@ -684,8 +684,8 @@ export function SettingsModal({ settings, system, models, onClose, onSaved, onOp
               </label>
               <label className="switch-row modal-switch">
                 <span>
-                  <strong>{t("保存最终 AV 潜变量（连续解码）")}</strong>
-                  <small>{t("Tela 0.6.0+：先导出轻量最终 AV 潜变量，再独立解码为 MP4；保留 .latent.safetensors 供连续解码或重新解码，画质无损。")}</small>
+                  <strong>{t("保存最终视频潜变量（连续解码）")}</strong>
+                  <small>{t("Tela 0.6.0+：先导出轻量最终视频潜变量，再独立解码为 MP4；保留 .latent.safetensors 供连续解码或重新解码，画质无损。")}</small>
                   {!latentChainSupported ? (
                     <small className="notify-permission" data-state="denied">{t("当前引擎不支持，需升级到 Tela 0.6.0 或更高版本。")}</small>
                   ) : null}

@@ -1040,7 +1040,7 @@ class WebUIHandler(BaseHTTPRequestHandler):
             latent_raw = str((job.get("params") or {}).get("latent_path") or "")
             latent_path = Path(latent_raw) if latent_raw else None
             if latent_path is None or not latent_path.is_file():
-                raise ApiError("该任务没有可下载的最终 AV 潜变量。", 404)
+                raise ApiError("该任务没有可下载的最终视频潜变量。", 404)
         self._serve_path(
             latent_path, cache_control="no-cache", head_only=ctx.head_only
         )
