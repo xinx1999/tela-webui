@@ -17,6 +17,11 @@ import { useLiveTick } from "./useLiveElapsed.js";
 const LOG_LIMIT = 360;
 const EMPTY_PROGRESS = Object.freeze({});
 const EMPTY_LOGS = Object.freeze({ text: "", hudLines: [], hudStatus: "", jobId: "" });
+const TERMINAL_JOB_STATUSES = new Set(["completed", "failed", "canceled", "interrupted"]);
+
+function isTerminalStatus(status) {
+  return TERMINAL_JOB_STATUSES.has(status);
+}
 
 const state = {
   jobs: [],
@@ -73,7 +78,16 @@ function jobsSignature(list) {
 
 export function setJobs(updater) {
   const incoming = typeof updater === "function" ? updater(state.jobs) : updater;
-  const list = Array.isArray(incoming) ? incoming : [];
+  const rawList = Array.isArray(incoming) ? incoming : [];
+  // 任务状态只会前进（queued → running → 终态）；迟到的旧快照不能把终态改回运行中。
+  const previousById = new Map(state.jobs.map((job) => [job.id, job]));
+  const list = rawList.map((job) => {
+    const previousStatus = state.progressMap.get(job.id)?.status || previousById.get(job.id)?.status;
+    if (isTerminalStatus(previousStatus) && !isTerminalStatus(job.status)) {
+      return { ...job, status: previousStatus };
+    }
+    return job;
+  });
   const nextSignature = jobsSignature(list);
   if (nextSignature === state.jobsSignature) return state.jobs;
   state.jobsSignature = nextSignature;
@@ -82,8 +96,16 @@ export function setJobs(updater) {
   const nextProgress = new Map(state.progressMap);
   let progressChanged = false;
   for (const job of state.jobs) {
-    if (job.progress !== undefined && nextProgress.get(job.id)?.progress !== job.progress) {
-      nextProgress.set(job.id, { ...(nextProgress.get(job.id) || {}), id: job.id, progress: job.progress });
+    const current = nextProgress.get(job.id);
+    const progressDiffers = job.progress !== undefined && current?.progress !== job.progress;
+    const statusDiffers = Boolean(job.status) && current?.status !== job.status;
+    if (progressDiffers || statusDiffers) {
+      nextProgress.set(job.id, {
+        ...(current || {}),
+        id: job.id,
+        ...(progressDiffers ? { progress: job.progress } : {}),
+        ...(statusDiffers ? { status: job.status } : {}),
+      });
       progressChanged = true;
     }
   }
@@ -104,15 +126,20 @@ export function setJobTotal(total) {
 export function patchProgress(patch) {
   if (!patch || !patch.id) return;
   const id = patch.id;
-  const nextProgress = { ...(state.progressMap.get(id) || {}), ...patch };
+  const index = state.jobs.findIndex((job) => job.id === id);
+  // 终态任务忽略迟到的运行中进度帧，避免“已完成却仍显示停止任务”。
+  const nextPatch = index >= 0 && isTerminalStatus(state.jobs[index].status)
+    && !isTerminalStatus(patch.status)
+    ? { ...patch, status: state.jobs[index].status }
+    : patch;
+  const nextProgress = { ...(state.progressMap.get(id) || {}), ...nextPatch };
   state.progressMap = new Map(state.progressMap);
   state.progressMap.set(id, nextProgress);
 
-  const index = state.jobs.findIndex((job) => job.id === id);
   if (index >= 0) {
     // 就地替换单个元素但保持数组引用不变，使 useJobsList() 的快照稳定；
     // 任何因 progress slice 重渲染的组件都能读到最新的 job.progress。
-    state.jobs[index] = { ...state.jobs[index], ...patch };
+    state.jobs[index] = { ...state.jobs[index], ...nextPatch };
   }
 
   if (state.logsState.jobId === id && (Array.isArray(patch.hud_lines) || patch.hud_status !== undefined)) {
