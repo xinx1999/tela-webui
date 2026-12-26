@@ -1,8 +1,9 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
-import { STATUS_LABELS, toast } from "../shared/api.js";
+import { STATUS_LABELS, postJson, toast } from "../shared/api.js";
 import { formatElapsed } from "../shared/format.js";
 import { comparePairForJob } from "../ui/comparePair.js";
 import { ConfirmDialog } from "../ui/ConfirmDialog.jsx";
+import Modal from "../ui/Modal.jsx";
 import { Icon } from "../ui/icons.jsx";
 import { useI18n } from "../i18n/i18n.jsx";
 import { parseHudPictureFrame } from "./hudPreview.js";
@@ -12,6 +13,73 @@ import { computeJobProgress, useJobProgress, useLogsState } from "../shared/jobS
 const CompareView = lazy(() => import("../ui/CompareView.jsx").then((module) => ({ default: module.CompareView })));
 
 const LOG_VISIBILITY_KEY = "tela.live-logs-open";
+
+function LatentChainModal({ open, initialJobId, onClose, onCreated }) {
+  const { t } = useI18n();
+  const [inputs, setInputs] = useState(initialJobId || "");
+  const [overlap, setOverlap] = useState("auto");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (open) {
+      setInputs(initialJobId || "");
+      setOverlap("auto");
+      setError("");
+    }
+  }, [open, initialJobId]);
+
+  const submit = async (event) => {
+    event.preventDefault();
+    const latents = inputs.split(/[\n,]+/).map((item) => item.trim()).filter(Boolean);
+    if (!latents.length) {
+      setError(t("请填写至少一个任务 ID 或潜变量路径。"));
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const created = await postJson("/api/latent-chain", { latents, overlap });
+      toast(t("已加入连续解码导出队列"));
+      onCreated?.(created);
+      onClose?.();
+    } catch (err) {
+      setError(err?.message || String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal open={open} onClose={() => { if (!busy) onClose?.(); }} closeDisabled={busy} title={t("连续解码导出")} width="sm" portal={false}>
+      <form className="settings-field" onSubmit={submit}>
+        <label htmlFor="latent-chain-inputs">{t("潜变量任务 ID 或文件路径")}</label>
+        <textarea
+          id="latent-chain-inputs"
+          rows={4}
+          value={inputs}
+          disabled={busy}
+          onChange={(e) => setInputs(e.target.value)}
+          placeholder={t("每行一个任务 ID 或 .latent.safetensors 路径，按顺序连续解码")}
+        />
+        <small>{t("仅支持 Tela 0.6.0+ 导出的最终 AV 潜变量；多段连续解码需要段间存在真实重叠（5+17k 帧相位对齐）。")}</small>
+        <label htmlFor="latent-chain-overlap">{t("重叠帧数（--overlap）")}</label>
+        <input
+          id="latent-chain-overlap"
+          value={overlap}
+          disabled={busy}
+          onChange={(e) => setOverlap(e.target.value)}
+          placeholder="auto"
+        />
+        {error ? <small className="ai-key-warning" role="alert">{error}</small> : null}
+        <div className="modal-actions">
+          <button type="button" className="button secondary-button" onClick={onClose} disabled={busy}>{t("取消")}</button>
+          <button type="submit" className="button model-path-button" disabled={busy}>{busy ? t("提交中…") : t("开始连续解码")}</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
 
 function previewHistoryAverage(logs, job) {
   const candidates = [
@@ -61,6 +129,7 @@ export function OutputPanel({
   const canOpenDrama = Boolean(onOpenDrama && dramaProjectIdForJob(selectedJob));
   const canRetryJob = Boolean(selectedJob && onRetry && !isDramaStoryboardJob(selectedJob));
   const [compareOpen, setCompareOpen] = useState(false);
+  const [latentChainOpen, setLatentChainOpen] = useState(false);
   const comparePair = useMemo(() => comparePairForJob(selectedJob), [selectedJob]);
   const [logsOpen, setLogsOpen] = useState(() => {
     try {
@@ -273,7 +342,7 @@ export function OutputPanel({
             <button type="button" className="mini-button" aria-label={t("关闭")} onClick={() => setStoppedJob(null)}><Icon name="close" size={14} /></button>
           </div>
         ) : null}
-        {(isRunning || comparePair || selectedJob?.stage1_output_available || selectedJob?.stage2_retry_available || canReuseJob || canOpenDrama || canRetryJob || (selectedJob && onDelete && !isRunning)) && (
+        {(isRunning || comparePair || selectedJob?.stage1_output_available || selectedJob?.stage2_retry_available || selectedJob?.latent_available || canReuseJob || canOpenDrama || canRetryJob || (selectedJob && onDelete && !isRunning)) && (
           <div className="stage-actions">
             {isRunning && <button className="mini-button" onClick={() => handleCancel(selectedJob.id)}>{t("停止任务")}</button>}
             {comparePair && !isRunning && (
@@ -284,6 +353,12 @@ export function OutputPanel({
             )}
             {selectedJob?.stage2_retry_available && onRetryStage2 && !isRunning && (
               <button type="button" className="mini-button accent-outline" onClick={() => onRetryStage2(selectedJob)}>{t("只重跑阶段 2")}</button>
+            )}
+            {selectedJob?.latent_available && (
+              <button type="button" className="mini-button accent-outline" onClick={() => setLatentChainOpen(true)}>{t("连续解码导出")}</button>
+            )}
+            {selectedJob?.latent_available && (
+              <a className="mini-button" href={selectedJob.latent_url} target="_blank" rel="noreferrer">{t("下载 AV 潜变量")}</a>
             )}
             {canReuseJob && (
               <button className="mini-button" onClick={() => onReuse(selectedJob)}>{t("复用此任务参数")}</button>
@@ -341,6 +416,12 @@ export function OutputPanel({
           {resolvedLogs.text || (isRunning ? t("生成中…") : t("等待任务启动…"))}
         </pre>
       </section>
+      <LatentChainModal
+        open={latentChainOpen}
+        initialJobId={selectedJob?.latent_available ? selectedJob.id : ""}
+        onClose={() => setLatentChainOpen(false)}
+        onCreated={(job) => setSelectedJobId?.(job.id)}
+      />
       {comparePair && compareOpen ? (
         <Suspense fallback={null}>
           <CompareView open onClose={() => setCompareOpen(false)} {...comparePair} />

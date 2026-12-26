@@ -322,6 +322,7 @@ export function SettingsModal({ settings, system, models, onClose, onSaved, onOp
     serve_allow_local_paths: Boolean(settings?.serve_allow_local_paths),
     serve_use_local_models: settings?.serve_use_local_models !== false,
     serve_api_key: "",
+    latent_chain_export: Boolean(settings?.latent_chain_export),
   });
   const baselineRef = useRef(JSON.stringify(draft));
   const [saving, setSaving] = useState(false);
@@ -391,6 +392,7 @@ export function SettingsModal({ settings, system, models, onClose, onSaved, onOp
     }
   };
 
+  const latentChainSupported = Boolean(system?.capabilities?.features?.latent_chain?.supported);
   const gpus = system.gpus || [];
   const selectedGpu = gpus.find((g) => String(g.index) === String(draft.device)) || gpus[0] || null;
   const selectedVramGb = selectedGpu?.vram_total_mb ? Math.round(selectedGpu.vram_total_mb / 1024) : 0;
@@ -678,6 +680,22 @@ export function SettingsModal({ settings, system, models, onClose, onSaved, onOp
               <label className="switch-row modal-switch">
                 <span><strong>{t("离线模式")}</strong><small>{t("禁止 Tela 从网络下载缺失权重。模型已齐全时建议开启。")}</small></span>
                 <input type="checkbox" checked={draft.offline} onChange={(e) => setDraft({ ...draft, offline: e.target.checked })} />
+                <span className="switch-track" />
+              </label>
+              <label className="switch-row modal-switch">
+                <span>
+                  <strong>{t("保存最终 AV 潜变量（连续解码）")}</strong>
+                  <small>{t("Tela 0.6.0+：先导出轻量最终 AV 潜变量，再独立解码为 MP4；保留 .latent.safetensors 供连续解码或重新解码，画质无损。")}</small>
+                  {!latentChainSupported ? (
+                    <small className="notify-permission" data-state="denied">{t("当前引擎不支持，需升级到 Tela 0.6.0 或更高版本。")}</small>
+                  ) : null}
+                </span>
+                <input
+                  type="checkbox"
+                  checked={draft.latent_chain_export && latentChainSupported}
+                  disabled={!latentChainSupported}
+                  onChange={(e) => setDraft({ ...draft, latent_chain_export: e.target.checked })}
+                />
                 <span className="switch-track" />
               </label>
             </div>

@@ -105,6 +105,12 @@ def public_job(job: dict[str, Any], origin: str | None = None) -> dict[str, Any]
         and stage1_available
     )
     value["stage_label"] = str(job.get("stage_label") or "")
+    latent_raw = str(params.get("latent_path") or "")
+    latent_available = bool(latent_raw and Path(latent_raw).is_file())
+    value["latent_available"] = latent_available
+    value["latent_url"] = (
+        f"/api/jobs/{job['id']}/latent" if latent_available else ""
+    )
     return value
 
 def _job_basename(value: Any) -> str:

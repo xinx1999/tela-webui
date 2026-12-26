@@ -326,6 +326,11 @@ class SettingsStore:
                 os.environ.get("TELA_WEBUI_RAM_KILL_ENABLED", "0").strip().lower()
                 in {"1", "on", "true", "yes"}
             ),
+            # Tela 0.6.0+：额外保留最终 AV 潜变量，并用 tela decode 连续解码导出分镜链。
+            "latent_chain_export": (
+                os.environ.get("TELA_WEBUI_LATENT_CHAIN", "0").strip().lower()
+                in {"1", "on", "true", "yes"}
+            ),
             "ai_base_url": os.environ.get("TELA_AI_BASE_URL", DEFAULT_AI_BASE_URL),
             "ai_api_key": os.environ.get("TELA_AI_API_KEY", ""),
             "ai_model": os.environ.get("TELA_AI_MODEL", DEFAULT_AI_MODEL),
@@ -404,6 +409,8 @@ class SettingsStore:
                 candidate["ram_clean_kill_enabled"] = bool(
                     incoming["ram_clean_kill_enabled"]
                 )
+            if "latent_chain_export" in incoming:
+                candidate["latent_chain_export"] = bool(incoming["latent_chain_export"])
             if "auto_shutdown" in incoming:
                 mode = str(incoming.get("auto_shutdown") or "").strip().lower()
                 if mode not in {"", "success", "always"}:

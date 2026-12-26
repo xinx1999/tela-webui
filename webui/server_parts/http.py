@@ -335,6 +335,7 @@ GET_PATTERNS: tuple[tuple[str, str], ...] = (
     (r"/api/refmods/thumb/([^/]+)", "_get_refmod_thumb"),
     (r"/api/jobs/([^/]+)/logs", "_get_job_logs"),
     (r"/api/jobs/([^/]+)/output", "_get_job_output"),
+    (r"/api/jobs/([^/]+)/latent", "_get_job_latent"),
     (r"/api/jobs/([^/]+)", "_get_job"),
     (r"/api/output/(studio|drama|canvas)/([^/]+)", "_get_output_file"),
     (r"/api/uploads/([^/]+)", "_get_upload"),
@@ -355,6 +356,7 @@ POST_ROUTES: dict[str, str] = {
     "/api/refmods/delete": "_post_refmod_delete",
     "/api/refmods/update": "_post_refmod_update",
     "/api/jobs": "_post_jobs",
+    "/api/latent-chain": "_post_latent_chain",
     "/api/canvas/projects": "_post_canvas_create",
     "/api/drama/projects": "_post_drama_project_create",
     "/api/drama/series": "_post_drama_series_create",
@@ -1029,6 +1031,20 @@ class WebUIHandler(BaseHTTPRequestHandler):
             output_path, cache_control="no-cache", head_only=ctx.head_only
         )
 
+    def _get_job_latent(self, ctx: "_RequestContext") -> None:
+        job_id = urllib.parse.unquote(ctx.match.group(1))
+        with self.app.jobs.lock:
+            job = self.app.jobs.jobs.get(job_id)
+            if not job:
+                raise ApiError("任务不存在。", 404)
+            latent_raw = str((job.get("params") or {}).get("latent_path") or "")
+            latent_path = Path(latent_raw) if latent_raw else None
+            if latent_path is None or not latent_path.is_file():
+                raise ApiError("该任务没有可下载的最终 AV 潜变量。", 404)
+        self._serve_path(
+            latent_path, cache_control="no-cache", head_only=ctx.head_only
+        )
+
     def _get_output_file(self, ctx: "_RequestContext") -> None:
         category = ctx.match.group(1)
         if category not in JOB_ORIGIN_DIRS.values():
@@ -1206,6 +1222,9 @@ class WebUIHandler(BaseHTTPRequestHandler):
 
     def _post_jobs(self, ctx: "_RequestContext") -> None:
         self._send_json(202, self.app.create_job(self._read_json()))
+
+    def _post_latent_chain(self, ctx: "_RequestContext") -> None:
+        self._send_json(202, self.app.create_latent_chain_job(self._read_json()))
 
     def _post_job_adopt(self, ctx: "_RequestContext") -> None:
         self._drain_body()

@@ -41,6 +41,7 @@ _SPEC_FLAGS = {
 _DIRECTORY_FLAGS = {"--models", "--spill-dir"}
 _PROMPT_FLAGS = {"--prompt", "--prompt-neg"}
 _OUTPUT_FLAGS = {"-o", "--output"}
+_VALUELESS_FLAGS = frozenset({"--offline", "--facefix"})
 
 # Prompts longer than this go through ``@file`` on Windows even when ASCII so
 # CreateProcess never approaches the 32K command-line ceiling.  Storyboard
@@ -373,9 +374,14 @@ def prepare_tela_command(
     try:
         while index < len(arguments):
             item = arguments[index]
-            if index + 1 >= len(arguments):
+            if (
+                not str(item).startswith("-")
+                or item in _VALUELESS_FLAGS
+                or index + 1 >= len(arguments)
+            ):
                 output.append(item)
-                break
+                index += 1
+                continue
             value = arguments[index + 1]
             changed = False
             custom_warning = False

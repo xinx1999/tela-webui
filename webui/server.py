@@ -47,7 +47,7 @@ from webui.engine.engine_upgrade import (
     start_upgrade,
     status as upgrade_status,
 )
-from webui.engine import tela_pull
+from webui.engine import tela_pull, latent_chain
 from webui.engine.tela_caps import (
     derive_capabilities,
     probe_tela_capabilities,
@@ -1091,6 +1091,16 @@ class JobManager:
         command = compiled["command"]
         normalized = compiled["normalized"]
         assert command is not None and normalized is not None
+        latent_path: Path | None = None
+        if settings.get("latent_chain_export") and latent_chain.supports_latent_chain(
+            capabilities
+        ):
+            eligible, _reason = latent_chain.can_export_latent(payload, normalized)
+            if eligible:
+                latent_path = latent_chain.latent_path_for(output_path)
+                command = latent_chain.render_latent_command(command, latent_path)
+                normalized["latent_path"] = str(latent_path)
+                normalized["latent_chain_export"] = True
         if normalized.get("chained_upscale") and stage1_output is not None:
             normalized["stage1_output"] = str(stage1_output)
         for batch_key in (
@@ -1206,6 +1216,10 @@ class JobManager:
                 f"({normalized['chained_upscale'].get('upscaler_base')} · "
                 f"x{normalized['chained_upscale'].get('scale')})"
             )
+        if latent_path is not None:
+            log_lines.append(
+                "[stage] 最终潜变量链路：阶段 1 导出 AV 潜变量 → 阶段 2 连续解码导出 MP4"
+            )
         log_path.write_text("\n".join(log_lines) + "\n\n", encoding="utf-8")
         with self.lock:
             if not any(item.get("status") in {"queued", "running"} for item in self.jobs.values()):
@@ -1267,6 +1281,9 @@ class JobManager:
             stage1_saved = (job.get("params") or {}).get("stage1_saved")
             if stage1_saved:
                 candidates.append(str(stage1_saved))
+            latent_path = (job.get("params") or {}).get("latent_path")
+            if latent_path:
+                candidates.append(str(latent_path))
             settings = self.settings_store.snapshot()
             allowed_roots = [
                 path.resolve()
@@ -1729,6 +1746,40 @@ class JobManager:
                     "stage1": True,
                 },
                 {"kind": "pending", "label": "阶段 2/2 · 超分", "weight": 1.0},
+            ]
+        latent_path_raw = (
+            str(params.get("latent_path") or "")
+            if params.get("latent_chain_export")
+            else ""
+        )
+        if latent_path_raw:
+            latent_path = Path(latent_path_raw)
+            encode_flags = latent_chain.encoding_flags_from_command(job["command"])
+            return [
+                {
+                    "kind": "tela",
+                    "role": "generate_latent",
+                    "label": "阶段 1/2 · 生成最终 AV 潜变量",
+                    "command": [tela, *job["command"]],
+                    "output": latent_path,
+                    "weight": 1.0,
+                    "missing_message": f"未生成最终 AV 潜变量：{latent_path.name}",
+                },
+                {
+                    "kind": "tela",
+                    "role": "decode",
+                    "label": "阶段 2/2 · 连续解码导出 MP4",
+                    "command": latent_chain.build_decode_command(
+                        tela,
+                        settings,
+                        [latent_path],
+                        final_output,
+                        encode_flags=encode_flags,
+                    ),
+                    "output": final_output,
+                    "weight": 0.12,
+                    "missing_message": f"连续解码结束，但未找到输出文件：{final_output.name}",
+                },
             ]
         return [
             {
@@ -2531,6 +2582,13 @@ class JobManager:
                             except OSError:
                                 pass
                         self._append_log(job, f"[done] 输出完成：{Path(job['output_path']).name}")
+                        latent_path_str = str(params.get("latent_path") or "")
+                        if latent_path_str and Path(latent_path_str).is_file():
+                            self._append_log(
+                                job,
+                                f"[latent] 已保存最终 AV 潜变量：{Path(latent_path_str).name}"
+                                "（可用于连续解码导出）",
+                            )
                         if watermark_applied:
                             self._append_log(job, "[watermark] 已添加右下角灰色水印。")
                         elif watermark_error:
@@ -2838,6 +2896,91 @@ class App:
 
     def create_job(self, payload: dict[str, Any]) -> dict[str, Any]:
         return self.jobs.create_job(payload, capabilities=self.capabilities())
+
+    def create_latent_chain_job(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Queue a ``tela decode`` job over validated final AV latent files."""
+        if not latent_chain.supports_latent_chain(self.capabilities()):
+            raise ApiError(
+                "当前 Tela 引擎不支持连续解码导出，需要 Tela v0.6.0 或更高版本。",
+                409,
+            )
+        settings = self.settings.snapshot()
+        raw_latents = payload.get("latents")
+        if isinstance(raw_latents, str):
+            raw_latents = [raw_latents]
+        if not isinstance(raw_latents, list) or not raw_latents:
+            raise ApiError("请选择至少一个最终 AV 潜变量文件。")
+        if len(raw_latents) > latent_chain.MAX_CHAIN_SEGMENTS:
+            raise ApiError(
+                f"一次最多连续解码 {latent_chain.MAX_CHAIN_SEGMENTS} 段潜变量。"
+            )
+        resolved: list[str] = []
+        for raw in raw_latents:
+            text = str(raw or "").strip()
+            if not text:
+                continue
+            # Accept either an absolute latent path or a job ID whose sidecar
+            # latent we stored during render.
+            if not Path(text).is_file() and "/" not in text and "\\" not in text:
+                with self.jobs.lock:
+                    source = self.jobs.jobs.get(text)
+                if source:
+                    text = str((source.get("params") or {}).get("latent_path") or "")
+            if not text:
+                raise ApiError("找不到对应的潜变量文件，请确认任务已开启「最终潜变量留存」。")
+            path = Path(text)
+            if not path.is_file():
+                raise ApiError(f"潜变量文件不存在：{path.name}")
+            try:
+                latent_chain.inspect_latent(path)
+            except ValueError as error:
+                raise ApiError(str(error)) from error
+            resolved.append(str(path))
+        if not resolved:
+            raise ApiError("请选择至少一个最终 AV 潜变量文件。")
+        overlap = payload.get("overlap") or "auto"
+        try:
+            latent_chain.normalize_overlap(overlap)
+        except ValueError as error:
+            raise ApiError(str(error)) from error
+        origin = str(payload.get("origin") or JOB_ORIGIN_STUDIO)
+        if origin not in JOB_ORIGINS:
+            origin = JOB_ORIGIN_STUDIO
+        output_dir = origin_output_dir(settings_output_root(settings), origin)
+        output_dir.mkdir(parents=True, exist_ok=True)
+        job_id = self.jobs._new_job_id()
+        tag = latent_chain.safe_output_name(
+            payload.get("name") or f"{job_id}-chain", default="latent-chain"
+        )
+        output_path = output_dir / f"{job_id}-{tag}.mp4"
+        command = latent_chain.build_decode_command(
+            settings["tela_path"],
+            settings,
+            resolved,
+            output_path,
+            overlap=overlap,
+        )
+        normalized = {
+            "kind": "latent_chain",
+            "mode": "latent_chain",
+            "origin": origin,
+            "latents": resolved,
+            "overlap": overlap,
+            "warnings": [],
+        }
+        title = (
+            f"连续解码导出 · {len(resolved)} 段潜变量"
+            if len(resolved) > 1
+            else f"潜变量解码 · {Path(resolved[0]).stem}"
+        )
+        return self.jobs._create_command_job(
+            command,
+            normalized,
+            title=title,
+            output_path=output_path,
+            output_extension=".mp4",
+            job_id=job_id,
+        )
 
     def _origin_media_dirs(self) -> list[Path]:
         """All directories that may hold generated media (classified outputs + uploads)."""

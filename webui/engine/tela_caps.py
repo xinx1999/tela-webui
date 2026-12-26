@@ -60,6 +60,7 @@ SEMANTIC_CAPABILITY_RULES: dict[str, tuple[str | None, tuple[str, ...]]] = {
     "video_preset": ("0.5.24", ("--video-preset",)),
     "video_vae": (None, ("--video-vae",)),
     "audio_vae": (None, ("--audio-vae",)),
+    "latent_chain": ("0.6.0", ("--overlap",)),
     "vae": ("0.5.26", ("--vae",)),
     "snapback": ("0.5.26", ("--snapback",)),
     "remake": (None, ("--remake",)),
