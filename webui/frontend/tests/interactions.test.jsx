@@ -503,7 +503,7 @@ describe("DramaStudio", () => {
       target: { value: "刑警在雨夜接到自己打来的电话" },
     });
     fireEvent.click(screen.getByRole("button", { name: "生成短剧草稿" }));
-    await screen.findByText("刑警接到自己的预告电话");
+    expect((await screen.findAllByText("刑警接到自己的预告电话")).length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole("button", { name: "创建并查看分镜" }));
 
     await waitFor(() => {
@@ -519,6 +519,170 @@ describe("DramaStudio", () => {
       scenes: draft.scenes,
     }));
     expect(await screen.findByText("镜头 1")).toBeTruthy();
+  });
+
+  it("AI 多集起稿确认后一次创建全部分集，首集带分镜，后续分集保留剧情规划", async () => {
+    const draft = {
+      title: "长安夜行",
+      logline: "女捕快追查牵动朝局的密室案",
+      script: "第一集，长安雨夜。",
+      style: "国漫 3D",
+      genre: "古装权谋",
+      aspect: "9:16",
+      episode_count: 3,
+      shots_per_episode: 8,
+      episodes: [
+        { number: 1, title: "雨夜密令", synopsis: "沈砚收到匿名密令。", hook: "密令落款是她自己。" },
+        { number: 2, title: "旧案重启", synopsis: "沈砚重查十年前旧案。", hook: "证人称凶手早已死去。" },
+        { number: 3, title: "宫门对峙", synopsis: "线索指向宫中权臣。", hook: "幕后主使终于现身。" },
+      ],
+      characters: [{ id: "character-ai", name: "沈砚" }],
+      scenes: [{ id: "scene-ai", name: "长安御街" }],
+      shots: [{
+        id: "shot-ai",
+        prompt: "沈砚撑伞穿过雨夜御街。",
+        seconds: 5,
+        character_ids: ["character-ai"],
+        scene_id: "scene-ai",
+      }],
+    };
+    const createdSeries = {
+      ...SERIES,
+      id: "series-ai",
+      title: "长安夜行",
+      name: "长安夜行",
+      characters: draft.characters,
+      scenes: draft.scenes,
+    };
+    const projectPosts = [];
+    let seriesPayload = null;
+    mockDramaApi({
+      postJson: (path, payload) => {
+        if (path === "/api/drama/ai-draft") return Promise.resolve({ draft, model: "draft-model" });
+        if (path === "/api/drama/series") {
+          seriesPayload = payload;
+          return Promise.resolve(createdSeries);
+        }
+        if (path === "/api/drama/projects") {
+          projectPosts.push(payload);
+          return Promise.resolve({
+            ...PROJECT,
+            ...payload,
+            id: `project-ai-${projectPosts.length}`,
+            series_id: createdSeries.id,
+          });
+        }
+        return undefined;
+      },
+    });
+    render(<DramaStudio settings={{}} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: /AI 帮我起稿/ }));
+    fireEvent.change(screen.getByLabelText("故事创意"), {
+      target: { value: "女捕快在长安雨夜追查密室案" },
+    });
+    fireEvent.change(screen.getByLabelText("集数"), { target: { value: "3" } });
+    fireEvent.click(screen.getByRole("button", { name: "生成短剧草稿" }));
+    await screen.findByText("女捕快追查牵动朝局的密室案");
+    fireEvent.click(screen.getByRole("button", { name: "创建 3 集短剧" }));
+
+    await waitFor(() => expect(projectPosts).toHaveLength(3));
+    expect(seriesPayload).toEqual(expect.objectContaining({
+      title: "长安夜行",
+      logline: draft.logline,
+      genre: "古装权谋",
+      aspect: "9:16",
+      episode_count: 3,
+      shots_per_episode: 8,
+      episodes: draft.episodes,
+    }));
+    expect(projectPosts[0]).toEqual(expect.objectContaining({
+      title: "长安夜行·第一集",
+      script: draft.script,
+      aspect: "9:16",
+      shots: [expect.objectContaining({ prompt: "沈砚撑伞穿过雨夜御街。" })],
+    }));
+    expect(projectPosts[1]).toEqual(expect.objectContaining({
+      title: "长安夜行·第二集",
+      aspect: "9:16",
+      shots: [],
+    }));
+    expect(projectPosts[1].script).toContain("剧情梗概：沈砚重查十年前旧案。");
+    expect(projectPosts[1].script).toContain("结尾钩子：证人称凶手早已死去。");
+    expect(projectPosts[2]).toEqual(expect.objectContaining({
+      title: "长安夜行·第三集",
+      shots: [],
+    }));
+    expect(projectPosts[2].script).toContain("剧情梗概：线索指向宫中权臣。");
+    expect(await screen.findByText("镜头 1")).toBeTruthy();
+  });
+
+  it("AI 多集起稿中途失败会回滚已创建的分集和系列", async () => {
+    const draft = {
+      title: "雨夜回滚",
+      logline: "创建中途失败时清理残留项目",
+      script: "第一集。",
+      episode_count: 3,
+      shots_per_episode: 4,
+      episodes: [
+        { number: 1, title: "第一集", synopsis: "第一集梗概", hook: "" },
+        { number: 2, title: "第二集", synopsis: "第二集梗概", hook: "" },
+        { number: 3, title: "第三集", synopsis: "第三集梗概", hook: "" },
+      ],
+      characters: [],
+      scenes: [],
+      shots: [{ id: "shot-ai", prompt: "雨夜街道。", seconds: 5 }],
+    };
+    const createdSeries = {
+      ...SERIES,
+      id: "series-rollback",
+      title: "雨夜回滚",
+      name: "雨夜回滚",
+    };
+    const deletes = [];
+    let projectPosts = 0;
+    mockDramaApi({
+      api: (path, options) => {
+        if (options?.method === "DELETE") {
+          deletes.push(path);
+          return Promise.resolve({ ok: true });
+        }
+        return undefined;
+      },
+      postJson: (path, payload) => {
+        if (path === "/api/drama/ai-draft") return Promise.resolve({ draft, model: "draft-model" });
+        if (path === "/api/drama/series") return Promise.resolve(createdSeries);
+        if (path === "/api/drama/projects") {
+          projectPosts += 1;
+          if (projectPosts === 2) return Promise.reject(new Error("第二集保存失败"));
+          return Promise.resolve({
+            ...PROJECT,
+            ...payload,
+            id: `project-rollback-${projectPosts}`,
+            series_id: createdSeries.id,
+          });
+        }
+        return undefined;
+      },
+    });
+    render(<DramaStudio settings={{}} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: /AI 帮我起稿/ }));
+    fireEvent.change(screen.getByLabelText("故事创意"), {
+      target: { value: "一场发生在雨夜的失败回滚" },
+    });
+    fireEvent.change(screen.getByLabelText("集数"), { target: { value: "3" } });
+    fireEvent.click(screen.getByRole("button", { name: "生成短剧草稿" }));
+    await screen.findByText("创建中途失败时清理残留项目");
+    fireEvent.click(screen.getByRole("button", { name: "创建 3 集短剧" }));
+
+    await waitFor(() => {
+      expect(deletes).toEqual([
+        "/api/drama/projects/project-rollback-1",
+        "/api/drama/series/series-rollback",
+      ]);
+    });
+    expect((await screen.findByRole("alert")).textContent).toContain("第二集保存失败");
   });
 
   it("AI 拆镜先停留在预览，确认后才追加并进入分镜页", async () => {

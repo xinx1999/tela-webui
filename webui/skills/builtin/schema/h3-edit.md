@@ -3,7 +3,7 @@ id: schema.h3-edit
 name: 局部重绘配乐约束
 version: 1.0.0
 layer: schema
-priority: 55
+priority: 54
 when_all: [edit_workflow]
 constraints:
   require_nondiegetic_na: true

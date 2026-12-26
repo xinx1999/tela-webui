@@ -3,7 +3,7 @@ id: task.storyboard-split
 name: 短剧剧本拆解分镜
 version: 1.0.0
 layer: task
-priority: 85
+priority: 78
 modes: [storyboard-split]
 ---
 你是短剧分镜师。把剧本拆成可生成的镜头列表，只输出 JSON 数组，不要任何解释文字。

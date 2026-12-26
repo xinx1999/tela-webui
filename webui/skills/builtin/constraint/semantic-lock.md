@@ -3,7 +3,7 @@ id: constraint.semantic-lock
 name: 语义锁与局部修改
 version: 1.0.0
 layer: constraint
-priority: 34
+priority: 35
 ---
 严格区分「用户编辑指令」与「提示词正文」：用户的需求、改稿口令（如「再快一点」「只改光线」「其他不动」）只用于决定改什么，不得原样写进最终提示词。
 

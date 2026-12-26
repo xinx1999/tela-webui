@@ -223,6 +223,40 @@ export function createDramaProject({
   };
 }
 
+export function normalizeDramaDraftEpisodes(draft = {}) {
+  const rawEpisodes = Array.isArray(draft?.episodes) ? draft.episodes : [];
+  const declaredCount = Math.trunc(Number(draft?.episode_count));
+  const count = Number.isFinite(declaredCount) && declaredCount > 0
+    ? Math.min(30, Math.max(1, declaredCount))
+    : Math.min(30, Math.max(1, rawEpisodes.length || 1));
+  const logline = text(draft?.logline, 1200);
+  return Array.from({ length: count }, (_, index) => {
+    const raw = rawEpisodes[index] && typeof rawEpisodes[index] === "object"
+      ? rawEpisodes[index]
+      : {};
+    const number = index + 1;
+    return {
+      number,
+      title: text(raw.title || raw["标题"], 80) || `第${number}集`,
+      synopsis: text(raw.synopsis || raw["梗概"], 1200) || (index === 0 ? logline : ""),
+      hook: text(raw.hook || raw["钩子"], 400),
+    };
+  });
+}
+
+export function dramaEpisodePlanScript(episode = {}) {
+  const number = Math.max(1, Math.trunc(Number(episode?.number) || 1));
+  const title = text(episode?.title, 80);
+  const heading = title && title !== `第${number}集`
+    ? `第${number}集 · ${title}`
+    : `第${number}集`;
+  return [
+    `【${heading}】`,
+    text(episode?.synopsis, 1200) ? `剧情梗概：${text(episode.synopsis, 1200)}` : "",
+    text(episode?.hook, 400) ? `结尾钩子：${text(episode.hook, 400)}` : "",
+  ].filter(Boolean).join("\n\n");
+}
+
 /**
  * Create a new episode from an existing one, reusing its assets (characters, scenes,
  * style, aspect, audio and model config) while starting with empty shots/extensions.

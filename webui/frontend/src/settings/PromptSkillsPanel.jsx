@@ -383,7 +383,7 @@ export function PromptSkillsPanel({ onChanged }) {
                       type="checkbox"
                       checked={skill.enabled !== false}
                       onChange={() => toggleEnabled(skill)}
-                      disabled={saving}
+                      disabled={saving || Boolean(skill.deprecated)}
                     />
                   </label>
                   <button
@@ -401,6 +401,7 @@ export function PromptSkillsPanel({ onChanged }) {
                       {skill.source === "user" ? <em className="user">{t("自定义")}</em> : null}
                       {skill.overrides_builtin ? <em>{t("覆盖内置")}</em> : null}
                       {skill.auto_apply === false ? <em>{t("仅手动")}</em> : null}
+                      {skill.deprecated ? <em>{t("已弃用")}</em> : null}
                     </span>
                   </button>
                 </div>
@@ -572,6 +573,13 @@ export function PromptSkillsPanel({ onChanged }) {
               </details>
 
               {error ? <div className="prompt-skills-error" role="alert">{error}</div> : null}
+              {selectedSkill?.deprecated ? (
+                <div className="prompt-skills-error" role="alert">
+                  {t("该技能 ID 已弃用，请将需要保留的规则复制到 {replacement} 后删除此文件。", {
+                    replacement: selectedSkill.replacement,
+                  })}
+                </div>
+              ) : null}
 
               <div className="prompt-skills-actions">
                 <label className="prompt-skills-enabled">
@@ -579,6 +587,7 @@ export function PromptSkillsPanel({ onChanged }) {
                     type="checkbox"
                     checked={Boolean(draft.enabled)}
                     onChange={(event) => update("enabled", event.target.checked)}
+                    disabled={Boolean(selectedSkill?.deprecated)}
                   />
                   {t("启用（总开关）")}
                 </label>
@@ -587,6 +596,7 @@ export function PromptSkillsPanel({ onChanged }) {
                     type="checkbox"
                     checked={Boolean(draft.auto_apply)}
                     onChange={(event) => update("auto_apply", event.target.checked)}
+                    disabled={Boolean(selectedSkill?.deprecated)}
                   />
                   {t("加入自动匹配")}
                 </label>
@@ -605,7 +615,7 @@ export function PromptSkillsPanel({ onChanged }) {
                   type="button"
                   className="mini-button accent-button"
                   onClick={save}
-                  disabled={saving || !draft.body.trim()}
+                  disabled={saving || !draft.body.trim() || Boolean(selectedSkill?.deprecated)}
                 >
                   {saving ? t("保存中…") : t("保存技能")}
                 </button>

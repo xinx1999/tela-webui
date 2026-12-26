@@ -3,7 +3,7 @@ id: constraint.continuity-ledger
 name: 连续量承接账本
 version: 1.0.0
 layer: constraint
-priority: 38
+priority: 41
 workflows: [drama-shot, extend]
 ---
 承接账本只延续上下文已确立的连续量：人物身份与外貌、服装与发型、道具位置、场景布局、光线方向、机位轴向、动作朝向与情绪状态。

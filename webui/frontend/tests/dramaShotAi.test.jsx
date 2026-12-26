@@ -1,5 +1,5 @@
 import React from "react";
-import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AiDramaDraftDialog, DramaEpisodes, EpisodeCard, ScriptPanel, ShotCard } from "../src/drama/dramaParts.jsx";
 import {
@@ -99,12 +99,83 @@ describe("短剧 AI 起稿与拆镜确认", () => {
     });
     fireEvent.click(view.getByRole("button", { name: "生成短剧草稿" }));
 
-    await waitFor(() => expect(view.getByText("刑警接到自己的预告电话")).toBeTruthy());
+    await waitFor(() => expect(view.getAllByText("刑警接到自己的预告电话").length).toBeGreaterThan(0));
     expect(onCreate).not.toHaveBeenCalled();
     expect(view.getByText("林夏推门进入咖啡馆。")).toBeTruthy();
     fireEvent.click(view.getByRole("button", { name: "创建并查看分镜" }));
     await waitFor(() => expect(onCreate).toHaveBeenCalledWith({
       title: "雨夜来电",
+      draft,
+    }));
+  });
+
+  it("按集数、每集镜头数、风格和题材规划整部短剧，并只预览首集详细分镜", async () => {
+    const draft = {
+      title: "长安夜行",
+      logline: "女捕快追查一桩牵动朝局的密室案",
+      script: "第一集，长安雨夜。",
+      style: "国漫 3D",
+      genre: "古装权谋",
+      aspect: "9:16",
+      episode_count: 3,
+      episodes: [
+        { number: 1, title: "雨夜密令", synopsis: "沈砚收到匿名密令。", hook: "密令落款竟是她自己。" },
+        { number: 2, title: "旧案重启", synopsis: "沈砚重查十年前的宫门旧案。", hook: "证人称凶手早已死去。" },
+        { number: 3, title: "宫门对峙", synopsis: "所有线索指向宫中权臣。", hook: "真正的幕后主使现身。" },
+      ],
+      characters: [{ id: "character-1", name: "沈砚" }],
+      scenes: [{ id: "scene-1", name: "长安御街" }],
+      shots: [{
+        id: "shot-1",
+        prompt: "沈砚撑伞穿过雨夜御街。",
+        seconds: 5,
+        character_ids: ["character-1"],
+        scene_id: "scene-1",
+      }],
+    };
+    const onGenerate = vi.fn(async () => ({ draft, model: "draft-model" }));
+    const onCreate = vi.fn(async () => {});
+    const view = render(
+      <AiDramaDraftDialog
+        open
+        onClose={() => {}}
+        onGenerate={onGenerate}
+        onCreate={onCreate}
+      />
+    );
+
+    fireEvent.change(view.getByLabelText("故事创意"), {
+      target: { value: "女捕快在长安雨夜追查密室案" },
+    });
+    fireEvent.change(view.getByLabelText("集数"), { target: { value: "3" } });
+    fireEvent.change(view.getByLabelText("题材与时代（可选）"), {
+      target: { value: "古装权谋" },
+    });
+    fireEvent.click(view.getByRole("combobox", { name: "每集镜头数" }));
+    fireEvent.click(screen.getByRole("option", { name: "12 镜" }));
+    fireEvent.click(view.getByRole("combobox", { name: "视觉风格" }));
+    fireEvent.click(screen.getByRole("option", { name: "国漫 3D" }));
+    fireEvent.click(view.getByRole("button", { name: "生成短剧草稿" }));
+
+    await waitFor(() => expect(onGenerate).toHaveBeenCalledWith({
+      idea: "女捕快在长安雨夜追查密室案",
+      episode_count: 3,
+      shots_per_episode: 12,
+      style: "国漫 3D",
+      genre: "古装权谋",
+      aspect: "9:16",
+    }));
+    expect(view.getByRole("region", { name: "分集规划" })).toBeTruthy();
+    expect(view.getByText("第 2 集")).toBeTruthy();
+    expect(view.getByText("旧案重启")).toBeTruthy();
+    expect(view.getByText("证人称凶手早已死去。")).toBeTruthy();
+    expect(view.getByText("第一集分镜")).toBeTruthy();
+    expect(view.getByText("沈砚撑伞穿过雨夜御街。")).toBeTruthy();
+    expect(onCreate).not.toHaveBeenCalled();
+
+    fireEvent.click(view.getByRole("button", { name: "创建 3 集短剧" }));
+    await waitFor(() => expect(onCreate).toHaveBeenCalledWith({
+      title: "长安夜行",
       draft,
     }));
   });

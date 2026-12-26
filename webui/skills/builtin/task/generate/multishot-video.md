@@ -3,7 +3,7 @@ id: task.generate.multishot.video
 name: 多段基础三段式
 version: 1.0.0
 layer: task
-priority: 75
+priority: 64
 modes: [generate]
 when_all: [has_explicit_segments, not_reference_workflow, is_video_prompt]
 ---

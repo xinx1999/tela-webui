@@ -25,12 +25,14 @@ import {
   createExtension,
   createShot,
   dramaAssetReadiness,
+  dramaEpisodePlanScript,
   dramaJobLabel,
   dramaShotSeconds,
   dramaStoryboardBusy,
   dramaStoryboardInputChanged,
   invalidateDramaFilm,
   markStaleDramaShots,
+  normalizeDramaDraftEpisodes,
   planDramaRender,
   prepareDramaJobBatch,
   prepareDramaMissingShotRetry,
@@ -51,6 +53,7 @@ import {
   assetName,
   assetProgressKey,
   episodeNumber,
+  formatEpisodeNumber,
   forgetDramaTabs,
   groupDramaSeries,
   hydrateProjectFromSeries,
@@ -900,6 +903,7 @@ export function DramaStudio({
     if (projects.some((item) => parseDramaTitle(item.title).series === seriesTitle)) {
       throw new Error("已存在同名短剧，请换一个名称。");
     }
+    const episodePlan = normalizeDramaDraftEpisodes(draft);
     const characters = Array.isArray(draft?.characters) ? draft.characters : [];
     const scenes = Array.isArray(draft?.scenes) ? draft.scenes : [];
     const shots = recomputeShotChain(
@@ -909,24 +913,35 @@ export function DramaStudio({
       }))
     );
     if (!shots.length) throw new Error("AI 草稿里没有可用分镜，请重新生成。");
+    const plannedShots = Math.min(
+      12,
+      Math.max(1, Math.trunc(Number(draft?.shots_per_episode) || shots.length))
+    );
 
     const blank = createDramaProject({
-      title: `${seriesTitle}·第一集`,
+      title: `${seriesTitle}·第${formatEpisodeNumber(episodePlan[0].number)}集`,
       script: String(draft?.script || ""),
       models,
       precision: projectRef.current?.precision || "int4",
     });
     blank.style = String(draft?.style || blank.style);
+    blank.aspect = String(draft?.aspect || "9:16");
     blank.characters = characters;
     blank.scenes = scenes;
     blank.shots = shots;
 
     let createdSeries = null;
+    const savedProjects = [];
     try {
       createdSeries = await postJson("/api/drama/series", {
         title: seriesTitle,
+        logline: String(draft?.logline || ""),
+        genre: String(draft?.genre || ""),
         style: blank.style,
         aspect: blank.aspect,
+        episode_count: episodePlan.length,
+        shots_per_episode: plannedShots,
+        episodes: episodePlan,
         megapixels: blank.megapixels,
         precision: blank.precision,
         audio: blank.audio,
@@ -934,25 +949,65 @@ export function DramaStudio({
         characters,
         scenes,
       });
-      blank.series_id = createdSeries.id;
-      const saved = await postJson("/api/drama/projects", blank);
-      savedProjectSnapshotsRef.current.set(saved.id, saved);
+      for (const [index, episode] of episodePlan.entries()) {
+        const episodeProject = index === 0
+          ? blank
+          : createDramaProject({
+              title: `${seriesTitle}·第${formatEpisodeNumber(episode.number)}集`,
+              script: dramaEpisodePlanScript(episode),
+              models,
+              precision: blank.precision,
+            });
+        episodeProject.series_id = createdSeries.id;
+        episodeProject.style = blank.style;
+        episodeProject.aspect = blank.aspect;
+        episodeProject.characters = characters;
+        episodeProject.scenes = scenes;
+        episodeProject.shots = index === 0 ? shots : [];
+        const saved = await postJson("/api/drama/projects", episodeProject);
+        savedProjects.push(saved);
+        savedProjectSnapshotsRef.current.set(saved.id, saved);
+      }
       const nextLibrary = [createdSeries, ...seriesLibraryRef.current];
       seriesLibraryRef.current = nextLibrary;
       setSeriesLibrary(nextLibrary);
-      setProjects((previous) => [saved, ...previous]);
+      setProjects((previous) => [...savedProjects, ...previous]);
       setActiveSeries(seriesTitle);
-      projectRef.current = saved;
-      setProject(saved);
+      const firstEpisode = savedProjects[0];
+      projectRef.current = firstEpisode;
+      setProject(firstEpisode);
       setDirty(false);
       setActiveTab("shots");
       setView("detail");
       setAiDraftOpen(false);
-      toast(`已创建「${seriesTitle}」，AI 草稿可以继续修改。`, "success", 4600);
+      toast(
+        `已创建「${seriesTitle}」共 ${savedProjects.length} 集，第一集分镜可以继续修改。`,
+        "success",
+        5200
+      );
     } catch (error) {
+      let cleanupFailed = 0;
+      for (const saved of savedProjects.slice().reverse()) {
+        try {
+          await api(`/api/drama/projects/${encodeURIComponent(saved.id)}`, { method: "DELETE" });
+        } catch {
+          cleanupFailed += 1;
+        }
+        savedProjectSnapshotsRef.current.delete(saved.id);
+      }
       if (createdSeries?.id) {
-        await api(`/api/drama/series/${encodeURIComponent(createdSeries.id)}`, { method: "DELETE" })
-          .catch(() => null);
+        try {
+          await api(`/api/drama/series/${encodeURIComponent(createdSeries.id)}`, { method: "DELETE" });
+        } catch {
+          cleanupFailed += 1;
+        }
+      }
+      if (cleanupFailed) {
+        const message = error instanceof Error ? error.message : String(error || "创建短剧失败。");
+        throw new Error(
+          `${message}；有 ${cleanupFailed} 项回滚失败，请刷新后在短剧列表中手动删除残留内容。`,
+          { cause: error }
+        );
       }
       throw error;
     }

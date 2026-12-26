@@ -3,7 +3,7 @@ id: constraint.reference-syntax.general
 name: 通用参考语法
 version: 1.0.0
 layer: constraint
-priority: 35
+priority: 37
 when_all: [not_frames_workflow]
 ---
 保持所有参考语法原样：<Picture 1>、<Subject 1>、<Video 1>、<Audio 1>、

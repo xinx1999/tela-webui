@@ -423,6 +423,78 @@ class TelaPullTests(unittest.TestCase):
         finally:
             mgr.shutdown()
 
+    def test_invalid_download_removes_part_file_instead_of_resuming_it(self) -> None:
+        from webui.models.model_downloads import ModelDownloadManager
+
+        class FakeResponse:
+            status = 200
+
+            def __init__(self, body: bytes) -> None:
+                self.body = body
+                self.sent = False
+                self.headers = {"Content-Length": str(len(body))}
+
+            def geturl(self) -> str:
+                return "https://example.com/model.safetensors"
+
+            def read(self, _size: int = -1) -> bytes:
+                if self.sent:
+                    return b""
+                self.sent = True
+                return self.body
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args) -> None:
+                return None
+
+        models = self.root / "models"
+        target = models / "diffusion_models" / "bad.safetensors"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        settings = MemorySettings({"models_dir": str(models)})
+        mgr = ModelDownloadManager(settings, self.root / "downloads.json")
+        body = b"broken model payload"
+        job_id = "bad-checksum"
+        part_path = target.with_name(f".{target.name}.part")
+        job = {
+            "id": job_id,
+            "url": "https://example.com/model.safetensors",
+            "expected_bytes": len(body),
+            "sha256": "0" * 64,
+            "category": "checkpoints",
+            "filename": target.name,
+            "directory": str(target.parent),
+            "target_path": str(target),
+            "part_path": str(part_path),
+            "status": "queued",
+            "progress": 0.0,
+            "bytes_received": 0,
+            "total_bytes": 0,
+            "speed_bps": 0,
+            "eta_s": 0,
+            "error": "",
+            "created_at": "2026-01-01T00:00:00+00:00",
+            "started_at": "",
+            "finished_at": "",
+            "cancel_requested": False,
+        }
+        mgr.downloads[job_id] = job
+        try:
+            with patch(
+                "webui.models.model_downloads.urllib.request.urlopen",
+                return_value=FakeResponse(body),
+            ):
+                mgr._run(job_id)
+            failed = mgr.public(mgr.downloads[job_id])
+            self.assertEqual(failed["status"], "failed")
+            self.assertFalse(part_path.exists())
+            self.assertIn("SHA-256", failed["error"])
+            self.assertIn("重新下载", failed["error"])
+            self.assertNotIn("断点续传", failed["error"])
+        finally:
+            mgr.shutdown()
+
     def test_optional_catalog_and_single_vs_all_download_scope(self) -> None:
         """可选清单单独返回并可按 key 下载；一键全部下载只下必需缺失项，不带可选扩展。"""
         import types

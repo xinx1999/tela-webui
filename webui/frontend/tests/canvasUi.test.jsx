@@ -1117,7 +1117,7 @@ describe("canvas @ mentions and generation snapshot retry", () => {
         status: 200,
         json: async () => ({
           prompt: "@图1 女孩撑伞缓缓回头，@图2 霓虹映在积水里，雨夜写实摄影。",
-          skills: ["task.generate.canvas"],
+          skills: ["task.canvas"],
           skill_version: "skills-test",
         }),
       };

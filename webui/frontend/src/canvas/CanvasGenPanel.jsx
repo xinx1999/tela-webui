@@ -389,14 +389,14 @@ export function CanvasGenPanel({
                 <button
                   type="button"
                   aria-label={`上移第 ${index + 1} 张`}
-                  title="上移"
+                title={t("上移")}
                   onClick={() => onMoveRefImage(node.id, -1)}
                   disabled={index === 0}
                 >↑</button>
                 <button
                   type="button"
                   aria-label={`下移第 ${index + 1} 张`}
-                  title="下移"
+                title={t("下移")}
                   onClick={() => onMoveRefImage(node.id, 1)}
                   disabled={index === genUpstream.imageNodes.length - 1}
                 >↓</button>

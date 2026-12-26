@@ -72,6 +72,27 @@ describe("提示词技能面板的守卫约束与 issue 文案编辑", () => {
     expect(postJson).not.toHaveBeenCalled();
   });
 
+  it("已弃用的用户技能会提示替代 ID 并禁止重新启用", async () => {
+    const deprecated = {
+      ...SKILLS[0],
+      id: "task.optimize.base",
+      name: "旧优化任务",
+      source: "user",
+      deprecated: true,
+      replacement: "task.base",
+    };
+    api.mockResolvedValue({ skills: [deprecated], skill_version: "skills-2" });
+    const { container } = render(<PromptSkillsPanel />);
+    await waitFor(() => expect(container.querySelector(".prompt-skills-select")).toBeTruthy());
+    fireEvent.click(container.querySelector(".prompt-skills-select"));
+
+    expect(screen.getByText("已弃用")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toContain("task.base");
+    expect(screen.getByLabelText("启用（总开关）").disabled).toBe(true);
+    expect(screen.getByLabelText("加入自动匹配").disabled).toBe(true);
+    expect(screen.getByRole("button", { name: "保存技能" }).disabled).toBe(true);
+  });
+
   it("从 GitHub 导入技能时提交链接并展示转换提示", async () => {
     const imported = { ...SKILLS[0], id: "custom.camera", name: "镜头规则", source: "user", auto_apply: false };
     api.mockResolvedValue({ skills: SKILLS, skill_version: "skills-1" });

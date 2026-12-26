@@ -170,8 +170,26 @@ class DramaSeriesTests(unittest.TestCase):
             created = store.create(
                 {
                     "title": "她的规则",
+                    "logline": "失忆律师追查自己的秘密委托",
+                    "genre": "现代都市悬疑",
                     "style": "3DCG 精致动画短剧",
                     "aspect": "9:16",
+                    "episode_count": 2,
+                    "shots_per_episode": 8,
+                    "episodes": [
+                        {
+                            "number": 1,
+                            "title": "匿名委托",
+                            "synopsis": "凌霜收到自己的委托书",
+                            "hook": "签名日期来自明天",
+                        },
+                        {
+                            "number": 2,
+                            "title": "旧办公室",
+                            "synopsis": "凌霜回到封存的办公室",
+                            "hook": "录音里出现了她的声音",
+                        },
+                    ],
                     "model": {
                         "checkpoint": "checkpoint.safetensors",
                         "steps": "6",
@@ -192,6 +210,12 @@ class DramaSeriesTests(unittest.TestCase):
             )
             self.assertEqual(created["style"], "3DCG 精致动画短剧")
             self.assertEqual(created["aspect"], "9:16")
+            self.assertEqual(created["logline"], "失忆律师追查自己的秘密委托")
+            self.assertEqual(created["genre"], "现代都市悬疑")
+            self.assertEqual(created["episode_count"], 2)
+            self.assertEqual(created["shots_per_episode"], 8)
+            self.assertEqual(len(created["episodes"]), 2)
+            self.assertEqual(created["episodes"][1]["hook"], "录音里出现了她的声音")
             self.assertEqual(created["model"]["quant"], "dit=w4a8")
             self.assertEqual(created["model"]["loras"][0]["modifier"], "branch")
             self.assertEqual(created["characters"][0]["ref_path"], "/uploads/ling.png")
@@ -203,6 +227,8 @@ class DramaSeriesTests(unittest.TestCase):
             loaded["title"] = "她的规则（改）"
             updated = store.update(created["id"], loaded)
             self.assertEqual(updated["title"], "她的规则（改）")
+            self.assertEqual(updated["episodes"][0]["title"], "匿名委托")
+            self.assertEqual(updated["shots_per_episode"], 8)
             self.assertEqual(updated["created_at"], created["created_at"])
             self.assertEqual([item["title"] for item in store.list()], ["她的规则（改）"])
             self.assertTrue(store.delete(created["id"])["ok"])

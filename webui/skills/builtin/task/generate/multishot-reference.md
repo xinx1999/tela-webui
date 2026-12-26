@@ -3,7 +3,7 @@ id: task.generate.multishot.reference
 name: 多段参考六段式
 version: 1.0.0
 layer: task
-priority: 74
+priority: 63
 modes: [generate]
 when_all: [has_explicit_segments, reference_workflow]
 ---

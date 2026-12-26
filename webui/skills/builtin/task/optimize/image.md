@@ -3,7 +3,7 @@ id: task.optimize.image
 name: 优化图片提示词
 version: 1.0.0
 layer: task
-priority: 73
+priority: 71
 modes: [optimize]
 workflows: [image, upscale]
 ---

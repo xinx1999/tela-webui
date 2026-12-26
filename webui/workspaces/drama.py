@@ -194,11 +194,29 @@ def _normalize_drama_series(payload: dict[str, Any], series_id: str = "") -> dic
     now = utc_now()
     characters = payload.get("characters")
     scenes = payload.get("scenes")
+    logline = _drama_text(payload.get("logline"), 400)
+    raw_episodes = payload.get("episodes") if isinstance(payload.get("episodes"), list) else []
+    try:
+        episode_count = int(payload.get("episode_count") or len(raw_episodes) or 0)
+    except (TypeError, ValueError):
+        episode_count = 0
+    episode_count = min(30, max(0, episode_count))
+    episodes = _normalize_ai_drama_episodes(raw_episodes, episode_count, logline)
+    try:
+        shots_per_episode = int(payload.get("shots_per_episode") or 0)
+    except (TypeError, ValueError):
+        shots_per_episode = 0
+    shots_per_episode = min(12, max(0, shots_per_episode))
     return {
         "id": _drama_id(series_id or payload.get("id"), "series"),
         "title": _drama_text(payload.get("title"), 120) or "未命名短剧",
+        "logline": logline,
+        "genre": _drama_text(payload.get("genre"), 400),
         "style": _drama_text(payload.get("style"), 6000),
         "aspect": _drama_text(payload.get("aspect"), 20) or "16:9",
+        "episode_count": len(episodes),
+        "shots_per_episode": shots_per_episode,
+        "episodes": episodes,
         "megapixels": _drama_text(payload.get("megapixels"), 20) or "1.5",
         "precision": _drama_text(payload.get("precision"), 20) or "int4",
         "audio": _drama_text(payload.get("audio"), 40) or "generate",
@@ -494,16 +512,11 @@ def _normalize_ai_storyboard(
     return result
 
 
-def _normalize_ai_drama_draft(
-    raw: dict[str, Any],
-    fallback_idea: str = "",
-    max_shots: int = 12,
-) -> dict[str, Any]:
-    """Normalize an AI-created drama draft into editable project assets."""
-    raw_shots = raw.get("shots") if isinstance(raw.get("shots"), list) else []
-    raw_characters = raw.get("characters") if isinstance(raw.get("characters"), list) else []
-    raw_scenes = raw.get("scenes") if isinstance(raw.get("scenes"), list) else []
-
+def _normalize_ai_drama_assets(
+    raw_characters: list[Any],
+    raw_scenes: list[Any],
+    raw_shots: list[Any] | tuple[Any, ...] = (),
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     characters: list[dict[str, Any]] = []
     scenes: list[dict[str, Any]] = []
     seen_characters: set[str] = set()
@@ -563,7 +576,7 @@ def _normalize_ai_drama_draft(
 
     # Keep references from otherwise-valid shots even when the model forgot to
     # declare the matching asset in the top-level lists.
-    for raw_shot in raw_shots[:max_shots]:
+    for raw_shot in raw_shots:
         if not isinstance(raw_shot, dict):
             continue
         raw_names = raw_shot.get("characters") or raw_shot.get("角色") or []
@@ -574,27 +587,113 @@ def _normalize_ai_drama_draft(
                 add_character(name)
         add_scene(raw_shot.get("scene") or raw_shot.get("场景"))
 
+    return characters, scenes
+
+
+def _normalize_ai_drama_episodes(
+    raw_episodes: list[Any],
+    episode_count: int,
+    logline: str = "",
+) -> list[dict[str, Any]]:
+    try:
+        count = int(episode_count or 0)
+    except (TypeError, ValueError):
+        count = 0
+    count = min(30, max(0, count))
+    episodes: list[dict[str, Any]] = []
+    for index in range(count):
+        item = raw_episodes[index] if index < len(raw_episodes) and isinstance(raw_episodes[index], dict) else {}
+        number = index + 1
+        episode_title = _drama_text(item.get("title") or item.get("标题"), 80) or f"第{number}集"
+        synopsis = _drama_text(item.get("synopsis") or item.get("梗概"), 1200)
+        if not synopsis and index == 0:
+            synopsis = logline
+        hook = _drama_text(item.get("hook") or item.get("钩子"), 400)
+        episodes.append({
+            "number": number,
+            "title": episode_title,
+            "synopsis": synopsis,
+            "hook": hook,
+        })
+    return episodes
+
+
+def _normalize_ai_drama_plan(
+    raw: dict[str, Any],
+    fallback_idea: str = "",
+    max_shots: int = 6,
+    episode_count: int = 1,
+    fallback_style: str = "",
+    fallback_genre: str = "",
+    fallback_aspect: str = "",
+) -> dict[str, Any]:
+    try:
+        shot_limit = int(max_shots or 6)
+    except (TypeError, ValueError):
+        shot_limit = 6
+    shot_limit = min(12, max(1, shot_limit))
+    raw_shots = raw.get("shots") if isinstance(raw.get("shots"), list) else []
+    raw_characters = raw.get("characters") if isinstance(raw.get("characters"), list) else []
+    raw_scenes = raw.get("scenes") if isinstance(raw.get("scenes"), list) else []
+    characters, scenes = _normalize_ai_drama_assets(raw_characters, raw_scenes, raw_shots[:shot_limit])
+    idea = _drama_text(fallback_idea, 2000)
+    title = _drama_text(raw.get("title"), 60) or "AI 短剧草稿"
+    logline = _drama_text(raw.get("logline"), 400) or idea[:400]
+    style = _drama_text(raw.get("style"), 2000) or _drama_text(fallback_style, 2000)
+    genre = _drama_text(raw.get("genre"), 400) or _drama_text(fallback_genre, 400)
+    aspect = _drama_text(fallback_aspect, 20) or _drama_text(raw.get("aspect"), 20) or "9:16"
+    raw_episodes = raw.get("episodes") if isinstance(raw.get("episodes"), list) else []
+    try:
+        count = int(episode_count or 1)
+    except (TypeError, ValueError):
+        count = 1
+    count = min(30, max(1, count))
+    episodes = _normalize_ai_drama_episodes(raw_episodes, count, logline)
+    return {
+        "title": title,
+        "logline": logline,
+        "style": style,
+        "genre": genre,
+        "aspect": aspect,
+        "episode_count": count,
+        "shots_per_episode": shot_limit,
+        "episodes": episodes,
+        "characters": characters,
+        "scenes": scenes,
+    }
+
+
+def _normalize_ai_drama_draft(
+    raw: dict[str, Any],
+    fallback_idea: str = "",
+    max_shots: int = 12,
+    episode_count: int = 1,
+    fallback_style: str = "",
+    fallback_genre: str = "",
+    fallback_aspect: str = "",
+) -> dict[str, Any]:
+    """Normalize a series plan plus its first episode into editable project assets."""
+    raw_shots = raw.get("shots") if isinstance(raw.get("shots"), list) else []
+    plan = _normalize_ai_drama_plan(
+        raw,
+        fallback_idea=fallback_idea,
+        max_shots=max_shots,
+        episode_count=episode_count,
+        fallback_style=fallback_style,
+        fallback_genre=fallback_genre,
+        fallback_aspect=fallback_aspect,
+    )
     shots = _normalize_ai_storyboard(
         raw_shots,
-        characters,
-        scenes,
+        plan["characters"],
+        plan["scenes"],
         max_shots=max_shots,
     )
     if not shots:
         raise ApiError("AI 没有返回可用的分镜，请重试或换模型。", 502)
-
-    idea = _drama_text(fallback_idea, 2000)
-    title = _drama_text(raw.get("title"), 60) or "AI 短剧草稿"
-    script = _drama_text(raw.get("script"), 12000) or idea
-    logline = _drama_text(raw.get("logline"), 400) or idea[:400]
-    style = _drama_text(raw.get("style"), 2000)
     return {
-        "title": title,
-        "logline": logline,
-        "script": script,
-        "style": style,
-        "characters": characters,
-        "scenes": scenes,
+        **plan,
+        "script": _drama_text(raw.get("script"), 12000) or _drama_text(fallback_idea, 2000),
         "shots": shots,
     }
 

@@ -352,6 +352,7 @@ class ModelDownloadManager:
         session_bytes = 0
         last_error: Exception | None = None
         completed = False
+        discard_part = False
         try:
             max_attempts = 120
             stalled_attempts = 0
@@ -499,6 +500,13 @@ class ModelDownloadManager:
                 time.sleep(min(15, 2 + stalled_attempts * 2))
             if not completed:
                 raise last_error or ModelDownloadError("模型下载失败。")
+            with self.lock:
+                expected = int((self.downloads.get(job_id) or {}).get("expected_bytes") or 0)
+            if expected and received != expected:
+                discard_part = True
+                raise ModelDownloadError(
+                    f"文件大小与上游不符：收到 {received} / 应为 {expected} 字节。"
+                )
             self._update(
                 job_id,
                 {
@@ -512,16 +520,19 @@ class ModelDownloadManager:
             if expected_sha256:
                 actual_sha256 = _file_sha256(part_path)
                 if actual_sha256 != expected_sha256:
+                    discard_part = True
                     raise ModelDownloadError(
                         "文件 SHA-256 校验失败：内容与模型清单不一致。"
                     )
             if target_path.suffix.lower() == ".safetensors":
                 inspected = read_safetensors_header(part_path)
                 if not inspected.get("valid"):
+                    discard_part = True
                     raise ModelDownloadError(
                         f"文件校验失败：{inspected.get('reason') or '不是有效的 safetensors 文件。'}"
                     )
             elif received <= 0:
+                discard_part = True
                 raise ModelDownloadError("文件校验失败：下载内容为空。")
             os.replace(part_path, target_path)
             self._update(
@@ -553,19 +564,23 @@ class ModelDownloadManager:
                 },
             )
         except (OSError, urllib.error.URLError, ModelDownloadError) as error:
-            try:
-                kept = part_path.stat().st_size if part_path.is_file() else 0
-            except OSError:
-                kept = 0
+            if discard_part:
+                try:
+                    part_path.unlink(missing_ok=True)
+                    detail = "损坏的临时文件已清除，请重新下载。"
+                except OSError as cleanup_error:
+                    detail = f"损坏的临时文件删除失败，请手动删除 {part_path} 后重新下载：{cleanup_error}"
+            else:
+                try:
+                    kept = part_path.stat().st_size if part_path.is_file() else 0
+                except OSError:
+                    kept = 0
+                detail = f"{error}（已保留 {kept} 字节，再次下载会断点续传）" if kept else str(error)
             self._update(
                 job_id,
                 {
                     "status": "failed",
-                    "error": (
-                        f"{error}（已保留 {kept} 字节，再次下载会断点续传）"
-                        if kept
-                        else str(error)
-                    ),
+                    "error": f"{error}；{detail}" if discard_part else detail,
                     "finished_at": _utc_now(),
                     "speed_bps": 0,
                     "eta_s": 0,

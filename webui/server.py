@@ -145,7 +145,8 @@ from webui.workspaces.ai_prompts import (
     build_ai_prompt_messages,
     build_ai_repair_message,
     build_ai_storyboard_messages,
-    build_ai_drama_draft_messages,
+    build_ai_drama_plan_messages,
+    build_ai_drama_episode_messages,
 )
 from webui.workspaces.prompt_skills import PromptContext, REGISTRY, USER_SKILLS_DIR
 from webui.workspaces.brief_composer import brief_options, compose_brief
@@ -161,6 +162,7 @@ from webui.workspaces.drama import (
     _extract_json_array,
     _extract_json_object,
     _normalize_ai_storyboard,
+    _normalize_ai_drama_plan,
     _normalize_ai_drama_draft,
     DramaProjectStore,
     DramaSeriesStore,
@@ -3972,38 +3974,90 @@ class App:
         if not idea:
             raise ApiError("请先写一句故事创意。", 400)
         try:
-            shot_count = int(payload.get("shot_count") or 6)
+            episode_count = int(payload.get("episode_count") or 1)
+        except (TypeError, ValueError):
+            episode_count = 1
+        episode_count = min(30, max(1, episode_count))
+        try:
+            shot_count = int(payload.get("shots_per_episode") or payload.get("shot_count") or 6)
         except (TypeError, ValueError):
             shot_count = 6
         shot_count = min(12, max(1, shot_count))
         style = _drama_text(payload.get("style"), 600)
-        messages = build_ai_drama_draft_messages(
+        genre = _drama_text(payload.get("genre"), 400)
+        aspect = _drama_text(payload.get("aspect"), 20) or "9:16"
+        plan_messages = build_ai_drama_plan_messages(
             {
                 "idea": idea,
+                "episode_count": episode_count,
                 "shot_count": shot_count,
+                "shots_per_episode": shot_count,
                 "style": style,
+                "genre": genre,
+                "aspect": aspect,
             }
         )
         settings = self.settings.snapshot()
-        content, usage, finish_reason = call_ai_chat(
+        plan_content, plan_usage, plan_finish_reason = call_ai_chat(
             settings,
-            messages,
+            plan_messages,
             temperature=0.55,
-            max_tokens=7000,
+            max_tokens=5000,
             timeout=240,
         )
-        if finish_reason == "length":
-            raise ApiError("AI 输出达到长度上限，请减少镜头数后重试。", 502)
-        raw_draft = _extract_json_object(content)
-        draft = _normalize_ai_drama_draft(
-            raw_draft,
+        if plan_finish_reason == "length":
+            raise ApiError("AI 分集规划达到长度上限，请减少集数后重试。", 502)
+        raw_plan = _extract_json_object(plan_content)
+        plan = _normalize_ai_drama_plan(
+            raw_plan,
             fallback_idea=idea,
             max_shots=shot_count,
+            episode_count=episode_count,
+            fallback_style=style,
+            fallback_genre=genre,
+            fallback_aspect=aspect,
+        )
+        episode_messages = build_ai_drama_episode_messages(
+            {
+                "idea": idea,
+                "plan": plan,
+                "shot_count": shot_count,
+            }
+        )
+        episode_content, episode_usage, episode_finish_reason = call_ai_chat(
+            settings,
+            episode_messages,
+            temperature=0.55,
+            max_tokens=5000,
+            timeout=240,
+        )
+        if episode_finish_reason == "length":
+            raise ApiError("AI 第一集分镜达到长度上限，请减少每集镜头数后重试。", 502)
+        raw_episode = _extract_json_object(episode_content)
+        draft = _normalize_ai_drama_draft(
+            {
+                **plan,
+                "script": raw_episode.get("script"),
+                "shots": raw_episode.get("shots"),
+            },
+            fallback_idea=idea,
+            max_shots=shot_count,
+            episode_count=episode_count,
+            fallback_style=style,
+            fallback_genre=genre,
+            fallback_aspect=aspect,
         )
         return {
             "draft": draft,
             "model": str(settings.get("ai_model") or ""),
-            "usage": usage,
+            "usage": {
+                "plan": plan_usage,
+                "episode": episode_usage,
+                "total_tokens": (
+                    int(plan_usage.get("total_tokens") or 0)
+                    + int(episode_usage.get("total_tokens") or 0)
+                ),
+            },
         }
 
     def ai_storyboard(self, payload: dict[str, Any]) -> dict[str, Any]:

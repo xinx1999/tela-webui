@@ -689,6 +689,8 @@ test("api() gives long-running backend routes enough timeout and respects explic
     assert.equal(capturedDelay, 15_000);
     await api("/api/drama/ai-storyboard");
     assert.equal(capturedDelay, 300_000);
+    await api("/api/drama/ai-draft");
+    assert.equal(capturedDelay, 600_000);
     await api("/api/ai/test?refresh=1");
     assert.equal(capturedDelay, 120_000);
     await api("/api/settings", { method: "POST" });

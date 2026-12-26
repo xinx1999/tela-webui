@@ -3,7 +3,7 @@ id: task.generate.image
 name: 单段图片生成
 version: 1.0.0
 layer: task
-priority: 81
+priority: 72
 modes: [generate]
 when_all: [not_has_explicit_segments, not_is_video_prompt, not_storyboard_workflow]
 ---

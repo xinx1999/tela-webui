@@ -2214,4 +2214,12 @@ export const EN_MESSAGES = {
   "{n} 字符 · {lines} 行": "{n} chars · {lines} lines",
   "已复制": "Copied",
   "保存到提示词": "Save to prompt",
+  "已弃用": "Deprecated",
+  "该技能 ID 已弃用，请将需要保留的规则复制到 {replacement} 后删除此文件。": "This skill ID is deprecated. Copy any rules you want to keep to {replacement}, then delete this file.",
+  "AI 帮我起稿": "AI Draft",
+  "例如：一名被停职的刑警在雨夜收到自己声音打来的电话，对方预告下一场命案……": "Example: A suspended detective receives a call in his own voice on a rainy night, predicting the next murder…",
+  "例如：古装权谋、现代都市、民国悬疑": "Example: historical intrigue, modern urban drama, Republican-era mystery",
+  "例如：冷色雨夜、低饱和胶片质感": "Example: cold rainy night, low-saturation film texture",
+  "分集规划": "Episode Plan",
+  "AI 分镜预览": "AI Storyboard Preview",
 };

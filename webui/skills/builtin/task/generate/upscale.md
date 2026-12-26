@@ -3,7 +3,7 @@ id: task.generate.upscale
 name: 生成超分提示词
 version: 1.0.0
 layer: task
-priority: 86
+priority: 76
 modes: [generate]
 workflows: [upscale]
 ---

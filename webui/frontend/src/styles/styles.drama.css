@@ -1613,7 +1613,25 @@
   gap: 10px;
 }
 
+.drama-ai-draft-options-plan {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+}
+
 .drama-ai-draft-options label { display: flex; flex-direction: column; gap: 5px; }
+.drama-ai-draft-genre-field { grid-column: span 2; }
+.drama-ai-draft-custom-style { grid-column: 1 / -1; }
+
+.drama-ai-draft-scale {
+  margin: -2px 0 0;
+  padding: 8px 10px;
+  border-left: 3px solid var(--accent-border);
+  border-radius: 0 var(--r-sm) var(--r-sm) 0;
+  background: var(--accent-soft);
+  color: var(--text-soft);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-body);
+}
 
 .drama-ai-draft-error {
   padding: 8px 10px;
@@ -1638,9 +1656,11 @@
 
 .drama-ai-draft-summary strong { display: block; margin-top: 4px; color: var(--text); line-height: var(--lh-body); }
 
+.drama-ai-draft-plan-meta { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .drama-ai-draft-stats { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 
 .drama-ai-draft-stats span,
+.drama-ai-draft-plan-meta span,
 .drama-ai-draft-assets p,
 .drama-ai-draft-shot > div span {
   padding: 2px 7px;
@@ -1650,6 +1670,67 @@
   color: var(--text-muted);
   font-size: var(--fs-caption);
 }
+
+.drama-ai-draft-episodes,
+.drama-ai-draft-shots {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.drama-ai-draft-section-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.drama-ai-draft-section-head > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.drama-ai-draft-section-head strong { color: var(--text); font-size: var(--fs-body); }
+.drama-ai-draft-section-head span { color: var(--text-muted); font-size: var(--fs-caption); line-height: var(--lh-body); }
+.drama-ai-draft-section-head > span { flex: none; text-align: right; }
+
+.drama-ai-draft-episode-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  max-height: 300px;
+  overflow-y: auto;
+  padding-right: 3px;
+}
+
+.drama-ai-draft-episode {
+  padding: 10px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-sm);
+  background: var(--bg-soft);
+}
+
+.drama-ai-draft-episode.is-current {
+  border-color: var(--accent-border);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.drama-ai-draft-episode header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.drama-ai-draft-episode header strong { color: var(--text); font-size: var(--fs-caption); }
+.drama-ai-draft-episode header span { color: var(--accent); font-size: var(--fs-caption); }
+.drama-ai-draft-episode h4 { margin: 7px 0 0; color: var(--text); font-size: var(--fs-body); line-height: var(--lh-body); }
+.drama-ai-draft-episode > p { margin: 7px 0 0; color: var(--text-soft); font-size: var(--fs-caption); line-height: var(--lh-body); white-space: pre-wrap; }
+
+.drama-ai-draft-hook {
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px dashed var(--border);
+}
+
+.drama-ai-draft-hook > span { color: var(--text-muted); font-size: var(--fs-caption); font-weight: 600; }
+.drama-ai-draft-hook > p { margin: 3px 0 0; color: var(--text-soft); font-size: var(--fs-caption); line-height: var(--lh-body); white-space: pre-wrap; }
 
 .drama-ai-draft-assets { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 
@@ -2398,9 +2479,14 @@
   .drama-settings > summary { flex-wrap: wrap; gap: 4px; }
   .drama-settings > summary em { text-align: left; }
   .drama-ai-draft-options,
+  .drama-ai-draft-episode-list,
   .drama-ai-draft-assets { grid-template-columns: 1fr; }
+  .drama-ai-draft-genre-field,
+  .drama-ai-draft-custom-style { grid-column: auto; }
   .drama-ai-draft-summary { align-items: flex-start; flex-direction: column; }
   .drama-ai-draft-stats { justify-content: flex-start; }
+  .drama-ai-draft-section-head { align-items: flex-start; flex-direction: column; }
+  .drama-ai-draft-section-head > span { text-align: left; }
 }
 
 

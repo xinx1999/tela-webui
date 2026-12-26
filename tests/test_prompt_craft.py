@@ -63,7 +63,7 @@ class SemanticLockSkillTests(unittest.TestCase):
         self.assertIn("局部修改只改用户明确点名的维度", system)
         self.assertIn("不得原样写进最终提示词", system)
 
-        optimize_skill = self.registry.get("task.optimize.base")
+        optimize_skill = self.registry.get("task.base")
         self.assertNotIn("补全缺失的视觉与声音信息", optimize_skill.body)
         self.assertIn("不得新增动作、情绪、关系、角色、道具或场景", optimize_skill.body)
         self.assertIn("严格按最小改动保留其余内容", optimize_skill.body)

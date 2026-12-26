@@ -3,7 +3,7 @@ id: constraint.prompt-craft
 name: 首句定调与可执行性
 version: 1.0.0
 layer: constraint
-priority: 36
+priority: 39
 when_all: [is_video_prompt]
 issue_messages:
   duration_out_of_range: 开头声明的片长必须是 4–15 秒的整数（当前 {seconds} 秒）

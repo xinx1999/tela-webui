@@ -3,7 +3,7 @@ id: task.generate.character-swap
 name: 视频换人身份映射
 version: 1.0.0
 layer: task
-priority: 78
+priority: 67
 modes: [generate]
 workflows: [character]
 when_all: [not_has_explicit_segments, reference_workflow]

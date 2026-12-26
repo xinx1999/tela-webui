@@ -53,6 +53,8 @@ CONSTRAINT_KEYS = frozenset(
 )
 FLAG_KEYS = frozenset(
     {
+        "is_generate",
+        "is_optimize",
         "is_video_prompt",
         "reference_workflow",
         "frames_workflow",
@@ -72,6 +74,32 @@ FLAG_KEYS = frozenset(
         "still_image",
     }
 )
+
+DEPRECATED_SKILL_REPLACEMENTS = {
+    "repair.timeline": "constraint.timeline",
+    "schema.h3-video-basic.frames": "schema.h3-video-basic",
+    "schema.h3-video-basic.general": "schema.h3-video-basic",
+    "schema.image-natural": "schema.natural-language",
+    "schema.image-preserve-h3": "schema.preserve-image",
+    "schema.storyboard-natural": "schema.natural-language",
+    "task.generate.base": "task.base",
+    "task.generate.canvas": "task.canvas",
+    "task.generate.drama-shot": "task.drama-shot",
+    "task.generate.dub": "task.dub",
+    "task.generate.extend": "task.extend",
+    "task.generate.frames": "task.frames",
+    "task.generate.reference": "task.reference",
+    "task.generate.storyboard": "task.storyboard",
+    "task.optimize.base": "task.base",
+    "task.optimize.canvas": "task.canvas",
+    "task.optimize.drama-shot": "task.drama-shot",
+    "task.optimize.dub": "task.dub",
+    "task.optimize.extend": "task.extend",
+    "task.optimize.frames": "task.frames",
+    "task.optimize.reference": "task.reference",
+    "task.optimize.storyboard": "task.storyboard",
+}
+
 VAR_PATTERN = re.compile(r"\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}")
 IF_PATTERN = re.compile(
     r"\{\{#if\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}(.*?)\{\{/if\}\}",
@@ -406,6 +434,8 @@ class PromptContext:
             requested_ai_segment_count(instruction) if mode == "generate" else None
         )
         flags = {
+            "is_generate": mode == "generate",
+            "is_optimize": mode == "optimize",
             "is_video_prompt": is_video_prompt,
             "reference_workflow": reference_workflow,
             "frames_workflow": frames_workflow,
@@ -546,6 +576,8 @@ class Skill:
     source: str = "builtin"
     path: str = ""
     overrides_builtin: bool = False
+    deprecated: bool = False
+    replacement: str = ""
 
     def matches(self, ctx: PromptContext) -> bool:
         if self.modes and ctx.mode not in self.modes:
@@ -581,6 +613,8 @@ class Skill:
             "source": self.source,
             "path": self.path,
             "overrides_builtin": self.overrides_builtin,
+            "deprecated": self.deprecated,
+            "replacement": self.replacement,
         }
 
 
@@ -832,6 +866,9 @@ class SkillRegistry:
                 continue
             if skill.id in combined:
                 skill = replace(skill, overrides_builtin=True)
+            replacement = DEPRECATED_SKILL_REPLACEMENTS.get(skill.id)
+            if replacement:
+                skill = replace(skill, deprecated=True, replacement=replacement)
             combined[skill.id] = skill
         return combined
 
@@ -915,12 +952,18 @@ class SkillRegistry:
         unknown = [item for item in requested if item not in by_id]
         if unknown:
             raise ApiError(f"未知的提示词技能：{'、'.join(unknown)}")
+        deprecated = [item for item in requested if by_id[item].deprecated]
+        if deprecated:
+            replacements = "、".join(
+                f"{item} → {by_id[item].replacement}" for item in deprecated
+            )
+            raise ApiError(f"技能 ID 已弃用，请改用合并后的技能：{replacements}")
         disabled = [item for item in requested if not by_id[item].enabled]
         if disabled:
             raise ApiError(
                 f"技能已禁用，请先在「设置 → 提示词技能（Skill）」中启用：{'、'.join(disabled)}"
             )
-        active = [skill for skill in catalog if skill.enabled]
+        active = [skill for skill in catalog if skill.enabled and not skill.deprecated]
         if exclusive and requested:
             selected = [by_id[item] for item in dict.fromkeys(requested)]
         else:

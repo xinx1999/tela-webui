@@ -1211,34 +1211,114 @@ def build_ai_storyboard_messages(
     ]
 
 
-def build_ai_drama_draft_messages(payload: dict[str, Any]) -> list[dict[str, str]]:
-    """Build messages for a complete, editable one-episode drama draft."""
+def build_ai_drama_plan_messages(payload: dict[str, Any]) -> list[dict[str, str]]:
+    """Build messages for a structured multi-episode series plan."""
     idea = str(payload.get("idea") or "").strip()
     style = str(payload.get("style") or "").strip()
-    shot_count = int(payload.get("shot_count") or 6)
+    genre = str(payload.get("genre") or "").strip()
+    aspect = str(payload.get("aspect") or "").strip()
+    episode_count = int(payload.get("episode_count") or 1)
+    shot_count = int(payload.get("shots_per_episode") or payload.get("shot_count") or 6)
     system = "\n".join(
         [
-            "你是短剧策划和分镜师。根据用户创意生成一部单集短剧的起稿，只输出一个 JSON 对象，不要输出 Markdown 或解释。",
-            "JSON 必须包含字段：",
-            "title（短剧名，2-20 个汉字）、logline（一句话梗概）、script（可继续修改的单集剧本，包含场次、动作和台词）、style（统一影像风格）、",
+            f"你是短剧总编剧和策划。根据用户创意规划一部 {episode_count} 集短剧的系列设定与分集大纲；只输出一个 JSON 对象，不要输出 Markdown 或解释。",
+            "JSON 必须包含且只包含这些字段：",
+            "title（短剧名，2-20 个汉字）、logline（整部短剧的一句话梗概）、style（统一影像风格）、genre（题材与时代）、aspect（画面比例）、",
             "characters（数组，元素字段 name、description、appearance）、scenes（数组，元素字段 name、description）、",
-            f"shots（恰好 {shot_count} 个镜头，元素字段 prompt、dialogue、characters、scene、seconds）。",
-            "prompt 写主体动作、景别、机位、光线和环境，不重复角色固定外貌；characters 只填 characters 中的名字，scene 只填 scenes 中的场景名。",
-            "镜头之间要有清楚的剧情推进和视觉承接，seconds 为 2-8 的数字，dialogue 没有台词时用空字符串。",
-            "所有字段都使用简体中文，保持角色名和场景名前后完全一致。",
+            f"episodes（恰好 {episode_count} 集，元素字段 number、title、synopsis、hook；synopsis 写本集剧情梗概，hook 写结尾悬念）、",
+            "episodes 每集 title 不超过 12 字、synopsis 30-70 字、hook 不超过 30 字，确保多集规划能一次完整输出。",
+            f"整部短剧按每集约 {shot_count} 个镜头的节奏设计剧情容量，但本阶段不要输出剧本或分镜。",
+            "所有分集共用同一套角色、场景和视觉风格；主线逐集升级，冲突和人物关系持续推进，前后设定不能矛盾。",
+            "角色 description 写身份与目标，appearance 写可稳定复用的年龄、发型、服装和体貌；场景 description 写空间、陈设与光线。",
+            "所有字段使用简体中文，角色名和场景名保持完全一致。",
         ]
     )
     user_lines = [
         f"故事创意：{idea}",
-        f"目标镜头数：{shot_count}",
+        f"目标集数：{episode_count}",
     ]
     if style:
         user_lines.append(f"偏好风格：{style}")
+    if genre:
+        user_lines.append(f"题材与时代：{genre}")
+    if aspect:
+        user_lines.append(f"画面比例：{aspect}")
     user_lines.extend(["", "请直接输出 JSON 对象。"])
     return [
         {"role": "system", "content": system},
         {"role": "user", "content": "\n".join(user_lines)},
     ]
+
+
+def build_ai_drama_episode_messages(payload: dict[str, Any]) -> list[dict[str, str]]:
+    """Build messages for the first episode script and shots from a fixed series plan."""
+    idea = str(payload.get("idea") or "").strip()
+    plan = payload.get("plan") if isinstance(payload.get("plan"), dict) else {}
+    shot_count = int(payload.get("shot_count") or 6)
+    plan_context = {
+        "title": str(plan.get("title") or ""),
+        "logline": str(plan.get("logline") or ""),
+        "style": str(plan.get("style") or ""),
+        "genre": str(plan.get("genre") or ""),
+        "aspect": str(plan.get("aspect") or ""),
+        "characters": [
+            {
+                "name": str(item.get("name") or ""),
+                "description": str(item.get("description") or ""),
+                "appearance": str(item.get("appearance") or ""),
+            }
+            for item in (plan.get("characters") if isinstance(plan.get("characters"), list) else [])
+            if isinstance(item, dict)
+        ],
+        "scenes": [
+            {
+                "name": str(item.get("name") or ""),
+                "description": str(item.get("description") or ""),
+            }
+            for item in (plan.get("scenes") if isinstance(plan.get("scenes"), list) else [])
+            if isinstance(item, dict)
+        ],
+        "episodes": [
+            {
+                "number": item.get("number"),
+                "title": str(item.get("title") or ""),
+                "synopsis": str(item.get("synopsis") or ""),
+                "hook": str(item.get("hook") or ""),
+            }
+            for item in (plan.get("episodes") if isinstance(plan.get("episodes"), list) else [])
+            if isinstance(item, dict)
+        ],
+    }
+    plan_json = json.dumps(plan_context, ensure_ascii=False, separators=(",", ":"))
+    system = "\n".join(
+        [
+            "你是短剧编剧和分镜师。严格基于已确定的系列规划，生成第一集详细剧本与分镜；只输出一个 JSON 对象，不要输出 Markdown 或解释。",
+            "JSON 必须包含且只包含 script 和 shots 字段：",
+            "script（第一集可继续修改的详细剧本，600-1200 字，包含场次、动作和台词，必须完成第一集 synopsis 并落到 hook）。",
+            f"shots（恰好 {shot_count} 个镜头，元素字段 prompt、dialogue、characters、scene、seconds）。",
+            "不要改动系列标题、角色、场景、分集数量或后续分集规划。",
+            "prompt 写主体动作、景别、机位、光线和环境，不重复角色固定外貌；characters 只填规划 characters 中的名字，scene 只填规划 scenes 中的场景名。",
+            "镜头之间要有清楚的剧情推进和视觉承接，seconds 为 2-8 的数字，dialogue 没有台词时用空字符串。",
+            "所有内容使用简体中文，角色名和场景名与系列规划完全一致。",
+        ]
+    )
+    user_lines = [
+        f"原始故事创意：{idea}",
+        "系列规划：",
+        plan_json,
+        f"本集目标镜头数：{shot_count}",
+        "",
+        "请生成第一集详细剧本和分镜。",
+    ]
+    return [
+        {"role": "system", "content": system},
+        {"role": "user", "content": "\n".join(user_lines)},
+    ]
+
+
+def build_ai_drama_draft_messages(payload: dict[str, Any]) -> list[dict[str, str]]:
+    """Compatibility alias for the first stage of AI drama drafting."""
+    return build_ai_drama_plan_messages(payload)
 
 
 def build_ai_repair_message(

@@ -1,11 +1,16 @@
 import React, { useEffect, useId, useRef, useState } from "react";
 import { useI18n } from "../i18n/i18n.jsx";
 import Thumb from "../ui/Thumb.jsx";
-import { alignFramesUp, normalizeMegapixels } from "../shared/api.js";
+import { ASPECTS, alignFramesUp, normalizeMegapixels } from "../shared/api.js";
 import { Select } from "../ui/Select.jsx";
 import { Pagination, usePagination } from "../ui/Pagination.jsx";
 import { useFocusTrap } from "../shared/useFocusTrap.js";
-import { composeExtensionPrompt, composeShotPrompt, dramaShotSeconds } from "./dramaHelpers.js";
+import {
+  composeExtensionPrompt,
+  composeShotPrompt,
+  dramaShotSeconds,
+  normalizeDramaDraftEpisodes,
+} from "./dramaHelpers.js";
 import { ThumbImage } from "../ui/ThumbImage.jsx";
 
 export const EMPTY_LIST = [];
@@ -606,9 +611,22 @@ export function ScriptPanel({
 export function AiDramaDraftDialog({
   open, onClose, onGenerate, onCreate, validateTitle,
 }) {
+  const { t } = useI18n();
+  const stylePresets = [
+    ["3D 半写实", "3D 半写实"],
+    ["电影写实", "电影写实"],
+    ["国漫 3D", "国漫 3D"],
+    ["二次元", "二次元"],
+    ["暗黑悬疑", "暗黑悬疑"],
+    ["custom", "自定义风格"],
+  ];
   const [idea, setIdea] = useState("");
-  const [shotCount, setShotCount] = useState(6);
-  const [style, setStyle] = useState("");
+  const [episodeCount, setEpisodeCount] = useState(10);
+  const [shotCount, setShotCount] = useState(10);
+  const [stylePreset, setStylePreset] = useState("3D 半写实");
+  const [customStyle, setCustomStyle] = useState("");
+  const [genre, setGenre] = useState("");
+  const [aspect, setAspect] = useState("9:16");
   const [draft, setDraft] = useState(null);
   const [model, setModel] = useState("");
   const [title, setTitle] = useState("");
@@ -617,7 +635,11 @@ export function AiDramaDraftDialog({
   const [error, setError] = useState("");
   const ideaId = useId();
   const styleId = useId();
+  const customStyleId = useId();
+  const genreId = useId();
+  const aspectId = useId();
   const countId = useId();
+  const episodeCountId = useId();
   const titleId = useId();
   const ideaRef = useRef(null);
   const working = busy || creating;
@@ -628,8 +650,12 @@ export function AiDramaDraftDialog({
   useEffect(() => {
     if (!open) return undefined;
     setIdea("");
-    setShotCount(6);
-    setStyle("");
+    setEpisodeCount(10);
+    setShotCount(10);
+    setStylePreset("3D 半写实");
+    setCustomStyle("");
+    setGenre("");
+    setAspect("9:16");
     setDraft(null);
     setModel("");
     setTitle("");
@@ -643,6 +669,13 @@ export function AiDramaDraftDialog({
   if (!open) return null;
 
   const cleanTitle = String(title || "").trim();
+  const plannedEpisodeCount = Math.min(30, Math.max(1, Math.trunc(Number(episodeCount) || 1)));
+  const plannedShotCount = [4, 6, 8, 10, 12].includes(Number(shotCount))
+    ? Number(shotCount)
+    : 6;
+  const effectiveStyle = stylePreset === "custom"
+    ? String(customStyle || "").trim()
+    : stylePreset;
   const titleError = !cleanTitle
     ? "请输入短剧名称。"
     : (cleanTitle.length > 60
@@ -661,8 +694,11 @@ export function AiDramaDraftDialog({
     try {
       const result = await onGenerate({
         idea: cleanIdea,
-        shot_count: Number(shotCount) || 6,
-        style: String(style || "").trim(),
+        episode_count: plannedEpisodeCount,
+        shots_per_episode: plannedShotCount,
+        style: effectiveStyle,
+        genre: String(genre || "").trim(),
+        aspect,
       });
       const nextDraft = result?.draft;
       if (!nextDraft || !Array.isArray(nextDraft.shots) || !nextDraft.shots.length) {
@@ -694,6 +730,7 @@ export function AiDramaDraftDialog({
   const characters = Array.isArray(draft?.characters) ? draft.characters : [];
   const scenes = Array.isArray(draft?.scenes) ? draft.scenes : [];
   const shots = Array.isArray(draft?.shots) ? draft.shots : [];
+  const episodes = draft ? normalizeDramaDraftEpisodes(draft) : [];
   const characterNames = new Map(characters.map((item) => [item.id, item.name]));
   const sceneNames = new Map(scenes.map((item) => [item.id, item.name]));
   const totalSeconds = shots.reduce(
@@ -710,12 +747,12 @@ export function AiDramaDraftDialog({
         if (event.target === event.currentTarget && !working) onClose?.();
       }}
     >
-      <section
+        <section
         ref={trapRef}
         className="modal-card drama-prompt-card drama-ai-draft-card"
         role="dialog"
         aria-modal="true"
-        aria-label="AI 帮我起稿"
+          aria-label={t("AI 帮我起稿")}
         tabIndex={-1}
         onMouseDown={(event) => event.stopPropagation()}
       >
@@ -723,9 +760,9 @@ export function AiDramaDraftDialog({
           <div>
             <span className="eyebrow">DRAMA STUDIO · AI DRAFT</span>
             <h2>AI 帮我起稿</h2>
-            <p>先得到一份可编辑的人物、场景和分镜草稿；确认后才会创建项目。</p>
+            <p>先规划整部短剧和第一集详细分镜；确认后才会创建系列与分集项目。</p>
           </div>
-          <button type="button" className="icon-button" onClick={() => onClose?.()} disabled={working} aria-label="关闭">
+          <button type="button" className="icon-button" onClick={() => onClose?.()} disabled={working} aria-label={t("关闭")}>
             ×
           </button>
         </header>
@@ -752,13 +789,28 @@ export function AiDramaDraftDialog({
                 maxLength={2000}
                 value={idea}
                 disabled={working}
-                placeholder="例如：一名被停职的刑警在雨夜收到自己声音打来的电话，对方预告下一场命案……"
+                  placeholder={t("例如：一名被停职的刑警在雨夜收到自己声音打来的电话，对方预告下一场命案……")}
                 onChange={(event) => setIdea(event.target.value)}
               />
             </label>
-            <div className="drama-ai-draft-options">
+            <div className="drama-ai-draft-options drama-ai-draft-options-plan">
+              <label htmlFor={episodeCountId}>
+                <span>集数</span>
+                <input
+                  id={episodeCountId}
+                  type="number"
+                  min="1"
+                  max="30"
+                  value={episodeCount}
+                  disabled={working}
+                  onChange={(event) => setEpisodeCount(Math.min(
+                    30,
+                    Math.max(1, Math.trunc(Number(event.target.value) || 1))
+                  ))}
+                />
+              </label>
               <label htmlFor={countId}>
-                <span>目标镜头数</span>
+                <span>每集镜头数</span>
                 <Select
                   id={countId}
                   size="sm"
@@ -771,18 +823,62 @@ export function AiDramaDraftDialog({
                   ))}
                 </Select>
               </label>
-              <label htmlFor={styleId}>
-                <span>偏好风格（可选）</span>
-                <input
-                  id={styleId}
-                  value={style}
-                  maxLength={600}
+              <label htmlFor={aspectId}>
+                <span>画面比例</span>
+                <Select
+                  id={aspectId}
+                  size="sm"
+                  value={aspect}
                   disabled={working}
-                  placeholder="例如：冷色雨夜、写实电影感"
-                  onChange={(event) => setStyle(event.target.value)}
+                  onChange={(event) => setAspect(event.target.value)}
+                >
+                  {ASPECTS.map(([value, label]) => (
+                    <option key={value} value={value}>{label}</option>
+                  ))}
+                </Select>
+              </label>
+              <label htmlFor={styleId}>
+                <span>视觉风格</span>
+                <Select
+                  id={styleId}
+                  size="sm"
+                  value={stylePreset}
+                  disabled={working}
+                  onChange={(event) => setStylePreset(event.target.value)}
+                >
+                  {stylePresets.map(([value, label]) => (
+                    <option key={value} value={value}>{label}</option>
+                  ))}
+                </Select>
+              </label>
+              <label className="drama-ai-draft-genre-field" htmlFor={genreId}>
+                <span>题材与时代（可选）</span>
+                <input
+                  id={genreId}
+                  value={genre}
+                  maxLength={400}
+                  disabled={working}
+                  placeholder={t("例如：古装权谋、现代都市、民国悬疑")}
+                  onChange={(event) => setGenre(event.target.value)}
                 />
               </label>
+              {stylePreset === "custom" ? (
+                <label className="drama-ai-draft-custom-style" htmlFor={customStyleId}>
+                  <span>自定义风格</span>
+                  <input
+                    id={customStyleId}
+                    value={customStyle}
+                    maxLength={600}
+                    disabled={working}
+                    placeholder={t("例如：冷色雨夜、低饱和胶片质感")}
+                    onChange={(event) => setCustomStyle(event.target.value)}
+                  />
+                </label>
+              ) : null}
             </div>
+            <p className="drama-ai-draft-scale">
+              {plannedEpisodeCount} 集 × 每集 {plannedShotCount} 镜 = {plannedEpisodeCount * plannedShotCount} 镜规划；本次先生成第一集详细分镜。
+            </p>
             <p className="drama-script-hint">AI 只负责起稿，不会直接生成视频，也不会改动已有短剧。</p>
             {error ? <div className="drama-ai-draft-error" role="alert">{error}</div> : null}
           </form>
@@ -792,12 +888,18 @@ export function AiDramaDraftDialog({
               <div>
                 <span className="eyebrow">PREVIEW</span>
                 <strong>{draft.logline || "已生成短剧草稿"}</strong>
+                <div className="drama-ai-draft-plan-meta">
+                  {draft.genre ? <span>{draft.genre}</span> : null}
+                  {draft.style ? <span>{draft.style}</span> : null}
+                  {draft.aspect ? <span>{draft.aspect}</span> : null}
+                </div>
               </div>
               <div className="drama-ai-draft-stats">
+                <span>{episodes.length} 集</span>
                 <span>{characters.length} 个角色</span>
                 <span>{scenes.length} 个场景</span>
-                <span>{shots.length} 个镜头</span>
-                <span>约 {totalSeconds.toFixed(1)} 秒</span>
+                <span>首集 {shots.length} 个镜头</span>
+                <span>首集约 {totalSeconds.toFixed(1)} 秒</span>
               </div>
             </div>
 
@@ -813,6 +915,39 @@ export function AiDramaDraftDialog({
               />
             </label>
             {titleError ? <small className="drama-prompt-error">{titleError}</small> : null}
+
+            <section className="drama-ai-draft-episodes" aria-label={t("分集规划")}>
+              <div className="drama-ai-draft-section-head">
+                <div>
+                  <strong>分集规划</strong>
+                  <span>共 {episodes.length} 集，后续分集先保留剧情梗概与结尾钩子</span>
+                </div>
+                <span>本次只生成第一集详细分镜</span>
+              </div>
+              <div className="drama-ai-draft-episode-list">
+                {episodes.map((episode, index) => (
+                  <article
+                    key={episode.number}
+                    className={`drama-ai-draft-episode${index === 0 ? " is-current" : ""}`}
+                  >
+                    <header>
+                      <strong>第 {episode.number} 集</strong>
+                      <span>{index === 0 ? `首集 · ${shots.length} 镜` : "已规划梗概"}</span>
+                    </header>
+                    {episode.title && episode.title !== `第${episode.number}集` ? (
+                      <h4>{episode.title}</h4>
+                    ) : null}
+                    <p>{episode.synopsis || "暂无分集梗概，进入项目后可以继续补全。"}</p>
+                    {episode.hook ? (
+                      <div className="drama-ai-draft-hook">
+                        <span>结尾钩子</span>
+                        <p>{episode.hook}</p>
+                      </div>
+                    ) : null}
+                  </article>
+                ))}
+              </div>
+            </section>
 
             {characters.length || scenes.length ? (
               <div className="drama-ai-draft-assets">
@@ -831,25 +966,34 @@ export function AiDramaDraftDialog({
               </div>
             ) : null}
 
-            <div className="drama-ai-draft-shot-list" aria-label="AI 分镜预览">
-              {shots.map((shot, index) => (
-                <article key={shot.id || index} className="drama-ai-draft-shot">
-                  <header>
-                    <strong>镜头 {index + 1}</strong>
-                    <span>{dramaShotSeconds(shot).toFixed(1)} 秒</span>
-                  </header>
-                  <p>{shot.prompt}</p>
-                  <div>
-                    {(shot.character_ids || []).map((characterId) => (
-                      characterNames.get(characterId) ? (
-                        <span key={characterId}>{characterNames.get(characterId)}</span>
-                      ) : null
-                    ))}
-                    {sceneNames.get(shot.scene_id) ? <span>{sceneNames.get(shot.scene_id)}</span> : null}
-                  </div>
-                </article>
-              ))}
-            </div>
+            <section className="drama-ai-draft-shots">
+              <div className="drama-ai-draft-section-head">
+                <div>
+                  <strong>第一集分镜</strong>
+                  <span>进入项目后可直接修改提示词、台词、角色和场景</span>
+                </div>
+                <span>{shots.length} 镜 · 约 {totalSeconds.toFixed(1)} 秒</span>
+              </div>
+              <div className="drama-ai-draft-shot-list" aria-label={t("AI 分镜预览")}>
+                {shots.map((shot, index) => (
+                  <article key={shot.id || index} className="drama-ai-draft-shot">
+                    <header>
+                      <strong>镜头 {index + 1}</strong>
+                      <span>{dramaShotSeconds(shot).toFixed(1)} 秒</span>
+                    </header>
+                    <p>{shot.prompt}</p>
+                    <div>
+                      {(shot.character_ids || []).map((characterId) => (
+                        characterNames.get(characterId) ? (
+                          <span key={characterId}>{characterNames.get(characterId)}</span>
+                        ) : null
+                      ))}
+                      {sceneNames.get(shot.scene_id) ? <span>{sceneNames.get(shot.scene_id)}</span> : null}
+                    </div>
+                  </article>
+                ))}
+              </div>
+            </section>
             {model ? <p className="drama-ai-draft-model">生成模型：{model}</p> : null}
             {error ? <div className="drama-ai-draft-error" role="alert">{error}</div> : null}
           </div>
@@ -874,7 +1018,9 @@ export function AiDramaDraftDialog({
                 {busy ? "重新生成中…" : "重新生成"}
               </button>
               <button type="button" className="button model-path-button" onClick={createDraft} disabled={working || Boolean(titleError)}>
-                {creating ? "正在创建…" : "创建并查看分镜"}
+                {creating
+                  ? "正在创建…"
+                  : (episodes.length > 1 ? `创建 ${episodes.length} 集短剧` : "创建并查看分镜")}
               </button>
             </>
           )}

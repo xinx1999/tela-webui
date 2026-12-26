@@ -3,7 +3,7 @@ id: task.generate.video
 name: 单段视频基础三段式
 version: 1.0.0
 layer: task
-priority: 79
+priority: 70
 modes: [generate]
 when_all: [not_has_explicit_segments, not_reference_workflow, is_video_prompt]
 ---

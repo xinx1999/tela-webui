@@ -3,7 +3,7 @@ id: constraint.phase-state
 name: 阶段状态机与正向边界
 version: 1.0.0
 layer: constraint
-priority: 35
+priority: 36
 when_all: [is_video_prompt]
 issue_messages:
   negative_constraint_pileup: 否定约束堆砌（{count} 处）：改用「阶段结束条件 → 下一阶段正向动作」表达边界

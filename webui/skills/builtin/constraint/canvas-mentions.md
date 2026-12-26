@@ -3,7 +3,7 @@ id: constraint.canvas-mentions
 name: 画布 @ 引用保护
 version: 1.0.0
 layer: constraint
-priority: 36
+priority: 38
 workflows: [canvas]
 when_all: [has_canvas_mentions]
 constraints:

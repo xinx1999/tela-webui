@@ -5,6 +5,7 @@ const DEFAULT_TIMEOUT_MS = 15_000;
 // so the frontend does not abort a request the server is still processing.
 const LONG_TIMEOUT_ROUTES = [
   ["/api/drama/ai-storyboard", 300_000],
+  ["/api/drama/ai-draft", 600_000],
   ["/api/ai/test", 120_000],
   ["/api/ai/models", 120_000],
   ["/api/ai/scan", 60_000],

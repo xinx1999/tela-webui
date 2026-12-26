@@ -16,6 +16,7 @@ from webui.workspaces.ai_prompts import (
 )
 from webui.workspaces.prompt_skills import (
     BUILTIN_SKILLS_DIR,
+    DEPRECATED_SKILL_REPLACEMENTS,
     ISSUE_MESSAGE_KEYS,
     PromptContext,
     SkillRegistry,
@@ -42,10 +43,10 @@ class PromptSkillsTests(unittest.TestCase):
             "base.role",
             "constraint.output-format",
             "schema.h3-reference-six",
-            "schema.h3-video-basic.general",
-            "schema.image-natural",
-            "task.optimize.base",
-            "task.generate.base",
+            "schema.h3-video-basic",
+            "schema.natural-language",
+            "task.base",
+            "task.canvas",
             "repair.base",
         ):
             self.assertIn(expected, ids)
@@ -57,15 +58,22 @@ class PromptSkillsTests(unittest.TestCase):
             self.assertEqual(parsed.constraints, skill.constraints)
             self.assertEqual(parsed.issue_messages, skill.issue_messages)
 
+    def test_deprecated_skill_aliases_target_live_builtin_ids(self) -> None:
+        ids = {skill.id for skill in self.registry.list_skills()}
+        self.assertTrue(set(DEPRECATED_SKILL_REPLACEMENTS).isdisjoint(ids))
+        for replacement in DEPRECATED_SKILL_REPLACEMENTS.values():
+            self.assertIn(replacement, ids)
+
     def test_builtin_skills_discovered_in_subfolders(self) -> None:
         builtin_dir = BUILTIN_SKILLS_DIR
         self.assertEqual(list(builtin_dir.glob("*.md")), [])
         for skill_id, rel_path in (
             ("base.quality", "base/quality.md"),
             ("constraint.semantic-lock", "constraint/semantic-lock.md"),
-            ("schema.h3-video-basic.general", "schema/h3-video-basic-general.md"),
+            ("schema.h3-video-basic", "schema/h3-video-basic.md"),
+            ("schema.natural-language", "schema/natural-language.md"),
             ("task.generate.video", "task/generate/video.md"),
-            ("task.optimize.base", "task/optimize/base.md"),
+            ("task.base", "task/shared/base.md"),
             ("task.storyboard-split", "task/storyboard/split.md"),
             ("repair.craft", "repair/craft.md"),
         ):
@@ -107,7 +115,9 @@ class PromptSkillsTests(unittest.TestCase):
         )
         selected = self.registry.select(ctx)
         ids = {skill.id for skill in selected}
-        self.assertIn("schema.h3-video-basic.general", ids)
+        self.assertTrue(ctx.flags["is_generate"])
+        self.assertFalse(ctx.flags["is_optimize"])
+        self.assertIn("schema.h3-video-basic", ids)
         self.assertNotIn("schema.h3-reference-six", ids)
         self.assertNotIn("repair.base", ids)
         constraints = self.registry.constraints(selected)
@@ -287,9 +297,9 @@ class PromptSkillsTests(unittest.TestCase):
             "workflow": "image",
         }
         self.assertTrue(self._guard(image_payload)["forbid_sections"])
-        self.registry.save_user_skill({"id": "schema.image-natural", "enabled": False})
+        self.registry.save_user_skill({"id": "schema.natural-language", "enabled": False})
         self.assertFalse(self._guard(image_payload)["forbid_sections"])
-        self.registry.delete_user_skill("schema.image-natural")
+        self.registry.delete_user_skill("schema.natural-language")
 
         frames_payload = {
             "mode": "generate",
@@ -317,13 +327,13 @@ class PromptSkillsTests(unittest.TestCase):
 
     def test_every_optimize_workflow_has_dedicated_task_skill(self) -> None:
         expected = {
-            "text": "task.optimize.base",
-            "frames": "task.optimize.frames",
-            "reference": "task.optimize.reference",
-            "character": "task.optimize.reference",
-            "storyboard": "task.optimize.storyboard",
-            "extend": "task.optimize.extend",
-            "dub": "task.optimize.dub",
+            "text": "task.base",
+            "frames": "task.frames",
+            "reference": "task.reference",
+            "character": "task.reference",
+            "storyboard": "task.storyboard",
+            "extend": "task.extend",
+            "dub": "task.dub",
             "edit": "task.optimize.edit",
             "image": "task.optimize.image",
             "upscale": "task.optimize.image",
@@ -331,9 +341,9 @@ class PromptSkillsTests(unittest.TestCase):
         workflow_task_ids = {
             "task.optimize.image",
             "task.optimize.edit",
-            "task.optimize.extend",
-            "task.optimize.dub",
-            "task.optimize.storyboard",
+            "task.extend",
+            "task.dub",
+            "task.storyboard",
         }
         for workflow, skill_id in expected.items():
             payload = {
@@ -343,11 +353,17 @@ class PromptSkillsTests(unittest.TestCase):
                 "workflow": workflow,
             }
             ctx = PromptContext.from_payload(payload)
+            self.assertTrue(ctx.flags["is_optimize"], workflow)
+            self.assertFalse(ctx.flags["is_generate"], workflow)
             ids = {skill.id for skill in self.registry.select(ctx)}
             self.assertIn(skill_id, ids, workflow)
             self.assertEqual(ids & workflow_task_ids, {skill_id} if skill_id in workflow_task_ids else set(), workflow)
             system = build_ai_prompt_messages(payload, registry=self.registry)[0]["content"]
-            self.assertIn(self.registry.get(skill_id).body.splitlines()[0], system)
+            rendered = render_template(
+                self.registry.get(skill_id).body, ctx.variables()
+            ).strip()
+            self.assertTrue(rendered, workflow)
+            self.assertIn(rendered, system, workflow)
 
     def test_optimize_workflow_skill_override_changes_system_prompt(self) -> None:
         payload = {
@@ -359,12 +375,12 @@ class PromptSkillsTests(unittest.TestCase):
         before = build_ai_prompt_messages(payload, registry=self.registry)[0]["content"]
         self.assertIn("从上一段结尾的动作", before)
         self.registry.save_user_skill(
-            {"id": "task.optimize.extend", "body": "续写只写新动作，不重复旧剧情。"}
+            {"id": "task.extend", "body": "续写只写新动作，不重复旧剧情。"}
         )
         after = build_ai_prompt_messages(payload, registry=self.registry)[0]["content"]
         self.assertIn("续写只写新动作，不重复旧剧情。", after)
         self.assertNotIn("从上一段结尾的动作", after)
-        self.registry.delete_user_skill("task.optimize.extend")
+        self.registry.delete_user_skill("task.extend")
 
     def test_ai_prompt_guard_follows_skill_ids_without_workflow_fallback(self) -> None:
         try:
@@ -387,7 +403,7 @@ class PromptSkillsTests(unittest.TestCase):
                     "instruction": "a cat by a rainy window",
                     "language": "en",
                     "workflow": "image",
-                    "skill_ids": ["base.role", "task.generate.base"],
+                    "skill_ids": ["base.role", "task.base"],
                     "skill_exclusive": True,
                 }
             )
@@ -490,20 +506,20 @@ class PromptSkillsTests(unittest.TestCase):
     def test_every_generate_workflow_has_dedicated_skill(self) -> None:
         expected = {
             "text": "task.generate.video",
-            "frames": "task.generate.frames",
-            "reference": "task.generate.reference",
+            "frames": "task.frames",
+            "reference": "task.reference",
             "character": "task.generate.character-swap",
-            "storyboard": "task.generate.storyboard",
-            "extend": "task.generate.extend",
-            "dub": "task.generate.dub",
+            "storyboard": "task.storyboard",
+            "extend": "task.extend",
+            "dub": "task.dub",
             "edit": "schema.h3-edit",
             "image": "task.generate.image",
             "upscale": "task.generate.upscale",
         }
         workflow_task_ids = {
-            "task.generate.extend",
-            "task.generate.dub",
-            "task.generate.storyboard",
+            "task.extend",
+            "task.dub",
+            "task.storyboard",
             "task.generate.upscale",
         }
         for workflow, skill_id in expected.items():
@@ -518,12 +534,11 @@ class PromptSkillsTests(unittest.TestCase):
             self.assertIn(skill_id, ids, workflow)
             self.assertEqual(ids & workflow_task_ids, {skill_id} if skill_id in workflow_task_ids else set(), workflow)
             system = build_ai_prompt_messages(payload, registry=self.registry)[0]["content"]
-            static_line = next(
-                line.strip()
-                for line in self.registry.get(skill_id).body.splitlines()
-                if line.strip() and "{{" not in line
-            )
-            self.assertIn(static_line, system, workflow)
+            rendered = render_template(
+                self.registry.get(skill_id).body, ctx.variables()
+            ).strip()
+            self.assertTrue(rendered, workflow)
+            self.assertIn(rendered, system, workflow)
 
     def test_generate_workflow_skill_override_changes_system_prompt(self) -> None:
         payload = {
@@ -535,12 +550,12 @@ class PromptSkillsTests(unittest.TestCase):
         before = build_ai_prompt_messages(payload, registry=self.registry)[0]["content"]
         self.assertIn("从上一段结尾的动作、朝向与情绪直接接续", before)
         self.registry.save_user_skill(
-            {"id": "task.generate.extend", "body": "续写只写下一秒的新动作。"}
+            {"id": "task.extend", "body": "续写只写下一秒的新动作。"}
         )
         after = build_ai_prompt_messages(payload, registry=self.registry)[0]["content"]
         self.assertIn("续写只写下一秒的新动作。", after)
         self.assertNotIn("从上一段结尾的动作、朝向与情绪直接接续", after)
-        self.registry.delete_user_skill("task.generate.extend")
+        self.registry.delete_user_skill("task.extend")
 
     def test_issue_messages_come_from_skills(self) -> None:
         default_messages = self.registry.issue_messages()
@@ -611,6 +626,33 @@ class PromptSkillsTests(unittest.TestCase):
         (user / "custom.rule.md").unlink()
         self.assertEqual(initial, registry.version())
 
+    def test_deprecated_user_skill_ids_are_visible_but_never_applied(self) -> None:
+        builtin = self.temp / "builtin-alias"
+        user = self.temp / "user-alias"
+        builtin.mkdir()
+        user.mkdir()
+        (builtin / "task.base.md").write_text(
+            "---\nid: task.base\nlayer: task\nmodes: [optimize]\n---\n新任务规则。\n",
+            encoding="utf-8",
+        )
+        (user / "task.optimize.base.md").write_text(
+            "---\nid: task.optimize.base\nlayer: task\nmodes: [optimize]\n---\n旧任务规则。\n",
+            encoding="utf-8",
+        )
+        registry = SkillRegistry(builtin, user)
+        ctx = PromptContext.from_payload(
+            {"mode": "optimize", "prompt": "雨夜街头", "language": "zh", "workflow": "text"}
+        )
+
+        selected = registry.select(ctx)
+        self.assertEqual([skill.id for skill in selected], ["task.base"])
+        old = registry.get("task.optimize.base")
+        self.assertIsNotNone(old)
+        self.assertTrue(old.deprecated)
+        self.assertEqual(old.replacement, "task.base")
+        with self.assertRaisesRegex(ApiError, "task.optimize.base → task.base"):
+            registry.select(ctx, ["task.optimize.base"])
+
     def test_ai_prompt_returns_signature_skill_version(self) -> None:
         from webui.workspaces.prompt_skills import REGISTRY
         try:
@@ -650,18 +692,18 @@ class PromptSkillsTests(unittest.TestCase):
             }
             ctx = PromptContext.from_payload(payload)
             ids = {skill.id for skill in self.registry.select(ctx)}
-            self.assertIn("schema.storyboard-natural", ids)
-            self.assertNotIn("schema.image-natural", ids)
+            self.assertIn("schema.natural-language", ids)
             self.assertNotIn("task.generate.image", ids)
             system = build_ai_prompt_messages(payload, registry=self.registry)[0]["content"]
-            self.assertIn("可以写自然环境声", system)
-            self.assertIn("对白按 (S1)", system)
-            self.assertNotIn("不要写声音、静音、配乐等音频描述", system)
+            self.assertIn("可以按任务要求写自然环境声", system)
+            self.assertIn("在台词前用 (S1)", system)
+            self.assertIn("<d>[Chinese]...", system)
+            self.assertNotIn("不输出音频字段", system)
             guard = ctx.guard(self.registry.constraints(self.registry.select(ctx)))
             self.assertTrue(guard["forbid_sections"])
             self.assertFalse(guard["require_sections"])
             self.assertIn(
-                "分镜提示词不使用 MiniMax H3 字段",
+                "当前提示词不使用 MiniMax H3 字段",
                 self.registry.issue_messages(self.registry.select(ctx))["forbid_sections"],
             )
 
@@ -679,9 +721,8 @@ class PromptSkillsTests(unittest.TestCase):
             "instruction": "加强光线",
         }
         ids = {skill.id for skill in self.registry.select(PromptContext.from_payload(payload))}
-        self.assertIn("schema.image-preserve-h3", ids)
-        self.assertNotIn("schema.storyboard-natural", ids)
-        self.assertNotIn("schema.preserve-image", ids)
+        self.assertIn("schema.preserve-image", ids)
+        self.assertNotIn("schema.natural-language", ids)
 
     def test_optimize_image_with_h3_sections_keeps_sections_without_conflict(self) -> None:
         payload = {
@@ -697,9 +738,8 @@ class PromptSkillsTests(unittest.TestCase):
         }
         ctx = PromptContext.from_payload(payload)
         ids = {skill.id for skill in self.registry.select(ctx)}
-        self.assertIn("schema.image-preserve-h3", ids)
-        self.assertNotIn("schema.preserve-image", ids)
-        self.assertNotIn("schema.image-natural", ids)
+        self.assertIn("schema.preserve-image", ids)
+        self.assertNotIn("schema.natural-language", ids)
         system = build_ai_prompt_messages(payload, registry=self.registry)[0]["content"]
         self.assertIn("原文已经包含 MiniMax H3 字段", system)
         self.assertNotIn("保持纯自然语言段落", system)
@@ -752,8 +792,9 @@ class PromptSkillsTests(unittest.TestCase):
     def test_schema_skills_do_not_repeat_constraint_rules(self) -> None:
         for skill_id in (
             "schema.h3-reference-six",
-            "schema.h3-video-basic.general",
-            "schema.h3-video-basic.frames",
+            "schema.h3-video-basic",
+            "schema.preserve-image",
+            "schema.natural-language",
         ):
             body = self.registry.get(skill_id).body
             self.assertNotIn("对白用 (S1)", body)
@@ -797,7 +838,7 @@ class PromptSkillsTests(unittest.TestCase):
         canvas_selected = self.registry.select(canvas_ctx)
         canvas_ids = {skill.id for skill in canvas_selected}
         self.assertIn("constraint.canvas-mentions", canvas_ids)
-        self.assertIn("task.generate.canvas", canvas_ids)
+        self.assertIn("task.canvas", canvas_ids)
         self.assertIn("画布 @ 引用（必须原样保留且顺序不变）：@图1、@文1", canvas_ctx.context_lines)
         self.assertIn("画布视频模式：首帧/首尾帧模式，第 1 张图是首帧，第 2 张图是尾帧", canvas_ctx.context_lines)
         self.assertIn("画布图片素材角色：图片 1：首帧（角色图）；图片 2：尾帧（动作尾帧）", canvas_ctx.context_lines)
@@ -841,7 +882,7 @@ class PromptSkillsTests(unittest.TestCase):
         drama_selected = self.registry.select(drama_ctx)
         drama_ids = {skill.id for skill in drama_selected}
         self.assertIn("constraint.drama-shot-consistency", drama_ids)
-        self.assertIn("task.optimize.drama-shot", drama_ids)
+        self.assertIn("task.drama-shot", drama_ids)
         for expected in ("当前是第 2/6 镜的单镜描述。", "已绑定的出场角色：凌霜", "上一镜结尾动作：她走出电梯"):
             self.assertIn(expected, drama_ctx.context_lines)
         drama_constraints = self.registry.constraints(drama_selected)

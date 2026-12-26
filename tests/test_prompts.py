@@ -1168,6 +1168,49 @@ class AiStoryboardTests(unittest.TestCase):
         )
         self.assertEqual(draft["shots"][1]["character_ids"], [draft["characters"][1]["id"]])
         self.assertEqual(draft["shots"][1]["scene_id"], draft["scenes"][1]["id"])
+        self.assertEqual(draft["episode_count"], 1)
+        self.assertEqual(len(draft["episodes"]), 1)
+        self.assertEqual(draft["episodes"][0]["synopsis"], "刑警接到自己的预告电话")
+
+    def test_normalize_ai_drama_draft_builds_requested_episode_plan(self) -> None:
+        from webui.server import _normalize_ai_drama_draft
+
+        draft = _normalize_ai_drama_draft(
+            {
+                "title": "长安夜行",
+                "logline": "女捕快追查密室案",
+                "script": "第一集，长安雨夜。",
+                "style": "国漫 3D",
+                "genre": "古装权谋",
+                "aspect": "16:9",
+                "characters": [{"name": "沈砚"}],
+                "scenes": [{"name": "长安御街"}],
+                "episodes": [
+                    {"title": "雨夜密令", "synopsis": "收到密令", "hook": "落款是她自己"},
+                    {"title": "旧案重启", "synopsis": "重查旧案", "hook": "证人已经死去"},
+                ],
+                "shots": [{"prompt": "沈砚撑伞过街", "characters": ["沈砚"], "scene": "长安御街", "seconds": 5}],
+            },
+            max_shots=8,
+            episode_count=3,
+            fallback_style="3D 半写实",
+            fallback_genre="现代都市",
+            fallback_aspect="9:16",
+        )
+
+        self.assertEqual(draft["episode_count"], 3)
+        self.assertEqual(draft["shots_per_episode"], 8)
+        self.assertEqual(draft["aspect"], "9:16")
+        self.assertEqual(draft["genre"], "古装权谋")
+        self.assertEqual(len(draft["episodes"]), 3)
+        self.assertEqual(draft["episodes"][0]["title"], "雨夜密令")
+        self.assertEqual(draft["episodes"][1]["hook"], "证人已经死去")
+        self.assertEqual(draft["episodes"][2], {
+            "number": 3,
+            "title": "第3集",
+            "synopsis": "",
+            "hook": "",
+        })
 
     def test_ai_drama_draft_uses_chat_model_and_returns_editable_draft(self) -> None:
         from webui.server import App
@@ -1178,14 +1221,23 @@ class AiStoryboardTests(unittest.TestCase):
 
         app = App.__new__(App)
         app.settings = MemorySettings({"ai_model": "draft-model"})
-        content = (
-            '{"title":"夜班","logline":"保安发现时间循环","script":"夜班开始。",'
+        plan_content = (
+            '{"title":"夜班","logline":"保安发现时间循环",'
             '"style":"悬疑写实","characters":[{"name":"周宁","description":"保安"}],'
             '"scenes":[{"name":"地下车库"}],'
-            '"shots":[{"prompt":"周宁巡车，手电扫过车身","characters":["周宁"],'
-            '"scene":"地下车库","seconds":4}]}'
+            '"episodes":[{"title":"循环开始","synopsis":"周宁发现时间重复","hook":"时间再次归零"}]}'
         )
-        with patch("webui.server.call_ai_chat", return_value=(content, {"total_tokens": 42}, "stop")) as chat:
+        episode_content = (
+            '{"script":"夜班开始。","shots":[{"prompt":"周宁巡车，手电扫过车身",'
+            '"characters":["周宁"],"scene":"地下车库","seconds":4}]}'
+        )
+        with patch(
+            "webui.server.call_ai_chat",
+            side_effect=[
+                (plan_content, {"total_tokens": 30}, "stop"),
+                (episode_content, {"total_tokens": 42}, "stop"),
+            ],
+        ) as chat:
             result = app.ai_drama_draft(
                 {
                     "idea": "保安发现自己困在夜班时间循环里",
@@ -1194,11 +1246,73 @@ class AiStoryboardTests(unittest.TestCase):
                 }
             )
 
-        messages = chat.call_args.args[1]
-        self.assertIn("恰好 4 个镜头", messages[0]["content"])
+        self.assertEqual(chat.call_count, 2)
+        plan_messages = chat.call_args_list[0].args[1]
+        episode_messages = chat.call_args_list[1].args[1]
+        self.assertIn("恰好 1 集", plan_messages[0]["content"])
+        self.assertIn("不要输出剧本或分镜", plan_messages[0]["content"])
+        self.assertIn("恰好 4 个镜头", episode_messages[0]["content"])
+        self.assertIn('"title":"夜班"', episode_messages[1]["content"])
         self.assertEqual(result["draft"]["title"], "夜班")
         self.assertEqual(result["draft"]["shots"][0]["character_ids"], [result["draft"]["characters"][0]["id"]])
         self.assertEqual(result["model"], "draft-model")
+        self.assertEqual(result["usage"]["total_tokens"], 72)
+
+    def test_ai_drama_draft_requests_series_plan_and_first_episode_shots(self) -> None:
+        from webui.server import App
+        try:
+            from webui.support import MemorySettings
+        except ImportError:
+            from support import MemorySettings
+
+        app = App.__new__(App)
+        app.settings = MemorySettings({"ai_model": "draft-model"})
+        plan_content = (
+            '{"title":"长安夜行","logline":"女捕快追查密室案",'
+            '"style":"国漫 3D","characters":[{"name":"沈砚"}],"scenes":[{"name":"长安御街"}],'
+            '"episodes":[{"title":"雨夜密令","synopsis":"收到密令","hook":"落款是她自己"},'
+            '{"title":"旧案重启","synopsis":"重查旧案","hook":"证人已经死去"},'
+            '{"title":"宫门对峙","synopsis":"权臣现身","hook":"真相揭开"}]}'
+        )
+        episode_content = (
+            '{"script":"第一集，长安雨夜。",'
+            '"shots":[{"prompt":"沈砚撑伞过街","characters":["沈砚"],"scene":"长安御街","seconds":4}]}'
+        )
+        with patch(
+            "webui.server.call_ai_chat",
+            side_effect=[
+                (plan_content, {"total_tokens": 40}, "stop"),
+                (episode_content, {"total_tokens": 64}, "stop"),
+            ],
+        ) as chat:
+            result = app.ai_drama_draft(
+                {
+                    "idea": "女捕快在长安雨夜追查密室案",
+                    "episode_count": 3,
+                    "shots_per_episode": 4,
+                    "style": "3D 半写实",
+                    "genre": "古装权谋",
+                    "aspect": "9:16",
+                }
+            )
+
+        self.assertEqual(chat.call_count, 2)
+        plan_messages = chat.call_args_list[0].args[1]
+        episode_messages = chat.call_args_list[1].args[1]
+        self.assertIn("规划一部 3 集短剧", plan_messages[0]["content"])
+        self.assertIn("恰好 3 集", plan_messages[0]["content"])
+        self.assertIn("每集约 4 个镜头", plan_messages[0]["content"])
+        self.assertIn("目标集数：3", plan_messages[1]["content"])
+        self.assertIn("题材与时代：古装权谋", plan_messages[1]["content"])
+        self.assertIn("画面比例：9:16", plan_messages[1]["content"])
+        self.assertIn("恰好 4 个镜头", episode_messages[0]["content"])
+        self.assertIn('"title":"长安夜行"', episode_messages[1]["content"])
+        self.assertIn("雨夜密令", episode_messages[1]["content"])
+        self.assertEqual(result["draft"]["episode_count"], 3)
+        self.assertEqual(len(result["draft"]["episodes"]), 3)
+        self.assertEqual(result["draft"]["genre"], "古装权谋")
+        self.assertEqual(result["draft"]["aspect"], "9:16")
+        self.assertEqual(len(result["draft"]["shots"]), 1)
 
 
 class AIWorkflowComplianceTests(unittest.TestCase):
@@ -1486,7 +1600,7 @@ class AIWorkflowComplianceTests(unittest.TestCase):
             require_sections=False,
             forbid_sections=True,
         )
-        self.assertTrue(any("图片/风格提示词不使用" in item for item in issues))
+        self.assertTrue(any("当前提示词不使用 MiniMax H3 字段" in item for item in issues))
 
         colonless_fields = (
             "integrated_multimodal_description\n"
@@ -1502,7 +1616,7 @@ class AIWorkflowComplianceTests(unittest.TestCase):
             require_sections=False,
             forbid_sections=True,
         )
-        self.assertTrue(any("图片/风格提示词不使用" in item for item in issues))
+        self.assertTrue(any("当前提示词不使用 MiniMax H3 字段" in item for item in issues))
         self.assertEqual(
             ai_prompt_validation_issues(
                 "清晨窗边的手冲咖啡，逆光，50mm 镜头，写实摄影。",

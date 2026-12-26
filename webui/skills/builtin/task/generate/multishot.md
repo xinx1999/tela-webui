@@ -3,7 +3,7 @@ id: task.generate.multishot
 name: 指定分段数生成
 version: 1.0.0
 layer: task
-priority: 73
+priority: 62
 modes: [generate]
 when_all: [has_explicit_segments]
 ---

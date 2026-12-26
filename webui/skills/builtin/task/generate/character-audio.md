@@ -3,7 +3,7 @@ id: task.generate.character-audio
 name: 换人音频策略
 version: 1.0.0
 layer: task
-priority: 77
+priority: 66
 modes: [generate]
 workflows: [character]
 when_all: [not_has_explicit_segments]

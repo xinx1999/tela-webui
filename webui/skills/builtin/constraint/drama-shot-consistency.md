@@ -3,7 +3,7 @@ id: constraint.drama-shot-consistency
 name: 短剧单镜一致性
 version: 1.1.0
 layer: constraint
-priority: 37
+priority: 40
 workflows: [drama-shot]
 constraints:
   max_chars: 4000
