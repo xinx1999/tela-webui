@@ -2222,4 +2222,6 @@ export const EN_MESSAGES = {
   "例如：冷色雨夜、低饱和胶片质感": "Example: cold rainy night, low-saturation film texture",
   "分集规划": "Episode Plan",
   "AI 分镜预览": "AI Storyboard Preview",
+  "AI 本集扩写预览": "AI Episode Expansion Preview",
+  "放弃 AI 本集扩写预览": "Discard AI episode expansion preview",
 };

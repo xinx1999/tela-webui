@@ -450,6 +450,7 @@ export function ScriptPanel({
   onAiExpandEpisode, aiEpisodeExpanding = false, canExpandEpisode = false,
   aiEpisodePreview, onApplyAiEpisode, onCancelAiEpisode,
 }) {
+  const { t } = useI18n();
   const splitCountId = useId();
   const previewShots = Array.isArray(aiPreview?.shots) ? aiPreview.shots : [];
   const episodePreviewShots = Array.isArray(aiEpisodePreview?.shots) ? aiEpisodePreview.shots : [];
@@ -610,7 +611,7 @@ export function ScriptPanel({
         </section>
       ) : null}
       {episodePreviewShots.length ? (
-        <section className="drama-ai-episode-preview" aria-label="AI 本集扩写预览">
+        <section className="drama-ai-episode-preview" aria-label={t("AI 本集扩写预览")}>
           <header>
             <div>
               <span className="eyebrow">AI EPISODE PREVIEW</span>
@@ -629,7 +630,7 @@ export function ScriptPanel({
               className="icon-button"
               onClick={() => onCancelAiEpisode?.()}
               disabled={locked || busy}
-              aria-label="放弃 AI 本集扩写预览"
+              aria-label={t("放弃 AI 本集扩写预览")}
             >
               ×
             </button>
