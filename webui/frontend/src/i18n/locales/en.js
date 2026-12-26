@@ -2037,6 +2037,7 @@ export const EN_MESSAGES = {
   "对照": "Side by side",
   "中文版便于阅读和理解；正式提交时建议优先使用 English 版，台词保留": "The Chinese version is easier to read; for submission prefer the English version, keeping dialogue in",
   "镜头 {n}": "Shot {n}",
+  "镜头数": "Shot count",
   "{n} 秒 · {mode}": "{n}s · {mode}",
   "承接上一镜": "Continues previous shot",
   "独立起镜": "Standalone shot",

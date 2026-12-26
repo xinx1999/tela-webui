@@ -1211,6 +1211,62 @@ def build_ai_storyboard_messages(
     ]
 
 
+EPISODE_DURATION_PRESETS: dict[int, dict[str, int]] = {
+    45: {"shots": 8, "seconds_min": 3, "seconds_max": 6},
+    60: {"shots": 10, "seconds_min": 4, "seconds_max": 8},
+    90: {"shots": 12, "seconds_min": 6, "seconds_max": 8},
+}
+
+
+def resolve_episode_pacing(
+    episode_seconds: Any = None,
+    shot_count: Any = None,
+) -> dict[str, int]:
+    """Resolve target episode duration into shot count and per-shot seconds range.
+
+    Legacy callers that only pass shot_count keep episode_seconds=0 and 2-8s shots.
+    """
+    try:
+        raw_duration = int(float(episode_seconds))
+    except (TypeError, ValueError):
+        raw_duration = 0
+    try:
+        raw_shots = int(shot_count) if shot_count is not None else 0
+    except (TypeError, ValueError):
+        raw_shots = 0
+
+    if raw_duration >= 15:
+        duration = min(EPISODE_DURATION_PRESETS, key=lambda key: abs(key - raw_duration))
+        preset = EPISODE_DURATION_PRESETS[duration]
+        if 1 <= raw_shots <= 12 and raw_shots != preset["shots"]:
+            average = duration / raw_shots
+            seconds_min = max(1, int(round(average * 0.75)))
+            seconds_max = min(15, max(seconds_min + 1, int(round(average * 1.25))))
+            resolved_shots = raw_shots
+        else:
+            seconds_min = preset["seconds_min"]
+            seconds_max = preset["seconds_max"]
+            resolved_shots = preset["shots"]
+        return {
+            "episode_seconds": duration,
+            "shot_count": resolved_shots,
+            "seconds_min": seconds_min,
+            "seconds_max": seconds_max,
+            "script_min": duration * 10,
+            "script_max": duration * 20,
+        }
+
+    legacy_shots = raw_shots if raw_shots > 0 else 6
+    return {
+        "episode_seconds": 0,
+        "shot_count": min(12, max(1, legacy_shots)),
+        "seconds_min": 2,
+        "seconds_max": 8,
+        "script_min": 600,
+        "script_max": 1200,
+    }
+
+
 def build_ai_drama_plan_messages(payload: dict[str, Any]) -> list[dict[str, str]]:
     """Build messages for a structured multi-episode series plan."""
     idea = str(payload.get("idea") or "").strip()
@@ -1218,7 +1274,19 @@ def build_ai_drama_plan_messages(payload: dict[str, Any]) -> list[dict[str, str]
     genre = str(payload.get("genre") or "").strip()
     aspect = str(payload.get("aspect") or "").strip()
     episode_count = int(payload.get("episode_count") or 1)
-    shot_count = int(payload.get("shots_per_episode") or payload.get("shot_count") or 6)
+    pacing = resolve_episode_pacing(
+        payload.get("episode_seconds"),
+        payload.get("shots_per_episode") or payload.get("shot_count"),
+    )
+    shot_count = pacing["shot_count"]
+    if pacing["episode_seconds"]:
+        capacity_line = (
+            f"整部短剧按每集约 {pacing['episode_seconds']} 秒、约 {shot_count} 个镜头"
+            f"（单镜 {pacing['seconds_min']}-{pacing['seconds_max']} 秒）的节奏设计剧情容量，"
+            "但本阶段不要输出剧本或分镜。"
+        )
+    else:
+        capacity_line = f"整部短剧按每集约 {shot_count} 个镜头的节奏设计剧情容量，但本阶段不要输出剧本或分镜。"
     system = "\n".join(
         [
             f"你是短剧总编剧和策划。根据用户创意规划一部 {episode_count} 集短剧的系列设定与分集大纲；只输出一个 JSON 对象，不要输出 Markdown 或解释。",
@@ -1227,7 +1295,7 @@ def build_ai_drama_plan_messages(payload: dict[str, Any]) -> list[dict[str, str]
             "characters（数组，元素字段 name、description、appearance）、scenes（数组，元素字段 name、description）、",
             f"episodes（恰好 {episode_count} 集，元素字段 number、title、synopsis、hook；synopsis 写本集剧情梗概，hook 写结尾悬念）、",
             "episodes 每集 title 不超过 12 字、synopsis 30-70 字、hook 不超过 30 字，确保多集规划能一次完整输出。",
-            f"整部短剧按每集约 {shot_count} 个镜头的节奏设计剧情容量，但本阶段不要输出剧本或分镜。",
+            capacity_line,
             "所有分集共用同一套角色、场景和视觉风格；主线逐集升级，冲突和人物关系持续推进，前后设定不能矛盾。",
             "角色 description 写身份与目标，appearance 写可稳定复用的年龄、发型、服装和体貌；场景 description 写空间、陈设与光线。",
             "所有字段使用简体中文，角色名和场景名保持完全一致。",
@@ -1237,6 +1305,8 @@ def build_ai_drama_plan_messages(payload: dict[str, Any]) -> list[dict[str, str]
         f"故事创意：{idea}",
         f"目标集数：{episode_count}",
     ]
+    if pacing["episode_seconds"]:
+        user_lines.append(f"每集目标时长：约 {pacing['episode_seconds']} 秒")
     if style:
         user_lines.append(f"偏好风格：{style}")
     if genre:
@@ -1254,7 +1324,11 @@ def build_ai_drama_episode_messages(payload: dict[str, Any]) -> list[dict[str, s
     """Build messages for one episode script and shots from a fixed series plan."""
     idea = str(payload.get("idea") or "").strip()
     plan = payload.get("plan") if isinstance(payload.get("plan"), dict) else {}
-    shot_count = int(payload.get("shot_count") or 6)
+    pacing = resolve_episode_pacing(
+        payload.get("episode_seconds") or plan.get("episode_seconds"),
+        payload.get("shot_count") or plan.get("shots_per_episode"),
+    )
+    shot_count = pacing["shot_count"]
     plan_context = {
         "title": str(plan.get("title") or ""),
         "logline": str(plan.get("logline") or ""),
@@ -1324,17 +1398,29 @@ def build_ai_drama_episode_messages(payload: dict[str, Any]) -> list[dict[str, s
         if episode_number > 1
         else "这是第一集，需要建立人物、核心冲突和本集结尾钩子。"
     )
+    if pacing["episode_seconds"]:
+        script_spec = (
+            f"script（{episode_label}可继续修改的详细剧本，{pacing['script_min']}-{pacing['script_max']} 字，"
+            "包含场次、动作和台词，必须完成本集 synopsis 并落到 hook，台词长度需能在目标时长内说完）。"
+        )
+        seconds_line = (
+            f"镜头之间要有清楚的剧情推进和视觉承接，seconds 为 {pacing['seconds_min']}-{pacing['seconds_max']} 的数字，"
+            f"且本集所有镜头 seconds 之和需接近 {pacing['episode_seconds']} 秒（允许上下 10% 浮动），dialogue 没有台词时用空字符串。"
+        )
+    else:
+        script_spec = f"script（{episode_label}可继续修改的详细剧本，600-1200 字，包含场次、动作和台词，必须完成本集 synopsis 并落到 hook）。"
+        seconds_line = "镜头之间要有清楚的剧情推进和视觉承接，seconds 为 2-8 的数字，dialogue 没有台词时用空字符串。"
     system = "\n".join(
         [
             f"你是短剧编剧和分镜师。严格基于已确定的系列规划，生成{episode_label}详细剧本与分镜；只输出一个 JSON 对象，不要输出 Markdown 或解释。",
             "JSON 必须包含且只包含 script 和 shots 字段：",
-            f"script（{episode_label}可继续修改的详细剧本，600-1200 字，包含场次、动作和台词，必须完成本集 synopsis 并落到 hook）。",
+            script_spec,
             f"shots（恰好 {shot_count} 个镜头，元素字段 prompt、dialogue、characters、scene、seconds）。",
             continuity_line,
             "如果提供了剧情状态承接或本集已有草稿，必须优先保持其中的人物状态、伤势、服装、时间、关系和关键设定。",
             "不要改动系列标题、角色、场景、分集数量或后续分集规划。",
             "prompt 写主体动作、景别、机位、光线和环境，不重复角色固定外貌；characters 只填规划 characters 中的名字，scene 只填规划 scenes 中的场景名。",
-            "镜头之间要有清楚的剧情推进和视觉承接，seconds 为 2-8 的数字，dialogue 没有台词时用空字符串。",
+            seconds_line,
             "所有内容使用简体中文，角色名和场景名与系列规划完全一致。",
         ]
     )
@@ -1351,6 +1437,8 @@ def build_ai_drama_episode_messages(payload: dict[str, Any]) -> list[dict[str, s
         user_lines.extend(["必须延续的剧情状态：", state_carry])
     if current_script:
         user_lines.extend(["本集已有草稿或备注（优先保持其中设定）：", current_script])
+    if pacing["episode_seconds"]:
+        user_lines.append(f"本集目标时长：约 {pacing['episode_seconds']} 秒")
     user_lines.extend([
         f"本集目标镜头数：{shot_count}",
         "",

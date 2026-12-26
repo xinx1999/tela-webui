@@ -13,7 +13,6 @@ import { useDramaDialogs } from "./useDramaDialogs.js";
 import { usePagination } from "../ui/Pagination.jsx";
 import { LibraryAssetPicker } from "../library/LibraryAssetPicker.jsx";
 import {
-  DRAMA_TABS,
   dramaModelLabel,
   dramaTotalFrames,
   buildAssetImagePayload,
@@ -54,15 +53,12 @@ import {
   assetProgressKey,
   episodeNumber,
   formatEpisodeNumber,
-  forgetDramaTabs,
   groupDramaSeries,
   hydrateProjectFromSeries,
   mergeWatchers,
   nextEpisodeLabel,
   parseDramaTitle,
   projectWatchers,
-  readDramaTabMemory,
-  rememberDramaTab,
   shotStage,
 } from "./dramaParts.jsx";
 
@@ -83,7 +79,7 @@ export function DramaStudio({
   const [seriesLibrary, setSeriesLibrary] = useState([]);
   const seriesLibraryRef = useRef([]);
   const [project, setProject] = useState(null);
-  const [activeTab, setActiveTab] = useState("characters");
+  const [activeTab, setActiveTab] = useState("script");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -105,7 +101,6 @@ export function DramaStudio({
   const [view, setView] = useState("list");
   const [activeSeries, setActiveSeries] = useState("");
   const projectRef = useRef(null);
-  const tabMemoryRef = useRef(readDramaTabMemory());
   const busyRef = useRef({});
   const revisionRef = useRef(0);
   const saveCountRef = useRef(0);
@@ -119,6 +114,7 @@ export function DramaStudio({
   const dirtyRef = useRef(false);
   const savedProjectSnapshotsRef = useRef(new Map());
   const splitPlanProjectRef = useRef("");
+  const tabSyncSeqRef = useRef(0);
   const pageRef = useRef(null);
   const scrollMemoryRef = useRef({});
   const scrollKeyRef = useRef("");
@@ -189,11 +185,12 @@ export function DramaStudio({
 
 
   useEffect(() => {
-    const currentId = projectRef.current?.id;
-    if (!currentId || currentId !== project?.id || !activeTab) return;
-    tabMemoryRef.current[currentId] = activeTab;
-    rememberDramaTab(currentId, activeTab);
-  }, [project?.id, activeTab]);
+    try {
+      window.localStorage.removeItem("tela.drama.tab");
+    } catch {
+      // 本地存储不可用时忽略。
+    }
+  }, []);
 
   useEffect(() => {
     dirtyRef.current = dirty;
@@ -1007,7 +1004,7 @@ export function DramaStudio({
         projectRef.current = saved;
         setProject(saved);
         setDirty(false);
-        setActiveTab("characters");
+        setActiveTab("script");
         setView("detail");
         toast(`分集「${name}」已创建。`, "success", 4200);
       } else {
@@ -1072,6 +1069,7 @@ export function DramaStudio({
         aspect: blank.aspect,
         episode_count: episodePlan.length,
         shots_per_episode: plannedShots,
+        episode_seconds: Number(draft?.episode_seconds) || 0,
         episodes: episodePlan,
         megapixels: blank.megapixels,
         precision: blank.precision,
@@ -1185,10 +1183,24 @@ export function DramaStudio({
       if (dirty && projectRef.current) {
         await persistNow(projectRef.current, { quiet: false });
       }
-      const next = hydrateProjectFromSeries(
-        await api(`/api/drama/projects/${encodeURIComponent(projectId)}`),
-        seriesLibraryRef.current
-      );
+      const rawNext = await api(`/api/drama/projects/${encodeURIComponent(projectId)}`);
+      let activeSeriesList = seriesLibraryRef.current;
+      if (rawNext.series_id) {
+        try {
+          const freshSeries = await api(`/api/drama/series/${encodeURIComponent(rawNext.series_id)}`);
+          if (freshSeries?.id) {
+            activeSeriesList = [
+              ...seriesLibraryRef.current.filter((item) => item.id !== freshSeries.id),
+              freshSeries,
+            ];
+            seriesLibraryRef.current = activeSeriesList;
+            setSeriesLibrary(activeSeriesList);
+          }
+        } catch {
+          // 单系列刷新失败时退回已有缓存，不阻塞进入剧集。
+        }
+      }
+      const next = hydrateProjectFromSeries(rawNext, activeSeriesList);
       savedProjectSnapshotsRef.current.set(next.id, next);
       projectRef.current = next;
       setProject(next);
@@ -1197,17 +1209,70 @@ export function DramaStudio({
       )));
       setActiveSeries(parseDramaTitle(next.title).series);
       setDirty(false);
-      const rememberedTab = tabMemoryRef.current[next.id];
-      const nextTab = DRAMA_TABS.some(([id]) => id === rememberedTab)
-        ? rememberedTab
-        : ((next.shots || []).length ? "shots" : "characters");
-      setActiveTab(nextTab);
+      setActiveTab("script");
       setWatchers((previous) => mergeWatchers(previous, projectWatchers(next)));
       setView("detail");
     } catch (error) {
       toast(error.message, "error", 6500);
     }
   }, [dirty, persistNow, setWatchers, view]);
+
+  // 角色与场景属于系列共享资产，切到对应页签时拉取最新数据；本地未保存内容先落盘，拉取期间有新输入则不覆盖。
+  const handleTabChange = useCallback((nextTab) => {
+    setActiveTab(nextTab);
+    if (nextTab !== "characters" && nextTab !== "scenes") return;
+    const current = projectRef.current;
+    if (!current?.id) return;
+    const projectId = current.id;
+    const seq = tabSyncSeqRef.current + 1;
+    tabSyncSeqRef.current = seq;
+    (async () => {
+      try {
+        if (dirtyRef.current) {
+          await persistNow(projectRef.current, { quiet: true });
+        }
+        if (projectRef.current?.id !== projectId || tabSyncSeqRef.current !== seq) return;
+        const revisionAtFetch = revisionRef.current;
+        const seriesId = projectRef.current?.series_id;
+        let source = null;
+        if (seriesId) {
+          const freshSeries = await api(`/api/drama/series/${encodeURIComponent(seriesId)}`);
+          if (!freshSeries?.id) return;
+          source = freshSeries;
+          const nextLibrary = [
+            ...seriesLibraryRef.current.filter((item) => item.id !== freshSeries.id),
+            freshSeries,
+          ];
+          seriesLibraryRef.current = nextLibrary;
+          setSeriesLibrary(nextLibrary);
+        } else {
+          const freshProject = await api(`/api/drama/projects/${encodeURIComponent(projectId)}`);
+          if (!freshProject?.id) return;
+          source = freshProject;
+        }
+        if (
+          tabSyncSeqRef.current !== seq
+          || projectRef.current?.id !== projectId
+          || revisionRef.current !== revisionAtFetch
+        ) return;
+        const field = nextTab === "characters" ? "characters" : "scenes";
+        if (!Array.isArray(source[field])) return;
+        setCurrentProject(
+          { ...projectRef.current, [field]: source[field] },
+          { markDirty: false }
+        );
+        const baseSnapshot = savedProjectSnapshotsRef.current.get(projectId);
+        if (baseSnapshot) {
+          savedProjectSnapshotsRef.current.set(projectId, {
+            ...baseSnapshot,
+            [field]: source[field],
+          });
+        }
+      } catch (error) {
+        toast(error?.message || "拉取最新数据失败，请稍后重试。", "error", 5000);
+      }
+    })();
+  }, [persistNow, setCurrentProject]);
 
   useEffect(() => {
     const projectId = String(initialTarget?.projectId || "").trim();
@@ -1248,8 +1313,6 @@ export function DramaStudio({
           const remaining = projects.filter((item) => item.id !== target.id);
           setProjects(remaining);
           setDirty(false);
-          forgetDramaTabs([target.id]);
-          delete tabMemoryRef.current[target.id];
           setWatchers((previous) => mergeWatchers(
             previous.filter((item) => item.projectId !== target.id)
           ));
@@ -2113,8 +2176,6 @@ export function DramaStudio({
         try {
           await api(`/api/drama/projects/${encodeURIComponent(target.id)}`, { method: "DELETE" });
           setProjects((previous) => previous.filter((item) => item.id !== target.id));
-          forgetDramaTabs([target.id]);
-          delete tabMemoryRef.current[target.id];
           setWatchers((previous) => mergeWatchers(
             previous.filter((item) => item.projectId !== target.id)
           ));
@@ -2186,8 +2247,6 @@ export function DramaStudio({
           }
           const idSet = new Set(ids);
           setProjects((previous) => previous.filter((item) => !idSet.has(item.id)));
-          forgetDramaTabs(ids);
-          ids.forEach((id) => { delete tabMemoryRef.current[id]; });
           setWatchers((previous) => mergeWatchers(
             previous.filter((item) => !idSet.has(item.projectId))
           ));
@@ -2358,7 +2417,7 @@ export function DramaStudio({
   return (
     <div className="drama-page" ref={pageRef} onScroll={handlePageScroll}>
       <DramaDetailPage
-        {...{ activeSeries, activeTab, addShot, aiEpisodeExpanding, aiEpisodePreview, aiExpandEpisode, aiSplitPreview, aiSplitScript, aiSplitting, applyAiEpisode, applyAiSplit, applyBatchShotSeconds, applyVideoPreset, assetProgress, backToEpisodes, batchShotSeconds, busy, canExpandEpisode, cancelAiEpisode, cancelAiSplit, changePrecision, characterPager, clearRenderOutput, clearShotOutput, continueExtension, deleteAsset, deleteProject, deleteShot, dirty, extensionPager, generateAssetImage, jumpToShot, keyframing, modelLabel, models, moveShot, onOpenJob, openNewEpisodeDialog, preflight, previewKeyframes, project, projectRef, projects, readiness, redrawAllShots, refmods, renderCheck, renderShot, replaceWithAiSplit, requestApplyAiEpisode, requestBatchDeleteShots, runBusy, runPreflight, saveError, saveProjectNow, saving, scenePager, selectedShotIds, seriesSyncError, setActiveTab, setAssetLibraryTarget, setAssetPreview, setBatchShotSeconds, setCurrentProject, setSelectedShotIds, setSettingsOpen, setShotFilter, setShotJumpValue, setShotSelectMode, settingsOpen, shotEntries, shotFilter, shotJumpValue, shotPager, shotSelectMode, shotStats, splitCount, splitScript, submitExtension, submitStoryboard, switchProject, toggleSelectCurrentPage, toggleSelectShot, totalFrames, optimizeShotPrompt, updateAsset, updateExtension, updateScript, updateShot, updateSplitCount, updateStateCarry, uploadAssetImage, uploadExtensionSource }}
+        {...{ activeSeries, activeTab, addShot, aiEpisodeExpanding, aiEpisodePreview, aiExpandEpisode, aiSplitPreview, aiSplitScript, aiSplitting, applyAiEpisode, applyAiSplit, applyBatchShotSeconds, applyVideoPreset, assetProgress, backToEpisodes, batchShotSeconds, busy, canExpandEpisode, cancelAiEpisode, cancelAiSplit, changePrecision, characterPager, clearRenderOutput, clearShotOutput, continueExtension, deleteAsset, deleteProject, deleteShot, dirty, extensionPager, generateAssetImage, jumpToShot, keyframing, modelLabel, models, moveShot, onOpenJob, openNewEpisodeDialog, preflight, previewKeyframes, project, projectRef, projects, readiness, redrawAllShots, refmods, renderCheck, renderShot, replaceWithAiSplit, requestApplyAiEpisode, requestBatchDeleteShots, runBusy, runPreflight, saveError, saveProjectNow, saving, scenePager, selectedShotIds, seriesSyncError, setActiveTab: handleTabChange, setAssetLibraryTarget, setAssetPreview, setBatchShotSeconds, setCurrentProject, setSelectedShotIds, setSettingsOpen, setShotFilter, setShotJumpValue, setShotSelectMode, settingsOpen, shotEntries, shotFilter, shotJumpValue, shotPager, shotSelectMode, shotStats, splitCount, splitScript, submitExtension, submitStoryboard, switchProject, toggleSelectCurrentPage, toggleSelectShot, totalFrames, optimizeShotPrompt, updateAsset, updateExtension, updateScript, updateShot, updateSplitCount, updateStateCarry, uploadAssetImage, uploadExtensionSource }}
       />
       {assetPreview ? (
         <AssetPreviewModal preview={assetPreview} onClose={closeAssetPreview} />

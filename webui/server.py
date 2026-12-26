@@ -147,6 +147,7 @@ from webui.workspaces.ai_prompts import (
     build_ai_storyboard_messages,
     build_ai_drama_plan_messages,
     build_ai_drama_episode_messages,
+    resolve_episode_pacing,
 )
 from webui.workspaces.prompt_skills import PromptContext, REGISTRY, USER_SKILLS_DIR
 from webui.workspaces.brief_composer import brief_options, compose_brief
@@ -3978,11 +3979,12 @@ class App:
         except (TypeError, ValueError):
             episode_count = 1
         episode_count = min(30, max(1, episode_count))
-        try:
-            shot_count = int(payload.get("shots_per_episode") or payload.get("shot_count") or 6)
-        except (TypeError, ValueError):
-            shot_count = 6
-        shot_count = min(12, max(1, shot_count))
+        pacing = resolve_episode_pacing(
+            payload.get("episode_seconds"),
+            payload.get("shots_per_episode") or payload.get("shot_count"),
+        )
+        shot_count = pacing["shot_count"]
+        episode_seconds = pacing["episode_seconds"]
         style = _drama_text(payload.get("style"), 600)
         genre = _drama_text(payload.get("genre"), 400)
         aspect = _drama_text(payload.get("aspect"), 20) or "9:16"
@@ -3992,6 +3994,7 @@ class App:
                 "episode_count": episode_count,
                 "shot_count": shot_count,
                 "shots_per_episode": shot_count,
+                "episode_seconds": episode_seconds,
                 "style": style,
                 "genre": genre,
                 "aspect": aspect,
@@ -4016,12 +4019,14 @@ class App:
             fallback_style=style,
             fallback_genre=genre,
             fallback_aspect=aspect,
+            episode_seconds=episode_seconds,
         )
         episode_messages = build_ai_drama_episode_messages(
             {
                 "idea": idea,
                 "plan": plan,
                 "shot_count": shot_count,
+                "episode_seconds": episode_seconds,
             }
         )
         episode_content, episode_usage, episode_finish_reason = call_ai_chat(
@@ -4046,6 +4051,7 @@ class App:
             fallback_style=style,
             fallback_genre=genre,
             fallback_aspect=aspect,
+            episode_seconds=episode_seconds,
         )
         return {
             "draft": draft,
@@ -4074,15 +4080,12 @@ class App:
             episode_number = 1
         if episode_number < 1 or episode_number > len(episodes):
             raise ApiError("当前集数不在短剧规划范围内。", 400)
-        try:
-            shot_count = int(
-                payload.get("shot_count")
-                or series.get("shots_per_episode")
-                or 6
-            )
-        except (TypeError, ValueError):
-            shot_count = 6
-        shot_count = min(12, max(1, shot_count))
+        pacing = resolve_episode_pacing(
+            payload.get("episode_seconds") or series.get("episode_seconds"),
+            payload.get("shot_count") or series.get("shots_per_episode"),
+        )
+        shot_count = pacing["shot_count"]
+        episode_seconds = pacing["episode_seconds"]
         episode = episodes[episode_number - 1]
         previous_episode = episodes[episode_number - 2] if episode_number > 1 else {}
         messages = build_ai_drama_episode_messages(
@@ -4098,6 +4101,7 @@ class App:
                 ),
                 "current_script": _drama_text(payload.get("script"), 12000),
                 "shot_count": shot_count,
+                "episode_seconds": episode_seconds,
             }
         )
         settings = self.settings.snapshot()

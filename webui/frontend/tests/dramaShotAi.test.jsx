@@ -97,6 +97,8 @@ describe("短剧 AI 起稿与拆镜确认", () => {
     fireEvent.change(view.getByLabelText("故事创意"), {
       target: { value: "刑警在雨夜接到自己打来的电话" },
     });
+    expect(view.getByRole("combobox", { name: "每集时长" }).textContent).toContain("60 秒");
+    expect(view.getByText(/10 集 × 约 60 秒 ≈ 10 分钟/)).toBeTruthy();
     fireEvent.click(view.getByRole("button", { name: "生成短剧草稿" }));
 
     await waitFor(() => expect(view.getAllByText("刑警接到自己的预告电话").length).toBeGreaterThan(0));
@@ -109,7 +111,7 @@ describe("短剧 AI 起稿与拆镜确认", () => {
     }));
   });
 
-  it("按集数、每集镜头数、风格和题材规划整部短剧，并只预览首集详细分镜", async () => {
+  it("按集数、每集时长、风格和题材规划整部短剧，并只预览首集详细分镜", async () => {
     const draft = {
       title: "长安夜行",
       logline: "女捕快追查一桩牵动朝局的密室案",
@@ -118,6 +120,8 @@ describe("短剧 AI 起稿与拆镜确认", () => {
       genre: "古装权谋",
       aspect: "9:16",
       episode_count: 3,
+      episode_seconds: 90,
+      shots_per_episode: 12,
       episodes: [
         { number: 1, title: "雨夜密令", synopsis: "沈砚收到匿名密令。", hook: "密令落款竟是她自己。" },
         { number: 2, title: "旧案重启", synopsis: "沈砚重查十年前的宫门旧案。", hook: "证人称凶手早已死去。" },
@@ -151,8 +155,9 @@ describe("短剧 AI 起稿与拆镜确认", () => {
     fireEvent.change(view.getByLabelText("题材与时代（可选）"), {
       target: { value: "古装权谋" },
     });
-    fireEvent.click(view.getByRole("combobox", { name: "每集镜头数" }));
-    fireEvent.click(screen.getByRole("option", { name: "12 镜" }));
+    fireEvent.click(view.getByRole("combobox", { name: "每集时长" }));
+    fireEvent.click(screen.getByRole("option", { name: "90 秒 · 舒展" }));
+    expect(view.getByText(/3 集 × 约 90 秒 ≈ 4.5 分钟；每集约 12 镜（单镜 6–8 秒）/)).toBeTruthy();
     fireEvent.click(view.getByRole("combobox", { name: "视觉风格" }));
     fireEvent.click(screen.getByRole("option", { name: "国漫 3D" }));
     fireEvent.click(view.getByRole("button", { name: "生成短剧草稿" }));
@@ -160,11 +165,13 @@ describe("短剧 AI 起稿与拆镜确认", () => {
     await waitFor(() => expect(onGenerate).toHaveBeenCalledWith({
       idea: "女捕快在长安雨夜追查密室案",
       episode_count: 3,
+      episode_seconds: 90,
       shots_per_episode: 12,
       style: "国漫 3D",
       genre: "古装权谋",
       aspect: "9:16",
     }));
+    expect(view.getByText("目标 90 秒/集")).toBeTruthy();
     expect(view.getByRole("region", { name: "分集规划" })).toBeTruthy();
     expect(view.getByText("第 2 集")).toBeTruthy();
     expect(view.getByText("旧案重启")).toBeTruthy();

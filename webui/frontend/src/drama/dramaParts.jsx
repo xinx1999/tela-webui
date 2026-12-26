@@ -93,7 +93,6 @@ export function hydrateProjectFromSeries(project, seriesList) {
   };
 }
 
-export const DRAMA_TAB_KEY = "tela.drama.tab";
 export const DRAMA_SETTINGS_OPEN_KEY = "tela.drama.settings-open";
 export const EPISODE_CN_DIGITS = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九"];
 
@@ -206,41 +205,6 @@ export function nextEpisodeLabel(episodes = []) {
   const max = episodes.reduce((value, item) => Math.max(value, episodeNumber(item.episodeLabel)), 0);
   const next = max + 1;
   return `第${formatEpisodeNumber(next)}集`;
-}
-
-export function forgetDramaTabs(ids = []) {
-  const drop = new Set(ids);
-  if (!drop.size) return;
-  try {
-    const memory = readDramaTabMemory();
-    for (const id of Object.keys(memory)) {
-      if (drop.has(id)) delete memory[id];
-    }
-    window.localStorage.setItem(DRAMA_TAB_KEY, JSON.stringify(memory));
-  } catch {
-    // 本地存储不可用时忽略。
-  }
-}
-
-/** 记住每一集上次停留的步骤页，再次进入时直接回到该页。 */
-export function readDramaTabMemory() {
-  try {
-    const parsed = JSON.parse(window.localStorage.getItem(DRAMA_TAB_KEY) || "{}");
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
-  } catch {
-    return {};
-  }
-}
-
-export function rememberDramaTab(projectId, tab) {
-  if (!projectId || !tab) return;
-  try {
-    const memory = readDramaTabMemory();
-    memory[projectId] = tab;
-    window.localStorage.setItem(DRAMA_TAB_KEY, JSON.stringify(memory));
-  } catch {
-    // 本地存储不可用时仅保留本次会话。
-  }
 }
 
 export function statusText(status) {
@@ -477,16 +441,22 @@ export function ScriptPanel({
           <p>粘贴完整剧本，或用分隔符（空行加 --- / ===）划分场次，一键拆成分镜；也可手动维护分镜台。</p>
         </div>
         <div className="drama-section-actions">
-          <label className="drama-wide-field inline-field" htmlFor={splitCountId}>
-            <span>拆分为镜头数</span>
+          <label
+            className={`drama-split-count${locked ? " is-disabled" : ""}`}
+            htmlFor={splitCountId}
+          >
+            <span className="drama-split-count-label">镜头数</span>
             <input
               type="number"
               min="1"
               max="12"
+              inputMode="numeric"
+              aria-label={t("镜头数")}
               value={splitCount}
               disabled={locked}
               onChange={(event) => onChangeSplitCount(Number(event.target.value) || 1)}
               id={splitCountId} />
+            <span className="drama-split-count-unit" aria-hidden="true">镜</span>
           </label>
           <button type="button" className="mini-button accent-outline" onClick={onSplit} disabled={locked || !script.trim()}>
             拆分为分镜
@@ -697,6 +667,12 @@ export function ScriptPanel({
   );
 }
 
+export const EPISODE_DURATION_OPTIONS = [
+  { seconds: 45, label: "45 秒 · 紧凑", shots: 8, minSeconds: 3, maxSeconds: 6 },
+  { seconds: 60, label: "60 秒 · 标准", shots: 10, minSeconds: 4, maxSeconds: 8 },
+  { seconds: 90, label: "90 秒 · 舒展", shots: 12, minSeconds: 6, maxSeconds: 8 },
+];
+
 export function AiDramaDraftDialog({
   open, onClose, onGenerate, onCreate, validateTitle,
 }) {
@@ -711,7 +687,7 @@ export function AiDramaDraftDialog({
   ];
   const [idea, setIdea] = useState("");
   const [episodeCount, setEpisodeCount] = useState(10);
-  const [shotCount, setShotCount] = useState(10);
+  const [episodeSeconds, setEpisodeSeconds] = useState(60);
   const [stylePreset, setStylePreset] = useState("3D 半写实");
   const [customStyle, setCustomStyle] = useState("");
   const [genre, setGenre] = useState("");
@@ -727,7 +703,7 @@ export function AiDramaDraftDialog({
   const customStyleId = useId();
   const genreId = useId();
   const aspectId = useId();
-  const countId = useId();
+  const durationId = useId();
   const episodeCountId = useId();
   const titleId = useId();
   const ideaRef = useRef(null);
@@ -740,7 +716,7 @@ export function AiDramaDraftDialog({
     if (!open) return undefined;
     setIdea("");
     setEpisodeCount(10);
-    setShotCount(10);
+    setEpisodeSeconds(60);
     setStylePreset("3D 半写实");
     setCustomStyle("");
     setGenre("");
@@ -759,9 +735,12 @@ export function AiDramaDraftDialog({
 
   const cleanTitle = String(title || "").trim();
   const plannedEpisodeCount = Math.min(30, Math.max(1, Math.trunc(Number(episodeCount) || 1)));
-  const plannedShotCount = [4, 6, 8, 10, 12].includes(Number(shotCount))
-    ? Number(shotCount)
-    : 6;
+  const durationPreset = EPISODE_DURATION_OPTIONS.find(
+    (item) => item.seconds === Number(episodeSeconds)
+  ) || EPISODE_DURATION_OPTIONS[1];
+  const plannedTotalMinutes = Number(
+    ((plannedEpisodeCount * durationPreset.seconds) / 60).toFixed(1)
+  );
   const effectiveStyle = stylePreset === "custom"
     ? String(customStyle || "").trim()
     : stylePreset;
@@ -784,7 +763,8 @@ export function AiDramaDraftDialog({
       const result = await onGenerate({
         idea: cleanIdea,
         episode_count: plannedEpisodeCount,
-        shots_per_episode: plannedShotCount,
+        episode_seconds: durationPreset.seconds,
+        shots_per_episode: durationPreset.shots,
         style: effectiveStyle,
         genre: String(genre || "").trim(),
         aspect,
@@ -826,6 +806,7 @@ export function AiDramaDraftDialog({
     (sum, shot) => sum + dramaShotSeconds(shot),
     0,
   );
+  const targetEpisodeSeconds = Number(draft?.episode_seconds) || 0;
 
   return (
     <div
@@ -898,17 +879,17 @@ export function AiDramaDraftDialog({
                   ))}
                 />
               </label>
-              <label htmlFor={countId}>
-                <span>每集镜头数</span>
+              <label htmlFor={durationId}>
+                <span>每集时长</span>
                 <Select
-                  id={countId}
+                  id={durationId}
                   size="sm"
-                  value={String(shotCount)}
+                  value={String(durationPreset.seconds)}
                   disabled={working}
-                  onChange={(event) => setShotCount(Number(event.target.value) || 6)}
+                  onChange={(event) => setEpisodeSeconds(Number(event.target.value) || 60)}
                 >
-                  {[4, 6, 8, 10, 12].map((value) => (
-                    <option key={value} value={value}>{value} 镜</option>
+                  {EPISODE_DURATION_OPTIONS.map((option) => (
+                    <option key={option.seconds} value={option.seconds}>{option.label}</option>
                   ))}
                 </Select>
               </label>
@@ -966,7 +947,7 @@ export function AiDramaDraftDialog({
               ) : null}
             </div>
             <p className="drama-ai-draft-scale">
-              {plannedEpisodeCount} 集 × 每集 {plannedShotCount} 镜 = {plannedEpisodeCount * plannedShotCount} 镜规划；本次先生成第一集详细分镜。
+              {plannedEpisodeCount} 集 × 约 {durationPreset.seconds} 秒 ≈ {plannedTotalMinutes} 分钟；每集约 {durationPreset.shots} 镜（单镜 {durationPreset.minSeconds}–{durationPreset.maxSeconds} 秒）；本次先生成第一集详细分镜。
             </p>
             <p className="drama-script-hint">AI 只负责起稿，不会直接生成视频，也不会改动已有短剧。</p>
             {error ? <div className="drama-ai-draft-error" role="alert">{error}</div> : null}
@@ -989,6 +970,7 @@ export function AiDramaDraftDialog({
                 <span>{scenes.length} 个场景</span>
                 <span>首集 {shots.length} 个镜头</span>
                 <span>首集约 {totalSeconds.toFixed(1)} 秒</span>
+                {targetEpisodeSeconds ? <span>目标 {targetEpisodeSeconds} 秒/集</span> : null}
               </div>
             </div>
 
@@ -1061,7 +1043,10 @@ export function AiDramaDraftDialog({
                   <strong>第一集分镜</strong>
                   <span>进入项目后可直接修改提示词、台词、角色和场景</span>
                 </div>
-                <span>{shots.length} 镜 · 约 {totalSeconds.toFixed(1)} 秒</span>
+                <span>
+                  {shots.length} 镜 · 约 {totalSeconds.toFixed(1)} 秒
+                  {targetEpisodeSeconds ? ` / 目标 ${targetEpisodeSeconds} 秒` : ""}
+                </span>
               </div>
               <div className="drama-ai-draft-shot-list" aria-label={t("AI 分镜预览")}>
                 {shots.map((shot, index) => (

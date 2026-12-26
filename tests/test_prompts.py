@@ -1388,6 +1388,93 @@ class AiStoryboardTests(unittest.TestCase):
             )
             self.assertEqual(result["model"], "episode-model")
 
+    def test_episode_pacing_presets_and_legacy_fallback(self) -> None:
+        from webui.workspaces.ai_prompts import resolve_episode_pacing
+
+        p45 = resolve_episode_pacing(45)
+        self.assertEqual((p45["shot_count"], p45["seconds_min"], p45["seconds_max"]), (8, 3, 6))
+        p60 = resolve_episode_pacing(60)
+        self.assertEqual((p60["shot_count"], p60["seconds_min"], p60["seconds_max"]), (10, 4, 8))
+        p90 = resolve_episode_pacing(90, 12)
+        self.assertEqual((p90["shot_count"], p90["seconds_min"], p90["seconds_max"]), (12, 6, 8))
+
+        snapped = resolve_episode_pacing(70)
+        self.assertEqual(snapped["episode_seconds"], 60)
+
+        custom_shots = resolve_episode_pacing(90, 6)
+        self.assertEqual(custom_shots["shot_count"], 6)
+        self.assertGreater(custom_shots["seconds_min"], p90["seconds_min"])
+
+        legacy = resolve_episode_pacing(None, 4)
+        self.assertEqual(legacy["episode_seconds"], 0)
+        self.assertEqual(legacy["shot_count"], 4)
+        self.assertEqual((legacy["seconds_min"], legacy["seconds_max"]), (2, 8))
+
+    def test_ai_drama_draft_uses_episode_duration_for_pacing_and_series(self) -> None:
+        from webui.server import App
+        from webui.workspaces.drama import DramaSeriesStore
+        try:
+            from webui.support import MemorySettings
+        except ImportError:
+            from support import MemorySettings
+
+        app = App.__new__(App)
+        app.settings = MemorySettings({"ai_model": "draft-model"})
+        plan_content = (
+            '{"title":"雨夜","logline":"刑警追查预告电话",'
+            '"style":"冷色写实","characters":[{"name":"林夏"}],"scenes":[{"name":"雨夜街道"}],'
+            '"episodes":[{"title":"来电","synopsis":"接到预告电话","hook":"对方知道自己名字"},'
+            '{"title":"追踪","synopsis":"追踪来电信号","hook":"信号来自警局内部"}]}'
+        )
+        episode_content = (
+            '{"script":"雨夜，林夏接电话。","shots":[{"prompt":"林夏接听电话",'
+            '"characters":["林夏"],"scene":"雨夜街道","seconds":5}]}'
+        )
+        with patch(
+            "webui.server.call_ai_chat",
+            side_effect=[
+                (plan_content, {"total_tokens": 30}, "stop"),
+                (episode_content, {"total_tokens": 40}, "stop"),
+            ],
+        ) as chat:
+            result = app.ai_drama_draft(
+                {"idea": "刑警接到预告电话", "episode_count": 2, "episode_seconds": 90}
+            )
+
+        plan_messages = chat.call_args_list[0].args[1]
+        episode_messages = chat.call_args_list[1].args[1]
+        self.assertIn("每集约 90 秒、约 12 个镜头（单镜 6-8 秒）", plan_messages[0]["content"])
+        self.assertIn("每集目标时长：约 90 秒", plan_messages[1]["content"])
+        self.assertIn("恰好 12 个镜头", episode_messages[0]["content"])
+        self.assertIn("seconds 为 6-8", episode_messages[0]["content"])
+        self.assertIn("900-1800 字", episode_messages[0]["content"])
+        self.assertIn("本集目标时长：约 90 秒", episode_messages[1]["content"])
+        self.assertEqual(result["draft"]["episode_seconds"], 90)
+        self.assertEqual(result["draft"]["shots_per_episode"], 12)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            app.drama_series = DramaSeriesStore(Path(temporary) / "series")
+            series = app.drama_series.create({
+                **result["draft"],
+                "title": "雨夜系列",
+            })
+            self.assertEqual(series["episode_seconds"], 90)
+
+            content = (
+                '{"script":"第二集，继续追查。","shots":[{"prompt":"林夏翻看档案",'
+                '"characters":["林夏"],"scene":"雨夜街道","seconds":6}]}'
+            )
+            with patch(
+                "webui.server.call_ai_chat",
+                return_value=(content, {"total_tokens": 50}, "stop"),
+            ) as ep_chat:
+                app.ai_drama_episode({"series_id": series["id"], "episode_number": 2})
+
+            ep_messages = ep_chat.call_args.args[1]
+            self.assertIn("恰好 12 个镜头", ep_messages[0]["content"])
+            self.assertIn("seconds 为 6-8", ep_messages[0]["content"])
+            self.assertIn("本集目标时长：约 90 秒", ep_messages[1]["content"])
+
 
 class AIWorkflowComplianceTests(unittest.TestCase):
     BASIC_PROMPT = (

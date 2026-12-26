@@ -207,6 +207,11 @@ def _normalize_drama_series(payload: dict[str, Any], series_id: str = "") -> dic
     except (TypeError, ValueError):
         shots_per_episode = 0
     shots_per_episode = min(12, max(0, shots_per_episode))
+    try:
+        episode_seconds = int(float(payload.get("episode_seconds") or 0))
+    except (TypeError, ValueError):
+        episode_seconds = 0
+    episode_seconds = min(600, max(0, episode_seconds))
     return {
         "id": _drama_id(series_id or payload.get("id"), "series"),
         "title": _drama_text(payload.get("title"), 120) or "未命名短剧",
@@ -216,6 +221,7 @@ def _normalize_drama_series(payload: dict[str, Any], series_id: str = "") -> dic
         "aspect": _drama_text(payload.get("aspect"), 20) or "16:9",
         "episode_count": len(episodes),
         "shots_per_episode": shots_per_episode,
+        "episode_seconds": episode_seconds,
         "episodes": episodes,
         "megapixels": _drama_text(payload.get("megapixels"), 20) or "1.5",
         "precision": _drama_text(payload.get("precision"), 20) or "int4",
@@ -626,12 +632,18 @@ def _normalize_ai_drama_plan(
     fallback_style: str = "",
     fallback_genre: str = "",
     fallback_aspect: str = "",
+    episode_seconds: int = 0,
 ) -> dict[str, Any]:
     try:
         shot_limit = int(max_shots or 6)
     except (TypeError, ValueError):
         shot_limit = 6
     shot_limit = min(12, max(1, shot_limit))
+    try:
+        target_seconds = int(float(episode_seconds or 0))
+    except (TypeError, ValueError):
+        target_seconds = 0
+    target_seconds = min(600, max(0, target_seconds))
     raw_shots = raw.get("shots") if isinstance(raw.get("shots"), list) else []
     raw_characters = raw.get("characters") if isinstance(raw.get("characters"), list) else []
     raw_scenes = raw.get("scenes") if isinstance(raw.get("scenes"), list) else []
@@ -657,6 +669,7 @@ def _normalize_ai_drama_plan(
         "aspect": aspect,
         "episode_count": count,
         "shots_per_episode": shot_limit,
+        "episode_seconds": target_seconds,
         "episodes": episodes,
         "characters": characters,
         "scenes": scenes,
@@ -671,6 +684,7 @@ def _normalize_ai_drama_draft(
     fallback_style: str = "",
     fallback_genre: str = "",
     fallback_aspect: str = "",
+    episode_seconds: int = 0,
 ) -> dict[str, Any]:
     """Normalize a series plan plus its first episode into editable project assets."""
     raw_shots = raw.get("shots") if isinstance(raw.get("shots"), list) else []
@@ -682,6 +696,7 @@ def _normalize_ai_drama_draft(
         fallback_style=fallback_style,
         fallback_genre=fallback_genre,
         fallback_aspect=fallback_aspect,
+        episode_seconds=episode_seconds,
     )
     shots = _normalize_ai_storyboard(
         raw_shots,

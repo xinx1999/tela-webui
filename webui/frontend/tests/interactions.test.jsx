@@ -433,6 +433,44 @@ describe("DramaStudio", () => {
     );
   });
 
+  it("进入剧集无论有无分镜都默认打开剧本页，点击角色页时拉取最新系列角色", async () => {
+    const projectWithShots = {
+      ...PROJECT,
+      shots: [{ id: "shot-1", prompt: "推门", seconds: 5 }],
+      characters: [{ id: "c1", name: "缓存里的旧名字" }],
+    };
+    mockDramaApi({
+      api: (path) => {
+        if (path === "/api/drama/projects") return Promise.resolve({ projects: [projectWithShots] });
+        if (path === `/api/drama/projects/${PROJECT.id}`) return Promise.resolve(projectWithShots);
+        if (path === "/api/drama/series/s1") {
+          return Promise.resolve({
+            ...SERIES,
+            characters: [{ id: "c1", name: "服务端最新角色名" }],
+          });
+        }
+        return undefined;
+      },
+    });
+    render(<DramaStudio settings={{}} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: /打开短剧 系列A/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /进入 第一集/ }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /^剧本/ }).classList.contains("active")).toBe(true));
+
+    fireEvent.click(screen.getByRole("button", { name: /^角色/ }));
+    expect(await screen.findByDisplayValue("服务端最新角色名")).toBeTruthy();
+  });
+
+  it("无分镜的剧集进入时也默认打开剧本页", async () => {
+    mockDramaApi();
+    render(<DramaStudio settings={{}} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: /打开短剧 系列A/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /进入 第一集/ }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /^剧本/ }).classList.contains("active")).toBe(true));
+  });
+
   it("reloads projects and series on refreshKey change without local /api/jobs polling", async () => {
     mockDramaApi();
     const view = render(<DramaStudio settings={{}} refreshKey={0} />);
@@ -517,6 +555,7 @@ describe("DramaStudio", () => {
       title: "雨夜来电",
       characters: draft.characters,
       scenes: draft.scenes,
+      episode_seconds: 0,
     }));
     expect(await screen.findByText("镜头 1")).toBeTruthy();
   });
@@ -877,7 +916,7 @@ describe("DramaStudio", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: /打开短剧 系列A/ }));
     fireEvent.click(await screen.findByRole("button", { name: /进入 第一集/ }));
-    fireEvent.click(await screen.findByRole("button", { name: /分镜/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^分镜/ }));
     fireEvent.click(await screen.findByRole("button", { name: /镜头 1/ }));
     fireEvent.click(await screen.findByRole("button", { name: "试拍本镜" }));
 
@@ -918,7 +957,7 @@ describe("DramaStudio", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: /打开短剧 系列A/ }));
     fireEvent.click(await screen.findByRole("button", { name: /进入 第一集/ }));
-    fireEvent.click(await screen.findByRole("button", { name: /分镜/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^分镜/ }));
     fireEvent.click(await screen.findByRole("button", { name: "生成短剧成片" }));
 
     await waitFor(() => {
@@ -958,7 +997,7 @@ describe("DramaStudio", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: /打开短剧 系列A/ }));
     fireEvent.click(await screen.findByRole("button", { name: /进入 第一集/ }));
-    fireEvent.click(await screen.findByRole("button", { name: /分镜/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^分镜/ }));
 
     const renderButton = await screen.findByRole("button", { name: "生成中…" });
     expect(renderButton.disabled).toBe(true);
