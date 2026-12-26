@@ -487,7 +487,7 @@ class PromptSkillsTests(unittest.TestCase):
         finally:
             REGISTRY.delete_user_skill("task.storyboard-split")
 
-    def test_every_generate_workflow_has_dedicated_task_skill(self) -> None:
+    def test_every_generate_workflow_has_dedicated_skill(self) -> None:
         expected = {
             "text": "task.generate.video",
             "frames": "task.generate.frames",
@@ -496,7 +496,7 @@ class PromptSkillsTests(unittest.TestCase):
             "storyboard": "task.generate.storyboard",
             "extend": "task.generate.extend",
             "dub": "task.generate.dub",
-            "edit": "task.generate.video-edit",
+            "edit": "schema.h3-edit",
             "image": "task.generate.image",
             "upscale": "task.generate.upscale",
         }
@@ -681,6 +681,97 @@ class PromptSkillsTests(unittest.TestCase):
         ids = {skill.id for skill in self.registry.select(PromptContext.from_payload(payload))}
         self.assertIn("schema.image-preserve-h3", ids)
         self.assertNotIn("schema.storyboard-natural", ids)
+        self.assertNotIn("schema.preserve-image", ids)
+
+    def test_optimize_image_with_h3_sections_keeps_sections_without_conflict(self) -> None:
+        payload = {
+            "mode": "optimize",
+            "workflow": "image",
+            "language": "zh",
+            "prompt": (
+                "integrated_multimodal_description: 女孩撑伞。\n"
+                "overall_soundscape: N/A\n"
+                "non_diegetic_music: N/A"
+            ),
+            "instruction": "加强光线",
+        }
+        ctx = PromptContext.from_payload(payload)
+        ids = {skill.id for skill in self.registry.select(ctx)}
+        self.assertIn("schema.image-preserve-h3", ids)
+        self.assertNotIn("schema.preserve-image", ids)
+        self.assertNotIn("schema.image-natural", ids)
+        system = build_ai_prompt_messages(payload, registry=self.registry)[0]["content"]
+        self.assertIn("原文已经包含 MiniMax H3 字段", system)
+        self.assertNotIn("保持纯自然语言段落", system)
+
+    def test_dialogue_constraint_skips_still_images(self) -> None:
+        def selected_ids(payload: dict) -> set[str]:
+            ctx = PromptContext.from_payload(payload)
+            return {skill.id for skill in self.registry.select(ctx)}
+
+        image = {
+            "mode": "generate",
+            "instruction": "清晨手冲咖啡",
+            "language": "zh",
+            "workflow": "image",
+        }
+        self.assertNotIn("constraint.dialogue", selected_ids(image))
+        image_system = build_ai_prompt_messages(image, registry=self.registry)[0]["content"]
+        self.assertNotIn("新写对白时使用", image_system)
+
+        canvas_image = {
+            **image,
+            "context": {"canvas_prompt": True, "target_type": "image"},
+        }
+        self.assertNotIn("constraint.dialogue", selected_ids(canvas_image))
+        self.assertTrue(PromptContext.from_payload(canvas_image).flags["still_image"])
+
+        keep_dialogue = (
+            {"mode": "generate", "instruction": "雨夜街头", "language": "zh", "workflow": "text"},
+            {"mode": "generate", "instruction": "雨夜街头", "language": "zh", "workflow": "storyboard"},
+            {
+                "mode": "generate",
+                "instruction": "雨夜街头",
+                "language": "zh",
+                "workflow": "image",
+                "context": {"canvas_prompt": True, "target_type": "video"},
+            },
+            {
+                "mode": "optimize",
+                "prompt": "她推门走进办公室",
+                "language": "zh",
+                "workflow": "text",
+                "context": {"drama_shot_only": True, "shot_index": 1, "shot_total": 3},
+            },
+        )
+        for payload in keep_dialogue:
+            ctx = PromptContext.from_payload(payload)
+            self.assertFalse(ctx.flags["still_image"])
+            self.assertIn("constraint.dialogue", selected_ids(payload))
+
+    def test_schema_skills_do_not_repeat_constraint_rules(self) -> None:
+        for skill_id in (
+            "schema.h3-reference-six",
+            "schema.h3-video-basic.general",
+            "schema.h3-video-basic.frames",
+        ):
+            body = self.registry.get(skill_id).body
+            self.assertNotIn("对白用 (S1)", body)
+            self.assertNotIn("多个镜头或分段时", body)
+            self.assertNotIn("未提供的素材不要虚构参考标签", body)
+
+        system = build_ai_prompt_messages(
+            {
+                "mode": "generate",
+                "instruction": "雨夜街头",
+                "language": "zh",
+                "workflow": "text",
+            },
+            registry=self.registry,
+        )[0]["content"]
+        self.assertIn("新写对白时使用", system)
+        self.assertIn("沿用原声时不要写说话人或对白标记", system)
+        self.assertIn("编号在每个 || 分段内各自从 1", system)
 
     def test_canvas_and_drama_shot_workflows_use_dedicated_skills(self) -> None:
         canvas_payload = {
@@ -692,6 +783,12 @@ class PromptSkillsTests(unittest.TestCase):
                 "canvas_prompt": True,
                 "canvas_mentions": ["@图1", "@文1"],
                 "target_type": "video",
+                "video_mode": "fl2va",
+                "image_roles": [
+                    {"role": "首帧", "name": "角色图"},
+                    {"role": "尾帧", "name": "动作尾帧"},
+                ],
+                "upstream_text": "上一镜她走进雨夜街道，霓虹映在积水中。",
             },
         }
         canvas_ctx = PromptContext.from_payload(canvas_payload)
@@ -702,6 +799,9 @@ class PromptSkillsTests(unittest.TestCase):
         self.assertIn("constraint.canvas-mentions", canvas_ids)
         self.assertIn("task.generate.canvas", canvas_ids)
         self.assertIn("画布 @ 引用（必须原样保留且顺序不变）：@图1、@文1", canvas_ctx.context_lines)
+        self.assertIn("画布视频模式：首帧/首尾帧模式，第 1 张图是首帧，第 2 张图是尾帧", canvas_ctx.context_lines)
+        self.assertIn("画布图片素材角色：图片 1：首帧（角色图）；图片 2：尾帧（动作尾帧）", canvas_ctx.context_lines)
+        self.assertIn("上游文本素材：\n上一镜她走进雨夜街道，霓虹映在积水中。", canvas_ctx.context_lines)
         canvas_constraints = self.registry.constraints(canvas_selected)
         self.assertEqual(canvas_constraints["max_chars"], 4000)
         self.assertTrue(canvas_ctx.guard(canvas_constraints)["forbid_sections"])

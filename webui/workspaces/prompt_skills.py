@@ -69,6 +69,7 @@ FLAG_KEYS = frozenset(
         "has_canvas_mentions",
         "canvas_prompt",
         "drama_shot_only",
+        "still_image",
     }
 )
 VAR_PATTERN = re.compile(r"\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}")
@@ -277,6 +278,10 @@ class PromptContext:
         edit_workflow = workflow_key == "edit"
         image_workflow = workflow_key in {"image", "upscale", "storyboard", "canvas", "drama-shot"}
         is_video_prompt = not image_workflow
+        canvas_target = str(context.get("target_type") or "image").strip().lower()
+        still_image = workflow_key in {"image", "upscale"} or (
+            (canvas_prompt or workflow_key == "canvas") and canvas_target != "video"
+        )
 
         mention_tokens = [
             str(item.get("token") or "") if isinstance(item, dict) else str(item)
@@ -331,6 +336,33 @@ class PromptContext:
         if canvas_prompt:
             target_type = str(context.get("target_type") or "image").strip()
             context_lines.append(f"画布生成目标：{'视频' if target_type == 'video' else '图片'}，输出单段自然语言提示词。")
+            video_mode = str(context.get("video_mode") or "").strip()
+            if target_type == "video" and video_mode:
+                context_lines.append(
+                    "画布视频模式："
+                    + {
+                        "t2va": "文生视频，不依赖上游图片",
+                        "fl2va": "首帧/首尾帧模式，第 1 张图是首帧，第 2 张图是尾帧",
+                        "ref2va": "多图参考模式，图片分别承担参考角色，不要当成首尾帧",
+                    }.get(video_mode, video_mode)
+                )
+            raw_roles = context.get("image_roles")
+            if isinstance(raw_roles, list):
+                role_lines: list[str] = []
+                for index, item in enumerate(raw_roles[:12], 1):
+                    if not isinstance(item, dict):
+                        continue
+                    role = str(item.get("role") or "").strip()
+                    name = str(item.get("name") or "").strip()
+                    if not role:
+                        continue
+                    suffix = f"（{name[:80]}）" if name else ""
+                    role_lines.append(f"图片 {index}：{role}{suffix}")
+                if role_lines:
+                    context_lines.append("画布图片素材角色：" + "；".join(role_lines))
+            upstream_text = str(context.get("upstream_text") or "").strip()[:4000]
+            if upstream_text and upstream_text not in instruction:
+                context_lines.append("上游文本素材：\n" + upstream_text)
             if has_canvas_mentions:
                 context_lines.append("画布 @ 引用（必须原样保留且顺序不变）：" + "、".join(mention_tokens))
         if drama_shot_only:
@@ -393,6 +425,7 @@ class PromptContext:
             "has_canvas_mentions": has_canvas_mentions,
             "canvas_prompt": canvas_prompt,
             "drama_shot_only": drama_shot_only,
+            "still_image": still_image,
         }
         for key, value in list(flags.items()):
             flags["not_" + key] = not value

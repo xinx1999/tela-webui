@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n/i18n.jsx";
 import { basename, shortName } from "../shared/api.js";
 import { CanvasPromptField } from "./CanvasPromptField.jsx";
@@ -45,6 +45,53 @@ export function CanvasGenPanel({
   onEndTextEdit,
 }) {
   const { t } = useI18n();
+  const [aiMenuOpen, setAiMenuOpen] = useState(false);
+  const aiMenuRef = useRef(null);
+  const currentPrompt = String(genNode?.prompt || "").trim();
+  const upstreamText = String(genUpstream?.textPrompt || "").trim();
+  const aiBusy = Boolean(genNode && canvasAi.busyId === genNode.id);
+  const aiRunning = Boolean(canvasAi.busyId);
+  const canOptimize = Boolean(currentPrompt) && !aiRunning;
+  const canGenerate = Boolean(currentPrompt || upstreamText) && !aiRunning;
+
+  useEffect(() => {
+    setAiMenuOpen(false);
+  }, [genNode?.id]);
+
+  useEffect(() => {
+    if (!aiMenuOpen) return undefined;
+    const closeMenu = (event) => {
+      if (!aiMenuRef.current?.contains(event.target)) setAiMenuOpen(false);
+    };
+    const closeOnEscape = (event) => {
+      if (event.key === "Escape") setAiMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", closeMenu);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeMenu);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [aiMenuOpen]);
+
+  const runAi = (action) => {
+    setAiMenuOpen(false);
+    onRunAiPrompt?.(action);
+  };
+
+  const suggestion = canvasAi.suggestion?.nodeId === genNode?.id
+    ? canvasAi.suggestion
+    : null;
+  const suggestionStale = Boolean(suggestion) && (
+    String(genNode?.prompt || "") !== String(suggestion.basePrompt || "")
+    || String(genUpstream?.textPrompt || "") !== String(suggestion.baseUpstreamText || "")
+  );
+  const actionLabel = suggestion?.action === "generate"
+    ? "根据素材生成"
+    : suggestion?.action === "motion"
+      ? "补全镜头运动"
+      : "优化当前提示词";
+
   return genNode ? (
   <div
     className="canvas-gen-panel"
@@ -78,19 +125,60 @@ export function CanvasGenPanel({
           label="生成提示词"
           value={genNode.prompt || ""}
           placeholder={genNode.type === "image"
-            ? "描述要生成的图片；也可以连接上游文本卡片自动带入。"
-            : "描述镜头、动作、对白与环境声；连接上游 1 张图作首帧、2 张图作首尾帧。"}
+            ? "描述要生成的图片；当前为空时会使用连接的上游文本卡片。"
+            : "描述镜头、动作、对白与环境声；当前为空时使用上游文本，连接 1 张图作首帧、2 张图作首尾帧。"}
           onChange={(value) => onUpdatePrompt(genNode.id, value)}
         />
-        <button
-          type="button"
-          className="mini-button canvas-gen-ai-button"
-          disabled={!String(genNode.prompt || "").trim() || canvasAi.busyId === genNode.id}
-          onClick={onRunAiPrompt}
-          title="用一句话描述生成标准提示词，自动保留 @ 引用与顺序"
-        >
-          {canvasAi.busyId === genNode.id ? "AI 处理中…" : "AI 标准化"}
-        </button>
+        <div className="canvas-gen-ai-menu" ref={aiMenuRef}>
+          <button
+            type="button"
+            className="mini-button canvas-gen-ai-button"
+            disabled={aiRunning || (!canOptimize && !canGenerate)}
+            aria-expanded={aiMenuOpen}
+            aria-haspopup="menu"
+            onClick={() => setAiMenuOpen((open) => !open)}
+            title="优化现有提示词，或结合上游文本和图片素材生成"
+          >
+            {aiBusy ? "AI 处理中…" : "AI 帮写 ▾"}
+          </button>
+          {aiMenuOpen ? (
+            <div className="canvas-gen-ai-menu-pop" role="menu" data-canvas-no-zoom>
+              <button
+                type="button"
+                role="menuitem"
+                disabled={!currentPrompt}
+                onClick={() => runAi("optimize")}
+              >
+                <strong>优化当前提示词</strong>
+                <span>保留原意，补全画面、动作与镜头细节</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                disabled={!currentPrompt && !upstreamText}
+                onClick={() => runAi("generate")}
+              >
+                <strong>{currentPrompt ? "结合素材扩写" : "根据上游文本生成"}</strong>
+                <span>
+                  {upstreamText
+                    ? "读取上游文本与图片角色，自动保留 @ 顺序"
+                    : "把当前一句话创意扩写成完整提示词"}
+                </span>
+              </button>
+              {genNode.type === "video" ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={!currentPrompt}
+                  onClick={() => runAi("motion")}
+                >
+                  <strong>补镜头运动与环境声</strong>
+                  <span>只补运动、连续性和声音，不改主体剧情</span>
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
       </div>
     </div>
     <CanvasPromptField
@@ -101,26 +189,42 @@ export function CanvasGenPanel({
       textNodes={genUpstream.textNodes}
       targetType={genNode.type}
       placeholder={genNode.type === "image"
-        ? "描述要生成的图片；连接上游卡片带入文本，或输入 @ 引用指定上游卡片。"
-        : "描述镜头、动作、对白与环境声；可连接上游图片或输入 @ 引用指定首帧/参考图。"}
+        ? "描述要生成的图片；当前为空时使用上游文本，或输入 @ 引用指定上游卡片。"
+        : "描述镜头、动作、对白与环境声；当前为空时使用上游文本，也可连接图片或输入 @ 指定参考。"}
       onChange={(value, nextMentions) => onUpdatePrompt(genNode.id, value, nextMentions)}
       onFocus={onBeginTextEdit}
       onBlur={onEndTextEdit}
     />
-    {canvasAi.suggestion && canvasAi.suggestion.nodeId === genNode.id ? (
+    {suggestion ? (
       <div className="canvas-gen-ai-suggestion" data-canvas-no-zoom>
-        <div className="canvas-gen-ai-head">AI 建议提示词</div>
-        <pre>{canvasAi.suggestion.prompt}</pre>
+        <div className="canvas-gen-ai-head">
+          <span>AI 建议 · {actionLabel}</span>
+          <span>{String(suggestion.prompt || "").length} / 4000 字符</span>
+        </div>
+        {suggestionStale ? (
+          <div className="canvas-gen-ai-stale">
+            提示词或上游文本在生成后发生了变化。建议重新生成后再应用。
+          </div>
+        ) : null}
+        <pre>{suggestion.prompt}</pre>
         <div className="canvas-gen-ai-actions">
           <button
             type="button"
             className="mini-button accent-button"
             onClick={() => {
-              onUpdatePrompt(genNode.id, canvasAi.suggestion.prompt, canvasAi.suggestion.mentions);
+              onUpdatePrompt(genNode.id, suggestion.prompt, suggestion.mentions);
               onDismissAi();
             }}
           >
-            应用建议
+            {suggestionStale ? "覆盖当前内容" : "应用建议"}
+          </button>
+          <button
+            type="button"
+            className="mini-button"
+            onClick={() => runAi(suggestion.action || "optimize")}
+            disabled={aiRunning}
+          >
+            重新生成
           </button>
           <button
             type="button"
@@ -175,7 +279,11 @@ export function CanvasGenPanel({
             </span>
           ) : genUpstream.textCount || genUpstream.images.length ? (
             <span className="canvas-gen-upstream">
-              {genUpstream.textCount ? "上游文本会带入提示词" : ""}
+              {genUpstream.textCount
+                ? (currentPrompt
+                    ? "当前提示词会优先使用，上游文本仅在清空后生效"
+                    : "上游文本会作为本次提示词")
+                : ""}
               {genUpstream.images.length
                 ? `${genUpstream.textCount ? " · " : ""}${
                     genNode.type === "video" && genVideoMode === "ref2va"

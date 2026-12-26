@@ -26,7 +26,7 @@ vi.mock("../src/shared/api.js", async (importOriginal) => {
 
 import { api } from "../src/shared/api.js";
 import { useJobMonitor } from "../src/shared/useJobMonitor.js";
-import { jobStore } from "../src/shared/jobStore.js";
+import { jobStore, useLogsState } from "../src/shared/jobStore.js";
 
 class FakeEventSource {
   static instances = [];
@@ -63,16 +63,19 @@ function Harness() {
     setView: vi.fn(),
     setConfirmDialog: vi.fn(),
   });
+  const logs = useLogsState();
   return (
     <div>
       <div data-testid="jobs">
         {JSON.stringify(latest.jobs.map((job) => ({ id: job.id, status: job.status, progress: job.progress })))}
       </div>
-      <div data-testid="logs">{latest.logs.text}</div>
+      <div data-testid="logs">{logs.text}</div>
       <div data-testid="sse">{String(latest.sseConnected)}</div>
     </div>
   );
 }
+
+const logsText = () => document.querySelector('[data-testid="logs"]').textContent;
 
 async function flushMicrotasks() {
   await act(async () => {
@@ -123,6 +126,20 @@ describe("useJobMonitor SSE + polling boundary", () => {
     expect(jobStore.getJobsRevision()).toBe(revisionBefore);
   });
 
+  it("does not notify logs subscribers when progress hud content is unchanged", () => {
+    jobStore.setLogs({ text: "", hudLines: [], hudStatus: "", jobId: "job-x" });
+    let logNotifications = 0;
+    const unsubscribe = jobStore.subscribe("logs")(() => { logNotifications += 1; });
+    try {
+      jobStore.patchProgress({ id: "job-x", progress: 40, hud_status: "", hud_lines: [] });
+      expect(logNotifications).toBe(0);
+      jobStore.patchProgress({ id: "job-x", progress: 41, hud_status: "采样中", hud_lines: [] });
+      expect(logNotifications).toBe(1);
+    } finally {
+      unsubscribe();
+    }
+  });
+
   it("ignores log frames emitted for a non-selected job", async () => {
     render(<Harness />);
     await flushMicrotasks();
@@ -135,7 +152,7 @@ describe("useJobMonitor SSE + polling boundary", () => {
       latest.selectJob("job-a");
       await Promise.resolve();
     });
-    expect(latest.logs.text).toBe("initial log");
+    expect(logsText()).toBe("initial log");
 
     act(() => {
       emit(source, "log", { id: "job-b", line: "FROM_B" });
@@ -143,8 +160,8 @@ describe("useJobMonitor SSE + polling boundary", () => {
       vi.advanceTimersByTime(100);
     });
 
-    expect(latest.logs.text).toContain("FROM_A");
-    expect(latest.logs.text).not.toContain("FROM_B");
+    expect(logsText()).toContain("FROM_A");
+    expect(logsText()).not.toContain("FROM_B");
   });
 
   it("stops polling on SSE open and starts 2s polling on SSE error", async () => {

@@ -7,6 +7,7 @@ import { Icon } from "../ui/icons.jsx";
 import { useI18n } from "../i18n/i18n.jsx";
 import { parseHudPictureFrame } from "./hudPreview.js";
 import { dramaProjectIdForJob, isDramaStoryboardJob } from "../shared/appHelpers.js";
+import { computeJobProgress, useJobProgress, useLogsState } from "../shared/jobStore.js";
 
 const CompareView = lazy(() => import("../ui/CompareView.jsx").then((module) => ({ default: module.CompareView })));
 
@@ -41,14 +42,24 @@ function useJobElapsed(job) {
 }
 
 export function OutputPanel({
-  selectedJobId, setSelectedJobId, logs, logRef, onLogScroll, stickLogsToBottom, selectedJob,
+  selectedJobId, setSelectedJobId, logs = null, logRef, onLogScroll, stickLogsToBottom, selectedJob,
   onCancel, onReuse, onOpenDrama, onDelete, onRetry, onRetryStage2,
   sseConnected = true, setConfirmDialog = null, activeJobProgress = null,
 }) {
   const { t } = useI18n();
-  const isRunning = selectedJob && ["queued", "running"].includes(selectedJob.status);
+  const storeLogs = useLogsState();
+  const resolvedLogs = logs ?? storeLogs;
+  // 自己订阅选中任务的进度帧：App 不再为进度/日志重渲染整棵树。
+  const jobPatch = useJobProgress(selectedJobId);
+  const liveJob = useMemo(() => {
+    if (!selectedJob) return null;
+    if (!jobPatch || jobPatch.id !== selectedJob.id) return selectedJob;
+    return { ...selectedJob, ...jobPatch };
+  }, [selectedJob, jobPatch]);
+  const isRunning = liveJob && ["queued", "running"].includes(liveJob.status);
   const canReuseJob = Boolean(selectedJob?.params && onReuse && !isDramaStoryboardJob(selectedJob));
   const canOpenDrama = Boolean(onOpenDrama && dramaProjectIdForJob(selectedJob));
+  const canRetryJob = Boolean(selectedJob && onRetry && !isDramaStoryboardJob(selectedJob));
   const [compareOpen, setCompareOpen] = useState(false);
   const comparePair = useMemo(() => comparePairForJob(selectedJob), [selectedJob]);
   const [logsOpen, setLogsOpen] = useState(() => {
@@ -58,11 +69,11 @@ export function OutputPanel({
       return true;
     }
   });
-  const hudStatus = String(logs?.hudStatus || "").replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").trim();
+  const hudStatus = String(resolvedLogs?.hudStatus || "").replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").trim();
   const hudPicture = useMemo(() => {
-    const lines = Array.isArray(logs?.hudLines) ? logs.hudLines : [];
+    const lines = Array.isArray(resolvedLogs?.hudLines) ? resolvedLogs.hudLines : [];
     return parseHudPictureFrame(lines);
-  }, [logs?.hudLines]);
+  }, [resolvedLogs?.hudLines]);
   const hudCanvasRef = useRef(null);
   useEffect(() => {
     const canvas = hudCanvasRef.current;
@@ -83,23 +94,25 @@ export function OutputPanel({
     const timer = window.setTimeout(() => setStoppedJob(null), 8000);
     return () => window.clearTimeout(timer);
   }, [stoppedJob]);
-  const elapsed = useJobElapsed(selectedJob);
-  const percent = !selectedJob
-    ? 0
-    : selectedJob.status === "completed"
-      ? 100
-      : Math.max(0, Math.min(100, Math.round(Number(selectedJob.progress) || 0)));
-  const timerText = !selectedJob
-    ? "--:--"
-    : selectedJob.status === "queued"
-      ? t("等待中")
-      : (selectedJob.status === "running" || elapsed > 0 ? (formatElapsed(elapsed) || "00:00") : "--:--");
-  // B1：ETA 与步数优先取 jobStore slice / 任务字段，其次由同规格历史均值与进度推算。
-  const estimate = selectedJob?.estimate || selectedJob?.preview?.estimate || logs?.estimate;
-  const historyAverage = previewHistoryAverage(logs, selectedJob);
-  const liveProgress = activeJobProgress && (!activeJobProgress.id || activeJobProgress.id === selectedJob?.id)
+  const elapsed = useJobElapsed(liveJob);
+  const localProgress = useMemo(() => computeJobProgress(liveJob, jobPatch), [liveJob, jobPatch]);
+  const propProgress = activeJobProgress && (!activeJobProgress.id || activeJobProgress.id === selectedJob?.id)
     ? activeJobProgress
     : null;
+  const liveProgress = propProgress || localProgress;
+  const percent = !selectedJob
+    ? 0
+    : liveJob.status === "completed"
+      ? 100
+      : Math.max(0, Math.min(100, Math.round(Number(liveProgress?.percent ?? liveJob.progress) || 0)));
+  const timerText = !selectedJob
+    ? "--:--"
+    : liveJob.status === "queued"
+      ? t("等待中")
+      : (liveJob.status === "running" || elapsed > 0 ? (formatElapsed(elapsed) || "00:00") : "--:--");
+  // B1：ETA 与步数优先取本地进度推导，其次由同规格历史均值与进度推算。
+  const estimate = selectedJob?.estimate || selectedJob?.preview?.estimate || resolvedLogs?.estimate;
+  const historyAverage = previewHistoryAverage(resolvedLogs, selectedJob);
   const etaSeconds = useMemo(() => {
     if (!isRunning) return null;
     const raw = liveProgress?.etaSeconds ?? selectedJob?.eta_seconds ?? selectedJob?.etaSeconds;
@@ -112,16 +125,16 @@ export function OutputPanel({
       return Math.max(0, historyAverage * (1 - percent / 100));
     }
     return null;
-  }, [liveProgress?.etaSeconds, selectedJob, isRunning, estimate, elapsed, historyAverage, percent]);
+  }, [liveProgress, selectedJob, isRunning, estimate, elapsed, historyAverage, percent]);
   const stepProgress = useMemo(() => {
-    const stageText = String(selectedJob?.stage_label || "");
+    const stageText = String(liveJob?.stage_label || "");
     const stageMatch = stageText.match(/(\d+)\s*\/\s*(\d+)/);
-    const total = Number(liveProgress?.totalSteps ?? selectedJob?.total_steps
-      ?? selectedJob?.params?.steps ?? estimate?.effective_step_count ?? estimate?.steps) || 0;
+    const total = Number(liveProgress?.totalSteps ?? liveJob?.total_steps
+      ?? liveJob?.params?.steps ?? estimate?.effective_step_count ?? estimate?.steps) || 0;
     if (stageMatch) {
       return { completed: Number(stageMatch[1]), total: Number(stageMatch[2]) };
     }
-    const completed = Number(liveProgress?.completedSteps ?? selectedJob?.completed_steps);
+    const completed = Number(liveProgress?.completedSteps ?? liveJob?.completed_steps);
     if (Number.isFinite(completed) && Number.isFinite(total) && total > 0) {
       return { completed, total };
     }
@@ -129,7 +142,7 @@ export function OutputPanel({
       return { completed: Math.min(total, Math.round((percent / 100) * total)), total };
     }
     return null;
-  }, [selectedJob, liveProgress, estimate, percent]);
+  }, [liveJob, liveProgress, estimate, percent]);
   const toggleLogs = () => {
     const next = !logsOpen;
     setLogsOpen(next);
@@ -176,7 +189,7 @@ export function OutputPanel({
         <div className="panel-heading">
           <div><span className="eyebrow">STAGE</span><h2>{t("生成预览")}</h2></div>
           {selectedJob && (
-            <div className={`stage-timer${selectedJob.status === "running" ? " live" : ""}`} title={t("当前任务生成耗时")}>
+            <div className={`stage-timer${liveJob.status === "running" ? " live" : ""}`} title={t("当前任务生成耗时")}>
               <span>{t("生成时间")}</span>
               <strong>{timerText}</strong>
             </div>
@@ -203,7 +216,7 @@ export function OutputPanel({
             <div className="stage-empty">
               <div className="stage-sample-placeholder">
                 <span className="stage-sample-label">{t("采样预览")}</span>
-                <strong>{selectedJob.status === "queued" ? t("排队等待中…") : t("等待 Tela 采样画面…")}</strong>
+                <strong>{liveJob.status === "queued" ? t("排队等待中…") : t("等待 Tela 采样画面…")}</strong>
                 <p>{t("采样画面由 Tela 实时返回，开始采样后会自动显示在这里。")}</p>
               </div>
             </div>
@@ -220,9 +233,9 @@ export function OutputPanel({
         {selectedJob && (
           <div className="stage-progress">
             <div className="progress-copy">
-              <span className={`stage-status${selectedJob.status === "running" ? " live" : ""}`}>
-                {t(STATUS_LABELS[selectedJob.status] || selectedJob.status)}
-                {selectedJob.stage_label ? <em className="stage-label"> · {selectedJob.stage_label}</em> : null}
+              <span className={`stage-status${liveJob.status === "running" ? " live" : ""}`}>
+                {t(STATUS_LABELS[liveJob.status] || liveJob.status)}
+                {liveJob.stage_label ? <em className="stage-label"> · {liveJob.stage_label}</em> : null}
               </span>
               <strong className="stage-percent">{percent}%</strong>
             </div>
@@ -244,15 +257,15 @@ export function OutputPanel({
                 ].filter(Boolean).join(" · ")}
               </div>
             ) : null}
-            {selectedJob.peak_vram_mb > 0 ? (
-              <div className="stage-vram">{t("峰值显存 {gb} GB", { gb: Math.round(selectedJob.peak_vram_mb / 1024 * 10) / 10 })}</div>
+            {liveJob.peak_vram_mb > 0 ? (
+              <div className="stage-vram">{t("峰值显存 {gb} GB", { gb: Math.round(liveJob.peak_vram_mb / 1024 * 10) / 10 })}</div>
             ) : null}
           </div>
         )}
         {stoppedJob ? (
           <div className="stage-stopped-banner" role="status" aria-live="polite">
             <span>{t("任务已停止，可点「重新排队」再次提交。")}</span>
-            {onRetry ? (
+            {canRetryJob ? (
               <button type="button" className="mini-button accent-outline" onClick={() => { onRetry(stoppedJob); setStoppedJob(null); }}>
                 {t("重新排队")}
               </button>
@@ -260,7 +273,7 @@ export function OutputPanel({
             <button type="button" className="mini-button" aria-label={t("关闭")} onClick={() => setStoppedJob(null)}><Icon name="close" size={14} /></button>
           </div>
         ) : null}
-        {(isRunning || comparePair || selectedJob?.stage1_output_available || selectedJob?.stage2_retry_available || canReuseJob || canOpenDrama || (selectedJob && onDelete && !isRunning) || (selectedJob && onRetry && !isRunning)) && (
+        {(isRunning || comparePair || selectedJob?.stage1_output_available || selectedJob?.stage2_retry_available || canReuseJob || canOpenDrama || canRetryJob || (selectedJob && onDelete && !isRunning)) && (
           <div className="stage-actions">
             {isRunning && <button className="mini-button" onClick={() => handleCancel(selectedJob.id)}>{t("停止任务")}</button>}
             {comparePair && !isRunning && (
@@ -278,7 +291,7 @@ export function OutputPanel({
             {canOpenDrama && (
               <button type="button" className="mini-button accent-outline" onClick={() => onOpenDrama(selectedJob)}>{t("回到短剧")}</button>
             )}
-            {selectedJob && onRetry && !isRunning && (
+            {canRetryJob && !isRunning && (
               <button className="mini-button accent-outline" onClick={() => onRetry(selectedJob)}>{t("一键重试")}</button>
             )}
             {selectedJob && onDelete && !isRunning && (
@@ -325,7 +338,7 @@ export function OutputPanel({
           onScroll={onLogScroll}
           hidden={!logsOpen}
         >
-          {logs.text || (isRunning ? t("生成中…") : t("等待任务启动…"))}
+          {resolvedLogs.text || (isRunning ? t("生成中…") : t("等待任务启动…"))}
         </pre>
       </section>
       {comparePair && compareOpen ? (

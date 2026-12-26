@@ -5,7 +5,6 @@ import {
   jobStore,
   useJobsList,
   useJobTotal,
-  useLogsState,
   useSseConnected,
   useShutdownInfo,
   setJobs,
@@ -41,7 +40,6 @@ function persistSelectedJobId(id) {
 export function useJobMonitor({ settings, setView, setConfirmDialog, initialSelectedJobId = null }) {
   const jobs = useJobsList();
   const jobTotal = useJobTotal();
-  const logs = useLogsState();
   const sseConnected = useSseConnected();
   const shutdownInfo = useShutdownInfo();
   const [shutdownNow, setShutdownNow] = useState(() => Date.now() / 1000);
@@ -315,11 +313,12 @@ export function useJobMonitor({ settings, setView, setConfirmDialog, initialSele
     return () => window.clearInterval(timer);
   }, [sseConnected, refreshJobs, loadLogs]);
 
-  useEffect(() => {
+  // 日志只订阅滚动，不进 React 状态：日志与 HUD 刷新不再让 App 整树重渲染。
+  useEffect(() => jobStore.subscribe("logs")(() => {
     if (logStickRef.current && logRef.current) {
       logRef.current.scrollTop = logRef.current.scrollHeight;
     }
-  }, [logs]);
+  }), []);
 
   const onCancel = async (jobId) => {
     try {
@@ -365,7 +364,7 @@ export function useJobMonitor({ settings, setView, setConfirmDialog, initialSele
 
   return {
     jobs, setJobs, jobTotal, selectedJobId, setSelectedJobId, selectedJobRef,
-    logs, logRef, onLogScroll, stickLogsToBottom,
+    logRef, onLogScroll, stickLogsToBottom,
     refreshJobs, loadLogs, selectJob, onRetry, onRetryStage2,
     onCancel, onDeleteJob, shutdownInfo, shutdownNow, cancelShutdown,
     // 供订阅方按需使用的 store 切片（A4 测试与 T2/T4 直接使用 jobStore 亦可）

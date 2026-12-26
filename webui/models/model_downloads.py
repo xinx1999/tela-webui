@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import os
 import queue
 import re
@@ -84,6 +85,14 @@ def _safe_filename(raw: str) -> str:
             "在线下载仅支持 .safetensors、.pth、.pt 或 .gguf 模型文件。"
         )
     return name
+
+
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(CHUNK_BYTES), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def _validate_https_url(raw: str) -> str:
@@ -233,6 +242,9 @@ class ModelDownloadManager:
             expected_bytes = max(0, int(payload.get("expected_bytes") or 0))
         except (TypeError, ValueError):
             expected_bytes = 0
+        expected_sha256 = str(payload.get("sha256") or "").strip().lower()
+        if expected_sha256 and not re.fullmatch(r"[0-9a-f]{64}", expected_sha256):
+            raise ValueError("模型 SHA-256 校验值格式无效。")
         if target.exists():
             if not resume_existing:
                 raise ValueError(f"目标文件已存在：{target.name}。请先手动删除或重命名。")
@@ -268,6 +280,7 @@ class ModelDownloadManager:
             "id": job_id,
             "url": plan["url"],
             "expected_bytes": expected_bytes,
+            "sha256": expected_sha256,
             "host": urllib.parse.urlsplit(plan["url"]).hostname or "",
             "category": plan["category"],
             "filename": plan["filename"],
@@ -495,6 +508,13 @@ class ModelDownloadManager:
                 },
             )
             self._persist()
+            expected_sha256 = str(job.get("sha256") or "").strip().lower()
+            if expected_sha256:
+                actual_sha256 = _file_sha256(part_path)
+                if actual_sha256 != expected_sha256:
+                    raise ModelDownloadError(
+                        "文件 SHA-256 校验失败：内容与模型清单不一致。"
+                    )
             if target_path.suffix.lower() == ".safetensors":
                 inspected = read_safetensors_header(part_path)
                 if not inspected.get("valid"):

@@ -1000,6 +1000,8 @@ export const EN_MESSAGES = {
   "渲染前检查余量（不足时先等待释放），渲染中每 1~2 秒实时守护：余量偏低就自动卸载本地 LLM、清理残留溢出目录、整理工作集并清缓存；以管理员启动时启用内核级深度整理（等价电脑管家一键清理），普通启动自动降级。不结束其它程序（白名单除外），也不删文件。关闭后只等待内存释放。": "Checks headroom before rendering (waits for free memory if low), then guards in real time every 1-2 seconds while rendering: unloads local LLMs, cleans stale spill folders, trims working sets and clears caches. Launched as administrator it uses kernel-level deep tidy (same as a PC manager's cleanup button); standard launches fall back automatically. Never kills other programs (except the whitelist) and deletes no files. When off, only waits for memory to free.",
   "已开启低内存实时清理：渲染前检查余量，渲染中实时守护并自动释放可清理的内存。": "Real-time low-memory cleanup enabled: checks headroom before rendering and guards in real time, freeing reclaimable memory automatically.",
   "已关闭低内存实时清理：渲染前余量不足时只等待，不自动清理。": "Real-time low-memory cleanup disabled: waits for memory before rendering without auto-cleaning.",
+  "启用白名单自动结束": "Enable whitelist process termination",
+  "默认关闭；开启后仅在低内存清理时才会结束下列程序。": "Off by default; when enabled, the programs below are closed only during low-memory cleanup.",
   "渲染内存不足时允许自动结束的后台程序": "Background programs allowed to be closed when render memory is low",
   "留空不结束任何程序，例如：chrome.exe, WorkBuddy-app.exe": "Leave empty to close nothing, e.g. chrome.exe, WorkBuddy-app.exe",
   "仅在渲染内存不足时按 exe 名精确匹配结束后台进程，真正释放被占用的内存；不会结束 tela.exe、系统关键进程、当前前台程序和 WebUI 自身。": "Only when render memory is low, terminates background processes matching these exact exe names to actually free memory. Never closes tela.exe, critical system processes, the foreground program, or WebUI itself.",

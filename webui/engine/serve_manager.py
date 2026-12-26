@@ -157,9 +157,6 @@ def build_serve_command(settings: dict[str, Any], listen: str) -> list[str]:
         command.extend(["--idle-unload-seconds", str(idle)])
     if settings.get("serve_allow_local_paths"):
         command.append("--allow-local-paths")
-    api_key = str(settings.get("serve_api_key") or "").strip()
-    if api_key:
-        command.extend(["--api-key", api_key])
     cors = str(settings.get("serve_cors_origin") or "").strip()
     if cors:
         command.extend(["--cors-origin", cors])
@@ -171,6 +168,17 @@ def build_serve_command(settings: dict[str, Any], listen: str) -> list[str]:
         if value and value.lower() != "auto":
             command.extend([flag, value])
     return command
+
+
+def serve_environment(settings: dict[str, Any]) -> dict[str, str]:
+    """Build the child environment without exposing the API key in argv."""
+    environment = dict(os.environ)
+    api_key = str(settings.get("serve_api_key") or "").strip()
+    if api_key:
+        environment["TELA_API_KEY"] = api_key
+    else:
+        environment.pop("TELA_API_KEY", None)
+    return environment
 
 
 class ServeManager:
@@ -265,6 +273,7 @@ class ServeManager:
                 handle = self.log_path.open("a", encoding="utf-8", errors="replace")
                 self._process = subprocess.Popen(
                     command,
+                    env=serve_environment(snapshot),
                     stdout=handle,
                     stderr=subprocess.STDOUT,
                     stdin=subprocess.DEVNULL,

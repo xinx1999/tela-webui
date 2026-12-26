@@ -136,6 +136,32 @@ class JobPipelineTests(unittest.TestCase):
         self.assertEqual(retried["params"]["height"] % 32, 0)
         self.assertEqual(retried["params"]["seed"], 42)
 
+    def test_retry_preserves_drama_label_without_stale_chain(self) -> None:
+        source = {
+            "status": "failed",
+            "error": "",
+            "error_detail": "",
+            "params": {"origin": "drama", "prompt": "retry shot"},
+            "drama_label": "白夜微醒·第01集",
+            "drama_shot_index": 3,
+            "drama_shot_total": 6,
+            "drama_first_frame_job": "old-shot-2",
+        }
+        with self.manager.lock:
+            self.manager.jobs["drama-retry-source"] = source
+        captured: list[dict] = []
+        with patch.object(
+            self.manager,
+            "create_job",
+            side_effect=lambda payload, capabilities=None: captured.append(payload) or payload,
+        ):
+            self.manager.retry_job("drama-retry-source")
+
+        self.assertEqual(captured[0]["drama_label"], "白夜微醒·第01集")
+        self.assertEqual(captured[0]["drama_shot_index"], 3)
+        self.assertEqual(captured[0]["drama_shot_total"], 6)
+        self.assertNotIn("first_frame_from_job", captured[0])
+
 
 
 class JobListPaginationTests(unittest.TestCase):
@@ -632,6 +658,25 @@ class SseEventTests(unittest.TestCase):
         self.assertIn(b"\\n", frame)
         self.assertTrue(frame.endswith(b"\n\n"))
 
+    def test_event_bus_never_evicts_critical_snapshots(self) -> None:
+        from webui.base.events import EventBus, EventStreamClosed
+
+        bus = EventBus(maxsize=2)
+        subscriber = bus.subscribe()
+        bus.publish("log", {"n": 1})
+        bus.publish("jobs", {"n": 2})
+        self.assertTrue(subscriber.push({"event": "shutdown", "data": {"ok": True}}, critical=True))
+        self.assertEqual(subscriber.get_nowait()["event"], "jobs")
+        self.assertEqual(subscriber.get_nowait()["event"], "shutdown")
+
+        bus.publish("jobs", {"n": 3})
+        bus.publish("jobs", {"n": 4})
+        bus.publish("jobs", {"n": 5})
+        self.assertTrue(subscriber.closed.is_set())
+        self.assertEqual(bus.subscriber_count, 0)
+        with self.assertRaises(EventStreamClosed):
+            subscriber.get_nowait()
+
     def test_job_manager_publishes_snapshots_logs_and_progress(self) -> None:
         # Keep the worker idle so this test observes only its own events.
         self.manager.stop_event.set()
@@ -739,12 +784,13 @@ class BootstrapFastPathTests(unittest.TestCase):
         from types import SimpleNamespace
 
         calls: list[bool] = []
+        job_calls: list[bool] = []
         fake = SimpleNamespace(
             inspector=SimpleNamespace(
                 get=lambda force=False: {"system": {}, "models": {}, "checked_at": ""}
             ),
             settings=SimpleNamespace(public_snapshot=lambda: {}),
-            jobs=SimpleNamespace(list_jobs=lambda: []),
+            jobs=SimpleNamespace(list_jobs=lambda: job_calls.append(True) or []),
             downloads=SimpleNamespace(list=lambda: {"downloads": [], "categories": []}),
             serve=SimpleNamespace(
                 status=lambda probe=True: calls.append(probe) or {"running": False}
@@ -755,6 +801,9 @@ class BootstrapFastPathTests(unittest.TestCase):
         payload = App.bootstrap(fake)
         self.assertEqual(calls, [False])
         self.assertFalse(payload["serve"]["running"])
+        # bootstrap 不再顺带全量扫描任务列表：前端另有 /api/jobs 首屏请求。
+        self.assertEqual(job_calls, [])
+        self.assertNotIn("jobs", payload)
 
     def test_refmods_info_caches_until_directory_changes(self) -> None:
         from types import SimpleNamespace

@@ -22,6 +22,13 @@ import {
 import { buildRenderPayload, creativeForSubmission, jobParamsUseExpertMode, validateCreative } from "../shared/appPayload.js";
 import { formatExtraLoras, parseControlnetSpec, parseMaskSpec } from "../shared/paramParsers.js";
 import { useCreatorRecipes } from "./useCreatorRecipes.js";
+import {
+  CREATOR_DRAFT_DELAY_MS,
+  clearCreatorDraft,
+  readCreatorDraft,
+  serializeCreatorDraft,
+  writeCreatorDraft,
+} from "./creatorDraft.js";
 
 export const DEFAULTS = {
   mode: "t2va",
@@ -78,6 +85,20 @@ export const DEFAULTS = {
   chainedUpscale: { ...DEFAULT_CHAINED_UPSCALE },
 };
 
+const MODE_DEFAULT_KEYS = [
+  "mode", "workflow", "checkpoint", "precision", "sampler", "steps", "cfg", "spark",
+  "knots", "shift", "textEncoder", "quant", "dwdAdapter", "megapixels", "storyboard",
+];
+
+function restoredModeSettings(initialDraft) {
+  const restored = initialDraft?.creative;
+  if (!restored) return false;
+  return MODE_DEFAULT_KEYS.some((key) => (
+    Object.prototype.hasOwnProperty.call(restored, key)
+    && JSON.stringify(restored[key]) !== JSON.stringify(DEFAULTS[key])
+  ));
+}
+
 const PREVIEW_EMPTY = {
   command: "", warnings: [], estimate: null, history: null, chainedStage: null,
   effective: null, readiness: null, conflicts: [], ignoredFields: [], error: "", loading: false,
@@ -105,23 +126,39 @@ export function useCreatorForm({
   setDramaImport,
   onToast = toast,
 }) {
-  const [creative, setCreative] = useState({ ...DEFAULTS });
-  const [loras, setLoras] = useState(new Map());
-  const [refs, setRefs] = useState([]);
-  const [firstFrame, setFirstFrame] = useState(null);
-  const [lastFrame, setLastFrame] = useState(null);
-  const [step, setStep] = useState(1);
+  const [initialDraft] = useState(() => readCreatorDraft(DEFAULTS));
+  const [creative, setCreative] = useState(() => ({ ...DEFAULTS, ...(initialDraft?.creative || {}) }));
+  const [loras, setLoras] = useState(() => new Map(initialDraft?.loras || []));
+  const [refs, setRefs] = useState(() => (initialDraft?.refs || []).map((item) => ({
+    ...item,
+    url: uploadPreviewUrl(item.path, item.url),
+  })));
+  const [firstFrame, setFirstFrame] = useState(() => (
+    initialDraft?.firstFrame
+      ? { ...initialDraft.firstFrame, url: uploadPreviewUrl(initialDraft.firstFrame.path, initialDraft.firstFrame.url) }
+      : null
+  ));
+  const [lastFrame, setLastFrame] = useState(() => (
+    initialDraft?.lastFrame
+      ? { ...initialDraft.lastFrame, url: uploadPreviewUrl(initialDraft.lastFrame.path, initialDraft.lastFrame.url) }
+      : null
+  ));
+  const [step, setStep] = useState(initialDraft?.step || 1);
   const [previewState, setPreviewState] = useState(PREVIEW_EMPTY);
   const [precheckState, setPrecheckState] = useState(PRECHECK_EMPTY);
   const fileInputRef = useRef(null);
   const previewRequest = useRef(0);
   // 当前提示词/参数所属的工作流；切换工作流后点「下一步」时据此清空上一工作流的数据。
-  const workflowDraftRef = useRef(DEFAULTS.workflow);
+  const workflowDraftRef = useRef(creative.workflow || DEFAULTS.workflow);
+  const draftTimerRef = useRef(null);
+  const draftLatestRef = useRef("");
+  const draftSuppressedRef = useRef("");
 
   const set = useCallback((patch) => setCreative((prev) => ({ ...prev, ...patch })), []);
 
   // 模型目录变化时同步 LoRA 选择清单；工作流切换时取消不兼容的 LoRA。
   useEffect(() => {
+    if (!Array.isArray(models?.loras) || !models.loras.length) return;
     setLoras((previous) => {
       const next = new Map();
       for (const item of models.loras) {
@@ -131,6 +168,40 @@ export function useCreatorForm({
       return next;
     });
   }, [models]);
+
+  useEffect(() => {
+    const snapshot = serializeCreatorDraft({
+      creative, loras, refs, firstFrame, lastFrame, step,
+    });
+    draftLatestRef.current = snapshot;
+    if (snapshot === draftSuppressedRef.current) return undefined;
+    draftSuppressedRef.current = "";
+    window.clearTimeout(draftTimerRef.current);
+    draftTimerRef.current = window.setTimeout(() => {
+      writeCreatorDraft(snapshot);
+      draftTimerRef.current = null;
+    }, CREATOR_DRAFT_DELAY_MS);
+    return () => window.clearTimeout(draftTimerRef.current);
+  }, [creative, loras, refs, firstFrame, lastFrame, step]);
+
+  useEffect(() => {
+    const flush = () => {
+      const snapshot = draftLatestRef.current;
+      if (snapshot && snapshot !== draftSuppressedRef.current) writeCreatorDraft(snapshot);
+    };
+    window.addEventListener("pagehide", flush);
+    return () => window.removeEventListener("pagehide", flush);
+  }, []);
+
+  const clearDraft = useCallback(() => {
+    const snapshot = serializeCreatorDraft({
+      creative, loras, refs, firstFrame, lastFrame, step,
+    });
+    draftSuppressedRef.current = snapshot;
+    window.clearTimeout(draftTimerRef.current);
+    draftTimerRef.current = null;
+    clearCreatorDraft();
+  }, [creative, loras, refs, firstFrame, lastFrame, step]);
 
   useEffect(() => {
     setLoras((previous) => {
@@ -360,7 +431,7 @@ export function useCreatorForm({
     onToast,
   ]);
 
-  const modeInitialized = useRef(false);
+  const modeInitialized = useRef(restoredModeSettings(initialDraft));
   useEffect(() => {
     if (modeInitialized.current || !models.checkpoints.length) return;
     modeInitialized.current = true;
@@ -889,6 +960,7 @@ export function useCreatorForm({
     applyPrecheckFix,
     applyModeDefault, applyWorkflow, confirmWorkflowSwitch, applyExample,
     reuseJob, applyRefmod,
+    clearDraft,
     recipes, saveRecipe, applyRecipe: applyRecipeTracked, importRecipes, deleteRecipe,
   };
 }

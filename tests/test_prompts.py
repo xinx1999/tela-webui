@@ -1142,6 +1142,64 @@ class AiStoryboardTests(unittest.TestCase):
         self.assertEqual(shots[1]["scene_id"], "scene-office")
         self.assertEqual(shots[1]["seconds"], 15.0)
 
+    def test_extract_and_normalize_ai_drama_draft(self) -> None:
+        from webui.server import _extract_json_object, _normalize_ai_drama_draft
+
+        raw = _extract_json_object(
+            '```json\n{"title":"雨夜来电","logline":"刑警接到自己的预告电话",'
+            '"script":"雨夜，林夏走进咖啡馆。","style":"冷色写实",'
+            '"characters":[{"name":"林夏","description":"刑警","appearance":"短发风衣"}],'
+            '"scenes":[{"name":"咖啡馆","description":"深夜空店"}],'
+            '"shots":[{"prompt":"林夏推门进入咖啡馆，镜头跟移","characters":["林夏"],'
+            '"scene":"咖啡馆","seconds":5},'
+            '{"prompt":"陈默站在雨夜街道抬头看灯","characters":["陈默"],'
+            '"scene":"雨夜街道","seconds":6}]}\n```'
+        )
+        draft = _normalize_ai_drama_draft(raw, fallback_idea="备用创意", max_shots=6)
+
+        self.assertEqual(draft["title"], "雨夜来电")
+        self.assertEqual(draft["script"], "雨夜，林夏走进咖啡馆。")
+        self.assertEqual([item["name"] for item in draft["characters"]], ["林夏", "陈默"])
+        self.assertEqual([item["name"] for item in draft["scenes"]], ["咖啡馆", "雨夜街道"])
+        self.assertEqual(len(draft["shots"]), 2)
+        self.assertEqual(
+            draft["shots"][0]["character_ids"],
+            [draft["characters"][0]["id"]],
+        )
+        self.assertEqual(draft["shots"][1]["character_ids"], [draft["characters"][1]["id"]])
+        self.assertEqual(draft["shots"][1]["scene_id"], draft["scenes"][1]["id"])
+
+    def test_ai_drama_draft_uses_chat_model_and_returns_editable_draft(self) -> None:
+        from webui.server import App
+        try:
+            from webui.support import MemorySettings
+        except ImportError:
+            from support import MemorySettings
+
+        app = App.__new__(App)
+        app.settings = MemorySettings({"ai_model": "draft-model"})
+        content = (
+            '{"title":"夜班","logline":"保安发现时间循环","script":"夜班开始。",'
+            '"style":"悬疑写实","characters":[{"name":"周宁","description":"保安"}],'
+            '"scenes":[{"name":"地下车库"}],'
+            '"shots":[{"prompt":"周宁巡车，手电扫过车身","characters":["周宁"],'
+            '"scene":"地下车库","seconds":4}]}'
+        )
+        with patch("webui.server.call_ai_chat", return_value=(content, {"total_tokens": 42}, "stop")) as chat:
+            result = app.ai_drama_draft(
+                {
+                    "idea": "保安发现自己困在夜班时间循环里",
+                    "shot_count": 4,
+                    "style": "悬疑",
+                }
+            )
+
+        messages = chat.call_args.args[1]
+        self.assertIn("恰好 4 个镜头", messages[0]["content"])
+        self.assertEqual(result["draft"]["title"], "夜班")
+        self.assertEqual(result["draft"]["shots"][0]["character_ids"], [result["draft"]["characters"][0]["id"]])
+        self.assertEqual(result["model"], "draft-model")
+
 
 class AIWorkflowComplianceTests(unittest.TestCase):
     BASIC_PROMPT = (

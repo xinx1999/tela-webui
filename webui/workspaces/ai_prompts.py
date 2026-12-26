@@ -34,6 +34,21 @@ from webui.workspaces.prompt_skills import (
     guard_flags,
 )
 
+MAX_AI_RESPONSE_BYTES = 4 * 1024 * 1024
+
+
+def _read_ai_response(response: Any, limit: int = MAX_AI_RESPONSE_BYTES) -> bytes:
+    try:
+        declared = int(str(response.headers.get("Content-Length") or "0"))
+    except (TypeError, ValueError):
+        declared = 0
+    if declared > limit:
+        raise ApiError("AI 接口返回内容过大，已拒绝读取。", 502)
+    raw = response.read(limit + 1)
+    if len(raw) > limit:
+        raise ApiError("AI 接口返回内容过大，已拒绝读取。", 502)
+    return raw
+
 
 def _issue(messages: dict[str, str], key: str, **values: Any) -> str:
     """Render one validation issue message contributed by a skill."""
@@ -168,7 +183,7 @@ def call_ai_chat(
     )
     try:
         with urlopen_direct_if_local(request, timeout=timeout) as response:
-            raw = response.read()
+            raw = _read_ai_response(response)
     except urllib.error.HTTPError as error:
         detail = _ai_http_error_detail(error)
         raise ApiError(f"AI 接口返回 HTTP {error.code}：{detail}", 502) from error
@@ -212,7 +227,7 @@ def fetch_ai_models(
     request = urllib.request.Request(endpoint, headers=headers, method="GET")
     try:
         with urlopen_direct_if_local(request, timeout=timeout) as response:
-            raw = response.read()
+            raw = _read_ai_response(response)
     except urllib.error.HTTPError as error:
         detail = _ai_http_error_detail(error)
         raise ApiError(f"模型列表接口返回 HTTP {error.code}：{detail}", 502) from error
@@ -1193,6 +1208,36 @@ def build_ai_storyboard_messages(
     return [
         {"role": "system", "content": system},
         {"role": "user", "content": "\n".join(ctx.context_lines)},
+    ]
+
+
+def build_ai_drama_draft_messages(payload: dict[str, Any]) -> list[dict[str, str]]:
+    """Build messages for a complete, editable one-episode drama draft."""
+    idea = str(payload.get("idea") or "").strip()
+    style = str(payload.get("style") or "").strip()
+    shot_count = int(payload.get("shot_count") or 6)
+    system = "\n".join(
+        [
+            "你是短剧策划和分镜师。根据用户创意生成一部单集短剧的起稿，只输出一个 JSON 对象，不要输出 Markdown 或解释。",
+            "JSON 必须包含字段：",
+            "title（短剧名，2-20 个汉字）、logline（一句话梗概）、script（可继续修改的单集剧本，包含场次、动作和台词）、style（统一影像风格）、",
+            "characters（数组，元素字段 name、description、appearance）、scenes（数组，元素字段 name、description）、",
+            f"shots（恰好 {shot_count} 个镜头，元素字段 prompt、dialogue、characters、scene、seconds）。",
+            "prompt 写主体动作、景别、机位、光线和环境，不重复角色固定外貌；characters 只填 characters 中的名字，scene 只填 scenes 中的场景名。",
+            "镜头之间要有清楚的剧情推进和视觉承接，seconds 为 2-8 的数字，dialogue 没有台词时用空字符串。",
+            "所有字段都使用简体中文，保持角色名和场景名前后完全一致。",
+        ]
+    )
+    user_lines = [
+        f"故事创意：{idea}",
+        f"目标镜头数：{shot_count}",
+    ]
+    if style:
+        user_lines.append(f"偏好风格：{style}")
+    user_lines.extend(["", "请直接输出 JSON 对象。"])
+    return [
+        {"role": "system", "content": system},
+        {"role": "user", "content": "\n".join(user_lines)},
     ]
 
 

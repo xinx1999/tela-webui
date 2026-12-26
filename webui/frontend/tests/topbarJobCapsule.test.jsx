@@ -117,6 +117,18 @@ describe("Active job progress scoping", () => {
     expect(result.percent).toBe(20);
   });
 
+  it("picks the FIFO head among queued jobs when nothing is running", () => {
+    const result = computeActiveJobProgress(
+      [
+        { id: "q3", status: "queued", created_at: "2026-01-01T00:00:03Z" },
+        { id: "q2", status: "queued", created_at: "2026-01-01T00:00:02Z" },
+        { id: "q1", status: "queued", created_at: "2026-01-01T00:00:01Z" },
+      ],
+      new Map(),
+    );
+    expect(result.id).toBe("q1");
+  });
+
   it("OutputPanel ignores ETA and steps of another running job when viewing a different job", () => {
     const selectedJob = {
       id: "job-old", status: "running", progress: 10,

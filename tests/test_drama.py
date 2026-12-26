@@ -6,6 +6,7 @@ import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from webui.base.core import ApiError
 from webui.server import (
     DramaProjectStore,
     DramaSeriesStore,
@@ -13,6 +14,31 @@ from webui.server import (
 
 
 class DramaProjectTests(unittest.TestCase):
+    def test_project_and_series_updates_reject_stale_revisions(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            projects = DramaProjectStore(Path(temporary) / "projects")
+            series = DramaSeriesStore(Path(temporary) / "series")
+            project = projects.create({"title": "第一集", "model": {"checkpoint": "m"}})
+            show = series.create({"title": "短剧"})
+            self.assertEqual(project["rev"], 1)
+            self.assertEqual(show["rev"], 1)
+
+            saved_project = projects.update(
+                project["id"], {**project, "title": "第一集 A"}
+            )
+            saved_show = series.update(show["id"], {**show, "style": "冷色"})
+            self.assertEqual(saved_project["rev"], 2)
+            self.assertEqual(saved_show["rev"], 2)
+
+            with self.assertRaises(ApiError) as project_error:
+                projects.update(project["id"], {**project, "title": "旧窗口覆盖"})
+            self.assertEqual(project_error.exception.status, 409)
+            with self.assertRaises(ApiError) as series_error:
+                series.update(show["id"], {**show, "style": "旧窗口覆盖"})
+            self.assertEqual(series_error.exception.status, 409)
+            self.assertEqual(projects.get(project["id"])["title"], "第一集 A")
+            self.assertEqual(series.get(show["id"])["style"], "冷色")
+
     def test_project_store_round_trip_keeps_model_and_output_fields(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             store = DramaProjectStore(Path(temporary))

@@ -124,6 +124,7 @@ class ClassifiedOutputTests(unittest.TestCase):
         self.assertEqual(shot["output_url"], "")
         self.assertEqual(shot["output_path"], "")
         self.assertEqual(shot["output_fingerprint"], "")
+
         self.assertEqual(shot["status"], "draft")
         self.assertEqual(saved["render_output_url"], "")
         self.assertEqual(saved["render_job_id"], "")
@@ -132,6 +133,27 @@ class ClassifiedOutputTests(unittest.TestCase):
         self.assertEqual(node["asset"]["url"], "")
         self.assertEqual(node["asset"]["path"], "")
         self.assertEqual(node["job_id"], "")
+
+    def test_delete_job_never_unlinks_paths_outside_output_roots(self) -> None:
+        job_id = "20261223-000000-outside"
+        outside_output = self.root / "outside.mp4"
+        outside_log = self.root / "outside.log"
+        outside_output.write_bytes(b"keep")
+        outside_log.write_text("keep", encoding="utf-8")
+        with self.app.jobs.lock:
+            self.app.jobs.jobs[job_id] = {
+                "id": job_id,
+                "status": "completed",
+                "output_path": str(outside_output),
+                "log_path": str(outside_log),
+                "delete_output": True,
+                "params": {},
+            }
+
+        result = self.app.jobs.delete_job(job_id)
+        self.assertEqual(result["removed"], [])
+        self.assertTrue(outside_output.is_file())
+        self.assertTrue(outside_log.is_file())
 
 
 class DramaAssetDetachTests(ClassifiedOutputTests):

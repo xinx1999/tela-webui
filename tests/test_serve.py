@@ -17,6 +17,7 @@ from webui.engine.serve_manager import (
     ServeManager,
     build_serve_command,
     parse_listen,
+    serve_environment,
     terminate_tela_pid,
 )
 from webui.server import TelaHTTPServer
@@ -76,7 +77,9 @@ class ServeCommandTests(unittest.TestCase):
         self.assertNotIn("--start-free", command)
         self.assertNotIn("--idle-unload-seconds", command)
         self.assertIn("--allow-local-paths", command)
-        self.assertEqual(command[command.index("--api-key") + 1], "secret")
+        self.assertNotIn("--api-key", command)
+        self.assertNotIn("secret", command)
+        self.assertEqual(serve_environment(self.settings)["TELA_API_KEY"], "secret")
         self.assertEqual(command[command.index("--cors-origin") + 1], "http://localhost:5173")
         self.assertEqual(command[command.index("--vram-budget") + 1], "8gb")
         self.assertNotIn("--device", command)
@@ -108,7 +111,8 @@ class ServeCommandTests(unittest.TestCase):
             **self.settings, "serve_listen": "0.0.0.0:8765", "serve_api_key": "key",
         }):
             command = manager.command()
-        self.assertIn("--api-key", command)
+        self.assertNotIn("--api-key", command)
+        self.assertEqual(serve_environment({**self.settings, "serve_api_key": "key"})["TELA_API_KEY"], "key")
 
     def test_status_before_start(self) -> None:
         status = ServeManager(self.settings, log_path=self.root / "serve.log").status()

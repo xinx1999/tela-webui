@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, postJson, toast } from "../shared/api.js";
+import { saveSnapshotWithMerge } from "../shared/optimisticSave.js";
 import { patchDramaProjectForJob, planDramaRender } from "./dramaHelpers.js";
 import {
   assetProgressKey,
@@ -23,6 +24,7 @@ export function useDramaWatchers({
   setDirty,
   handlingRef,
   revisionRef,
+  savedProjectSnapshotsRef,
   continueQueueRef,
 }) {
   const [watchers, setWatchers] = useState([]);
@@ -92,16 +94,29 @@ export function useDramaWatchers({
           item.id === next.id ? next : item
         )));
       }
-      const saved = await postJson(
+      const saveResult = await saveSnapshotWithMerge(
         `/api/drama/projects/${encodeURIComponent(watch.projectId)}`,
-        next
+        next,
+        savedProjectSnapshotsRef?.current?.get(watch.projectId),
       );
+      const saved = saveResult.saved;
+      savedProjectSnapshotsRef?.current?.set(saved.id, saved);
+      if (saveResult.conflicts.length) {
+        toast(
+          `任务结果写回时发现项目也在其他窗口被修改，已合并 ${saveResult.conflicts.length} 处冲突。`,
+          "warning",
+          7600,
+        );
+      }
       let landed = saved;
-      if (projectRef.current === next) {
+      if (projectRef.current?.id === watch.projectId) {
         // 服务端会剔除引用已删除作品/失效文件的参考图；把清理结果写回当前项目，
         // 否则卡片会继续显示旧的「已就绪」徽标。
         landed = {
-          ...next,
+          ...projectRef.current,
+          ...(saveResult.conflicts.length ? saveResult.snapshot : {}),
+          rev: saved.rev,
+          updated_at: saved.updated_at,
           characters: Array.isArray(saved.characters) ? saved.characters : next.characters,
           scenes: Array.isArray(saved.scenes) ? saved.scenes : next.scenes,
         };
@@ -190,7 +205,20 @@ export function useDramaWatchers({
               item.id === next.id ? next : item
             )));
           }
-          await postJson(`/api/drama/projects/${encodeURIComponent(watch.projectId)}`, next);
+          const saveResult = await saveSnapshotWithMerge(
+            `/api/drama/projects/${encodeURIComponent(watch.projectId)}`,
+            next,
+            savedProjectSnapshotsRef?.current?.get(watch.projectId),
+          );
+          savedProjectSnapshotsRef?.current?.set(saveResult.saved.id, saveResult.saved);
+          if (projectRef.current?.id === watch.projectId) {
+            const current = {
+              ...projectRef.current,
+              rev: saveResult.saved.rev,
+            };
+            projectRef.current = current;
+            setProject(current);
+          }
         } catch {
           // The watcher still ends so the card cannot remain in a permanent loading state.
         }
@@ -200,7 +228,16 @@ export function useDramaWatchers({
     } finally {
       handlingRef.current.delete(watch.key);
     }
-  }, [continueQueueRef, handlingRef, projectRef, revisionRef, setDirty, setProject, setProjects]);
+  }, [
+    continueQueueRef,
+    handlingRef,
+    projectRef,
+    revisionRef,
+    savedProjectSnapshotsRef,
+    setDirty,
+    setProject,
+    setProjects,
+  ]);
 
   const jobById = useMemo(() => {
     const map = new Map();

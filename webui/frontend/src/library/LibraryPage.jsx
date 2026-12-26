@@ -1014,7 +1014,7 @@ export function LibraryPage({ jobs, jobsRevision: jobsRevisionProp, selectedJobI
                             onClick={() => onReuse?.(job)}
                           >⧉</button>
                         )}
-                        {!active && job.params && onRetry && (
+                        {!active && job.params && onRetry && !isDramaStoryboardJob(job) && (
                           <button
                             type="button"
                             className="library-icon-button accent"
@@ -1147,7 +1147,7 @@ export function LibraryPage({ jobs, jobsRevision: jobsRevisionProp, selectedJobI
                 {previewJob.params && !isDramaStoryboardJob(previewJob) && (
                   <button type="button" className="mini-button" onClick={() => { setPreviewId(null); onReuse?.(previewJob); }}>{t("复用参数")}</button>
                 )}
-                {previewJob.params && onRetry && (
+                {previewJob.params && onRetry && !isDramaStoryboardJob(previewJob) && (
                   <button type="button" className="mini-button accent-outline" onClick={() => { setPreviewId(null); onRetry(previewJob); }}>{t("重试")}</button>
                 )}
                 {canQuickUpscale(previewJob) && (

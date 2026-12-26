@@ -17,6 +17,7 @@ from webui.base.core import (
     utc_now,
     write_json_atomic,
 )
+from webui.workspaces.revision import next_record_revision, with_record_revision
 
 def _drama_text(value: Any, limit: int = 4000) -> str:
     text = str(value or "").replace("\r\n", "\n").replace("\r", "\n").strip()
@@ -414,6 +415,30 @@ def _extract_json_array(content: str) -> list[Any]:
         raise ApiError("AI 返回的分镜格式无效，请重试。", 502) from error
     return parsed if isinstance(parsed, list) else []
 
+
+def _extract_json_object(content: str) -> dict[str, Any]:
+    """Extract a JSON object from an AI response, tolerating code fences."""
+    text = str(content or "").strip()
+    if text.startswith("```"):
+        text = text[3:]
+        if text.lower().startswith("json"):
+            text = text[4:]
+        text = text.strip()
+        if text.endswith("```"):
+            text = text[:-3].strip()
+    start = text.find("{")
+    end = text.rfind("}")
+    if start < 0 or end <= start:
+        raise ApiError("AI 没有返回短剧起稿（JSON 对象）。", 502)
+    try:
+        parsed = json.loads(text[start:end + 1])
+    except (ValueError, UnicodeDecodeError) as error:
+        raise ApiError("AI 返回的短剧起稿格式无效，请重试。", 502) from error
+    if not isinstance(parsed, dict):
+        raise ApiError("AI 返回的短剧起稿格式无效，请重试。", 502)
+    return parsed
+
+
 def _normalize_ai_storyboard(
     raw_shots: list[Any],
     characters: list[dict[str, Any]],
@@ -468,6 +493,112 @@ def _normalize_ai_storyboard(
         })
     return result
 
+
+def _normalize_ai_drama_draft(
+    raw: dict[str, Any],
+    fallback_idea: str = "",
+    max_shots: int = 12,
+) -> dict[str, Any]:
+    """Normalize an AI-created drama draft into editable project assets."""
+    raw_shots = raw.get("shots") if isinstance(raw.get("shots"), list) else []
+    raw_characters = raw.get("characters") if isinstance(raw.get("characters"), list) else []
+    raw_scenes = raw.get("scenes") if isinstance(raw.get("scenes"), list) else []
+
+    characters: list[dict[str, Any]] = []
+    scenes: list[dict[str, Any]] = []
+    seen_characters: set[str] = set()
+    seen_scenes: set[str] = set()
+
+    def add_character(name: Any, description: Any = "", appearance: Any = "") -> None:
+        clean_name = _drama_text(name, 120)
+        if not clean_name or clean_name in seen_characters or len(characters) >= 12:
+            return
+        asset = _drama_asset(
+            {
+                "name": clean_name,
+                "description": description,
+                "appearance": appearance,
+            },
+            "character",
+        )
+        if asset:
+            seen_characters.add(clean_name)
+            characters.append(asset)
+
+    def add_scene(name: Any, description: Any = "", style: Any = "") -> None:
+        clean_name = _drama_text(name, 120)
+        if not clean_name or clean_name in seen_scenes or len(scenes) >= 16:
+            return
+        asset = _drama_asset(
+            {
+                "name": clean_name,
+                "description": description,
+                "style": style,
+            },
+            "scene",
+        )
+        if asset:
+            seen_scenes.add(clean_name)
+            scenes.append(asset)
+
+    for item in raw_characters[:12]:
+        if isinstance(item, dict):
+            add_character(
+                item.get("name") or item.get("角色"),
+                item.get("description") or item.get("描述"),
+                item.get("appearance") or item.get("外貌"),
+            )
+        else:
+            add_character(item)
+
+    for item in raw_scenes[:16]:
+        if isinstance(item, dict):
+            add_scene(
+                item.get("name") or item.get("场景"),
+                item.get("description") or item.get("描述"),
+                item.get("style") or item.get("风格"),
+            )
+        else:
+            add_scene(item)
+
+    # Keep references from otherwise-valid shots even when the model forgot to
+    # declare the matching asset in the top-level lists.
+    for raw_shot in raw_shots[:max_shots]:
+        if not isinstance(raw_shot, dict):
+            continue
+        raw_names = raw_shot.get("characters") or raw_shot.get("角色") or []
+        if isinstance(raw_names, str):
+            raw_names = [part for part in re.split(r"[、,，/]", raw_names) if part.strip()]
+        if isinstance(raw_names, list):
+            for name in raw_names[:12]:
+                add_character(name)
+        add_scene(raw_shot.get("scene") or raw_shot.get("场景"))
+
+    shots = _normalize_ai_storyboard(
+        raw_shots,
+        characters,
+        scenes,
+        max_shots=max_shots,
+    )
+    if not shots:
+        raise ApiError("AI 没有返回可用的分镜，请重试或换模型。", 502)
+
+    idea = _drama_text(fallback_idea, 2000)
+    title = _drama_text(raw.get("title"), 60) or "AI 短剧草稿"
+    script = _drama_text(raw.get("script"), 12000) or idea
+    logline = _drama_text(raw.get("logline"), 400) or idea[:400]
+    style = _drama_text(raw.get("style"), 2000)
+    return {
+        "title": title,
+        "logline": logline,
+        "script": script,
+        "style": style,
+        "characters": characters,
+        "scenes": scenes,
+        "shots": shots,
+    }
+
+
 class DramaProjectStore:
     def __init__(self, directory: Path | None = None) -> None:
         self.directory = directory or DRAMA_PROJECTS_DIR
@@ -491,7 +622,7 @@ class DramaProjectStore:
             for path in self.directory.glob("*.json"):
                 value = read_json(path, None)
                 if isinstance(value, dict) and value.get("id"):
-                    projects.append(value)
+                    projects.append(with_record_revision(value))
             projects.sort(key=lambda item: item.get("updated_at") or "", reverse=True)
             return projects
 
@@ -500,10 +631,11 @@ class DramaProjectStore:
         value = read_json(path, None)
         if not isinstance(value, dict):
             raise ApiError("短剧项目不存在。", 404)
-        return value
+        return with_record_revision(value)
 
     def create(self, payload: dict[str, Any]) -> dict[str, Any]:
         project = _normalize_drama_project(payload)
+        project = with_record_revision({**project, "rev": 1})
         with self.lock:
             write_json_atomic(self._path(project["id"]), project)
             self.revision += 1
@@ -512,8 +644,10 @@ class DramaProjectStore:
     def update(self, project_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         with self.lock:
             existing = self.get(project_id)
+            revision = next_record_revision(existing, payload)
             merged = {**existing, **payload, "id": project_id, "created_at": existing.get("created_at")}
             project = _normalize_drama_project(merged, project_id)
+            project["rev"] = revision
             write_json_atomic(self._path(project_id), project)
             self.revision += 1
         return project
@@ -570,7 +704,7 @@ class DramaSeriesStore:
             for path in self.directory.glob("*.json"):
                 value = read_json(path, None)
                 if isinstance(value, dict) and value.get("id"):
-                    series.append(value)
+                    series.append(with_record_revision(value))
             series.sort(key=lambda item: item.get("updated_at") or "", reverse=True)
             return series
 
@@ -579,10 +713,11 @@ class DramaSeriesStore:
         value = read_json(path, None)
         if not isinstance(value, dict):
             raise ApiError("短剧系列不存在。", 404)
-        return value
+        return with_record_revision(value)
 
     def create(self, payload: dict[str, Any]) -> dict[str, Any]:
         series = _normalize_drama_series(payload)
+        series = with_record_revision({**series, "rev": 1})
         with self.lock:
             write_json_atomic(self._path(series["id"]), series)
             self.revision += 1
@@ -591,8 +726,10 @@ class DramaSeriesStore:
     def update(self, series_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         with self.lock:
             existing = self.get(series_id)
+            revision = next_record_revision(existing, payload)
             merged = {**existing, **payload, "id": series_id, "created_at": existing.get("created_at")}
             series = _normalize_drama_series(merged, series_id)
+            series["rev"] = revision
             write_json_atomic(self._path(series_id), series)
             self.revision += 1
         return series

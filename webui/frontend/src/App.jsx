@@ -10,7 +10,7 @@ import { RecentTasksPanel } from "./creator/RecentTasksPanel.jsx";
 import { ConfirmDialog } from "./ui/ConfirmDialog.jsx";
 import { ErrorBoundary } from "./ui/ErrorBoundary.jsx";
 import { useJobMonitor } from "./shared/useJobMonitor.js";
-import { useActiveJobProgress, useJobsRevision } from "./shared/jobStore.js";
+import { useJobsRevision } from "./shared/jobStore.js";
 import { useEngineUpgrade } from "./models/useEngineUpgrade.js";
 import { useCreatorForm } from "./creator/useCreatorForm.js";
 import { dramaProjectIdForJob, formatCacheBytes, useBootstrap } from "./shared/appHelpers.js";
@@ -166,7 +166,7 @@ export default function App() {
 
   const {
     jobs, setJobs, jobTotal, selectedJobId, setSelectedJobId, selectedJobRef,
-    logs, logRef, onLogScroll, stickLogsToBottom, sseConnected,
+    logRef, onLogScroll, stickLogsToBottom, sseConnected,
     refreshJobs, loadLogs, selectJob, onRetry, onRetryStage2,
     onCancel, onDeleteJob, shutdownInfo, shutdownNow, cancelShutdown,
   } = useJobMonitor({
@@ -176,7 +176,6 @@ export default function App() {
     initialSelectedJobId: initialHashRef.current.job,
   });
   const jobsRevision = useJobsRevision();
-  const activeJobProgress = useActiveJobProgress();
 
   useEffect(() => {
     selectJobRef.current = selectJob;
@@ -201,7 +200,7 @@ export default function App() {
     collectPayload, validate, hardwarePayload,
     previewState, precheckState, setPrecheckState,
     applyPrecheckFix, applyModeDefault, applyWorkflow, confirmWorkflowSwitch, applyExample,
-    reuseJob, applyRefmod, recipes, saveRecipe, applyRecipe, importRecipes, deleteRecipe,
+    reuseJob, applyRefmod, clearDraft, recipes, saveRecipe, applyRecipe, importRecipes, deleteRecipe,
   } = useCreatorForm({
     settings,
     models,
@@ -377,6 +376,7 @@ export default function App() {
       }
       try { validate(); } catch (error) { toast(error.message, "warning"); return; }
       const job = await postJson("/api/jobs", payload);
+      clearDraft();
       setSelectedJobId(job.id);
       selectedJobRef.current = job.id;
       if (Number(job.batch_total) > 1) {
@@ -412,7 +412,7 @@ export default function App() {
         </div>
       ) : null}
       <Topbar system={system} models={models} settings={settings} view={view} onNavigate={navigate} jobCount={jobTotal}
-        renderPayload={hardwarePayload} activeJobProgress={activeJobProgress}
+        renderPayload={hardwarePayload}
         onRefresh={() => refresh(true)} onOpenSettings={() => { setScanSummary(null); setSettingsOpen(true); }}
         onOpenAIConfig={() => setAiConfigOpen(true)} onOpenPromptSkills={() => setPromptSkillsOpen(true)} onCleanupUploads={cleanupUploads}
         onFreeVram={freeVram}
@@ -549,9 +549,8 @@ export default function App() {
               onOpenAIConfig={() => setAiConfigOpen(true)}
               step={step} setStep={setStep} />
             <OutputPanel selectedJobId={selectedJobId} setSelectedJobId={selectJob}
-              logs={logs} logRef={logRef} onLogScroll={onLogScroll} stickLogsToBottom={stickLogsToBottom}
+              logRef={logRef} onLogScroll={onLogScroll} stickLogsToBottom={stickLogsToBottom}
               selectedJob={selectedJob} sseConnected={sseConnected} setConfirmDialog={setConfirmDialog}
-              activeJobProgress={activeJobProgress}
               onCancel={onCancel} onReuse={reuseJob} onOpenDrama={openDramaJob} onDelete={onDeleteJob} onRetry={onRetry}
               onRetryStage2={onRetryStage2} />
             <RecentTasksPanel jobs={jobs} total={jobTotal} selectedJobId={selectedJobId} onSelect={selectJob} onNavigate={navigate}

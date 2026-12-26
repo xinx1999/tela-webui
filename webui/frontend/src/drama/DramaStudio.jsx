@@ -5,6 +5,7 @@ import {
 } from "../shared/api.js";
 import { ConfirmDialog } from "../ui/ConfirmDialog.jsx";
 import { requestPromptAssistant } from "../shared/promptAssistantClient.js";
+import { saveSnapshotWithMerge } from "../shared/optimisticSave.js";
 import { DramaDetailPage } from "./DramaDetailPage.jsx";
 import { useDramaWatchers } from "./useDramaWatchers.js";
 import { useDramaShotSelection } from "./useDramaShotSelection.js";
@@ -41,6 +42,7 @@ import {
 } from "./dramaHelpers.js";
 
 import {
+  AiDramaDraftDialog,
   AssetPreviewModal,
   DramaEpisodes,
   DramaSeriesHome,
@@ -92,6 +94,8 @@ export function DramaStudio({
   const [renderCheck, setRenderCheck] = useState({ loading: false, issues: [] });
   const [splitCount, setSplitCount] = useState(4);
   const [aiSplitting, setAiSplitting] = useState(false);
+  const [aiSplitPreview, setAiSplitPreview] = useState(null);
+  const [aiDraftOpen, setAiDraftOpen] = useState(false);
   const [keyframing, setKeyframing] = useState(false);
   const [view, setView] = useState("list");
   const [activeSeries, setActiveSeries] = useState("");
@@ -108,6 +112,7 @@ export function DramaStudio({
   const processedImportRef = useRef("");
   const processedTargetRef = useRef("");
   const dirtyRef = useRef(false);
+  const savedProjectSnapshotsRef = useRef(new Map());
   const pageRef = useRef(null);
   const scrollMemoryRef = useRef({});
   const scrollKeyRef = useRef("");
@@ -120,6 +125,7 @@ export function DramaStudio({
     setDirty,
     handlingRef,
     revisionRef,
+    savedProjectSnapshotsRef,
     continueQueueRef,
   });
 
@@ -266,26 +272,61 @@ export function DramaStudio({
     saveCountRef.current += 1;
     setSaving(true);
     try {
-      const saved = await postJson(
+      const projectResult = await saveSnapshotWithMerge(
         `/api/drama/projects/${encodeURIComponent(snapshot.id)}`,
-        snapshot
+        snapshot,
+        savedProjectSnapshotsRef.current.get(snapshot.id),
+        {
+          normalizeRemote: (remote) => hydrateProjectFromSeries(remote, seriesLibraryRef.current),
+        },
       );
+      const saved = projectResult.saved;
+      savedProjectSnapshotsRef.current.set(saved.id, saved);
+      if (projectResult.conflicts.length) {
+        toast(
+          `检测到另一窗口也修改了这个项目，已合并 ${projectResult.conflicts.length} 处同字段冲突并保存当前修改。`,
+          "warning",
+          7600,
+        );
+      }
       if (saved.series_id) {
         try {
-          const updatedSeries = await postJson(
+          const baseSeries = seriesLibraryRef.current.find((item) => item.id === saved.series_id) || null;
+          const seriesSnapshot = baseSeries ? {
+            ...baseSeries,
+            characters: saved.characters,
+            scenes: saved.scenes,
+            style: saved.style,
+            aspect: saved.aspect,
+            megapixels: saved.megapixels,
+            precision: saved.precision,
+            audio: saved.audio,
+            state_carry: saved.state_carry,
+            model: saved.model,
+          } : {
+            characters: saved.characters,
+            scenes: saved.scenes,
+            style: saved.style,
+            aspect: saved.aspect,
+            megapixels: saved.megapixels,
+            precision: saved.precision,
+            audio: saved.audio,
+            state_carry: saved.state_carry,
+            model: saved.model,
+          };
+          const seriesResult = await saveSnapshotWithMerge(
             `/api/drama/series/${encodeURIComponent(saved.series_id)}`,
-            {
-              characters: saved.characters,
-              scenes: saved.scenes,
-              style: saved.style,
-              aspect: saved.aspect,
-              megapixels: saved.megapixels,
-              precision: saved.precision,
-              audio: saved.audio,
-              state_carry: saved.state_carry,
-              model: saved.model,
-            }
+            seriesSnapshot,
+            baseSeries,
           );
+          const updatedSeries = seriesResult.saved;
+          if (seriesResult.conflicts.length) {
+            toast(
+              `系列资产也已被其他窗口修改，已合并 ${seriesResult.conflicts.length} 处同字段冲突。`,
+              "warning",
+              7200,
+            );
+          }
           const nextLibrary = seriesLibraryRef.current.map((item) => (
             item.id === updatedSeries.id ? updatedSeries : item
           ));
@@ -314,19 +355,27 @@ export function DramaStudio({
       setProjects((previous) => previous.map((item) => (
         item.id === saved.id ? saved : item
       )));
-      if (projectRef.current?.id === saved.id && revisionRef.current === revision) {
-        // 服务端可能剔除了引用已删除作品/失效文件的参考图，采用落盘结果，避免界面继续显示「已就绪」。
-        const merged = {
-          ...projectRef.current,
-          updated_at: saved.updated_at,
-          characters: Array.isArray(saved.characters) ? saved.characters : projectRef.current.characters,
-          scenes: Array.isArray(saved.scenes) ? saved.scenes : projectRef.current.scenes,
-        };
+      if (projectRef.current?.id === saved.id) {
+        const sameRevision = revisionRef.current === revision;
+        // 保存期间若没有更新的本地编辑，服务端规范化结果（含冲突合并到的远端字段）
+        // 可以安全回填；若有更新编辑，只更新 rev，留待下一轮保存。
+        const merged = sameRevision
+          ? {
+              ...projectRef.current,
+              ...(projectResult.conflicts.length ? projectResult.snapshot : {}),
+              rev: saved.rev,
+              updated_at: saved.updated_at,
+              characters: Array.isArray(saved.characters) ? saved.characters : projectRef.current.characters,
+              scenes: Array.isArray(saved.scenes) ? saved.scenes : projectRef.current.scenes,
+            }
+          : { ...projectRef.current, rev: saved.rev };
         projectRef.current = merged;
         setProject(merged);
-        setDirty(false);
-        setSaveError("");
-        lastAutosaveAlertRef.current = "";
+        if (sameRevision) {
+          setDirty(false);
+          setSaveError("");
+          lastAutosaveAlertRef.current = "";
+        }
       }
       // 保存成功后用刚落盘的版本重检，避免预检面板停留在旧状态。
       checkProjectRef.current?.(saved);
@@ -371,6 +420,7 @@ export function DramaStudio({
       setSeriesLibrary(series);
       const items = (Array.isArray(projectPayload.projects) ? projectPayload.projects : [])
         .map((item) => hydrateProjectFromSeries(item, series));
+      for (const item of items) savedProjectSnapshotsRef.current.set(item.id, item);
       setProjects(items);
     } catch (error) {
       toast(error.message, "error", 6500);
@@ -474,9 +524,18 @@ export function DramaStudio({
     if (project?.id) runPreflight(projectRef.current);
   }, [project?.id, runPreflight]);
 
+  useEffect(() => {
+    setAiSplitPreview(null);
+  }, [project?.id]);
+
+  useEffect(() => {
+    if (activeTab !== "script") setAiSplitPreview(null);
+  }, [activeTab]);
+
   const updateScript = useCallback((script) => {
     const current = projectRef.current;
     if (!current || dramaStoryboardBusy(current)) return;
+    setAiSplitPreview(null);
     setCurrentProject({ ...current, script });
   }, [setCurrentProject]);
 
@@ -545,23 +604,73 @@ export function DramaStudio({
         toast("AI 拆解完成时项目已有新任务在生成，结果未写入，请稍后重试。", "warning", 5600);
         return;
       }
-      const appended = nextShots.map((shot, index) => (
-        index === 0 && latest.shots.length ? { ...shot, chain: true } : shot
-      ));
-      setCurrentProject(invalidateDramaFilm({
-        ...latest,
-        shots: recomputeShotChain([...latest.shots, ...appended]),
-      }));
-      setShotFilter("all");
-      pendingShotJumpRef.current = latest.shots.length + 1;
-      setActiveTab("shots");
-      toast(`AI 已拆解 ${nextShots.length} 个镜头（模型 ${payload.model || ""}）。`, "success", 4600);
+      setAiSplitPreview({
+        projectId: current.id,
+        shots: nextShots,
+        model: String(payload.model || ""),
+      });
+      toast(`AI 已生成 ${nextShots.length} 个镜头预览，请确认后再写入分镜。`, "success", 4600);
     } catch (error) {
       toast(error.message, "error", 7200);
     } finally {
       setAiSplitting(false);
     }
-  }, [aiSplitting, pendingShotJumpRef, setCurrentProject, setShotFilter, splitCount]);
+  }, [aiSplitting, splitCount]);
+
+  const applyAiSplit = useCallback((mode = "append") => {
+    const preview = aiSplitPreview;
+    const current = projectRef.current;
+    if (!preview || !current || preview.projectId !== current.id) return;
+    if (dramaStoryboardBusy(current)) {
+      toast("分镜正在生成，请等待当前任务结束后再写入 AI 拆解结果。", "warning", 4600);
+      return;
+    }
+    const incoming = preview.shots.map((shot, index) => (
+      mode === "append" && index === 0 && current.shots.length
+        ? { ...shot, chain: true }
+        : shot
+    ));
+    const shots = mode === "replace"
+      ? incoming
+      : [...current.shots, ...incoming];
+    setCurrentProject(invalidateDramaFilm({
+      ...current,
+      shots: recomputeShotChain(shots),
+    }));
+    setAiSplitPreview(null);
+    setShotFilter("all");
+    pendingShotJumpRef.current = mode === "replace" ? 1 : current.shots.length + 1;
+    setActiveTab("shots");
+    toast(
+      mode === "replace"
+        ? `已用 AI 结果替换为 ${incoming.length} 个镜头。`
+        : `已追加 ${incoming.length} 个 AI 镜头。`,
+      "success",
+      4200,
+    );
+  }, [aiSplitPreview, pendingShotJumpRef, setCurrentProject, setShotFilter]);
+
+  const replaceWithAiSplit = useCallback(() => {
+    const current = projectRef.current;
+    if (!aiSplitPreview || !current) return;
+    if (!current.shots.length) {
+      applyAiSplit("replace");
+      return;
+    }
+    setConfirmDialog({
+      title: "替换现有分镜",
+      message: `要用 AI 结果替换现有的 ${current.shots.length} 个镜头吗？`,
+      detail: "现有分镜及其已生成片段引用会被移除，磁盘文件保留。此操作可以在保存前继续编辑，但不会自动恢复旧分镜。",
+      confirmLabel: "确认替换",
+      cancelLabel: "取消",
+      tone: "danger",
+      onConfirm: () => applyAiSplit("replace"),
+    });
+  }, [aiSplitPreview, applyAiSplit, setConfirmDialog]);
+
+  const cancelAiSplit = useCallback(() => {
+    setAiSplitPreview(null);
+  }, []);
 
   const previewKeyframes = useCallback(async () => {
     const current = projectRef.current;
@@ -756,6 +865,7 @@ export function DramaStudio({
       }
       blank.series_id = seriesId;
       const saved = await postJson("/api/drama/projects", blank);
+      savedProjectSnapshotsRef.current.set(saved.id, saved);
       setProjects((previous) => [saved, ...previous]);
       setNewProjectOpen(false);
       setActiveSeries(series);
@@ -780,6 +890,74 @@ export function DramaStudio({
     }
   }, [activeSeries, dirty, inheritAssets, inheritSource, models, newDialogMode, newProjectBusy, newProjectName, persistNow, projects, setNewProjectBusy, setNewProjectOpen]);
 
+  const generateAiDramaDraft = useCallback((payload) => (
+    postJson("/api/drama/ai-draft", payload)
+  ), []);
+
+  const createAiDramaDraft = useCallback(async ({ title, draft }) => {
+    const seriesTitle = String(title || "").trim();
+    if (!seriesTitle) throw new Error("请输入短剧名称。");
+    if (projects.some((item) => parseDramaTitle(item.title).series === seriesTitle)) {
+      throw new Error("已存在同名短剧，请换一个名称。");
+    }
+    const characters = Array.isArray(draft?.characters) ? draft.characters : [];
+    const scenes = Array.isArray(draft?.scenes) ? draft.scenes : [];
+    const shots = recomputeShotChain(
+      (Array.isArray(draft?.shots) ? draft.shots : []).map((shot) => ({
+        ...createShot(),
+        ...shot,
+      }))
+    );
+    if (!shots.length) throw new Error("AI 草稿里没有可用分镜，请重新生成。");
+
+    const blank = createDramaProject({
+      title: `${seriesTitle}·第一集`,
+      script: String(draft?.script || ""),
+      models,
+      precision: projectRef.current?.precision || "int4",
+    });
+    blank.style = String(draft?.style || blank.style);
+    blank.characters = characters;
+    blank.scenes = scenes;
+    blank.shots = shots;
+
+    let createdSeries = null;
+    try {
+      createdSeries = await postJson("/api/drama/series", {
+        title: seriesTitle,
+        style: blank.style,
+        aspect: blank.aspect,
+        megapixels: blank.megapixels,
+        precision: blank.precision,
+        audio: blank.audio,
+        model: blank.model,
+        characters,
+        scenes,
+      });
+      blank.series_id = createdSeries.id;
+      const saved = await postJson("/api/drama/projects", blank);
+      savedProjectSnapshotsRef.current.set(saved.id, saved);
+      const nextLibrary = [createdSeries, ...seriesLibraryRef.current];
+      seriesLibraryRef.current = nextLibrary;
+      setSeriesLibrary(nextLibrary);
+      setProjects((previous) => [saved, ...previous]);
+      setActiveSeries(seriesTitle);
+      projectRef.current = saved;
+      setProject(saved);
+      setDirty(false);
+      setActiveTab("shots");
+      setView("detail");
+      setAiDraftOpen(false);
+      toast(`已创建「${seriesTitle}」，AI 草稿可以继续修改。`, "success", 4600);
+    } catch (error) {
+      if (createdSeries?.id) {
+        await api(`/api/drama/series/${encodeURIComponent(createdSeries.id)}`, { method: "DELETE" })
+          .catch(() => null);
+      }
+      throw error;
+    }
+  }, [models, projects]);
+
 
   useEffect(() => {
     if (!initialImport || loading) return;
@@ -792,6 +970,7 @@ export function DramaStudio({
           ? projectFromJob(initialImport.job, models, projectRef.current?.precision || "int4")
           : projectFromExample(initialImport.example, models, projectRef.current?.precision || "int4", promptLanguage);
         const saved = await postJson("/api/drama/projects", imported.project);
+        savedProjectSnapshotsRef.current.set(saved.id, saved);
         setProjects((previous) => [saved, ...previous]);
         projectRef.current = saved;
         setProject(saved);
@@ -824,6 +1003,7 @@ export function DramaStudio({
         await api(`/api/drama/projects/${encodeURIComponent(projectId)}`),
         seriesLibraryRef.current
       );
+      savedProjectSnapshotsRef.current.set(next.id, next);
       projectRef.current = next;
       setProject(next);
       setProjects((previous) => previous.map((item) => (
@@ -1854,6 +2034,7 @@ export function DramaStudio({
         <DramaSeriesHome
           series={seriesList}
           onCreate={openNewSeriesDialog}
+          onAiCreate={() => setAiDraftOpen(true)}
           onOpen={openSeries}
           onDelete={confirmDeleteSeries}
           onRefresh={loadProjects}
@@ -1875,6 +2056,15 @@ export function DramaStudio({
           onCancel={() => setNewProjectOpen(false)}
           confirmLabel="创建短剧"
           busy={newProjectBusy}
+        />
+        <AiDramaDraftDialog
+          open={aiDraftOpen}
+          onClose={() => setAiDraftOpen(false)}
+          onGenerate={generateAiDramaDraft}
+          onCreate={createAiDramaDraft}
+          validateTitle={(value) => (
+            seriesList.some((item) => item.name === value) ? "已存在同名短剧，请换一个名称。" : ""
+          )}
         />
         <ConfirmDialog
           open={Boolean(confirmDialog)}
@@ -1975,7 +2165,7 @@ export function DramaStudio({
   return (
     <div className="drama-page" ref={pageRef} onScroll={handlePageScroll}>
       <DramaDetailPage
-        {...{ activeSeries, activeTab, addShot, aiSplitScript, aiSplitting, applyBatchShotSeconds, applyVideoPreset, assetProgress, backToEpisodes, batchShotSeconds, busy, changePrecision, characterPager, clearRenderOutput, clearShotOutput, continueExtension, deleteAsset, deleteProject, deleteShot, dirty, extensionPager, generateAssetImage, jumpToShot, keyframing, modelLabel, models, moveShot, onOpenJob, openNewEpisodeDialog, preflight, previewKeyframes, project, projectRef, projects, readiness, redrawAllShots, refmods, renderCheck, renderShot, requestBatchDeleteShots, runBusy, runPreflight, saveError, saveProjectNow, saving, scenePager, selectedShotIds, seriesSyncError, setActiveTab, setAssetLibraryTarget, setAssetPreview, setBatchShotSeconds, setCurrentProject, setSelectedShotIds, setSettingsOpen, setShotFilter, setShotJumpValue, setShotSelectMode, settingsOpen, shotEntries, shotFilter, shotJumpValue, shotPager, shotSelectMode, shotStats, splitCount, splitScript, submitExtension, submitStoryboard, switchProject, toggleSelectCurrentPage, toggleSelectShot, totalFrames, optimizeShotPrompt, updateAsset, updateExtension, updateScript, updateShot, updateSplitCount, updateStateCarry, uploadAssetImage, uploadExtensionSource }}
+        {...{ activeSeries, activeTab, addShot, aiSplitPreview, aiSplitScript, aiSplitting, applyAiSplit, applyBatchShotSeconds, applyVideoPreset, assetProgress, backToEpisodes, batchShotSeconds, busy, cancelAiSplit, changePrecision, characterPager, clearRenderOutput, clearShotOutput, continueExtension, deleteAsset, deleteProject, deleteShot, dirty, extensionPager, generateAssetImage, jumpToShot, keyframing, modelLabel, models, moveShot, onOpenJob, openNewEpisodeDialog, preflight, previewKeyframes, project, projectRef, projects, readiness, redrawAllShots, refmods, renderCheck, renderShot, replaceWithAiSplit, requestBatchDeleteShots, runBusy, runPreflight, saveError, saveProjectNow, saving, scenePager, selectedShotIds, seriesSyncError, setActiveTab, setAssetLibraryTarget, setAssetPreview, setBatchShotSeconds, setCurrentProject, setSelectedShotIds, setSettingsOpen, setShotFilter, setShotJumpValue, setShotSelectMode, settingsOpen, shotEntries, shotFilter, shotJumpValue, shotPager, shotSelectMode, shotStats, splitCount, splitScript, submitExtension, submitStoryboard, switchProject, toggleSelectCurrentPage, toggleSelectShot, totalFrames, optimizeShotPrompt, updateAsset, updateExtension, updateScript, updateShot, updateSplitCount, updateStateCarry, uploadAssetImage, uploadExtensionSource }}
       />
       {assetPreview ? (
         <AssetPreviewModal preview={assetPreview} onClose={closeAssetPreview} />

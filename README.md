@@ -62,7 +62,7 @@ Tela WebUI 是围绕 [Tela](https://github.com/sfumato-ai/tela) CLI 构建的本
 | **原图 / 结果对比** | 超分与视频换人支持并排、幕帘、洋葱皮三种对比模式，带滚轮缩放、拖动平移与视频同步 |
 | **中英双语提示词模板** | 每个工作流提供对应模板，可切换中文或 English；占位符会自动转成中性描述 |
 | **AI 提示词助手** | 连接 OpenAI 兼容接口，读取 `/models` 列表，支持一键并行扫描当前接口与本机 Ollama / LM Studio 并点选模型；可优化当前提示词或从一句描述生成完整提示词；内置结构化 Brief 构造器与声明式提示词技能 |
-| **声明式提示词技能（Skill）** | 59 个内置技能按层级自动匹配工作流；支持在线新建/编辑、从 GitHub 导入，以及「启用 / 加入自动匹配 / 手动勾选追加」分层控制 |
+| **声明式提示词技能（Skill）** | 58 个内置技能按层级自动匹配工作流；支持在线新建/编辑、从 GitHub 导入，以及「启用 / 加入自动匹配 / 手动勾选追加」分层控制 |
 | **成片水印** | 图片和视频独立开关，自定义文字，默认右下角灰色 `xin`，由 ffmpeg 后处理 |
 | **分类输出目录** | 任务输出默认按来源分到 `webui/data/output/` 下的 `studio`、`drama`、`canvas`（根目录可在「设置 → 模型与路径」中修改），预检与预览临时文件也落在对应分类 |
 | **作品库删除联动** | 删除作品会同步清理任务输出、日志、参数快照、采纳素材、首尾帧、短剧成片状态与画布节点引用 |
@@ -439,7 +439,7 @@ python3 webui/server.py --open
 
 入口：**顶栏设置 → 提示词技能（Skill）**。系统提示词由技能文件按 `base → constraint → schema → task → repair` 的层级与优先级组合，修改后即时生效，无需重启。
 
-- **内置技能**：59 个，位于 `webui/skills/builtin/`，按层级归入 `base/`、`constraint/`、`schema/`、`repair/`、`task/generate/`、`task/optimize/`、`task/storyboard/` 子目录；按模式、工作流、语言与 `when_all` / `when_any` 条件自动命中（常见工作流约 11–17 个，另有 7 个 `repair` 技能仅在自动纠偏时作为纠偏语插入）。
+- **内置技能**：58 个，位于 `webui/skills/builtin/`，按层级归入 `base/`、`constraint/`、`schema/`、`repair/`、`task/generate/`、`task/optimize/`、`task/storyboard/` 子目录；按模式、工作流、语言与 `when_all` / `when_any` 条件自动命中（常见工作流约 10–17 个，另有 7 个 `repair` 技能仅在自动纠偏时作为纠偏语插入）。
 - **用户技能**：网页新建、在线编辑或导入的技能保存在 `webui/data/skills/<id>.md`（不入库），同 `id` 会覆盖内置技能；「删除 / 恢复默认」可回到内置版本。
 - **两个开关**：
   - **启用（总开关）**：关掉后任何模式都不生效，手动勾选也会提示已禁用。
@@ -604,7 +604,7 @@ tela-webui/
    │  ├─ brief_composer.py     # 结构化 Brief 离线纯函数组装器
    │  ├─ brief_options.json    # Brief 轴与预设选项表
    │  └─ jobs_data.py          # 任务序列化、来源分类与进程查询
-   ├─ skills/builtin/          # 59 个内置提示词技能，按层级分目录、递归加载
+   ├─ skills/builtin/          # 58 个内置提示词技能，按层级分目录、递归加载
    │  ├─ base/                 # 角色、语言、通用质量
    │  ├─ constraint/           # 语义锁、时间轴、画幅与校验等约束
    │  ├─ schema/               # H3 三段式 / 六段式输出结构

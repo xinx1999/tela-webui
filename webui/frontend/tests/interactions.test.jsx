@@ -134,6 +134,7 @@ const RESOLUTION = { width: 736, height: 1312 };
 
 beforeEach(() => {
   localStorage.clear();
+  Element.prototype.scrollIntoView = vi.fn();
 });
 
 afterEach(() => {
@@ -359,9 +360,9 @@ function mockDramaApi(overrides = {}) {
     }
     return Promise.resolve({});
   });
-  postJson.mockImplementation((path) => {
+  postJson.mockImplementation((path, payload) => {
     if (overrides.postJson) {
-      const result = overrides.postJson(path);
+      const result = overrides.postJson(path, payload);
       if (result !== undefined) return result;
     }
     if (path.startsWith("/api/drama/projects/")) return Promise.resolve({ ...PROJECT });
@@ -450,6 +451,110 @@ describe("DramaStudio", () => {
         .toBeGreaterThanOrEqual(2);
     });
     expect(api.mock.calls.filter(([path]) => path === "/api/jobs").length).toBe(initialJobs);
+  });
+
+  it("AI 起稿确认后创建短剧、首集和分镜并直接进入工作台", async () => {
+    const draft = {
+      title: "雨夜来电",
+      logline: "刑警接到自己的预告电话",
+      script: "雨夜，林夏走进咖啡馆。",
+      style: "冷色写实",
+      characters: [{ id: "character-ai", name: "林夏" }],
+      scenes: [{ id: "scene-ai", name: "咖啡馆" }],
+      shots: [{
+        id: "shot-ai",
+        prompt: "林夏推门进入咖啡馆。",
+        seconds: 5,
+        character_ids: ["character-ai"],
+        scene_id: "scene-ai",
+      }],
+    };
+    const createdSeries = {
+      ...SERIES,
+      id: "series-ai",
+      title: "雨夜来电",
+      name: "雨夜来电",
+      characters: draft.characters,
+      scenes: draft.scenes,
+    };
+    const createdProject = {
+      ...PROJECT,
+      id: "project-ai",
+      series_id: "series-ai",
+      title: "雨夜来电·第一集",
+      script: draft.script,
+      style: draft.style,
+      characters: draft.characters,
+      scenes: draft.scenes,
+      shots: draft.shots,
+    };
+    mockDramaApi({
+      postJson: (path) => {
+        if (path === "/api/drama/ai-draft") return Promise.resolve({ draft, model: "draft-model" });
+        if (path === "/api/drama/series") return Promise.resolve(createdSeries);
+        if (path === "/api/drama/projects") return Promise.resolve(createdProject);
+        return undefined;
+      },
+    });
+    render(<DramaStudio settings={{}} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: /AI 帮我起稿/ }));
+    fireEvent.change(screen.getByLabelText("故事创意"), {
+      target: { value: "刑警在雨夜接到自己打来的电话" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "生成短剧草稿" }));
+    await screen.findByText("刑警接到自己的预告电话");
+    fireEvent.click(screen.getByRole("button", { name: "创建并查看分镜" }));
+
+    await waitFor(() => {
+      expect(postJson).toHaveBeenCalledWith("/api/drama/projects", expect.objectContaining({
+        title: "雨夜来电·第一集",
+        script: draft.script,
+        shots: expect.arrayContaining([expect.objectContaining({ prompt: "林夏推门进入咖啡馆。" })]),
+      }));
+    });
+    expect(postJson).toHaveBeenCalledWith("/api/drama/series", expect.objectContaining({
+      title: "雨夜来电",
+      characters: draft.characters,
+      scenes: draft.scenes,
+    }));
+    expect(await screen.findByText("镜头 1")).toBeTruthy();
+  });
+
+  it("AI 拆镜先停留在预览，确认后才追加并进入分镜页", async () => {
+    mockDramaApi({
+      postJson: (path, payload) => {
+        if (path === "/api/drama/ai-storyboard") {
+          return Promise.resolve({
+            model: "split-model",
+            shots: [{
+              prompt: "林夏推门进入咖啡馆。",
+              seconds: 5,
+              character_ids: [],
+              scene_id: "",
+            }],
+          });
+        }
+        if (path.startsWith("/api/drama/projects/")) return Promise.resolve(payload);
+        return undefined;
+      },
+    });
+    const { container } = render(<DramaStudio settings={{}} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: /打开短剧 系列A/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /进入 第一集/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /剧本/ }));
+    fireEvent.change(container.querySelector(".drama-script-input"), {
+      target: { value: "雨夜，林夏推门走进咖啡馆。" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "AI 智能拆解" }));
+
+    expect(await screen.findByRole("region", { name: "AI 分镜拆解预览" })).toBeTruthy();
+    expect(container.querySelector(".drama-shot-card")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "确认追加到分镜" }));
+
+    await waitFor(() => expect(container.querySelector(".drama-shot-card")).toBeTruthy());
+    expect(container.querySelector(".drama-shot-card").textContent).toContain("林夏推门进入咖啡馆。");
   });
 
   it("opens a linked drama episode without creating a copy", async () => {

@@ -145,6 +145,7 @@ from webui.workspaces.ai_prompts import (
     build_ai_prompt_messages,
     build_ai_repair_message,
     build_ai_storyboard_messages,
+    build_ai_drama_draft_messages,
 )
 from webui.workspaces.prompt_skills import PromptContext, REGISTRY, USER_SKILLS_DIR
 from webui.workspaces.brief_composer import brief_options, compose_brief
@@ -158,7 +159,9 @@ from webui.workspaces.canvas import CanvasProjectStore
 from webui.workspaces.drama import (
     _drama_text,
     _extract_json_array,
+    _extract_json_object,
     _normalize_ai_storyboard,
+    _normalize_ai_drama_draft,
     DramaProjectStore,
     DramaSeriesStore,
 )
@@ -764,9 +767,7 @@ class JobManager:
                 raise ApiError("任务不存在。", 404)
             if source.get("status") in {"queued", "running"}:
                 raise ApiError("任务正在排队或运行中，无需重试。", 409)
-            params = json.loads(
-                json.dumps(source.get("params") or {}, ensure_ascii=False)
-            )
+            params = self._retry_payload(source)
             error_text = (
                 f"{source.get('error') or ''} {source.get('error_detail') or ''}"
             ).lower()
@@ -785,6 +786,24 @@ class JobManager:
             params["frames"] = max(1, int(params.get("frames") or 1) * 3 // 4)
             # seed 保留原值，降载后的画面才可和原任务对照。
         return self.create_job(params, capabilities=capabilities)
+
+    @staticmethod
+    def _retry_payload(source: dict[str, Any]) -> dict[str, Any]:
+        params = json.loads(
+            json.dumps(source.get("params") or {}, ensure_ascii=False)
+        )
+        # 短剧镜头标识位于任务顶层的展示元数据，不在 params 快照里。
+        # 通用重试不应携带旧的首帧依赖：上游镜头可能已重绘，交由短剧工作区
+        # 按项目当前状态重新组链，其他调用方重试时则安全地独立生成。
+        for payload_key, job_key in (
+            ("drama_label", "drama_label"),
+            ("drama_shot_index", "drama_shot_index"),
+            ("drama_shot_total", "drama_shot_total"),
+        ):
+            value = source.get(job_key)
+            if value not in (None, "", 0):
+                params[payload_key] = value
+        return params
 
     @staticmethod
     def _new_job_id() -> str:
@@ -1217,7 +1236,9 @@ class JobManager:
                 process.terminate()
             except OSError:
                 pass
-            threading.Timer(3.0, self._force_kill, args=(process,)).start()
+            kill_timer = threading.Timer(3.0, self._force_kill, args=(process,))
+            kill_timer.daemon = True
+            kill_timer.start()
         return self.get_job(job_id)
 
     def delete_job(self, job_id: str) -> dict[str, Any]:
@@ -1243,16 +1264,27 @@ class JobManager:
             stage1_saved = (job.get("params") or {}).get("stage1_saved")
             if stage1_saved:
                 candidates.append(str(stage1_saved))
+            settings = self.settings_store.snapshot()
+            allowed_roots = [
+                path.resolve()
+                for path in all_origin_output_dirs(settings_output_root(settings))
+            ]
             removed: list[str] = []
             for raw in candidates:
                 if not raw:
                     continue
                 path = Path(raw)
                 try:
-                    if path.is_file():
-                        path.unlink()
+                    resolved = path.resolve()
+                    if not any(
+                        resolved == root or root in resolved.parents
+                        for root in allowed_roots
+                    ):
+                        continue
+                    if resolved.is_file():
+                        resolved.unlink()
                         removed.append(str(path))
-                except OSError:
+                except (OSError, RuntimeError):
                     pass
             self._persist()
         return {"ok": True, "id": job_id, "removed": removed}
@@ -2279,20 +2311,25 @@ class JobManager:
                 except Exception as error:
                     stage_failure = f"任务准备失败：{error}"
 
-                def monitor_vram() -> None:
-                    while not vram_stop.is_set():
-                        used = _query_gpu_memory_used_mb(settings.get("device"))
+                def monitor_vram(
+                    target_job: dict[str, Any],
+                    stop_event: threading.Event,
+                    device: Any,
+                ) -> None:
+                    while not stop_event.is_set():
+                        used = _query_gpu_memory_used_mb(device)
                         if used > 0:
                             with self.lock:
-                                job["peak_vram_mb"] = max(
-                                    int(job.get("peak_vram_mb") or 0),
+                                target_job["peak_vram_mb"] = max(
+                                    int(target_job.get("peak_vram_mb") or 0),
                                     used,
                                 )
-                        vram_stop.wait(2.0)
+                        stop_event.wait(2.0)
 
                 if shutil.which("nvidia-smi"):
                     vram_thread = threading.Thread(
                         target=monitor_vram,
+                        args=(job, vram_stop, settings.get("device")),
                         name=f"vram-{job_id}",
                         daemon=True,
                     )
@@ -3335,6 +3372,7 @@ class App:
                 "url": item["url"],
                 "filename": item["filename"],
                 "expected_bytes": item["size"],
+                "sha256": item.get("sha256") or "",
                 "resume_existing": True,
             }
             try:
@@ -3929,6 +3967,45 @@ class App:
             "skill_version": REGISTRY.version(),
         }
 
+    def ai_drama_draft(self, payload: dict[str, Any]) -> dict[str, Any]:
+        idea = _drama_text(payload.get("idea"), 2000)
+        if not idea:
+            raise ApiError("请先写一句故事创意。", 400)
+        try:
+            shot_count = int(payload.get("shot_count") or 6)
+        except (TypeError, ValueError):
+            shot_count = 6
+        shot_count = min(12, max(1, shot_count))
+        style = _drama_text(payload.get("style"), 600)
+        messages = build_ai_drama_draft_messages(
+            {
+                "idea": idea,
+                "shot_count": shot_count,
+                "style": style,
+            }
+        )
+        settings = self.settings.snapshot()
+        content, usage, finish_reason = call_ai_chat(
+            settings,
+            messages,
+            temperature=0.55,
+            max_tokens=7000,
+            timeout=240,
+        )
+        if finish_reason == "length":
+            raise ApiError("AI 输出达到长度上限，请减少镜头数后重试。", 502)
+        raw_draft = _extract_json_object(content)
+        draft = _normalize_ai_drama_draft(
+            raw_draft,
+            fallback_idea=idea,
+            max_shots=shot_count,
+        )
+        return {
+            "draft": draft,
+            "model": str(settings.get("ai_model") or ""),
+            "usage": usage,
+        }
+
     def ai_storyboard(self, payload: dict[str, Any]) -> dict[str, Any]:
         script = _drama_text(payload.get("script"), 12000)
         if not script:
@@ -4210,7 +4287,6 @@ class App:
             "checked_at": inspection["checked_at"],
             "presets": self.presets,
             "field_meta": payload_meta(),
-            "jobs": self.jobs.list_jobs(),
             "model_downloads": self.downloads.list(),
             # bootstrap 是首屏关键路径：不在这里同步探测 serve /health 与 /metrics，
             # 设置面板打开时会自己请求 /api/serve/status。
@@ -4259,7 +4335,7 @@ def auto_cleanup_for_memory(
         if unloaded:
             notes.append(f"卸载本地 LLM 模型 {unloaded} 个")
     kill_list = memory_guard.parse_kill_list(settings.get("ram_clean_kill_list"))
-    if kill_list:
+    if kill_list and bool(settings.get("ram_clean_kill_enabled", False)):
         try:
             killed = memory_guard.terminate_whitelisted_processes(
                 kill_list, exclude_pids=exclude_pids
@@ -4437,9 +4513,20 @@ def main() -> int:
     print(f"Tela WebUI 已启动：{url}")
     print("按 Ctrl+C 关闭服务。")
     if args.host not in {"127.0.0.1", "localhost", "::1"}:
-        print("警告：当前监听地址可被其他设备访问，请仅在可信网络中使用。")
+        if str(os.environ.get("TELA_WEBUI_TOKEN") or "").strip():
+            print(
+                "局域网访问已启用令牌认证：请将 TELA_WEBUI_TOKEN 的值作为 "
+                "?token=... 参数首次打开页面。"
+            )
+        else:
+            print(
+                "警告：当前监听地址可被其他设备访问，且未设置 TELA_WEBUI_TOKEN；"
+                "远程设备默认仅可预览，不能提交、修改或删除。"
+            )
     if args.open:
-        threading.Timer(0.6, lambda: webbrowser.open(url)).start()
+        browser_timer = threading.Timer(0.6, lambda: webbrowser.open(url))
+        browser_timer.daemon = True
+        browser_timer.start()
     try:
         server.serve_forever(poll_interval=0.5)
     except KeyboardInterrupt:

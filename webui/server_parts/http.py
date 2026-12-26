@@ -11,6 +11,7 @@ if __package__ in (None, ""):
 
 import argparse
 import gc
+import hmac
 import ipaddress
 import json
 import math
@@ -32,6 +33,7 @@ import urllib.parse
 import urllib.request
 import webbrowser
 from datetime import datetime
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable
@@ -56,7 +58,7 @@ from webui.engine.tela_caps import (
 )
 from webui.engine.tela_hud import TelaHudParser, should_replace_hud_frame, split_hud_row
 from webui.engine.tela_runtime import prepare_tela_command
-from webui.base.events import EventBus, format_sse
+from webui.base.events import EventBus, EventStreamClosed, format_sse
 
 
 # Core modules used by the server; tests import shared helpers from their own modules.
@@ -203,6 +205,7 @@ def _run_ai_request_local(
 
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _WILDCARD_BIND_HOSTS = frozenset({"", "0.0.0.0", "::"})
+_WEBUI_TOKEN_COOKIE = "tela_webui_token"
 _COMPRESSIBLE_SUFFIXES = frozenset({
     ".js", ".mjs", ".css", ".html", ".htm", ".json", ".svg", ".txt", ".map"
 })
@@ -376,6 +379,7 @@ POST_ROUTES: dict[str, str] = {
     "/api/prompt/skills/reload": "_post_prompt_skill_reload",
     "/api/prompt/skills/import": "_post_prompt_skill_import",
     "/api/drama/ai-storyboard": "_post_drama_ai_storyboard",
+    "/api/drama/ai-draft": "_post_drama_ai_draft",
     "/api/settings": "_post_settings",
     "/api/browse-paths": "_post_browse_paths",
     "/api/open-output": "_post_open_output",
@@ -415,6 +419,73 @@ class WebUIHandler(BaseHTTPRequestHandler):
         except (AttributeError, IndexError, TypeError, ValueError):
             return 0
 
+    def _client_is_loopback(self) -> bool:
+        try:
+            address = ipaddress.ip_address(
+                str((self.client_address or ("",))[0]).split("%", 1)[0]
+            )
+        except (ValueError, TypeError, IndexError):
+            return False
+        if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
+            address = address.ipv4_mapped
+        return address.is_loopback
+
+    def _configured_webui_token(self) -> str:
+        return str(os.environ.get("TELA_WEBUI_TOKEN") or "").strip()
+
+    def _provided_webui_token(self) -> str:
+        direct = str(self.headers.get("X-Tela-Token") or "").strip()
+        if direct:
+            return direct
+        authorization = str(self.headers.get("Authorization") or "").strip()
+        if authorization.lower().startswith("bearer "):
+            return authorization[7:].strip()
+        cookie = SimpleCookie()
+        try:
+            cookie.load(str(self.headers.get("Cookie") or ""))
+        except Exception:
+            cookie = SimpleCookie()
+        morsel = cookie.get(_WEBUI_TOKEN_COOKIE)
+        if morsel:
+            return urllib.parse.unquote(str(morsel.value or ""))
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        return str((query.get("token") or [""])[0])
+
+    def _bootstrap_remote_access(self) -> bool:
+        """Exchange a query token for an HttpOnly cookie, then strip it from URL."""
+        configured = self._configured_webui_token()
+        if not configured:
+            return False
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        supplied = str((query.get("token") or [""])[0])
+        if not supplied or not hmac.compare_digest(supplied, configured):
+            return False
+        parsed = urllib.parse.urlsplit(self.path)
+        remaining = urllib.parse.urlencode(
+            [
+                (key, value)
+                for key, values in urllib.parse.parse_qs(
+                    parsed.query, keep_blank_values=True
+                ).items()
+                if key != "token"
+                for value in values
+            ]
+        )
+        location = urllib.parse.urlunsplit(
+            ("", "", parsed.path or "/", remaining, "")
+        )
+        self.send_response(303)
+        self.send_header("Location", location)
+        self.send_header(
+            "Set-Cookie",
+            f"{_WEBUI_TOKEN_COOKIE}={urllib.parse.quote(configured, safe='')}; "
+            "Path=/; HttpOnly; SameSite=Strict",
+        )
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+        return True
+
     def _host_header_allowed(self) -> bool:
         """Reject DNS-rebinding style Host headers while keeping LAN IP access."""
         raw = str(self.headers.get("Host") or "").strip()
@@ -452,6 +523,22 @@ class WebUIHandler(BaseHTTPRequestHandler):
             raise ApiError("拒绝访问：Host 不受信任。", 403)
         if unsafe and not self._origin_allowed():
             raise ApiError("拒绝访问：请求来源不受信任。", 403)
+        if self._client_is_loopback():
+            return
+        configured = self._configured_webui_token()
+        if configured:
+            supplied = self._provided_webui_token()
+            if supplied and hmac.compare_digest(supplied, configured):
+                return
+            path = urllib.parse.urlsplit(self.path).path
+            if path.startswith("/api/"):
+                raise ApiError("局域网操作需要通过访问令牌认证。", 401)
+            return
+        if unsafe:
+            raise ApiError(
+                "局域网访问默认只读；设置 TELA_WEBUI_TOKEN 后可使用访问令牌启用远程操作。",
+                403,
+            )
 
     def _send_bytes(
         self,
@@ -657,6 +744,8 @@ class WebUIHandler(BaseHTTPRequestHandler):
             while not self.app.jobs.stop_event.is_set():
                 try:
                     message = subscriber.get(timeout=15.0)
+                except EventStreamClosed:
+                    break
                 except queue.Empty:
                     self.wfile.write(b": ping\n\n")
                     self.wfile.flush()
@@ -960,6 +1049,8 @@ class WebUIHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         try:
+            if self._bootstrap_remote_access():
+                return
             self._guard_request(unsafe=False)
             self._handle_get(False)
         except ApiError as error:
@@ -1256,6 +1347,16 @@ class WebUIHandler(BaseHTTPRequestHandler):
             200,
             _run_ai_request_local(
                 self.app.ai_storyboard,
+                self._read_json(),
+                self.app.settings.snapshot(),
+            ),
+        )
+
+    def _post_drama_ai_draft(self, ctx: "_RequestContext") -> None:
+        self._send_json(
+            200,
+            _run_ai_request_local(
+                self.app.ai_drama_draft,
                 self._read_json(),
                 self.app.settings.snapshot(),
             ),

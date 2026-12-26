@@ -147,4 +147,16 @@ describe("OutputPanel 复用入口", () => {
     expect(screen.getByRole("button", { name: "复用此任务参数" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "回到短剧" })).toBeNull();
   });
+
+  it("短剧分镜隐藏通用重试，避免绕过当前镜头链", () => {
+    const { rerender } = render(
+      <OutputPanel {...baseProps} selectedJob={dramaJob()} onRetry={vi.fn()} />,
+    );
+    expect(screen.queryByRole("button", { name: "一键重试" })).toBeNull();
+
+    rerender(
+      <OutputPanel {...baseProps} selectedJob={dramaAssetJob()} onRetry={vi.fn()} />,
+    );
+    expect(screen.getByRole("button", { name: "一键重试" })).toBeTruthy();
+  });
 });

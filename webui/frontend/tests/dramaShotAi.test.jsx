@@ -1,7 +1,7 @@
 import React from "react";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DramaEpisodes, EpisodeCard, ShotCard } from "../src/drama/dramaParts.jsx";
+import { AiDramaDraftDialog, DramaEpisodes, EpisodeCard, ScriptPanel, ShotCard } from "../src/drama/dramaParts.jsx";
 import {
   buildStoryboardFromTemplate,
   ensureShotIds,
@@ -61,6 +61,96 @@ describe("短剧单镜 AI 优化入口", () => {
     await waitFor(() => expect(view.container.querySelector(".drama-shot-ai-error")).toBeTruthy());
     expect(onOptimize).toHaveBeenCalledWith("shot-1", "generate");
     expect(view.container.querySelector(".drama-shot-ai-error").textContent).toBe("AI 模型接口不可用");
+  });
+});
+
+describe("短剧 AI 起稿与拆镜确认", () => {
+  it("AI 起稿先展示草稿，用户确认后才创建项目", async () => {
+    const draft = {
+      title: "雨夜来电",
+      logline: "刑警接到自己的预告电话",
+      script: "雨夜，林夏走进咖啡馆。",
+      style: "冷色写实",
+      characters: [{ id: "character-1", name: "林夏" }],
+      scenes: [{ id: "scene-1", name: "咖啡馆" }],
+      shots: [
+        {
+          id: "shot-1",
+          prompt: "林夏推门进入咖啡馆。",
+          seconds: 5,
+          character_ids: ["character-1"],
+          scene_id: "scene-1",
+        },
+      ],
+    };
+    const onGenerate = vi.fn(async () => ({ draft, model: "draft-model" }));
+    const onCreate = vi.fn(async () => {});
+    const view = render(
+      <AiDramaDraftDialog
+        open
+        onClose={() => {}}
+        onGenerate={onGenerate}
+        onCreate={onCreate}
+      />
+    );
+
+    fireEvent.change(view.getByLabelText("故事创意"), {
+      target: { value: "刑警在雨夜接到自己打来的电话" },
+    });
+    fireEvent.click(view.getByRole("button", { name: "生成短剧草稿" }));
+
+    await waitFor(() => expect(view.getByText("刑警接到自己的预告电话")).toBeTruthy());
+    expect(onCreate).not.toHaveBeenCalled();
+    expect(view.getByText("林夏推门进入咖啡馆。")).toBeTruthy();
+    fireEvent.click(view.getByRole("button", { name: "创建并查看分镜" }));
+    await waitFor(() => expect(onCreate).toHaveBeenCalledWith({
+      title: "雨夜来电",
+      draft,
+    }));
+  });
+
+  it("AI 拆镜结果先显示预览，确认追加前不写回分镜", () => {
+    const onApply = vi.fn();
+    const onCancel = vi.fn();
+    const view = render(
+      <ScriptPanel
+        script="林夏走进咖啡馆。"
+        onChangeScript={() => {}}
+        onSplit={() => {}}
+        onAiSplit={() => {}}
+        aiSplitting={false}
+        splitCount={4}
+        onChangeSplitCount={() => {}}
+        onRenderAll={() => {}}
+        busy={false}
+        onPreviewKeyframes={() => {}}
+        keyframing={false}
+        stateCarry=""
+        onChangeStateCarry={() => {}}
+        characters={[{ id: "character-1", name: "林夏" }]}
+        scenes={[{ id: "scene-1", name: "咖啡馆" }]}
+        aiPreview={{
+          model: "draft-model",
+          shots: [{
+            id: "shot-ai-1",
+            prompt: "林夏推门进入咖啡馆。",
+            seconds: 5,
+            character_ids: ["character-1"],
+            scene_id: "scene-1",
+          }],
+        }}
+        onApplyAiSplit={onApply}
+        onCancelAiSplit={onCancel}
+      />
+    );
+
+    expect(view.getByRole("region", { name: "AI 分镜拆解预览" })).toBeTruthy();
+    expect(view.getByText("林夏推门进入咖啡馆。")).toBeTruthy();
+    expect(onApply).not.toHaveBeenCalled();
+    fireEvent.click(view.getByRole("button", { name: "确认追加到分镜" }));
+    expect(onApply).toHaveBeenCalledTimes(1);
+    fireEvent.click(view.getByRole("button", { name: "放弃预览" }));
+    expect(onCancel).toHaveBeenCalledTimes(1);
   });
 });
 

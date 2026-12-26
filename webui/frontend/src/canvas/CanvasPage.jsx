@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../i18n/i18n.jsx";
 import { api, basename, postJson, shortName, toast } from "../shared/api.js";
+import { saveSnapshotWithMerge } from "../shared/optimisticSave.js";
+import { mergeSnapshots } from "../shared/snapshotMerge.js";
 import { extractMentionTokens, protectCanvasMentions, requestPromptAssistant } from "../shared/promptAssistantClient.js";
 import { CanvasNodeCard } from "./CanvasNodeCard.jsx";
 import { FINAL_JOB_STATUSES, JOB_STATUS_LABELS, isJobActive, sourceJobIdOf } from "./canvasNodeStatus.js";
@@ -23,6 +25,7 @@ import {
   CANVAS_NODE_DEFAULTS,
   addEdge,
   buildGroup,
+  canvasRefRole,
   clampNumber,
   createCanvasNode,
   dissolveGroups,
@@ -202,19 +205,52 @@ export function CanvasPage({
       const drain = async () => {
         savingRef.current = true;
         while (queuedProjectRef.current) {
-          const next = queuedProjectRef.current;
+          const queued = queuedProjectRef.current;
           queuedProjectRef.current = null;
+          const base = savedSnapshotRef.current?.id === queued.id ? savedSnapshotRef.current : null;
+          const next = base?.rev != null && queued.rev !== base.rev
+            ? { ...queued, rev: base.rev }
+            : queued;
           setSaveState({ status: "saving", error: "" });
           try {
-            const saved = await postJson(`/api/canvas/projects/${encodeURIComponent(next.id)}`, next);
-            savedSnapshotRef.current = next;
+            const result = await saveSnapshotWithMerge(
+              `/api/canvas/projects/${encodeURIComponent(next.id)}`,
+              next,
+              base,
+            );
+            const saved = result.saved;
+            savedSnapshotRef.current = saved;
+            if (result.conflicts.length) {
+              toast(
+                `画布也已在其他窗口被修改，已合并 ${result.conflicts.length} 处同字段冲突并保存当前修改。`,
+                "warning",
+                7600,
+              );
+            }
             setProjects((previous) => {
               const others = previous.filter((item) => item.id !== saved.id);
               return [saved, ...others].sort((a, b) => (
                 String(b.updated_at || "").localeCompare(String(a.updated_at || ""))
               ));
             });
-            if (!queuedProjectRef.current && projectRef.current === next) {
+            const localCurrent = projectRef.current;
+            const localQueued = queuedProjectRef.current;
+            const hasNewer = Boolean(
+              localCurrent?.id === saved.id
+              && (localCurrent !== next || localQueued?.id === saved.id),
+            );
+            if (hasNewer) {
+              const latestLocal = localQueued?.id === saved.id ? localQueued : localCurrent;
+              const mergedLocal = mergeSnapshots(next, result.snapshot, latestLocal).value;
+              mergedLocal.rev = saved.rev;
+              projectRef.current = mergedLocal;
+              setProject(mergedLocal);
+              if (localQueued?.id === saved.id) queuedProjectRef.current = mergedLocal;
+            } else if (localCurrent?.id === saved.id) {
+              projectRef.current = saved;
+              setProject(saved);
+            }
+            if (!queuedProjectRef.current && projectRef.current === saved) {
               setSaveState({ status: "saved", error: "" });
             }
           } catch (error) {
@@ -1387,17 +1423,22 @@ export function CanvasPage({
     setListRenameDraft("");
     if (!value || value === item.title) return;
     try {
-      const updated = await postJson(`/api/canvas/projects/${encodeURIComponent(item.id)}`, {
-        ...item,
-        title: value,
-      });
+      const result = await saveSnapshotWithMerge(
+        `/api/canvas/projects/${encodeURIComponent(item.id)}`,
+        { ...item, title: value },
+        item,
+      );
+      const updated = result.saved;
       setProjects((previous) => previous.map((entry) => (entry.id === item.id ? updated : entry)));
       if (projectRef.current?.id === item.id) {
-        const next = { ...projectRef.current, title: value };
+        const next = { ...projectRef.current, title: updated.title, rev: updated.rev, updated_at: updated.updated_at };
         projectRef.current = next;
         savedSnapshotRef.current = next;
         setProject(next);
-        setTitleDraft(value);
+        setTitleDraft(updated.title);
+      }
+      if (result.conflicts.length) {
+        toast(`画布名称已在其他窗口修改，已合并 ${result.conflicts.length} 处冲突。`, "warning", 7000);
       }
       toast("画布名称已更新。", "success", 2600);
     } catch (error) {
@@ -1517,7 +1558,9 @@ export function CanvasPage({
     [nodes, genNodeId]
   );
   const genUpstream = useMemo(() => {
-    if (!genNode || !project) return { images: [], imageNodes: [], textNodes: [], textCount: 0 };
+    if (!genNode || !project) {
+      return { images: [], imageNodes: [], textNodes: [], textCount: 0, textPrompt: "" };
+    }
     const imageNodes = orderedUpstreamImageNodes(
       nodes,
       edges,
@@ -1529,11 +1572,13 @@ export function CanvasPage({
     const textNodes = orderedIds
       .map((id) => byId.get(id))
       .filter((node) => node && node.type === "text" && String(node.text || "").trim());
+    const textPrompt = upstreamPrompt(nodes, edges, genNode.id);
     return {
       images: imageNodes.map((node) => node.asset),
       imageNodes,
       textNodes,
       textCount: textNodes.length,
+      textPrompt,
     };
   }, [genNode, project, nodes, edges]);
 
@@ -1579,28 +1624,88 @@ export function CanvasPage({
 
   const genVideoMode = resolveCanvasVideoMode(genNode?.options?.gen_mode, genUpstream.images.length);
 
-  const runCanvasAiPrompt = async () => {
-    const node = genNode;
-    if (!node || canvasAi.busyId) return;
-    const source = String(node.prompt || "").trim();
+  const runCanvasAiPrompt = async (requestedAction = "optimize") => {
+    const current = projectRef.current;
+    const node = current?.nodes.find((item) => item.id === genNode?.id);
+    if (!current || !node || canvasAi.busyId) return;
+    const action = ["optimize", "generate", "motion"].includes(requestedAction)
+      ? requestedAction
+      : "optimize";
+    const currentPrompt = String(node.prompt || "").trim();
+    const upstreamText = upstreamPrompt(current.nodes, current.edges, node.id);
+    const source = action === "generate"
+      ? (currentPrompt || upstreamText)
+      : currentPrompt;
     if (!source) {
-      toast("请先写一句话描述，再点 AI 标准化。", "warning", 3600);
+      toast(
+        action === "generate"
+          ? "请先写一句创意，或连接一个上游文本卡片。"
+          : "请先填写提示词，再让 AI 优化。",
+        "warning",
+        3600
+      );
       return;
     }
+
+    const upstreamImageNodes = orderedUpstreamImageNodes(
+      current.nodes,
+      current.edges,
+      node.id,
+      node.options?.ref_order
+    );
+    const baseVideoMode = resolveCanvasVideoMode(
+      node.options?.gen_mode || "",
+      upstreamImageNodes.length
+    );
+    const mentionResult = resolveCanvasMentions({
+      prompt: source,
+      mentions: node.options?.mentions,
+      nodes: current.nodes,
+      edges: current.edges,
+      nodeId: node.id,
+      targetType: node.type,
+      videoMode: baseVideoMode,
+    });
+    const effectiveGenMode = mentionResult.hasExplicitImages
+      ? mentionResult.videoMode
+      : baseVideoMode;
+    const effectiveImages = (
+      mentionResult.hasExplicitImages ? mentionResult.imageNodes : upstreamImageNodes
+    ).slice(0, node.type === "video"
+      ? (effectiveGenMode === "ref2va" ? CANVAS_VIDEO_REF_LIMIT : 2)
+      : 8);
+    const imageRoles = effectiveImages.map((item, index) => ({
+      role: canvasRefRole(index, node.type, effectiveGenMode),
+      name: item.title || item.asset?.name || basename(item.asset?.path || "") || "",
+    }));
+    const usedImageRoles = imageRoles.filter(
+      (item) => !["不使用", "忽略"].includes(item.role)
+    );
+    const motionInstruction = [
+      "保留原有主体、动作、场景、@ 引用和参考顺序，",
+      "重点补全镜头运动、动作连续性、同步环境声与氛围；",
+      "不要新增剧情、切换场景或改变参考图职责。",
+    ].join("");
+
     setCanvasAi({ busyId: node.id, suggestion: null });
     try {
       const data = await requestPromptAssistant({
-        mode: "generate",
-        instruction: source,
+        mode: action === "generate" ? "generate" : "optimize",
+        prompt: action === "generate" ? "" : source,
+        instruction: action === "generate" ? source : (action === "motion" ? motionInstruction : ""),
         language: "zh",
-        workflow: "image",
+        workflow: node.type === "video" ? "text" : "image",
         context: {
           canvas_prompt: true,
           canvas_mentions: extractMentionTokens(source),
           target_type: node.type,
           aspect: node.options?.aspect || "",
           frames: node.type === "video" ? node.options?.frames : undefined,
-          reference_kinds: genUpstream.images.length ? { image: genUpstream.images.length } : {},
+          seconds: node.type === "video" ? node.options?.seconds : undefined,
+          video_mode: node.type === "video" ? effectiveGenMode : "",
+          image_roles: usedImageRoles,
+          upstream_text: upstreamText.slice(0, 4000),
+          reference_kinds: usedImageRoles.length ? { image: usedImageRoles.length } : {},
         },
       });
       const safe = protectCanvasMentions(source, data.prompt);
@@ -1608,8 +1713,11 @@ export function CanvasPage({
         busyId: "",
         suggestion: {
           nodeId: node.id,
+          action,
           prompt: safe,
           mentions: pruneMentions(safe, node.options?.mentions || []),
+          basePrompt: String(node.prompt || ""),
+          baseUpstreamText: upstreamText,
         },
       });
     } catch (error) {

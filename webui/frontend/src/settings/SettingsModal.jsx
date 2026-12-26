@@ -311,6 +311,7 @@ export function SettingsModal({ settings, system, models, onClose, onSaved, onOp
     ram_budget: settings?.ram_budget || "",
     spill_dir: settings?.spill_dir || "",
     ram_clean_kill_list: settings?.ram_clean_kill_list || "",
+    ram_clean_kill_enabled: Boolean(settings?.ram_clean_kill_enabled),
     auto_shutdown: settings?.auto_shutdown || "",
     shutdown_delay_s: String(settings?.shutdown_delay_s || "60"),
     desktop_notify: settings?.desktop_notify !== false,
@@ -605,6 +606,19 @@ export function SettingsModal({ settings, system, models, onClose, onSaved, onOp
             </div>
             <div className="settings-field">
               <label htmlFor={killId}>{t("渲染内存不足时允许自动结束的后台程序")}</label>
+              <label className="switch-row inline" htmlFor={`${killId}-enabled`}>
+                <span>
+                  <strong>{t("启用白名单自动结束")}</strong>
+                  <small>{t("默认关闭；开启后仅在低内存清理时才会结束下列程序。")}</small>
+                </span>
+                <input
+                  id={`${killId}-enabled`}
+                  type="checkbox"
+                  checked={draft.ram_clean_kill_enabled}
+                  onChange={(e) => setDraft({ ...draft, ram_clean_kill_enabled: e.target.checked })}
+                />
+                <span className="switch-track" aria-hidden="true" />
+              </label>
               <input
                 id={killId}
                 value={draft.ram_clean_kill_list}

@@ -855,6 +855,7 @@ def _catalog_status_items(
                 "target_dir": str((models_dir / entry["dest"]).parent) if models_dir else "",
                 "target_path": str(models_dir / entry["dest"]) if models_dir else "",
                 "size": entry["size"],
+                "sha256": str(entry.get("sha256") or ""),
                 "url": f"{base}/{entry['repo']}/resolve/main/{entry['repo_path']}",
                 "page_url": f"{base}/{entry['repo']}/blob/main/{entry['repo_path']}",
                 "installed": installed,

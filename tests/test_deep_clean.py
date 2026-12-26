@@ -73,10 +73,34 @@ class KernelAndWhitelistTests(unittest.TestCase):
             "os.environ", {"TELA_WEBUI_RAM_AUTO_CLEAN": "1"}
         ):
             notes = auto_cleanup_for_memory(
-                {"ram_auto_clean": True, "ram_clean_kill_list": "chrome.exe"}
+                {
+                    "ram_auto_clean": True,
+                    "ram_clean_kill_list": "chrome.exe",
+                    "ram_clean_kill_enabled": True,
+                }
             )
         terminate.assert_called_once_with(["chrome.exe"], exclude_pids=None)
         self.assertTrue(any("已按白名单结束后台进程 2 个（chrome.exe）" in n for n in notes))
+
+    def test_kill_list_requires_separate_explicit_enable(self) -> None:
+        with patch("webui.server.unload_local_llms", return_value={"unloaded_count": 0}), patch(
+            "webui.server.cleanup_orphan_spill_dirs", return_value=[]
+        ), patch(
+            "webui.server.memory_guard.trim_process_working_set", return_value=False
+        ), patch(
+            "webui.server.memory_guard.trim_other_processes_working_set_report",
+            return_value=memory_guard.TrimReport(),
+        ), patch(
+            "webui.server.memory_guard.terminate_whitelisted_processes"
+        ) as terminate, patch("webui.server.deep_clean.is_elevated", return_value=False):
+            auto_cleanup_for_memory(
+                {
+                    "ram_auto_clean": True,
+                    "ram_clean_kill_list": "chrome.exe",
+                    "ram_clean_kill_enabled": False,
+                }
+            )
+        terminate.assert_not_called()
 
     def test_auto_cleanup_passes_emergency_to_deep_clean_when_elevated(self) -> None:
         result = {"ok": True, "trimmed": 0, "privileged": True}
@@ -125,11 +149,17 @@ class DeepCleanSettingsTests(unittest.TestCase):
                 store.values["tela_path"] = str(settings_file)
                 self.assertNotIn("ram_deep_clean", store.snapshot())
                 self.assertEqual(store.snapshot()["ram_clean_kill_list"], "")
+                self.assertFalse(store.snapshot()["ram_clean_kill_enabled"])
                 updated = store.update(
-                    {"ram_auto_clean": False, "ram_clean_kill_list": "Chrome.exe, explorer.exe"}
+                    {
+                        "ram_auto_clean": False,
+                        "ram_clean_kill_list": "Chrome.exe, explorer.exe",
+                        "ram_clean_kill_enabled": True,
+                    }
                 )
                 self.assertFalse(updated["ram_auto_clean"])
                 self.assertEqual(updated["ram_clean_kill_list"], "chrome.exe")
+                self.assertTrue(updated["ram_clean_kill_enabled"])
                 self.assertFalse(SettingsStore().snapshot()["ram_auto_clean"])
 
     def test_auto_cleanup_skips_all_when_disabled(self) -> None:

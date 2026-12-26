@@ -500,7 +500,48 @@ class LocalLlmVramTests(unittest.TestCase):
             notes = auto_cleanup_for_memory({"ram_auto_clean": True})
         serve_free.assert_not_called()
         self.assertNotIn("已释放 Tela 常驻服务（tela serve）驻留权重", notes)
+class LanAccessGuardTests(unittest.TestCase):
+    def _handler(self, *, client: str, method_path: str, extra_headers: dict[str, str] | None = None):
+        from email.message import Message
+        from types import SimpleNamespace
+        from webui.server_parts.http import WebUIHandler
 
+        handler = WebUIHandler.__new__(WebUIHandler)
+        handler.client_address = (client, 12345)
+        handler.server = SimpleNamespace(server_address=("0.0.0.0", 8080))
+        handler.path = method_path
+        handler.headers = Message()
+        handler.headers["Host"] = "192.168.1.20:8080"
+        for key, value in (extra_headers or {}).items():
+            handler.headers[key] = value
+        return handler
+
+    def test_remote_access_is_read_only_without_a_configured_token(self) -> None:
+        handler = self._handler(client="192.168.1.30", method_path="/api/jobs")
+        with patch.dict("os.environ", {"TELA_WEBUI_TOKEN": ""}):
+            handler._guard_request(unsafe=False)
+            with self.assertRaises(ApiError) as error:
+                handler._guard_request(unsafe=True)
+        self.assertEqual(error.exception.status, 403)
+
+    def test_remote_api_requires_configured_token_and_header_token_works(self) -> None:
+        with patch.dict("os.environ", {"TELA_WEBUI_TOKEN": "secret-token"}):
+            denied = self._handler(client="192.168.1.30", method_path="/api/jobs")
+            with self.assertRaises(ApiError) as error:
+                denied._guard_request(unsafe=True)
+            self.assertEqual(error.exception.status, 401)
+
+            allowed = self._handler(
+                client="192.168.1.30",
+                method_path="/api/jobs",
+                extra_headers={"X-Tela-Token": "secret-token"},
+            )
+            allowed._guard_request(unsafe=True)
+
+    def test_loopback_requests_remain_fully_trusted(self) -> None:
+        handler = self._handler(client="127.0.0.1", method_path="/api/jobs")
+        with patch.dict("os.environ", {"TELA_WEBUI_TOKEN": "secret-token"}):
+            handler._guard_request(unsafe=True)
 
 
 class RequestGuardTests(unittest.TestCase):

@@ -321,6 +321,11 @@ class SettingsStore:
             ),
             # 低内存实时清理时允许自动结束的后台 exe 白名单（逗号分隔，留空=不结束任何程序）。
             "ram_clean_kill_list": "",
+            # 白名单是破坏性操作，即使已经填写也必须显式开启才会结束进程。
+            "ram_clean_kill_enabled": (
+                os.environ.get("TELA_WEBUI_RAM_KILL_ENABLED", "0").strip().lower()
+                in {"1", "on", "true", "yes"}
+            ),
             "ai_base_url": os.environ.get("TELA_AI_BASE_URL", DEFAULT_AI_BASE_URL),
             "ai_api_key": os.environ.get("TELA_AI_API_KEY", ""),
             "ai_model": os.environ.get("TELA_AI_MODEL", DEFAULT_AI_MODEL),
@@ -394,6 +399,10 @@ class SettingsStore:
 
                 candidate["ram_clean_kill_list"] = normalize_kill_list(
                     incoming["ram_clean_kill_list"]
+                )
+            if "ram_clean_kill_enabled" in incoming:
+                candidate["ram_clean_kill_enabled"] = bool(
+                    incoming["ram_clean_kill_enabled"]
                 )
             if "auto_shutdown" in incoming:
                 mode = str(incoming.get("auto_shutdown") or "").strip().lower()

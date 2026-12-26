@@ -53,7 +53,10 @@ export async function api(path, options = {}) {
       const message = payload && payload.error
         ? payload.error
         : (toastEnglish() ? `Request failed (HTTP ${response.status})` : `请求失败（HTTP ${response.status}）`);
-      throw new Error(message);
+      const error = new Error(message);
+      error.status = response.status;
+      error.payload = payload;
+      throw error;
     }
     return payload;
   } catch (error) {

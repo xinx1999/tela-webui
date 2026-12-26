@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from webui.base.core import ApiError
 from webui.workspaces.canvas import CanvasProjectStore, normalize_canvas_project
 from webui.server import (
     App,
@@ -17,6 +18,18 @@ from webui.server import (
 
 
 class CanvasProjectTests(unittest.TestCase):
+    def test_project_update_rejects_stale_revision(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            store = CanvasProjectStore(Path(temporary))
+            created = store.create({"title": "画布"})
+            self.assertEqual(created["rev"], 1)
+            updated = store.update(created["id"], {**created, "title": "画布 A"})
+            self.assertEqual(updated["rev"], 2)
+            with self.assertRaises(ApiError) as error:
+                store.update(created["id"], {**created, "title": "旧窗口覆盖"})
+            self.assertEqual(error.exception.status, 409)
+            self.assertEqual(store.get(created["id"])["title"], "画布 A")
+
     def test_project_store_round_trip_keeps_nodes_edges_and_viewport(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             store = CanvasProjectStore(Path(temporary))

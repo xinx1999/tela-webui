@@ -24,6 +24,9 @@ issue_messages:
   frame_alignment_last_en: "Keyframe alignment: the provided closing frame is the exact final frame at {seconds} seconds."
   frame_alignment_generic_en: "Keyframe alignment: use the provided opening keyframe at the start and the provided closing keyframe at the end."
 ---
+多个镜头或分段时，[Shot N] / [Segment N] 编号在每个 || 分段内各自从 1
+连续递增且不重复；切镜时间写成 [Shot 2] At 00:06.000，
+时间轴从 00:00.000 起连续递增、不重叠。
 时间码区间（如 00:00.000–00:04.000）只能用于从 00:00.000 开始
 首尾相接的整段时间轴，区间之间不能重叠或留空；独立动作节点请写成
 [Shot N] At 00:02.500 或句中 At 00:02.500。

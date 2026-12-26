@@ -118,12 +118,21 @@ export function patchProgress(patch) {
   if (state.logsState.jobId === id && (Array.isArray(patch.hud_lines) || patch.hud_status !== undefined)) {
     const nextHud = Array.isArray(patch.hud_lines) ? patch.hud_lines : [];
     const hasHudPicture = nextHud.some((line) => typeof line === "string" && line.trim());
-    state.logsState = {
-      ...state.logsState,
-      hudLines: hasHudPicture ? nextHud : state.logsState.hudLines,
-      hudStatus: patch.hud_status || "",
-    };
-    notify("logs");
+    const nextLines = hasHudPicture ? nextHud : state.logsState.hudLines;
+    const nextStatus = patch.hud_status || "";
+    const linesChanged = nextLines !== state.logsState.hudLines && (
+      nextLines.length !== state.logsState.hudLines.length
+      || nextLines.some((line, index) => line !== state.logsState.hudLines[index])
+    );
+    // 进度帧每 0.35s 都带 hud 字段；内容没变时不能 notify，否则 App 会跟着每帧重渲染。
+    if (linesChanged || nextStatus !== state.logsState.hudStatus) {
+      state.logsState = {
+        ...state.logsState,
+        hudLines: nextLines,
+        hudStatus: nextStatus,
+      };
+      notify("logs");
+    }
   }
   notify("progress");
 }
@@ -239,18 +248,9 @@ export function useShutdownNow() {
   return Date.now() / 1000;
 }
 
-export function computeActiveJobProgress(jobs, progressMap) {
-  const running = [];
-  const queued = [];
-  for (const job of jobs) {
-    if (job.status === "running") running.push(job);
-    else if (job.status === "queued") queued.push(job);
-  }
-  const candidates = running.length ? running : queued;
-  if (!candidates.length) return null;
-  candidates.sort((a, b) => Number(b.started_epoch || 0) - Number(a.started_epoch || 0));
-  const job = candidates[0];
-  const live = progressMap.get(job.id) || {};
+/** 单个任务的进度、ETA 与步数推导（进度帧 / 任务字段 -> 展示数据）。 */
+export function computeJobProgress(job, live = {}) {
+  if (!job) return null;
   const percent = Math.max(0, Math.min(100, Number(live.progress ?? job.progress ?? 0) || 0));
   const started = Number(job.started_epoch || 0);
   const elapsed = started > 0 ? Math.max(0, Date.now() / 1000 - started) : 0;
@@ -271,6 +271,25 @@ export function computeActiveJobProgress(jobs, progressMap) {
     totalSteps: effectiveSteps || null,
     completedSteps: effectiveSteps > 0 ? Math.round(effectiveSteps * (percent / 100)) : null,
   };
+}
+
+export function computeActiveJobProgress(jobs, progressMap) {
+  const running = [];
+  const queued = [];
+  for (const job of jobs) {
+    if (job.status === "running") running.push(job);
+    else if (job.status === "queued") queued.push(job);
+  }
+  const candidates = running.length ? running : queued;
+  if (!candidates.length) return null;
+  if (running.length) {
+    candidates.sort((a, b) => Number(b.started_epoch || 0) - Number(a.started_epoch || 0));
+  } else {
+    // 排队任务还没有 started_epoch，按创建时间取队首（FIFO 下一个要跑的）。
+    candidates.sort((a, b) => String(a.created_at || "").localeCompare(String(b.created_at || "")));
+  }
+  const job = candidates[0];
+  return computeJobProgress(job, progressMap.get(job.id) || {});
 }
 
 /** 正在运行/排队任务的进度胶囊数据；无数据时返回 null（B1）。 */

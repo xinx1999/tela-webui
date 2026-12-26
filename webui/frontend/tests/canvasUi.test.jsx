@@ -1105,7 +1105,7 @@ describe("canvas @ mentions and generation snapshot retry", () => {
     }
   });
 
-  it("生成面板 AI 标准化：发送画布上下文，剥离改写过的 @ 引用再应用建议", async () => {
+  it("生成面板 AI 扩写：发送画布上下文，剥离改写过的 @ 引用再应用建议", async () => {
     const fetchMock = vi.fn(async (_url, options = {}) => {
       const body = JSON.parse(options.body || "{}");
       expect(options.method).toBe("POST");
@@ -1132,6 +1132,8 @@ describe("canvas @ mentions and generation snapshot retry", () => {
       const aiButton = panel.querySelector(".canvas-gen-ai-button");
       expect(aiButton).toBeTruthy();
       fireEvent.click(aiButton);
+      fireEvent.click([...panel.querySelectorAll(".canvas-gen-ai-menu-pop button")]
+        .find((button) => button.textContent.includes("结合素材扩写")));
       await waitFor(() => expect(container.querySelector(".canvas-gen-ai-suggestion")).toBeTruthy());
       const suggestion = container.querySelector(".canvas-gen-ai-suggestion pre").textContent;
       expect(suggestion).toContain("@图1");
@@ -1140,6 +1142,168 @@ describe("canvas @ mentions and generation snapshot retry", () => {
         .find((button) => button.textContent === "应用建议");
       fireEvent.click(applyBtn);
       await waitFor(() => expect(prompt.value).toBe(suggestion));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("AI 结果生成后若提示词已变化，会提示旧版本并改为明确的覆盖操作", async () => {
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ prompt: "雨夜咖啡馆，霓虹倒映在积水中，镜头缓慢推进。" }),
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const { container } = await renderCanvasDetail();
+      const panel = openImageGeneration(container);
+      fireEvent.click(panel.querySelector(".canvas-gen-ai-button"));
+      fireEvent.click([...panel.querySelectorAll(".canvas-gen-ai-menu-pop button")]
+        .find((button) => button.textContent.includes("优化当前提示词")));
+      await waitFor(() => expect(container.querySelector(".canvas-gen-ai-suggestion")).toBeTruthy());
+      fireEvent.change(panel.querySelector(".canvas-gen-prompt"), {
+        target: { value: "新的镜头描述，不要覆盖它。" },
+      });
+      await waitFor(() => expect(container.querySelector(".canvas-gen-ai-stale")).toBeTruthy());
+      expect(container.querySelector(".canvas-gen-ai-actions .accent-button").textContent)
+        .toBe("覆盖当前内容");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("提示词为空但连接上游文本时，可根据素材生成并写入提示词", async () => {
+    const textNode = createCanvasNode("text", 40, 60, {
+      id: "canvas-ai-text-node",
+      text: "雨夜霓虹下，女孩撑伞缓缓回头",
+    });
+    const imageNode = createCanvasNode("image", 220, 60, {
+      id: "canvas-ai-image-node",
+      prompt: "",
+    });
+    const project = {
+      ...createCanvasProject("上游文本画布"),
+      id: "canvas-ai-text",
+      nodes: [textNode, imageNode],
+      edges: [{ id: "canvas-ai-edge", from: textNode.id, to: imageNode.id }],
+    };
+    api.mockImplementation(async (url) => {
+      if (url === "/api/canvas/projects") return { projects: [project] };
+      return {};
+    });
+    localStorage.setItem("tela.canvas.lastVisit", project.id);
+    const fetchMock = vi.fn(async (_url, options = {}) => {
+      const body = JSON.parse(options.body || "{}");
+      expect(body.mode).toBe("generate");
+      expect(body.instruction).toContain("雨夜霓虹下，女孩撑伞缓缓回头");
+      expect(body.context.upstream_text).toContain("雨夜霓虹下，女孩撑伞缓缓回头");
+      expect(body.context.target_type).toBe("image");
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          prompt: "雨夜霓虹下，女孩撑伞缓缓回头，镜头近景，雨滴落入积水。",
+        }),
+      };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const view = render(<CanvasPage models={MODELS} jobs={[]} active onReuseJob={() => {}} />);
+      await waitFor(() => expect(view.container.querySelector(".canvas-node-image")).toBeTruthy());
+      const panel = openImageGeneration(view.container);
+      fireEvent.change(panel.querySelector(".canvas-gen-prompt"), {
+        target: { value: "", selectionStart: 0 },
+      });
+      await waitFor(() => expect(panel.querySelector(".canvas-gen-prompt").value).toBe(""));
+      const aiButton = panel.querySelector(".canvas-gen-ai-button");
+      expect(aiButton.disabled).toBe(false);
+      fireEvent.click(aiButton);
+      fireEvent.click([...panel.querySelectorAll(".canvas-gen-ai-menu-pop button")]
+        .find((button) => button.textContent.includes("根据上游文本生成")));
+      await waitFor(() => expect(view.container.querySelector(".canvas-gen-ai-suggestion")).toBeTruthy());
+      expect(view.container.querySelector(".canvas-gen-ai-head").textContent).toContain("根据素材生成");
+      fireEvent.click(view.container.querySelector(".canvas-gen-ai-actions .accent-button"));
+      await waitFor(() => {
+        expect(panel.querySelector(".canvas-gen-prompt").value)
+          .toContain("雨夜霓虹下，女孩撑伞缓缓回头");
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("视频卡片 AI 优化会携带首尾帧角色、视频模式和时长", async () => {
+    const firstImage = createCanvasNode("image", 40, 40, {
+      id: "canvas-ai-first",
+      title: "角色首帧",
+      asset: {
+        kind: "upload",
+        media: "image",
+        name: "first.png",
+        path: "C:/uploads/first.png",
+        url: "/api/uploads/first.png",
+      },
+    });
+    const lastImage = createCanvasNode("image", 40, 180, {
+      id: "canvas-ai-last",
+      title: "动作尾帧",
+      asset: {
+        kind: "upload",
+        media: "image",
+        name: "last.png",
+        path: "C:/uploads/last.png",
+        url: "/api/uploads/last.png",
+      },
+    });
+    const videoNode = createCanvasNode("video", 280, 90, {
+      id: "canvas-ai-video",
+      prompt: "女孩缓缓转身，雨水从伞沿落下。",
+    });
+    videoNode.options = { ...videoNode.options, aspect: "9:16", seconds: 6, gen_mode: "" };
+    const project = {
+      ...createCanvasProject("视频上下文画布"),
+      id: "canvas-ai-video-project",
+      nodes: [firstImage, lastImage, videoNode],
+      edges: [
+        { id: "canvas-ai-first-edge", from: firstImage.id, to: videoNode.id },
+        { id: "canvas-ai-last-edge", from: lastImage.id, to: videoNode.id },
+      ],
+    };
+    api.mockImplementation(async (url) => {
+      if (url === "/api/canvas/projects") return { projects: [project] };
+      return {};
+    });
+    localStorage.setItem("tela.canvas.lastVisit", project.id);
+    const fetchMock = vi.fn(async () => {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ prompt: "镜头缓慢推近，女孩缓缓转身，雨声清晰。" }),
+      };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const view = render(<CanvasPage models={MODELS} jobs={[]} active onReuseJob={() => {}} />);
+      await waitFor(() => expect(view.container.querySelector(".canvas-node-video")).toBeTruthy());
+      fireEvent.click(view.container.querySelector(".canvas-node-video .canvas-node-btn"));
+      const panel = view.container.querySelector(".canvas-gen-panel");
+      fireEvent.click(panel.querySelector(".canvas-gen-ai-button"));
+      fireEvent.click([...panel.querySelectorAll(".canvas-gen-ai-menu-pop button")]
+        .find((button) => button.textContent.includes("补镜头运动与环境声")));
+      await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+      const body = JSON.parse(fetchMock.mock.calls[0][1]?.body || "{}");
+      expect(body.mode).toBe("optimize");
+      expect(body.prompt).toContain("女孩缓缓转身");
+      expect(body.instruction).toContain("镜头运动");
+      expect(body.context.target_type).toBe("video");
+      expect(body.context.video_mode).toBe("fl2va");
+      expect(body.context.seconds).toBe(6);
+      expect(body.context.image_roles).toEqual([
+        { role: "首帧", name: "角色首帧" },
+        { role: "尾帧", name: "动作尾帧" },
+      ]);
+      await waitFor(() => expect(view.container.querySelector(".canvas-gen-ai-suggestion")).toBeTruthy());
+      expect(view.container.querySelector(".canvas-gen-ai-head").textContent).toContain("补全镜头运动");
     } finally {
       vi.unstubAllGlobals();
     }

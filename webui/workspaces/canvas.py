@@ -16,6 +16,7 @@ from webui.base.core import (
     utc_now,
     write_json_atomic,
 )
+from webui.workspaces.revision import next_record_revision, with_record_revision
 
 CANVAS_NODE_TYPES = {"text", "image", "video", "group"}
 CANVAS_ASPECTS = {"9:16", "16:9", "1:1", "4:3", "3:4", "3:2", "2:3", "21:9"}
@@ -341,7 +342,7 @@ class CanvasProjectStore:
             for path in self.directory.glob("*.json"):
                 value = read_json(path, None)
                 if isinstance(value, dict) and value.get("id"):
-                    projects.append(value)
+                    projects.append(with_record_revision(value))
             projects.sort(key=lambda item: item.get("updated_at") or "", reverse=True)
             return projects
 
@@ -350,10 +351,11 @@ class CanvasProjectStore:
         value = read_json(path, None)
         if not isinstance(value, dict):
             raise ApiError("画布项目不存在。", 404)
-        return value
+        return with_record_revision(value)
 
     def create(self, payload: dict[str, Any]) -> dict[str, Any]:
         project = normalize_canvas_project(payload)
+        project = with_record_revision({**project, "rev": 1})
         with self.lock:
             write_json_atomic(self._path(project["id"]), project)
             self.revision += 1
@@ -362,8 +364,10 @@ class CanvasProjectStore:
     def update(self, project_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         with self.lock:
             existing = self.get(project_id)
+            revision = next_record_revision(existing, payload)
             merged = {**existing, **payload, "id": project_id, "created_at": existing.get("created_at")}
             project = normalize_canvas_project(merged, project_id)
+            project["rev"] = revision
             write_json_atomic(self._path(project_id), project)
             self.revision += 1
         return project

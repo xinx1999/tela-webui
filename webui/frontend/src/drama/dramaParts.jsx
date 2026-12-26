@@ -441,8 +441,20 @@ export function projectWatchers(project) {
 export function ScriptPanel({
   script, onChangeScript, onSplit, onAiSplit, aiSplitting, splitCount, onChangeSplitCount, onRenderAll, busy, locked = false, canRender = true,
   onPreviewKeyframes, keyframing, stateCarry, onChangeStateCarry,
+  aiPreview, onApplyAiSplit, onReplaceAiSplit, onCancelAiSplit, characters = [], scenes = [],
 }) {
   const splitCountId = useId();
+  const previewShots = Array.isArray(aiPreview?.shots) ? aiPreview.shots : [];
+  const characterNames = new Map(
+    (Array.isArray(characters) ? characters : []).map((item) => [item.id, item.name])
+  );
+  const sceneNames = new Map(
+    (Array.isArray(scenes) ? scenes : []).map((item) => [item.id, item.name])
+  );
+  const previewSeconds = previewShots.reduce(
+    (sum, shot) => sum + dramaShotSeconds(shot),
+    0,
+  );
   return (
     <section>
       <header className="drama-section-head">
@@ -500,8 +512,78 @@ export function ScriptPanel({
         />
       </div>
       <p className="drama-script-hint">
-        已写入 {script.length} 字。拆分后会追加到分镜台末尾，不会覆盖已有镜头；可随时回到「分镜」页调整顺序与承接。
+        已写入 {script.length} 字。手动拆分和确认后的 AI 拆解都会追加到分镜台末尾；AI 结果会先展示预览，不会直接改动现有镜头。
       </p>
+      {previewShots.length ? (
+        <section className="drama-ai-split-preview" aria-label="AI 分镜拆解预览">
+          <header>
+            <div>
+              <span className="eyebrow">AI STORYBOARD PREVIEW</span>
+              <strong>AI 拆解预览 · {previewShots.length} 镜</strong>
+              <p>
+                约 {previewSeconds.toFixed(1)} 秒，确认前不会修改现有分镜。
+                {aiPreview?.model ? ` 模型：${aiPreview.model}` : ""}
+              </p>
+            </div>
+            <button
+              type="button"
+              className="icon-button"
+              onClick={() => onCancelAiSplit?.()}
+              disabled={locked || busy}
+              aria-label="放弃 AI 拆解预览"
+            >
+              ×
+            </button>
+          </header>
+          <ol className="drama-ai-split-list">
+            {previewShots.map((shot, index) => (
+              <li key={shot.id || index}>
+                <div className="drama-ai-split-index">{String(index + 1).padStart(2, "0")}</div>
+                <div className="drama-ai-split-copy">
+                  <p>{shot.prompt}</p>
+                  <div>
+                    <span>{dramaShotSeconds(shot).toFixed(1)} 秒</span>
+                    {(shot.character_ids || []).map((characterId) => (
+                      characterNames.get(characterId) ? (
+                        <span key={characterId}>{characterNames.get(characterId)}</span>
+                      ) : null
+                    ))}
+                    {sceneNames.get(shot.scene_id) ? <span>{sceneNames.get(shot.scene_id)}</span> : null}
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ol>
+          <footer>
+            <button
+              type="button"
+              className="mini-button"
+              onClick={() => onCancelAiSplit?.()}
+              disabled={locked || busy}
+            >
+              放弃预览
+            </button>
+            {onReplaceAiSplit ? (
+              <button
+                type="button"
+                className="mini-button danger-text"
+                onClick={() => onReplaceAiSplit?.()}
+                disabled={locked || busy}
+              >
+                替换现有分镜
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="button model-path-button"
+              onClick={() => onApplyAiSplit?.()}
+              disabled={locked || busy}
+            >
+              确认追加到分镜
+            </button>
+          </footer>
+        </section>
+      ) : null}
       <div className="drama-state-carry">
         <label className="drama-wide-field" htmlFor="drama-state-carry-input">
           <span>剧情状态承接（全剧共享，自动注入每集每镜）</span>
@@ -518,6 +600,287 @@ export function ScriptPanel({
         <p className="drama-script-hint">填写跨集要延续的状态（伤势、服装、时间、关系进展），所有分镜和续写会自动带上，避免剧情凭空跳跃。</p>
       </div>
     </section>
+  );
+}
+
+export function AiDramaDraftDialog({
+  open, onClose, onGenerate, onCreate, validateTitle,
+}) {
+  const [idea, setIdea] = useState("");
+  const [shotCount, setShotCount] = useState(6);
+  const [style, setStyle] = useState("");
+  const [draft, setDraft] = useState(null);
+  const [model, setModel] = useState("");
+  const [title, setTitle] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [error, setError] = useState("");
+  const ideaId = useId();
+  const styleId = useId();
+  const countId = useId();
+  const titleId = useId();
+  const ideaRef = useRef(null);
+  const working = busy || creating;
+  const trapRef = useFocusTrap(open, () => {
+    if (!working) onClose?.();
+  });
+
+  useEffect(() => {
+    if (!open) return undefined;
+    setIdea("");
+    setShotCount(6);
+    setStyle("");
+    setDraft(null);
+    setModel("");
+    setTitle("");
+    setBusy(false);
+    setCreating(false);
+    setError("");
+    const timer = window.setTimeout(() => ideaRef.current?.focus(), 40);
+    return () => window.clearTimeout(timer);
+  }, [open]);
+
+  if (!open) return null;
+
+  const cleanTitle = String(title || "").trim();
+  const titleError = !cleanTitle
+    ? "请输入短剧名称。"
+    : (cleanTitle.length > 60
+      ? "名称请控制在 60 字以内。"
+      : String(typeof validateTitle === "function" ? validateTitle(cleanTitle) || "" : ""));
+
+  const generateDraft = async () => {
+    const cleanIdea = String(idea || "").trim();
+    if (!cleanIdea || working) {
+      if (!cleanIdea) setError("请先写一句故事创意。");
+      return;
+    }
+    setBusy(true);
+    setDraft(null);
+    setError("");
+    try {
+      const result = await onGenerate({
+        idea: cleanIdea,
+        shot_count: Number(shotCount) || 6,
+        style: String(style || "").trim(),
+      });
+      const nextDraft = result?.draft;
+      if (!nextDraft || !Array.isArray(nextDraft.shots) || !nextDraft.shots.length) {
+        throw new Error("AI 没有返回可用的短剧草稿，请重试。");
+      }
+      setDraft(nextDraft);
+      setTitle(String(nextDraft.title || "").slice(0, 60));
+      setModel(String(result.model || ""));
+    } catch (generateError) {
+      setError(generateError?.message || "AI 起稿失败，请重试。");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const createDraft = async () => {
+    if (!draft || titleError || working) return;
+    setCreating(true);
+    setError("");
+    try {
+      await onCreate({ title: cleanTitle, draft });
+    } catch (createError) {
+      setError(createError?.message || "创建短剧失败，请重试。");
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const characters = Array.isArray(draft?.characters) ? draft.characters : [];
+  const scenes = Array.isArray(draft?.scenes) ? draft.scenes : [];
+  const shots = Array.isArray(draft?.shots) ? draft.shots : [];
+  const characterNames = new Map(characters.map((item) => [item.id, item.name]));
+  const sceneNames = new Map(scenes.map((item) => [item.id, item.name]));
+  const totalSeconds = shots.reduce(
+    (sum, shot) => sum + dramaShotSeconds(shot),
+    0,
+  );
+
+  return (
+    <div
+      className="modal-backdrop drama-prompt-backdrop"
+      data-overlay
+      role="presentation"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget && !working) onClose?.();
+      }}
+    >
+      <section
+        ref={trapRef}
+        className="modal-card drama-prompt-card drama-ai-draft-card"
+        role="dialog"
+        aria-modal="true"
+        aria-label="AI 帮我起稿"
+        tabIndex={-1}
+        onMouseDown={(event) => event.stopPropagation()}
+      >
+        <header className="modal-header">
+          <div>
+            <span className="eyebrow">DRAMA STUDIO · AI DRAFT</span>
+            <h2>AI 帮我起稿</h2>
+            <p>先得到一份可编辑的人物、场景和分镜草稿；确认后才会创建项目。</p>
+          </div>
+          <button type="button" className="icon-button" onClick={() => onClose?.()} disabled={working} aria-label="关闭">
+            ×
+          </button>
+        </header>
+
+        {!draft ? (
+          <form
+            className="drama-prompt-body drama-ai-draft-form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              generateDraft();
+            }}
+          >
+            <div className="drama-prompt-lead">
+              <span className="drama-prompt-mark" aria-hidden="true">✦</span>
+              <span>只需写故事想法，不需要写模型提示词。角色名和场景会由 AI 统一整理。</span>
+            </div>
+            <label className="form-field drama-ai-text-field" htmlFor={ideaId}>
+              <span>故事创意</span>
+              <textarea
+                id={ideaId}
+                ref={ideaRef}
+                data-autofocus="true"
+                rows="6"
+                maxLength={2000}
+                value={idea}
+                disabled={working}
+                placeholder="例如：一名被停职的刑警在雨夜收到自己声音打来的电话，对方预告下一场命案……"
+                onChange={(event) => setIdea(event.target.value)}
+              />
+            </label>
+            <div className="drama-ai-draft-options">
+              <label htmlFor={countId}>
+                <span>目标镜头数</span>
+                <Select
+                  id={countId}
+                  size="sm"
+                  value={String(shotCount)}
+                  disabled={working}
+                  onChange={(event) => setShotCount(Number(event.target.value) || 6)}
+                >
+                  {[4, 6, 8, 10, 12].map((value) => (
+                    <option key={value} value={value}>{value} 镜</option>
+                  ))}
+                </Select>
+              </label>
+              <label htmlFor={styleId}>
+                <span>偏好风格（可选）</span>
+                <input
+                  id={styleId}
+                  value={style}
+                  maxLength={600}
+                  disabled={working}
+                  placeholder="例如：冷色雨夜、写实电影感"
+                  onChange={(event) => setStyle(event.target.value)}
+                />
+              </label>
+            </div>
+            <p className="drama-script-hint">AI 只负责起稿，不会直接生成视频，也不会改动已有短剧。</p>
+            {error ? <div className="drama-ai-draft-error" role="alert">{error}</div> : null}
+          </form>
+        ) : (
+          <div className="drama-prompt-body drama-ai-draft-result">
+            <div className="drama-ai-draft-summary">
+              <div>
+                <span className="eyebrow">PREVIEW</span>
+                <strong>{draft.logline || "已生成短剧草稿"}</strong>
+              </div>
+              <div className="drama-ai-draft-stats">
+                <span>{characters.length} 个角色</span>
+                <span>{scenes.length} 个场景</span>
+                <span>{shots.length} 个镜头</span>
+                <span>约 {totalSeconds.toFixed(1)} 秒</span>
+              </div>
+            </div>
+
+            <label className="form-field drama-ai-text-field" htmlFor={titleId}>
+              <span>短剧名称</span>
+              <input
+                id={titleId}
+                value={title}
+                maxLength={60}
+                disabled={working}
+                aria-invalid={Boolean(titleError)}
+                onChange={(event) => setTitle(event.target.value)}
+              />
+            </label>
+            {titleError ? <small className="drama-prompt-error">{titleError}</small> : null}
+
+            {characters.length || scenes.length ? (
+              <div className="drama-ai-draft-assets">
+                {characters.length ? (
+                  <div>
+                    <span>角色</span>
+                    <p>{characters.map((item) => item.name).join("、")}</p>
+                  </div>
+                ) : null}
+                {scenes.length ? (
+                  <div>
+                    <span>场景</span>
+                    <p>{scenes.map((item) => item.name).join("、")}</p>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+
+            <div className="drama-ai-draft-shot-list" aria-label="AI 分镜预览">
+              {shots.map((shot, index) => (
+                <article key={shot.id || index} className="drama-ai-draft-shot">
+                  <header>
+                    <strong>镜头 {index + 1}</strong>
+                    <span>{dramaShotSeconds(shot).toFixed(1)} 秒</span>
+                  </header>
+                  <p>{shot.prompt}</p>
+                  <div>
+                    {(shot.character_ids || []).map((characterId) => (
+                      characterNames.get(characterId) ? (
+                        <span key={characterId}>{characterNames.get(characterId)}</span>
+                      ) : null
+                    ))}
+                    {sceneNames.get(shot.scene_id) ? <span>{sceneNames.get(shot.scene_id)}</span> : null}
+                  </div>
+                </article>
+              ))}
+            </div>
+            {model ? <p className="drama-ai-draft-model">生成模型：{model}</p> : null}
+            {error ? <div className="drama-ai-draft-error" role="alert">{error}</div> : null}
+          </div>
+        )}
+
+        <footer className="modal-actions">
+          {!draft ? (
+            <>
+              <button type="button" className="button secondary-button" onClick={() => onClose?.()} disabled={working}>
+                取消
+              </button>
+              <button type="button" className="button model-path-button" onClick={generateDraft} disabled={working || !idea.trim()}>
+                {busy ? "AI 正在起稿…" : "生成短剧草稿"}
+              </button>
+            </>
+          ) : (
+            <>
+              <button type="button" className="button secondary-button" onClick={() => setDraft(null)} disabled={working}>
+                返回修改
+              </button>
+              <button type="button" className="button secondary-button" onClick={generateDraft} disabled={working}>
+                {busy ? "重新生成中…" : "重新生成"}
+              </button>
+              <button type="button" className="button model-path-button" onClick={createDraft} disabled={working || Boolean(titleError)}>
+                {creating ? "正在创建…" : "创建并查看分镜"}
+              </button>
+            </>
+          )}
+        </footer>
+      </section>
+    </div>
   );
 }
 
@@ -736,7 +1099,7 @@ export function SeriesCard({ series, onOpen, onDelete }) {
   );
 }
 
-export function DramaSeriesHome({ series, onCreate, onOpen, onDelete, onRefresh, refreshing }) {
+export function DramaSeriesHome({ series, onCreate, onAiCreate, onOpen, onDelete, onRefresh, refreshing }) {
   const [statusFilter, setStatusFilter] = useState("all");
   const totalEpisodes = series.reduce((sum, item) => sum + item.episodes.length, 0);
   const stageCounts = series.reduce((acc, item) => {
@@ -757,6 +1120,11 @@ export function DramaSeriesHome({ series, onCreate, onOpen, onDelete, onRefresh,
           <p>{series.length} 部短剧 · {totalEpisodes} 集 · 点击剧集查看分集</p>
         </div>
         <div className="drama-list-actions">
+          {onAiCreate ? (
+            <button type="button" className="button secondary-button drama-ai-entry" onClick={onAiCreate}>
+              ✦ AI 帮我起稿
+            </button>
+          ) : null}
           <button type="button" className="button model-path-button" onClick={onCreate}>＋ 新建短剧</button>
           <button type="button" className="button secondary-button" onClick={onRefresh} disabled={refreshing}>刷新</button>
         </div>
@@ -805,8 +1173,15 @@ export function DramaSeriesHome({ series, onCreate, onOpen, onDelete, onRefresh,
       ) : (
         <div className="drama-empty-state drama-list-empty">
           <strong>还没有短剧</strong>
-          <span>新建一部短剧，再从分集页添加第一集。</span>
-          <button type="button" className="button model-path-button" onClick={onCreate}>＋ 新建短剧</button>
+          <span>让 AI 从一句创意搭出人物、场景和分镜草稿，也可以从空白项目开始。</span>
+          <div className="drama-empty-actions">
+            {onAiCreate ? (
+              <button type="button" className="button model-path-button" onClick={onAiCreate}>
+                ✦ AI 帮我起稿
+              </button>
+            ) : null}
+            <button type="button" className="button secondary-button" onClick={onCreate}>＋ 新建空白短剧</button>
+          </div>
         </div>
       )}
     </>
