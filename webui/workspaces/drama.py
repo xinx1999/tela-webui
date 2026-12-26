@@ -72,7 +72,7 @@ def _drama_shot(raw: Any, index: int) -> dict[str, Any] | None:
         "id": _drama_id(raw.get("id"), f"shot-{index + 1}"),
         "prompt": prompt,
         "seconds": round(seconds, 2),
-        "chain": bool(raw.get("chain", index > 0)),
+        "chain": index > 0 and bool(raw.get("chain", True)),
         "character_ids": cleaned_ids,
         "scene_id": _drama_text(raw.get("scene_id"), 80),
         "negative_prompt": _drama_text(raw.get("negative_prompt"), 4000),
@@ -286,6 +286,18 @@ def _normalize_drama_project(payload: dict[str, Any], project_id: str = "") -> d
                 (payload.get("render_job_ids") if isinstance(payload.get("render_job_ids"), dict) else {}).items()
             )[:128]
             if _drama_text(key, 120) and _drama_text(value, 120)
+        },
+        # 入队时的镜头指纹：任务期间若镜头被改动，完成结果不会被误判为可复用。
+        "render_fingerprints": {
+            _drama_text(key, 120): _drama_text(value, 200)
+            for key, value in list(
+                (
+                    payload.get("render_fingerprints")
+                    if isinstance(payload.get("render_fingerprints"), dict)
+                    else {}
+                ).items()
+            )[:128]
+            if _drama_text(key, 120) and _drama_text(value, 200)
         },
         # 逐镜渲染队列：按分镜顺序保存仍需生成的镜头 id，完成后清空。
         "render_queue": [

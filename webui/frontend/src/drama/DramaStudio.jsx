@@ -25,8 +25,14 @@ import {
   createShot,
   dramaAssetReadiness,
   dramaJobLabel,
-  planDramaJobBatch,
+  dramaShotSeconds,
+  dramaStoryboardBusy,
+  dramaStoryboardInputChanged,
+  invalidateDramaFilm,
+  markStaleDramaShots,
   planDramaRender,
+  prepareDramaJobBatch,
+  prepareDramaMissingShotRetry,
   projectFromExample,
   projectFromJob,
   quickVideoModel,
@@ -63,6 +69,7 @@ export function DramaStudio({
   settings = {},
   promptLanguage = "zh",
   initialImport = null,
+  initialTarget = null,
   onImportHandled,
   onOpenJob,
 }) {
@@ -99,6 +106,7 @@ export function DramaStudio({
   const assembleResumeRef = useRef("");
   const queueResumeRef = useRef("");
   const processedImportRef = useRef("");
+  const processedTargetRef = useRef("");
   const dirtyRef = useRef(false);
   const pageRef = useRef(null);
   const scrollMemoryRef = useRef({});
@@ -192,18 +200,53 @@ export function DramaStudio({
 
   const setCurrentProject = useCallback((next, { markDirty = true } = {}) => {
     if (!next) return;
-    projectRef.current = next;
-    setProject(next);
+    const previous = projectRef.current;
+    let resolved = next;
+    const hasFilmState = Boolean(
+      previous?.render_output_url
+      || previous?.render_job_id
+      || previous?.render_status
+      || (previous?.render_queue || []).length
+      || Object.keys(previous?.render_job_ids || {}).length
+      || Object.keys(previous?.render_fingerprints || {}).length
+    );
+    const hasRenderedAssets = hasFilmState
+      || (previous?.shots || []).some((shot) => Boolean(shot.output_url));
+    if (
+      markDirty
+      && previous?.id === resolved.id
+      && hasRenderedAssets
+      && !dramaStoryboardBusy(previous)
+      && dramaStoryboardInputChanged(previous, resolved)
+    ) {
+      resolved = markStaleDramaShots(resolved);
+      if (hasFilmState) resolved = invalidateDramaFilm(resolved);
+    }
+    projectRef.current = resolved;
+    setProject(resolved);
     setProjects((previous) => {
-      const found = previous.some((item) => item.id === next.id);
-      if (!found) return [next, ...previous];
-      return previous.map((item) => (item.id === next.id ? next : item));
+      const found = previous.some((item) => item.id === resolved.id);
+      if (!found) return [resolved, ...previous];
+      return previous.map((item) => (item.id === resolved.id ? resolved : item));
     });
     if (markDirty) {
       revisionRef.current += 1;
       setDirty(true);
     }
   }, []);
+
+  const commitDramaSnapshot = useCallback((next, options = {}) => {
+    if (!next) return;
+    if (projectRef.current?.id === next.id) {
+      setCurrentProject(next, options);
+      return;
+    }
+    setProjects((previous) => (
+      previous.some((item) => item.id === next.id)
+        ? previous.map((item) => (item.id === next.id ? next : item))
+        : [next, ...previous]
+    ));
+  }, [setCurrentProject]);
 
   const shotSelection = useDramaShotSelection({
     project, projectRef, setCurrentProject, setConfirmDialog, projectResetKey,
@@ -432,32 +475,49 @@ export function DramaStudio({
   }, [project?.id, runPreflight]);
 
   const updateScript = useCallback((script) => {
-    setCurrentProject({ ...projectRef.current, script });
+    const current = projectRef.current;
+    if (!current || dramaStoryboardBusy(current)) return;
+    setCurrentProject({ ...current, script });
   }, [setCurrentProject]);
 
   const updateStateCarry = useCallback((state_carry) => {
-    setCurrentProject({ ...projectRef.current, state_carry });
+    const current = projectRef.current;
+    if (!current || dramaStoryboardBusy(current)) return;
+    setCurrentProject(invalidateDramaFilm({ ...current, state_carry }));
   }, [setCurrentProject]);
 
   const splitScript = useCallback((count) => {
     const current = projectRef.current;
     if (!current) return;
+    if (dramaStoryboardBusy(current)) {
+      toast("分镜正在生成，请等待当前任务结束后再拆解剧本。", "warning", 4600);
+      return;
+    }
     const nextShots = splitScriptToShots(current.script, count);
     if (!nextShots.length) {
       toast("剧本还没有可拆分的内容。", "warning", 3600);
       return;
     }
-    setCurrentProject({
+    const appended = nextShots.map((shot, index) => (
+      index === 0 && current.shots.length ? { ...shot, chain: true } : shot
+    ));
+    setCurrentProject(invalidateDramaFilm({
       ...current,
-      shots: recomputeShotChain([...current.shots, ...nextShots]),
-    });
+      shots: recomputeShotChain([...current.shots, ...appended]),
+    }));
+    setShotFilter("all");
+    pendingShotJumpRef.current = current.shots.length + 1;
     setActiveTab("shots");
     toast(`已从剧本拆分 ${nextShots.length} 个镜头。`, "success", 4200);
-  }, [setCurrentProject]);
+  }, [pendingShotJumpRef, setCurrentProject, setShotFilter]);
 
   const aiSplitScript = useCallback(async () => {
     const current = projectRef.current;
     if (!current || !String(current.script || "").trim() || aiSplitting) return;
+    if (dramaStoryboardBusy(current)) {
+      toast("分镜正在生成，请等待当前任务结束后再拆解剧本。", "warning", 4600);
+      return;
+    }
     setAiSplitting(true);
     try {
       const payload = await postJson("/api/drama/ai-storyboard", {
@@ -475,14 +535,25 @@ export function DramaStudio({
       const nextShots = rawShots.map((raw, index) => ({
         ...createShot(index > 0 ? { seconds: raw.seconds } : null),
         prompt: String(raw.prompt || "").slice(0, 4000),
-        seconds: Math.max(0.2, Number(raw.seconds) || 5),
+        seconds: dramaShotSeconds({ seconds: raw.seconds }),
         character_ids: Array.isArray(raw.character_ids) ? raw.character_ids : [],
         scene_id: String(raw.scene_id || ""),
       }));
-      setCurrentProject({
-        ...current,
-        shots: recomputeShotChain([...current.shots, ...nextShots]),
-      });
+      const latest = projectRef.current;
+      if (!latest || latest.id !== current.id) return;
+      if (dramaStoryboardBusy(latest)) {
+        toast("AI 拆解完成时项目已有新任务在生成，结果未写入，请稍后重试。", "warning", 5600);
+        return;
+      }
+      const appended = nextShots.map((shot, index) => (
+        index === 0 && latest.shots.length ? { ...shot, chain: true } : shot
+      ));
+      setCurrentProject(invalidateDramaFilm({
+        ...latest,
+        shots: recomputeShotChain([...latest.shots, ...appended]),
+      }));
+      setShotFilter("all");
+      pendingShotJumpRef.current = latest.shots.length + 1;
       setActiveTab("shots");
       toast(`AI 已拆解 ${nextShots.length} 个镜头（模型 ${payload.model || ""}）。`, "success", 4600);
     } catch (error) {
@@ -490,25 +561,48 @@ export function DramaStudio({
     } finally {
       setAiSplitting(false);
     }
-  }, [aiSplitting, setCurrentProject, splitCount]);
+  }, [aiSplitting, pendingShotJumpRef, setCurrentProject, setShotFilter, splitCount]);
 
   const previewKeyframes = useCallback(async () => {
     const current = projectRef.current;
     if (!current || keyframing) return;
+    if (dramaStoryboardBusy(current)) {
+      toast("分镜正在生成，请等待当前任务结束后再试拍关键帧。", "warning", 4600);
+      return;
+    }
     const shots = (current.shots || []).filter((shot) => String(shot.prompt || "").trim());
     if (!shots.length) {
       toast("请先拆分或填写分镜提示词。", "warning", 4200);
       return;
     }
+    let payloads;
+    try {
+      payloads = shots.map((shot) => ({
+        shot,
+        payload: buildKeyframePayload(current, shot, models),
+      }));
+    } catch (error) {
+      toast(error.message, "error", 7200);
+      return;
+    }
     setKeyframing(true);
+    const submitted = [];
     try {
       const watchItems = [];
       let updatedShots = [...current.shots];
-      for (const shot of shots) {
-        const payload = buildKeyframePayload(current, shot, models);
+      for (const { shot, payload } of payloads) {
         const job = await postJson("/api/jobs", payload);
+        submitted.push(job.id);
         updatedShots = updatedShots.map((item) => (
-          item.id === shot.id ? { ...item, keyframe_status: "generating", keyframe_job_id: job.id } : item
+          item.id === shot.id
+            ? {
+                ...item,
+                keyframe_url: "",
+                keyframe_path: "",
+                keyframe_status: "generating",
+                keyframe_job_id: job.id,
+              }
+            : item
         ));
         watchItems.push({
           key: `${job.id}:keyframe:${shot.id}`,
@@ -519,16 +613,19 @@ export function DramaStudio({
         });
       }
       const next = { ...current, shots: updatedShots };
-      setCurrentProject(next);
+      commitDramaSnapshot(next);
       addWatchers(watchItems);
       await persistNow(next, { quiet: true });
       toast(`${watchItems.length} 个关键帧已加入生成队列，完成后会在分镜卡片显示。`, "success", 4600);
     } catch (error) {
+      await Promise.all(submitted.map((jobId) => (
+        postJson(`/api/jobs/${encodeURIComponent(jobId)}/cancel`, {}).catch(() => null)
+      )));
       toast(error.message, "error", 7200);
     } finally {
       setKeyframing(false);
     }
-  }, [addWatchers, keyframing, models, persistNow, setCurrentProject]);
+  }, [addWatchers, commitDramaSnapshot, keyframing, models, persistNow]);
 
   const updateSplitCount = useCallback((count) => {
     setSplitCount(Math.max(1, Math.min(12, Math.round(count) || 1)));
@@ -746,6 +843,15 @@ export function DramaStudio({
     }
   }, [dirty, persistNow, setWatchers, view]);
 
+  useEffect(() => {
+    const projectId = String(initialTarget?.projectId || "").trim();
+    if (!projectId) return;
+    const token = String(initialTarget?.token || projectId);
+    if (processedTargetRef.current === token) return;
+    processedTargetRef.current = token;
+    switchProject(projectId);
+  }, [initialTarget, switchProject]);
+
   const backToEpisodes = useCallback(async () => {
     if (dirty && projectRef.current) {
       await persistNow(projectRef.current, { quiet: false });
@@ -766,7 +872,7 @@ export function DramaStudio({
     setConfirmDialog({
       title: "删除分集",
       message: `确定要删除「${target.title}」吗？`,
-      detail: "这一集的角色、场景、分镜和续写记录会一并删除，此操作不可恢复。",
+      detail: "这一集的角色、场景、分镜、续写记录及关联文件（分镜片段、成片、上传素材等）会一并删除，此操作不可恢复。",
       confirmLabel: "确认删除",
       cancelLabel: "取消",
       tone: "danger",
@@ -958,13 +1064,28 @@ export function DramaStudio({
 
   const updateShot = useCallback((id, patch) => {
     const current = projectRef.current;
-    if (!current) return;
-    setCurrentProject({
+    if (!current || dramaStoryboardBusy(current)) return;
+    const clearKeyframe = ["prompt", "character_ids", "scene_id", "seed"].some((key) => (
+      Object.prototype.hasOwnProperty.call(patch, key)
+    ));
+    setCurrentProject(invalidateDramaFilm({
       ...current,
       shots: current.shots.map((shot) => (
-        shot.id === id ? { ...shot, ...patch, status: "draft" } : shot
+        shot.id === id
+          ? {
+              ...shot,
+              ...patch,
+              status: "draft",
+              ...(clearKeyframe ? {
+                keyframe_url: "",
+                keyframe_path: "",
+                keyframe_job_id: "",
+                keyframe_status: "",
+              } : {}),
+            }
+          : shot
       )),
-    });
+    }));
   }, [setCurrentProject]);
 
   // 只读写本镜手写 prompt，绝不把 composeShotPrompt 拼装后的完整提示词回传，
@@ -1007,22 +1128,25 @@ export function DramaStudio({
 
   const moveShot = useCallback((id, direction) => {
     const current = projectRef.current;
-    if (!current) return;
+    if (!current || dramaStoryboardBusy(current)) return;
     const index = current.shots.findIndex((shot) => shot.id === id);
     const destination = index + direction;
     if (index < 0 || destination < 0 || destination >= current.shots.length) return;
     const shots = [...current.shots];
     [shots[index], shots[destination]] = [shots[destination], shots[index]];
-    setCurrentProject({ ...current, shots });
+    setCurrentProject(invalidateDramaFilm({
+      ...current,
+      shots: recomputeShotChain(shots),
+    }));
   }, [setCurrentProject]);
 
   const deleteShot = useCallback((id) => {
     const current = projectRef.current;
-    if (!current) return;
-    setCurrentProject({
+    if (!current || dramaStoryboardBusy(current)) return;
+    setCurrentProject(invalidateDramaFilm({
       ...current,
-      shots: current.shots.filter((shot) => shot.id !== id),
-    });
+      shots: recomputeShotChain(current.shots.filter((shot) => shot.id !== id)),
+    }));
   }, [setCurrentProject]);
 
   /**
@@ -1038,24 +1162,33 @@ export function DramaStudio({
     const queue = Array.isArray(current.render_queue) ? current.render_queue : [];
     // 队列清空后拼成整集；整集 URL 只写项目级字段，不覆盖任何单镜片段。
     if (!queue.length) {
+      const plan = planDramaRender(current);
+      if (plan.pending.length) {
+        const stopped = {
+          ...current,
+          render_status: "draft",
+          render_queue: [],
+          render_job_ids: {},
+          render_fingerprints: {},
+        };
+        commitDramaSnapshot(stopped, { markDirty: false });
+        await persistNow(stopped, { quiet: true });
+        toast("生成期间分镜或项目设定有改动，已跳过旧成片拼接；请重新生成。", "warning", 7200);
+        return;
+      }
       assembleResumeRef.current = `${current.id}:assembling`;
       let finished = { ...current, render_status: "assembling", render_queue: [] };
-      setCurrentProject(finished, { markDirty: false });
-      await persistNow(finished, { quiet: true });
+      commitDramaSnapshot(finished, { markDirty: false });
       try {
+        await persistNow(finished, { quiet: true });
         const result = await postJson(
           `/api/drama/projects/${encodeURIComponent(current.id)}/assemble`,
           {}
         );
         if (result.status === "missing" && Array.isArray(result.missing) && result.missing.length) {
           // 成片文件被清理或 adopt 产物丢失：只把缺失镜头重新入队，不重跑已存在的片段。
-          const retry = {
-            ...finished,
-            render_output_url: "",
-            render_status: "queued",
-            render_queue: result.missing,
-          };
-          setCurrentProject(retry, { markDirty: false });
+          const retry = prepareDramaMissingShotRetry(finished, result.missing);
+          commitDramaSnapshot(retry, { markDirty: false });
           await persistNow(retry, { quiet: true });
           toast(result.detail || "部分镜头成片缺失，正在自动补齐。", "warning", 6200);
           await continueDramaQueue(retry);
@@ -1064,15 +1197,23 @@ export function DramaStudio({
         finished = {
           ...finished,
           render_output_url: result.url || "",
+          render_job_id: "",
           render_status: "completed",
           render_queue: [],
+          render_job_ids: {},
+          render_fingerprints: {},
         };
         toast("短剧成片已生成，可在项目成片处预览和下载。", "success", 5200);
       } catch (error) {
-        finished = { ...finished, render_status: "failed", render_queue: [] };
+        finished = {
+          ...finished,
+          render_status: "failed",
+          render_queue: [],
+          render_fingerprints: {},
+        };
         toast(`成片拼接失败：${error.message}`, "error", 7200);
       }
-      setCurrentProject(finished, { markDirty: false });
+      commitDramaSnapshot(finished, { markDirty: false });
       await persistNow(finished, { quiet: true });
       return;
     }
@@ -1085,7 +1226,7 @@ export function DramaStudio({
     const shot = index >= 0 ? current.shots[index] : null;
     if (!shot) {
       const skipped = { ...current, render_queue: queue.slice(1) };
-      setCurrentProject(skipped, { markDirty: false });
+      commitDramaSnapshot(skipped, { markDirty: false });
       await persistNow(skipped, { quiet: true });
       await continueDramaQueue(skipped);
       return;
@@ -1103,27 +1244,52 @@ export function DramaStudio({
       shotTotal: current.shots.length,
       firstFrameFromJob,
     });
-    const job = await postJson("/api/jobs", payload);
+    const expectedFingerprint = planDramaRender(current).entries[index]?.fingerprint || "";
+    let job;
+    try {
+      job = await postJson("/api/jobs", payload);
+    } catch (error) {
+      await Promise.all(Object.values(jobMap).map((jobId) => (
+        postJson(`/api/jobs/${encodeURIComponent(jobId)}/cancel`, {}).catch(() => null)
+      )));
+      const failed = {
+        ...current,
+        render_status: "failed",
+        render_queue: [],
+        render_job_ids: {},
+        render_fingerprints: {},
+      };
+      queueResumeRef.current = "";
+      commitDramaSnapshot(failed, { markDirty: false });
+      await persistNow(failed, { quiet: true }).catch(() => null);
+      toast(`镜头 ${index + 1} 补提交失败：${error.message}`, "error", 7200);
+      return;
+    }
     const next = {
       ...current,
       render_job_id: job.id,
       render_job_ids: { ...jobMap, [shotId]: job.id },
+      render_fingerprints: {
+        ...(current.render_fingerprints || {}),
+        [shotId]: expectedFingerprint,
+      },
       render_status: "running",
       shots: current.shots.map((item) => (
         item.id === shotId ? { ...item, status: "queued", job_id: job.id } : item
       )),
     };
-    setCurrentProject(next, { markDirty: false });
+    commitDramaSnapshot(next, { markDirty: false });
     addWatchers([{
       key: `${job.id}:shot:${shotId}`,
       jobId: job.id,
       projectId: current.id,
       type: "shot",
       targetId: shotId,
+      expectedFingerprint,
     }]);
     await persistNow(next, { quiet: true });
     toast(`镜头 ${index + 1} 已补入生成队列（${queue.length} 镜待生成）。`, "success", 4200);
-  }, [addWatchers, persistNow, setCurrentProject]);
+  }, [addWatchers, commitDramaSnapshot, persistNow]);
 
   continueQueueRef.current = continueDramaQueue;
 
@@ -1167,9 +1333,15 @@ export function DramaStudio({
     continueQueueRef.current?.(current);
   }, [addWatchers, project?.id, project?.render_status, project?.render_queue, project?.render_output_url, watchersRef]);
 
-  const submitStoryboard = useCallback(() => {
+  const submitStoryboard = useCallback((snapshot = null) => {
     runBusy("storyboard-render", async () => {
-      const current = projectRef.current;
+      const current = snapshot?.id && Array.isArray(snapshot.shots)
+        ? snapshot
+        : projectRef.current;
+      if (dramaStoryboardBusy(current)) {
+        toast("分镜任务正在生成，请等待当前任务结束后再提交。", "warning", 4800);
+        return;
+      }
       if (!settings?.tela_exists) throw new Error("找不到 Tela 可执行文件，请先检查模型路径设置。");
       const finalCheck = await checkProject(current);
       if (finalCheck && !finalCheck.ok) {
@@ -1177,45 +1349,44 @@ export function DramaStudio({
       }
       const plan = planDramaRender(current);
       if (!plan.total) throw new Error("至少添加一个分镜后才能生成。");
-      const batch = planDramaJobBatch(current, plan);
-      // 先校验一次单镜载荷，参数问题在入队前就暴露，而不是排队到该镜才失败。
-      if (batch.length) {
-        buildSingleShotPayload(current, batch[0].shot, {
-          dramaLabel: batch[0].label,
-          shotIndex: batch[0].shotIndex,
-          shotTotal: batch[0].shotTotal,
-        });
-      }
+      // 所有待生成镜头都先完成载荷校验，避免中途报错后留下无项目记录的任务。
+      const batch = prepareDramaJobBatch(current, plan);
       // 按分镜顺序一次性全部提交：服务端是单 worker FIFO 队列，提交顺序即执行顺序。
       const jobIds = {};
       const watches = [];
-      for (const entry of batch) {
-        const upstream = entry.chainFrom
-          ? (entry.chainFrom.pendingShotId
+      try {
+        for (const entry of batch) {
+          const upstream = entry.chainFrom?.pendingShotId
             ? jobIds[entry.chainFrom.pendingShotId] || ""
-            : entry.chainFrom.jobId)
-          : "";
-        const payload = buildSingleShotPayload(current, entry.shot, {
-          dramaLabel: entry.label,
-          shotIndex: entry.shotIndex,
-          shotTotal: entry.shotTotal,
-          firstFrameFromJob: upstream,
-        });
-        const job = await postJson("/api/jobs", payload);
-        jobIds[entry.shotId] = job.id;
-        watches.push({
-          key: `${job.id}:shot:${entry.shotId}`,
-          jobId: job.id,
-          projectId: current.id,
-          type: "shot",
-          targetId: entry.shotId,
-        });
+            : "";
+          const payload = upstream
+            ? { ...entry.payload, first_frame_from_job: upstream }
+            : entry.payload;
+          const job = await postJson("/api/jobs", payload);
+          jobIds[entry.shotId] = job.id;
+          watches.push({
+            key: `${job.id}:shot:${entry.shotId}`,
+            jobId: job.id,
+            projectId: current.id,
+            type: "shot",
+            targetId: entry.shotId,
+            expectedFingerprint: entry.expectedFingerprint,
+          });
+        }
+      } catch (error) {
+        await Promise.all(Object.values(jobIds).map((jobId) => (
+          postJson(`/api/jobs/${encodeURIComponent(jobId)}/cancel`, {}).catch(() => null)
+        )));
+        throw new Error(`提交分镜任务失败：${error.message}`, { cause: error });
       }
       const pendingSet = new Set(plan.pending);
       const next = {
         ...current,
         render_queue: plan.pending,
         render_job_ids: jobIds,
+        render_fingerprints: Object.fromEntries(batch.map((entry) => (
+          [entry.shotId, entry.expectedFingerprint]
+        ))),
         render_job_id: batch.length ? jobIds[batch[0].shotId] : current.render_job_id,
         render_status: "running",
         render_output_url: "",
@@ -1224,7 +1395,7 @@ export function DramaStudio({
         )),
       };
       queueResumeRef.current = "";
-      setCurrentProject(next, { markDirty: false });
+      commitDramaSnapshot(next, { markDirty: false });
       addWatchers(watches);
       await persistNow(next, { quiet: true });
       if (!batch.length) {
@@ -1240,18 +1411,19 @@ export function DramaStudio({
         "success", 7200
       );
     });
-  }, [addWatchers, checkProject, continueDramaQueue, persistNow, runBusy, settings?.tela_exists, setCurrentProject]);
+  }, [addWatchers, checkProject, commitDramaSnapshot, continueDramaQueue, persistNow, runBusy, settings?.tela_exists]);
 
   const redrawAllShots = useCallback(() => {
     runBusy("storyboard-redraw", async () => {
       const current = projectRef.current;
       if (!current?.shots?.length) throw new Error("没有可重绘的镜头。");
+      if (dramaStoryboardBusy(current)) {
+        toast("分镜任务正在生成，请等待当前任务结束后再全部重绘。", "warning", 4800);
+        return;
+      }
+      if (!settings?.tela_exists) throw new Error("找不到 Tela 可执行文件，请先检查模型路径设置。");
       const next = {
-        ...current,
-        render_output_url: "",
-        render_status: "",
-        render_queue: [],
-        render_job_ids: {},
+        ...invalidateDramaFilm(current),
         shots: current.shots.map((shot) => ({
           ...shot,
           status: "draft",
@@ -1263,12 +1435,17 @@ export function DramaStudio({
           source_job_id: "",
         })),
       };
-      setCurrentProject(next, { markDirty: false });
+      prepareDramaJobBatch(next);
+      const finalCheck = await checkProject(next);
+      if (finalCheck && !finalCheck.ok) {
+        throw new Error(`提交前检查未通过：${(finalCheck.errors || []).slice(0, 3).join(" ")}`);
+      }
+      commitDramaSnapshot(next, { markDirty: false });
       await persistNow(next, { quiet: true });
       toast("已清空全部镜头成片，将全部重新生成。", "success", 4200);
-      await submitStoryboard();
+      await submitStoryboard(next);
     });
-  }, [persistNow, runBusy, setCurrentProject, submitStoryboard]);
+  }, [checkProject, commitDramaSnapshot, persistNow, runBusy, settings?.tela_exists, submitStoryboard]);
 
   /** 只清项目级成片引用，不动各镜头片段，也不删磁盘文件。 */
   const clearRenderOutput = useCallback(() => {
@@ -1288,14 +1465,8 @@ export function DramaStudio({
       tone: "danger",
       onConfirm: async () => {
         try {
-          const next = {
-            ...current,
-            render_output_url: "",
-            render_job_id: "",
-            render_status: "",
-            render_queue: [],
-          };
-          setCurrentProject(next, { markDirty: false });
+          const next = invalidateDramaFilm(current);
+          commitDramaSnapshot(next, { markDirty: false });
           await persistNow(next, { quiet: true });
           toast("已移除项目成片引用，镜头片段保持不变。", "success", 4200);
         } catch (error) {
@@ -1305,7 +1476,7 @@ export function DramaStudio({
         }
       },
     });
-  }, [persistNow, setCurrentProject, setConfirmDialog]);
+  }, [commitDramaSnapshot, persistNow, setConfirmDialog]);
 
 
   /** 清掉单镜引用；后续 chain 镜头上游已变，指纹一并失效以便规划自动补跑。 */
@@ -1313,7 +1484,7 @@ export function DramaStudio({
     const current = projectRef.current;
     const index = current?.shots.findIndex((item) => item.id === shotId) ?? -1;
     if (!current || index < 0 || !current.shots[index].output_url) return;
-    if (current.render_queue?.includes(shotId)) {
+    if (dramaStoryboardBusy(current)) {
       toast("这一镜正在生成中，请等任务结束后再移除。", "warning");
       return;
     }
@@ -1327,8 +1498,7 @@ export function DramaStudio({
       onConfirm: async () => {
         try {
           const next = {
-            ...current,
-            render_output_url: "",
+            ...invalidateDramaFilm(current),
             shots: current.shots.map((item, itemIndex) => {
               if (item.id === shotId) {
                 return {
@@ -1342,13 +1512,13 @@ export function DramaStudio({
                   source_job_id: "",
                 };
               }
-              if (itemIndex > index && item.chain !== false && item.output_fingerprint) {
-                return { ...item, output_fingerprint: "" };
+              if (itemIndex > index && item.chain !== false && item.output_url) {
+                return { ...item, status: "draft", output_fingerprint: "" };
               }
               return item;
             }),
           };
-          setCurrentProject(next, { markDirty: false });
+          commitDramaSnapshot(next, { markDirty: false });
           await persistNow(next, { quiet: true });
           toast("已移除本镜成片，下次生成短剧成片会补跑这一镜。", "success", 4800);
         } catch (error) {
@@ -1358,12 +1528,16 @@ export function DramaStudio({
         }
       },
     });
-  }, [persistNow, setCurrentProject, setConfirmDialog]);
+  }, [commitDramaSnapshot, persistNow, setConfirmDialog]);
 
 
   const renderShot = useCallback((shotId) => {
     runBusy(`shot-render-${shotId}`, async () => {
       const current = projectRef.current;
+      if (dramaStoryboardBusy(current)) {
+        toast("分镜任务正在生成，请等待当前任务结束后再试拍。", "warning", 4600);
+        return;
+      }
       if (!settings?.tela_exists) throw new Error("找不到 Tela 可执行文件，请先检查模型路径设置。");
       const shot = current.shots.find((item) => item.id === shotId);
       if (!shot) throw new Error("没有找到要试拍的镜头。");
@@ -1385,30 +1559,39 @@ export function DramaStudio({
           // 取不到尾帧时降级为独立生成，不阻塞单镜重做。
         }
       }
-      const payload = buildSingleShotPayload(current, shot, { firstFramePath });
+      const payload = buildSingleShotPayload(current, shot, {
+        firstFramePath,
+        dramaLabel: dramaJobLabel(current).label,
+        shotIndex: index + 1,
+        shotTotal: current.shots.length,
+      });
+      const expectedFingerprint = planDramaRender(current).entries[index]?.fingerprint || "";
       const job = await postJson("/api/jobs", payload);
-      const latest = projectRef.current;
+      const latest = projectRef.current?.id === current.id ? projectRef.current : current;
       // 本镜重画后，后续 chain 镜头的上游指纹已变，清掉指纹让规划自动把它们排队补跑。
       let downstream = 0;
       const next = {
-        ...latest,
-        render_output_url: "",
+        ...invalidateDramaFilm(latest),
+        render_fingerprints: {
+          [shotId]: expectedFingerprint,
+        },
         shots: latest.shots.map((item, itemIndex) => {
           if (item.id === shotId) return { ...item, status: "queued", job_id: job.id };
-          if (itemIndex > index && item.chain !== false && item.output_fingerprint) {
+          if (itemIndex > index && item.chain !== false && item.output_url) {
             downstream += 1;
-            return { ...item, output_fingerprint: "" };
+            return { ...item, status: "draft", output_fingerprint: "" };
           }
           return item;
         }),
       };
-      setCurrentProject(next);
+      commitDramaSnapshot(next);
       addWatchers([{
         key: `${job.id}:shot:${shotId}`,
         jobId: job.id,
         projectId: latest.id,
         type: "shot",
         targetId: shotId,
+        expectedFingerprint,
       }]);
       await persistNow(next, { quiet: true });
       toast(
@@ -1416,7 +1599,7 @@ export function DramaStudio({
         "success", 6200
       );
     });
-  }, [addWatchers, checkProject, persistNow, runBusy, settings?.tela_exists, setCurrentProject]);
+  }, [addWatchers, checkProject, commitDramaSnapshot, persistNow, runBusy, settings?.tela_exists]);
 
   const updateExtension = useCallback((id, patch) => {
     const current = projectRef.current;
@@ -1555,8 +1738,8 @@ export function DramaStudio({
       title: "删除分集",
       message: `确定要删除「${target.title}」吗？`,
       detail: totalEpisodes <= 1
-        ? "这一集的角色、场景、分镜和续写记录会一并删除；它是这部短剧的最后一集，删除后整部短剧会从「我的短剧」里移除。此操作不可恢复。"
-        : "这一集的角色、场景、分镜和续写记录会一并删除，此操作不可恢复。",
+        ? "这一集的角色、场景、分镜、续写记录及关联文件会一并删除；它是这部短剧的最后一集，删除后整部短剧及其共享素材也会一并删除。此操作不可恢复。"
+        : "这一集的角色、场景、分镜、续写记录及关联文件（分镜片段、成片、上传素材等）会一并删除，此操作不可恢复。",
       confirmLabel: "确认删除",
       cancelLabel: "取消",
       tone: "danger",
@@ -1566,11 +1749,19 @@ export function DramaStudio({
           setProjects((previous) => previous.filter((item) => item.id !== target.id));
           forgetDramaTabs([target.id]);
           delete tabMemoryRef.current[target.id];
+          setWatchers((previous) => mergeWatchers(
+            previous.filter((item) => item.projectId !== target.id)
+          ));
           if (projectRef.current?.id === target.id) {
             projectRef.current = null;
             setProject(null);
           }
-          toast("分集已删除。", "success", 3600);
+          if (totalEpisodes <= 1) {
+            setView("list");
+            toast("分集已删除，该短剧已没有分集。", "success", 4200);
+          } else {
+            toast("分集已删除。", "success", 3600);
+          }
         } catch (error) {
           toast(error.message, "error", 6500);
         } finally {
@@ -1583,11 +1774,26 @@ export function DramaStudio({
   const confirmDeleteSeries = (series) => {
     const episodes = series?.episodes || [];
     if (!episodes.length) return;
+    const busyEpisode = episodes.find((episode) => (
+      (episode.render_queue || []).length > 0
+      || ["submitting", "queued", "running", "assembling"].includes(episode.render_status || "")
+      || (episode.shots || []).some((shot) => (
+        ["queued", "running", "generating", "submitting"].includes(shot.status)
+        || shot.keyframe_status === "generating"
+      ))
+      || (episode.extensions || []).some((item) => (
+        ["queued", "running", "generating", "submitting"].includes(item.status)
+      ))
+    ));
+    if (busyEpisode) {
+      toast("该短剧还有任务在排队或运行，请先等待完成或到任务日志停止后再删除。", "warning", 6500);
+      return;
+    }
     const names = episodes.map((item) => item.episodeLabel).join("、");
     setConfirmDialog({
       title: "删除短剧",
       message: `确定要删除短剧「${series.name}」吗？`,
-      detail: `会一并删除这部短剧的全部 ${episodes.length} 集（${names}），包含各集的角色、场景、分镜和续写记录，此操作不可恢复。`,
+      detail: `会一并删除这部短剧的全部 ${episodes.length} 集（${names}），包含各集的角色、场景、分镜、续写记录及关联文件（分镜片段、成片、上传素材等），此操作不可恢复。`,
       confirmLabel: "确认删除",
       cancelLabel: "取消",
       tone: "danger",
@@ -1752,10 +1958,18 @@ export function DramaStudio({
   }, { total: 0, done: 0, busy: 0, failed: 0, draft: 0 });
 
   const addShot = () => {
-    const last = project.shots[project.shots.length - 1];
-    setCurrentProject({ ...project, shots: [...project.shots, createShot(last)] });
+    const current = projectRef.current;
+    if (!current || dramaStoryboardBusy(current)) {
+      toast("分镜任务正在生成，请等待当前任务结束后再添加镜头。", "warning", 4600);
+      return;
+    }
+    const last = current.shots[current.shots.length - 1];
+    setCurrentProject(invalidateDramaFilm({
+      ...current,
+      shots: recomputeShotChain([...current.shots, createShot(last)]),
+    }));
     setShotFilter("all");
-    pendingShotJumpRef.current = project.shots.length + 1;
+    pendingShotJumpRef.current = current.shots.length + 1;
   };
 
   return (

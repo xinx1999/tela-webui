@@ -451,6 +451,173 @@ describe("DramaStudio", () => {
     });
     expect(api.mock.calls.filter(([path]) => path === "/api/jobs").length).toBe(initialJobs);
   });
+
+  it("opens a linked drama episode without creating a copy", async () => {
+    mockDramaApi();
+    render(
+      <DramaStudio
+        settings={{}}
+        initialTarget={{ projectId: PROJECT.id, token: "job:1" }}
+      />
+    );
+
+    expect(await screen.findByRole("button", { name: "← 返回分集" })).toBeTruthy();
+    expect(api).toHaveBeenCalledWith(`/api/drama/projects/${PROJECT.id}`);
+    expect(postJson).not.toHaveBeenCalledWith("/api/drama/projects", expect.anything());
+  });
+
+  it("names 试拍本镜 jobs with the episode and shot label", async () => {
+    const auditionProject = {
+      ...PROJECT,
+      model: { ...PROJECT.model, checkpoint: "C:/models/minimax.safetensors" },
+      shots: [{
+        id: "shot-1",
+        prompt: "她推门而入。",
+        seconds: 5,
+        chain: false,
+        character_ids: [],
+        scene_id: "",
+      }],
+    };
+    mockDramaApi({
+      api: (path) => {
+        if (path === "/api/drama/projects") return Promise.resolve({ projects: [auditionProject] });
+        if (path === "/api/drama/series") return Promise.resolve({ series: [SERIES] });
+        if (path === `/api/drama/projects/${auditionProject.id}`) {
+          return Promise.resolve({ ...auditionProject });
+        }
+        return undefined;
+      },
+      postJson: (path) => {
+        if (path.endsWith("/preflight")) {
+          return Promise.resolve({ ok: true, errors: [], warnings: [] });
+        }
+        if (path === "/api/jobs") return Promise.resolve({ id: "job-audition" });
+        return undefined;
+      },
+    });
+    render(<DramaStudio settings={{ tela_exists: true }} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: /打开短剧 系列A/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /进入 第一集/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /分镜/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /镜头 1/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "试拍本镜" }));
+
+    await waitFor(() => {
+      expect(postJson).toHaveBeenCalledWith("/api/jobs", expect.objectContaining({
+        drama_label: "系列A·第一集",
+        drama_shot_index: 1,
+        drama_shot_total: 1,
+      }));
+    });
+  });
+
+  it("validates every shot before submitting any storyboard job", async () => {
+    const project = {
+      ...PROJECT,
+      model: { ...PROJECT.model, checkpoint: "C:/models/minimax.safetensors" },
+      shots: [
+        { id: "shot-1", prompt: "第一镜完整描述", seconds: 5, chain: false, status: "draft" },
+        { id: "shot-2", prompt: "", seconds: 5, chain: true, status: "draft" },
+      ],
+    };
+    mockDramaApi({
+      api: (path) => {
+        if (path === "/api/drama/projects") return Promise.resolve({ projects: [project] });
+        if (path === "/api/drama/series") return Promise.resolve({ series: [SERIES] });
+        if (path === `/api/drama/projects/${project.id}`) return Promise.resolve({ ...project });
+        return undefined;
+      },
+      postJson: (path) => {
+        if (path.endsWith("/preflight")) {
+          return Promise.resolve({ ok: true, errors: [], warnings: [] });
+        }
+        if (path === "/api/jobs") return Promise.resolve({ id: "should-not-submit" });
+        return undefined;
+      },
+    });
+    render(<DramaStudio settings={{ tela_exists: true }} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: /打开短剧 系列A/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /进入 第一集/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /分镜/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "生成短剧成片" }));
+
+    await waitFor(() => {
+      expect(toast).toHaveBeenCalledWith("还有分镜没有填写提示词。", "error", 6500);
+    });
+    expect(postJson.mock.calls.filter(([path]) => path === "/api/jobs")).toEqual([]);
+  });
+
+  it("locks storyboard mutation and submission controls while a render queue is active", async () => {
+    const busyProject = {
+      ...PROJECT,
+      model: { ...PROJECT.model, checkpoint: "C:/models/minimax.safetensors" },
+      render_queue: ["shot-1"],
+      render_job_ids: { "shot-1": "job-busy" },
+      render_status: "running",
+      shots: [{
+        id: "shot-1",
+        prompt: "正在生成的镜头",
+        seconds: 5,
+        chain: false,
+        status: "queued",
+        job_id: "job-busy",
+      }],
+    };
+    mockDramaApi({
+      api: (path) => {
+        if (path === "/api/drama/projects") return Promise.resolve({ projects: [busyProject] });
+        if (path === "/api/drama/series") return Promise.resolve({ series: [SERIES] });
+        if (path === `/api/drama/projects/${busyProject.id}`) return Promise.resolve({ ...busyProject });
+        if (path === "/api/jobs/job-busy") {
+          return Promise.resolve({ id: "job-busy", status: "running", progress: 30 });
+        }
+        return undefined;
+      },
+    });
+    render(<DramaStudio settings={{ tela_exists: true }} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: /打开短剧 系列A/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /进入 第一集/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /分镜/ }));
+
+    const renderButton = await screen.findByRole("button", { name: "生成中…" });
+    expect(renderButton.disabled).toBe(true);
+    expect(screen.getByRole("button", { name: "＋ 添加镜头" }).disabled).toBe(true);
+  });
+
+  it("blocks deleting a series while an episode still has active tasks", async () => {
+    const busyProject = {
+      ...PROJECT,
+      shots: [{
+        id: "shot-1",
+        prompt: "镜一",
+        seconds: 5,
+        chain: false,
+        status: "generating",
+        job_id: "job-busy",
+      }],
+    };
+    mockDramaApi({
+      api: (path) => {
+        if (path === "/api/drama/projects") return Promise.resolve({ projects: [busyProject] });
+        if (path === "/api/drama/series") return Promise.resolve({ series: [SERIES] });
+        return undefined;
+      },
+    });
+    render(<DramaStudio settings={{}} />);
+
+    fireEvent.click(await screen.findByLabelText("删除短剧 系列A"));
+    expect(toast).toHaveBeenCalledWith(
+      "该短剧还有任务在排队或运行，请先等待完成或到任务日志停止后再删除。",
+      "warning",
+      6500,
+    );
+    expect(screen.queryByRole("button", { name: "确认删除" })).toBeNull();
+    expect(api.mock.calls.filter(([, options]) => options?.method === "DELETE")).toEqual([]);
+  });
 });
 
 describe("appPayload", () => {

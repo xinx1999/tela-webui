@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "../shared/api.js";
 import { usePagination } from "../ui/Pagination.jsx";
-import { batchSetShotSeconds, removeShotsById } from "./dramaHelpers.js";
+import {
+  batchSetShotSeconds,
+  dramaStoryboardBusy,
+  invalidateDramaFilm,
+  removeShotsById,
+} from "./dramaHelpers.js";
 import { EMPTY_LIST, shotStage } from "./dramaParts.jsx";
 
 /** D4：分镜 tab 的筛选、分页、多选、批量时长与批量删除状态归位。 */
@@ -44,6 +49,7 @@ export function useDramaShotSelection({ project, projectRef, setCurrentProject, 
 
   // 切换项目时清空分镜多选与筛选。
   useEffect(() => {
+    pendingShotJumpRef.current = 0;
     setSelectedShotIds([]);
     setShotSelectMode(false);
     setShotFilter("all");
@@ -106,16 +112,25 @@ export function useDramaShotSelection({ project, projectRef, setCurrentProject, 
   const applyBatchShotSeconds = useCallback(() => {
     const current = projectRef.current;
     if (!current || !selectedShotIds.length) return;
+    if (dramaStoryboardBusy(current)) {
+      toast("分镜正在生成，请等待当前任务结束后再批量修改。", "warning", 4600);
+      return;
+    }
     const seconds = Math.max(0.2, Math.min(120, Number(batchShotSeconds) || 5));
-    setCurrentProject({
+    setCurrentProject(invalidateDramaFilm({
       ...current,
       shots: batchSetShotSeconds(current.shots, selectedShotIds, seconds),
-    });
+    }));
     toast(`已把选中的 ${selectedShotIds.length} 个镜头时长设为 ${seconds} 秒。`, "success", 3600);
   }, [batchShotSeconds, projectRef, selectedShotIds, setCurrentProject]);
 
   const requestBatchDeleteShots = useCallback(() => {
     if (!selectedShotIds.length) return;
+    const current = projectRef.current;
+    if (current && dramaStoryboardBusy(current)) {
+      toast("分镜正在生成，请等待当前任务结束后再删除。", "warning", 4600);
+      return;
+    }
     const count = selectedShotIds.length;
     setConfirmDialog({
       title: "批量删除镜头",
@@ -126,11 +141,16 @@ export function useDramaShotSelection({ project, projectRef, setCurrentProject, 
       tone: "danger",
       onConfirm: () => {
         const current = projectRef.current;
+        if (current && dramaStoryboardBusy(current)) {
+          toast("分镜正在生成，请等待当前任务结束后再删除。", "warning", 4600);
+          setConfirmDialog(null);
+          return;
+        }
         if (current) {
-          setCurrentProject({
+          setCurrentProject(invalidateDramaFilm({
             ...current,
             shots: removeShotsById(current.shots, selectedShotIds),
-          });
+          }));
         }
         setSelectedShotIds([]);
         setConfirmDialog(null);

@@ -13,8 +13,7 @@ import { useJobMonitor } from "./shared/useJobMonitor.js";
 import { useActiveJobProgress, useJobsRevision } from "./shared/jobStore.js";
 import { useEngineUpgrade } from "./models/useEngineUpgrade.js";
 import { useCreatorForm } from "./creator/useCreatorForm.js";
-import { isDramaJobParams } from "./drama/dramaHelpers.js";
-import { formatCacheBytes, useBootstrap } from "./shared/appHelpers.js";
+import { dramaProjectIdForJob, formatCacheBytes, useBootstrap } from "./shared/appHelpers.js";
 
 // 路由级与弹窗级代码分割：首屏只加载创作台，作品库/短剧/示例与各类弹窗按需加载。
 const loadLibraryPage = () => import("./library/LibraryPage.jsx");
@@ -96,6 +95,7 @@ export default function App() {
   const [promptSkillsOpen, setPromptSkillsOpen] = useState(false);
   const [refModManagerOpen, setRefModManagerOpen] = useState(false);
   const [dramaImport, setDramaImport] = useState(null);
+  const [dramaTarget, setDramaTarget] = useState(null);
   const [confirmDialog, setConfirmDialog] = useState(null);
   const [promptLanguage, setPromptLanguage] = useState(() => {
     try {
@@ -105,6 +105,8 @@ export default function App() {
     }
   });
 
+  const selectJobRef = useRef(null);
+  const dramaTargetSeqRef = useRef(0);
   const navigate = useCallback((target, job = "") => {
     const next = VALID_VIEWS.has(target) ? target : "create";
     const nextHash = hashFor(next, job);
@@ -112,10 +114,25 @@ export default function App() {
       window.location.hash = nextHash;
     }
     setView(next);
+    if (job) selectJobRef.current?.(job);
     if (next === "drama" || next === "canvas") {
       setViewRefresh((previous) => ({ ...previous, [next]: previous[next] + 1 }));
     }
   }, []);
+
+  const openDramaJob = useCallback((job) => {
+    const projectId = dramaProjectIdForJob(job);
+    if (!projectId) {
+      toast("该任务没有关联可打开的短剧分集。", "warning");
+      return;
+    }
+    dramaTargetSeqRef.current += 1;
+    setDramaTarget({
+      projectId,
+      token: `${job?.id || "drama"}:${dramaTargetSeqRef.current}`,
+    });
+    navigate("drama");
+  }, [navigate]);
 
   useEffect(() => {
     setVisitedViews((previous) => {
@@ -160,6 +177,10 @@ export default function App() {
   });
   const jobsRevision = useJobsRevision();
   const activeJobProgress = useActiveJobProgress();
+
+  useEffect(() => {
+    selectJobRef.current = selectJob;
+  }, [selectJob]);
 
   useEffect(() => {
     const onHashChange = () => {
@@ -413,15 +434,6 @@ export default function App() {
             selectedJobId={selectedJobId}
             onOpen={(job) => {
               if (!job) { navigate("create"); return; }
-              if (isDramaJobParams(job.params || {})) {
-                setDramaImport({
-                  kind: "job",
-                  job,
-                  token: `job-open-${job.id}-${Date.now()}`,
-                });
-                navigate("drama");
-                return;
-              }
               setSelectedJobId(job.id);
               selectedJobRef.current = job.id;
               // 作品库分页后可能打开不在最近任务列表里的旧作品，先并入当前列表以便预览与操作。
@@ -432,6 +444,7 @@ export default function App() {
               navigate("create");
             }}
             onReuse={reuseJob}
+            onOpenDrama={openDramaJob}
             onDelete={onDeleteJob}
             onCancel={onCancel}
             onRetry={onRetry}
@@ -470,6 +483,7 @@ export default function App() {
             settings={settings}
             promptLanguage={promptLanguage}
             initialImport={dramaImport}
+            initialTarget={dramaTarget}
             onImportHandled={() => setDramaImport(null)}
             onOpenJob={(jobId) => {
               setSelectedJobId(jobId);
@@ -538,7 +552,7 @@ export default function App() {
               logs={logs} logRef={logRef} onLogScroll={onLogScroll} stickLogsToBottom={stickLogsToBottom}
               selectedJob={selectedJob} sseConnected={sseConnected} setConfirmDialog={setConfirmDialog}
               activeJobProgress={activeJobProgress}
-              onCancel={onCancel} onReuse={reuseJob} onDelete={onDeleteJob} onRetry={onRetry}
+              onCancel={onCancel} onReuse={reuseJob} onOpenDrama={openDramaJob} onDelete={onDeleteJob} onRetry={onRetry}
               onRetryStage2={onRetryStage2} />
             <RecentTasksPanel jobs={jobs} total={jobTotal} selectedJobId={selectedJobId} onSelect={selectJob} onNavigate={navigate}
               collapsed={recentCollapsed} onToggleCollapsed={() => setRecentCollapsed((value) => !value)} />

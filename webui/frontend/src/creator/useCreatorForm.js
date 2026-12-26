@@ -10,7 +10,6 @@ import {
   loraModifierForPrecision, isCharacterSwapModel,
 } from "../shared/modelPresets.js";
 import { DEFAULT_WORKFLOW, getWorkflow, workflowForMode, workflowForParams } from "../shared/workflows.js";
-import { isDramaJobParams } from "../drama/dramaHelpers.js";
 import { DEFAULT_CHAINED_UPSCALE } from "./UpscalePanel.jsx";
 import {
   workflowPatch,
@@ -18,6 +17,7 @@ import {
   pipelineLoraMap,
   EXAMPLE_MEDIA_RESET,
   payloadFixToCreative,
+  isDramaStoryboardJob,
 } from "../shared/appHelpers.js";
 import { buildRenderPayload, creativeForSubmission, jobParamsUseExpertMode, validateCreative } from "../shared/appPayload.js";
 import { formatExtraLoras, parseControlnetSpec, parseMaskSpec } from "../shared/paramParsers.js";
@@ -564,10 +564,8 @@ export function useCreatorForm({
       onToast("该任务没有可复用的参数快照。", "warning");
       return;
     }
-    if (isDramaJobParams(params)) {
-      setDramaImport({ kind: "job", job, token: `job-${job.id}-${Date.now()}` });
-      navigate("drama");
-      onToast(params.extend_clip ? "已把续写任务导入短剧工作区。" : "已把分镜任务导入短剧工作区。", "success", 4600);
+    if (isDramaStoryboardJob(job)) {
+      onToast("短剧分镜或续写任务请到「短剧创作」里继续编辑，创作台不支持复用这类参数。", "warning", 4800);
       return;
     }
     if (params.kind === "upscale" || params.mode === "upscale") {
@@ -839,7 +837,7 @@ export function useCreatorForm({
       onToast("已复用该任务的参数。", "success");
     }
     document.querySelector(".creator-panel")?.scrollTo({ top: 0, behavior: "smooth" });
-  }, [models, navigate, setDramaImport, onToast]);
+  }, [models, navigate, onToast]);
 
   const applyRefmod = useCallback((name, setRefModManagerOpen) => {
     const token = `${name}:1:1`;

@@ -1,7 +1,7 @@
 import React from "react";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { EpisodeCard, ShotCard } from "../src/drama/dramaParts.jsx";
+import { DramaEpisodes, EpisodeCard, ShotCard } from "../src/drama/dramaParts.jsx";
 import {
   buildStoryboardFromTemplate,
   ensureShotIds,
@@ -82,7 +82,7 @@ describe("分镜稳定 id (E3)", () => {
 });
 
 describe("短剧分集卡缩略图与状态 (B8)", () => {
-  it("用首镜 jobId 请求缩略图，展示已生成进度并移除卡片删除按钮", () => {
+  it("用首镜 jobId 请求缩略图，展示已生成进度；未传 onDelete 时不渲染删除按钮", () => {
     const project = {
       id: "ep-1",
       episodeLabel: "第一集",
@@ -114,5 +114,37 @@ describe("短剧分集卡缩略图与状态 (B8)", () => {
     const thumb = view.container.querySelector(".drama-episode-thumb");
     expect(thumb.getAttribute("aria-label")).toBe("尚无成片");
     expect(thumb.textContent).toContain("尚无成片");
+  });
+
+  it("传入 onDelete 时渲染删除按钮，点击只触发删除而不进入分集", () => {
+    const onOpen = vi.fn();
+    const onDelete = vi.fn();
+    const project = { id: "ep-3", episodeLabel: "第三集", status: "draft", shots: [] };
+    const view = render(<EpisodeCard project={project} onOpen={onOpen} onDelete={onDelete} />);
+    const button = view.container.querySelector(".drama-episode-delete");
+    expect(button).toBeTruthy();
+    expect(button.getAttribute("aria-label")).toContain("第三集");
+    fireEvent.click(button);
+    expect(onDelete).toHaveBeenCalledWith(project);
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it("分集列表把 onDelete 透传给分集卡片", () => {
+    const onDelete = vi.fn();
+    const project = { id: "ep-1", episodeLabel: "第一集", status: "draft", shots: [] };
+    const view = render(
+      <DramaEpisodes
+        seriesName="测试短剧"
+        episodes={[project]}
+        onOpen={() => {}}
+        onBack={() => {}}
+        onCreateEpisode={() => {}}
+        onDelete={onDelete}
+        onRefresh={() => {}}
+        refreshing={false}
+      />
+    );
+    fireEvent.click(view.container.querySelector(".drama-episode-delete"));
+    expect(onDelete).toHaveBeenCalledWith(project);
   });
 });

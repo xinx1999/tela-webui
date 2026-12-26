@@ -1344,13 +1344,13 @@ class WebUIHandler(BaseHTTPRequestHandler):
             if drama_match:
                 self._drain_body()
                 project_id = urllib.parse.unquote(drama_match.group(1))
-                self._send_json(200, self.app.drama.delete(project_id))
+                self._send_json(200, self.app.delete_drama_project(project_id))
                 return
             series_match = re.fullmatch(r"/api/drama/series/([^/]+)", path)
             if series_match:
                 self._drain_body()
                 series_id = urllib.parse.unquote(series_match.group(1))
-                self._send_json(200, self.app.drama_series.delete(series_id))
+                self._send_json(200, self.app.delete_drama_series(series_id))
                 return
             delete_match = re.fullmatch(r"/api/jobs/([^/]+)(?:/delete)?", path)
             if not delete_match:

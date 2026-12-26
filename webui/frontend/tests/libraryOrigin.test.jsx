@@ -36,7 +36,12 @@ const ALL_JOBS = [
     title: "短剧作品",
     origin: "drama",
     status: "completed",
-    params: { mode: "image" },
+    params: {
+      mode: "t2va",
+      origin: "drama",
+      drama_project_id: "drama-project-1",
+      storyboard: [{ prompt: "她推门而入。", seconds: 5 }],
+    },
     output_url: "/api/jobs/job-drama/output",
     output_available: true,
   },
@@ -65,17 +70,19 @@ function mockApiByOrigin() {
   });
 }
 
-function renderLibrary() {
+function renderLibrary(overrides = {}) {
   return render(
     <LibraryPage
       jobs={[]}
       selectedJobId=""
       onOpen={() => {}}
       onReuse={() => {}}
+      onOpenDrama={() => {}}
       onDelete={() => {}}
       onCancel={() => {}}
       onRetry={() => {}}
       onRefresh={() => {}}
+      {...overrides}
     />,
   );
 }
@@ -158,5 +165,45 @@ describe("LibraryPage canvas origin filter", () => {
     await waitFor(() => {
       expect(within(tablist).getByRole("tab", { name: "画布0" })).toBeTruthy();
     });
+  });
+
+  it("短剧分镜隐藏「复用参数」，但提供「回到短剧」", async () => {
+    renderLibrary();
+    await waitFor(() => {
+      expect(document.querySelectorAll(".library-card").length).toBe(3);
+    });
+    const cardFor = (title) => [...document.querySelectorAll(".library-card")]
+      .find((card) => card.querySelector(".library-title")?.textContent === title);
+    expect(cardFor("创作台作品").querySelector('[aria-label="复用参数"]')).toBeTruthy();
+    expect(cardFor("画布作品").querySelector('[aria-label="复用参数"]')).toBeTruthy();
+    expect(cardFor("短剧作品").querySelector('[aria-label="复用参数"]')).toBeNull();
+    expect(cardFor("短剧作品").querySelector('[aria-label="回到短剧"]')).toBeTruthy();
+  });
+
+  it("短剧素材图保留「复用参数」，并可回到原分集", async () => {
+    const assetJob = {
+      id: "job-drama-asset",
+      title: "短剧素材图",
+      origin: "drama",
+      status: "completed",
+      params: {
+        mode: "image",
+        origin: "drama",
+        drama_project_id: "drama-project-1",
+      },
+      output_url: "/api/jobs/job-drama-asset/output",
+      output_available: true,
+    };
+    api.mockImplementation(() => Promise.resolve(pageResponse([assetJob])));
+    const onOpenDrama = vi.fn();
+    renderLibrary({ onOpenDrama });
+
+    await waitFor(() => {
+      expect(document.querySelectorAll(".library-card").length).toBe(1);
+    });
+    const card = document.querySelector(".library-card");
+    expect(card.querySelector('[aria-label="复用参数"]')).toBeTruthy();
+    fireEvent.click(card.querySelector('[aria-label="回到短剧"]'));
+    expect(onOpenDrama).toHaveBeenCalledWith(assetJob);
   });
 });

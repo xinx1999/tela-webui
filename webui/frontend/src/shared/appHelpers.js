@@ -4,6 +4,26 @@ import { resolveQuickPreset, loraModifierForPrecision } from "./modelPresets.js"
 import { getWorkflow } from "./workflows.js";
 import { formatExtraLoras } from "./paramParsers.js";
 
+/** 短剧工作区产出的任务。 */
+export function isDramaOriginJob(job) {
+  return job?.origin === "drama" || job?.params?.origin === "drama";
+}
+
+/** 短剧分镜与续写任务的参数是项目内镜头快照，不适合带回创作台复用。 */
+export function isDramaStoryboardJob(job) {
+  if (!isDramaOriginJob(job)) return false;
+  const params = job?.params || {};
+  return Boolean(
+    (Array.isArray(params.storyboard) && params.storyboard.length)
+    || params.extend_clip
+  );
+}
+
+/** 找到短剧任务对应的原分集，供「回到短剧」直接打开。 */
+export function dramaProjectIdForJob(job) {
+  return String(job?.params?.drama_project_id || job?.drama_project_id || "").trim();
+}
+
 export function workflowPatch(workflowId) {
   const flow = getWorkflow(workflowId);
   return {

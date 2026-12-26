@@ -276,7 +276,7 @@ export function Topbar({
           <button
             type="button"
             className="topbar-job-progress"
-            onClick={() => onNavigate?.("create")}
+            onClick={() => onNavigate?.("create", activeJob.id)}
             title={`${activeJobTitle}\n${t("点击查看当前任务进度")}`}
             aria-label={capsuleText}
           >

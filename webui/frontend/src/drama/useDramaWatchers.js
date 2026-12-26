@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, postJson, toast } from "../shared/api.js";
-import { patchDramaProjectForJob } from "./dramaHelpers.js";
+import { patchDramaProjectForJob, planDramaRender } from "./dramaHelpers.js";
 import {
   assetProgressKey,
   assetName,
@@ -60,6 +60,14 @@ export function useDramaWatchers({
       const queue = Array.isArray(next.render_queue) ? next.render_queue : [];
       const inQueue = watch.type === "shot" && queue.includes(watch.targetId);
       const advance = inQueue && job.status === "completed";
+      // 逐镜试拍不经过 render_queue：当它补齐最后一镜、全部镜头指纹都可复用
+      // 且项目还没有可用成片时，直接走收尾拼接，不必再点一次「生成短剧成片」。
+      const auditionReady = (() => {
+        if (watch.type !== "shot" || job.status !== "completed" || inQueue) return false;
+        if (next.render_output_url || next.render_status === "assembling") return false;
+        const plan = planDramaRender(next);
+        return plan.total > 0 && plan.pending.length === 0;
+      })();
       if (inQueue) {
         next = {
           ...next,
@@ -142,7 +150,7 @@ export function useDramaWatchers({
           toast(`短剧任务${statusText(job.status)}：${job.error || job.id}`, "error", 7000);
         }
       }
-      if (advance) {
+      if (advance || auditionReady) {
         await continueQueueRef.current?.(next);
       }
     } catch (error) {

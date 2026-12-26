@@ -1,7 +1,7 @@
 import React from "react";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../src/shared/api.js", async (importOriginal) => {
@@ -9,6 +9,8 @@ vi.mock("../src/shared/api.js", async (importOriginal) => {
   return { ...actual, api: vi.fn(() => Promise.resolve({})) };
 });
 
+import { api } from "../src/shared/api.js";
+import App from "../src/App.jsx";
 import { Topbar } from "../src/layout/Topbar.jsx";
 import { OutputPanel } from "../src/creator/OutputPanel.jsx";
 import { computeActiveJobProgress } from "../src/shared/jobStore.js";
@@ -61,6 +63,47 @@ describe("Topbar running job capsule", () => {
     expect(block).toContain("min-width: 0");
     expect(block).not.toContain("flex: none");
     expect(css).toMatch(/\.topbar-job-text\s*\{[^}]*text-overflow:\s*ellipsis[^}]*\}/);
+  });
+
+  it("clicking the capsule navigates to the workbench with the active job id", () => {
+    const onNavigate = vi.fn();
+    render(
+      <Topbar
+        system={{ gpu: {} }}
+        models={{ checkpoints: [] }}
+        settings={{}}
+        onNavigate={onNavigate}
+        activeJobProgress={{ id: "job-active", title: "白夜微醺·第01集 · 第 4/6 镜", percent: 95, etaSeconds: 120 }}
+      />,
+    );
+    fireEvent.click(document.querySelector(".topbar-job-progress"));
+    expect(onNavigate).toHaveBeenCalledWith("create", "job-active");
+  });
+
+  it("workbench selects the active job when opening it from the capsule", async () => {
+    localStorage.clear();
+    localStorage.setItem("tela.selectedJobId", "job-old");
+    const now = Date.now() / 1000;
+    const jobs = [
+      {
+        id: "job-active", title: "白夜微醺·第01集 · 第 4/6 镜", status: "running",
+        progress: 95, started_epoch: now, params: { mode: "t2va" },
+      },
+      {
+        id: "job-old", title: "旧任务", status: "completed",
+        progress: 100, started_epoch: now - 600, params: { mode: "t2va" },
+      },
+    ];
+    vi.mocked(api).mockImplementation(async (path) => {
+      if (path === "/api/jobs") return { jobs, total: jobs.length };
+      if (path === "/api/system/power") return { shutdown: null };
+      if (String(path).includes("/logs")) return { text: "", hud_lines: [], hud_status: "" };
+      return {};
+    });
+    const { container } = render(<App />);
+    await waitFor(() => expect(container.querySelector(".log-job-id")?.textContent).toBe("job-old"));
+    fireEvent.click(container.querySelector(".topbar-job-progress"));
+    await waitFor(() => expect(container.querySelector(".log-job-id")?.textContent).toBe("job-active"));
   });
 });
 

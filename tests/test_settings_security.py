@@ -531,6 +531,7 @@ class RequestGuardTests(unittest.TestCase):
             serve_status=lambda: {"running": False},
             precheck_command=precheck,
             drama=SimpleNamespace(delete=drama_delete),
+            delete_drama_project=drama_delete,
         )
         self.server = TelaHTTPServer(("127.0.0.1", 0), app)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)

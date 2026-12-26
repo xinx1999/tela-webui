@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from webui.workspaces.canvas import CanvasProjectStore
 from webui.base.core import (
+    ApiError,
     JOB_ORIGIN_CANVAS,
     JOB_ORIGIN_DRAMA,
     JOB_ORIGIN_STUDIO,
@@ -550,6 +551,237 @@ class UploadCacheCleanupTests(ClassifiedOutputTests):
         self.assertEqual(result["removed"], ["unused.png"])
         self.assertTrue(retained.is_file())
         self.assertFalse(orphan.is_file())
+
+
+class DramaDeleteCleanupTests(ClassifiedOutputTests):
+    """删除分集 / 整部短剧要联动清理专属任务与文件，但共享资产必须保留。"""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.uploads = self.root / "uploads"
+        self.uploads.mkdir()
+        self.patcher = patch("webui.server.UPLOADS_DIR", self.uploads)
+        self.patcher.start()
+        self.addCleanup(self.patcher.stop)
+
+    def _drama_dir(self) -> Path:
+        directory = origin_output_dir(self.output_root, JOB_ORIGIN_DRAMA)
+        directory.mkdir(parents=True, exist_ok=True)
+        return directory
+
+    def _media(self, name: str, data: bytes = b"media") -> Path:
+        path = self._drama_dir() / name
+        path.write_bytes(data)
+        return path
+
+    def _upload(self, name: str, data: bytes = b"upload") -> Path:
+        path = self.uploads / name
+        path.write_bytes(data)
+        return path
+
+    def _add_job(self, job_id: str, output: Path, **extra: object) -> dict:
+        job = {
+            "id": job_id,
+            "origin": "drama",
+            "status": "completed",
+            "output_path": str(output),
+            "log_path": str(output.with_suffix(".log")),
+            "delete_output": True,
+            "params": {},
+        }
+        job.update(extra)
+        with self.app.jobs.lock:
+            self.app.jobs.jobs[job_id] = job
+        return job
+
+    def test_delete_episode_cleans_exclusive_files_and_keeps_shared_assets(self) -> None:
+        asset_job = "20261226-100000-aaaaaa"
+        shot_job = "20261226-100001-bbbbbb"
+        keyframe_job = "20261226-100002-cccccc"
+        studio_job = "20261226-100003-dddddd"
+        asset_file = self._media(f"asset-{asset_job}.png")
+        shot_file = self._media(f"asset-{shot_job}.mp4")
+        frame_file = self._media(f"asset-{shot_job}-last.png")
+        keyframe_file = self._media(f"asset-{keyframe_job}.png")
+        final_file = self._media("asset-drama-ep-1-final.mp4")
+        upload_file = self._upload("ext-source.mp4")
+        studio_output = origin_output_dir(self.output_root, JOB_ORIGIN_STUDIO) / "studio.mp4"
+        studio_output.parent.mkdir(parents=True, exist_ok=True)
+        studio_output.write_bytes(b"studio")
+
+        self.app.drama_series.create({
+            "id": "series-1",
+            "title": "白夜微醺",
+            "characters": [{
+                "id": "char-1",
+                "name": "苏晚",
+                "ref_path": str(asset_file),
+                "ref_url": f"/api/output/drama/{asset_file.name}",
+                "generation_job_id": asset_job,
+                "status": "ready",
+            }],
+        })
+        for project_id, title in (("ep-1", "白夜微醺·第01集"), ("ep-2", "白夜微醺·第02集")):
+            self.app.drama.create({
+                "id": project_id,
+                "series_id": "series-1",
+                "title": title,
+                "model": {"checkpoint": "m.safetensors"},
+                "characters": [{
+                    "id": "char-1",
+                    "name": "苏晚",
+                    "ref_path": str(asset_file),
+                    "ref_url": f"/api/output/drama/{asset_file.name}",
+                    "generation_job_id": asset_job,
+                    "source_job_id": studio_job,
+                    "status": "ready",
+                }],
+                "shots": [{
+                    "id": "shot-1",
+                    "prompt": "镜一",
+                    "status": "rendered",
+                    "job_id": shot_job,
+                    "source_job_id": shot_job,
+                    "output_path": str(shot_file),
+                    "output_url": f"/api/output/drama/{shot_file.name}",
+                    "keyframe_job_id": keyframe_job,
+                    "keyframe_path": str(keyframe_file),
+                }] if project_id == "ep-1" else [],
+                "extensions": [{
+                    "id": "ext-1",
+                    "source_path": str(upload_file),
+                    "source_url": f"/api/uploads/{upload_file.name}",
+                    "status": "completed",
+                }] if project_id == "ep-1" else [],
+                "render_output_url": (
+                    f"/api/output/drama/{final_file.name}" if project_id == "ep-1" else ""
+                ),
+            })
+
+        self._add_job(asset_job, asset_file, params={"origin": "drama", "drama_project_id": "ep-1"})
+        self._add_job(shot_job, shot_file, params={"origin": "drama", "drama_project_id": "ep-1"})
+        self._add_job(
+            keyframe_job, keyframe_file, params={"origin": "drama", "drama_project_id": "ep-1"}
+        )
+        self._add_job(studio_job, studio_output, origin="studio", params={"origin": "studio"})
+
+        result = self.app.delete_drama_project("ep-1")
+
+        self.assertEqual(result["deleted_projects"], ["ep-1"])
+        self.assertEqual(result["deleted_series"], [])
+        self.assertIn(shot_job, result["deleted_jobs"])
+        self.assertIn(keyframe_job, result["deleted_jobs"])
+        self.assertNotIn(asset_job, result["deleted_jobs"])
+        self.assertNotIn(studio_job, result["deleted_jobs"])
+
+        self.assertNotIn("ep-1", [item["id"] for item in self.app.drama.list()])
+        self.assertIn("ep-2", [item["id"] for item in self.app.drama.list()])
+        self.assertIn("series-1", [item["id"] for item in self.app.drama_series.list()])
+        self.assertIn(asset_job, self.app.jobs.jobs)
+        self.assertIn(studio_job, self.app.jobs.jobs)
+        self.assertNotIn(shot_job, self.app.jobs.jobs)
+        self.assertNotIn(keyframe_job, self.app.jobs.jobs)
+
+        for path in (shot_file, frame_file, keyframe_file, final_file, upload_file):
+            self.assertFalse(path.exists(), f"应随分集删除：{path}")
+        for path in (asset_file, studio_output):
+            self.assertTrue(path.is_file(), f"共享/外部作品不应被删除：{path}")
+
+    def test_deleting_last_episode_cleans_series_and_shared_asset_jobs(self) -> None:
+        asset_job = "20261226-110000-aaaaaa"
+        asset_file = self._media(f"asset-{asset_job}.png")
+        self.app.drama_series.create({
+            "id": "series-1",
+            "title": "白夜微醺",
+            "characters": [{
+                "id": "char-1",
+                "name": "苏晚",
+                "ref_path": str(asset_file),
+                "generation_job_id": asset_job,
+                "status": "ready",
+            }],
+        })
+        self.app.drama.create({
+            "id": "ep-only",
+            "series_id": "series-1",
+            "title": "白夜微醺·第01集",
+            "model": {"checkpoint": "m.safetensors"},
+            "characters": [{
+                "id": "char-1",
+                "name": "苏晚",
+                "ref_path": str(asset_file),
+                "generation_job_id": asset_job,
+                "status": "ready",
+            }],
+        })
+        self._add_job(asset_job, asset_file, params={"origin": "drama"})
+
+        result = self.app.delete_drama_project("ep-only")
+
+        self.assertIn("series-1", result["deleted_series"])
+        self.assertEqual(result["deleted_jobs"], [asset_job])
+        self.assertEqual(self.app.drama.list(), [])
+        self.assertEqual(self.app.drama_series.list(), [])
+        self.assertNotIn(asset_job, self.app.jobs.jobs)
+        self.assertFalse(asset_file.exists())
+
+    def test_delete_series_cleans_unreferenced_shared_assets_and_is_idempotent(self) -> None:
+        asset_job = "20261226-120000-aaaaaa"
+        asset_file = self._media(f"asset-{asset_job}.png")
+        self.app.drama_series.create({
+            "id": "series-1",
+            "title": "白夜微醺",
+            "characters": [{
+                "id": "char-1",
+                "name": "苏晚",
+                "ref_path": str(asset_file),
+                "generation_job_id": asset_job,
+                "status": "ready",
+            }],
+        })
+        self._add_job(asset_job, asset_file, params={"origin": "drama"})
+
+        result = self.app.delete_drama_series("series-1")
+
+        self.assertEqual(result["deleted_series"], ["series-1"])
+        self.assertEqual(result["deleted_projects"], [])
+        self.assertEqual(result["deleted_jobs"], [asset_job])
+        self.assertEqual(self.app.drama.list(), [])
+        self.assertEqual(self.app.drama_series.list(), [])
+        self.assertNotIn(asset_job, self.app.jobs.jobs)
+        self.assertFalse(asset_file.exists())
+
+        again = self.app.delete_drama_series("series-1")
+        self.assertTrue(again["ok"])
+        self.assertEqual(again["deleted_projects"], [])
+        self.assertEqual(again["deleted_series"], [])
+        self.assertEqual(again["deleted_jobs"], [])
+
+    def test_delete_is_blocked_while_a_task_is_running(self) -> None:
+        shot_job = "20261226-130000-aaaaaa"
+        shot_file = self._media(f"asset-{shot_job}.mp4")
+        self.app.drama.create({
+            "id": "ep-1",
+            "title": "白夜微醺·第01集",
+            "model": {"checkpoint": "m.safetensors"},
+            "shots": [{
+                "id": "shot-1",
+                "prompt": "镜一",
+                "status": "generating",
+                "job_id": shot_job,
+                "output_path": str(shot_file),
+            }],
+        })
+        self._add_job(shot_job, shot_file, status="running", params={"origin": "drama", "drama_project_id": "ep-1"})
+
+        with self.assertRaises(ApiError) as raised:
+            self.app.delete_drama_project("ep-1")
+
+        self.assertEqual(raised.exception.status, 409)
+        self.assertIn("排队或运行", raised.exception.message)
+        self.assertIn("ep-1", [item["id"] for item in self.app.drama.list()])
+        self.assertIn(shot_job, self.app.jobs.jobs)
+        self.assertTrue(shot_file.is_file())
 
 
 if __name__ == "__main__":

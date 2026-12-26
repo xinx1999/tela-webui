@@ -6,6 +6,7 @@ import { ConfirmDialog } from "../ui/ConfirmDialog.jsx";
 import { Icon } from "../ui/icons.jsx";
 import { useI18n } from "../i18n/i18n.jsx";
 import { parseHudPictureFrame } from "./hudPreview.js";
+import { dramaProjectIdForJob, isDramaStoryboardJob } from "../shared/appHelpers.js";
 
 const CompareView = lazy(() => import("../ui/CompareView.jsx").then((module) => ({ default: module.CompareView })));
 
@@ -41,11 +42,13 @@ function useJobElapsed(job) {
 
 export function OutputPanel({
   selectedJobId, setSelectedJobId, logs, logRef, onLogScroll, stickLogsToBottom, selectedJob,
-  onCancel, onReuse, onDelete, onRetry, onRetryStage2,
+  onCancel, onReuse, onOpenDrama, onDelete, onRetry, onRetryStage2,
   sseConnected = true, setConfirmDialog = null, activeJobProgress = null,
 }) {
   const { t } = useI18n();
   const isRunning = selectedJob && ["queued", "running"].includes(selectedJob.status);
+  const canReuseJob = Boolean(selectedJob?.params && onReuse && !isDramaStoryboardJob(selectedJob));
+  const canOpenDrama = Boolean(onOpenDrama && dramaProjectIdForJob(selectedJob));
   const [compareOpen, setCompareOpen] = useState(false);
   const comparePair = useMemo(() => comparePairForJob(selectedJob), [selectedJob]);
   const [logsOpen, setLogsOpen] = useState(() => {
@@ -257,7 +260,7 @@ export function OutputPanel({
             <button type="button" className="mini-button" aria-label={t("关闭")} onClick={() => setStoppedJob(null)}><Icon name="close" size={14} /></button>
           </div>
         ) : null}
-        {(isRunning || comparePair || selectedJob?.stage1_output_available || selectedJob?.stage2_retry_available || (selectedJob?.params && onReuse) || (selectedJob && onDelete && !isRunning) || (selectedJob && onRetry && !isRunning)) && (
+        {(isRunning || comparePair || selectedJob?.stage1_output_available || selectedJob?.stage2_retry_available || canReuseJob || canOpenDrama || (selectedJob && onDelete && !isRunning) || (selectedJob && onRetry && !isRunning)) && (
           <div className="stage-actions">
             {isRunning && <button className="mini-button" onClick={() => handleCancel(selectedJob.id)}>{t("停止任务")}</button>}
             {comparePair && !isRunning && (
@@ -269,8 +272,11 @@ export function OutputPanel({
             {selectedJob?.stage2_retry_available && onRetryStage2 && !isRunning && (
               <button type="button" className="mini-button accent-outline" onClick={() => onRetryStage2(selectedJob)}>{t("只重跑阶段 2")}</button>
             )}
-            {selectedJob?.params && onReuse && (
+            {canReuseJob && (
               <button className="mini-button" onClick={() => onReuse(selectedJob)}>{t("复用此任务参数")}</button>
+            )}
+            {canOpenDrama && (
+              <button type="button" className="mini-button accent-outline" onClick={() => onOpenDrama(selectedJob)}>{t("回到短剧")}</button>
             )}
             {selectedJob && onRetry && !isRunning && (
               <button className="mini-button accent-outline" onClick={() => onRetry(selectedJob)}>{t("一键重试")}</button>

@@ -14,15 +14,83 @@ export const DRAMA_TABS = [
   ["extensions", "续写"],
 ];
 
+const ACTIVE_DRAMA_STATUSES = ["submitting", "queued", "running", "generating"];
+
+export function dramaRenderInProgress(project) {
+  return Boolean(
+    (project?.render_queue || []).length
+    || ["submitting", "queued", "running", "assembling"].includes(project?.render_status || "")
+  );
+}
+
+export function dramaStoryboardBusy(project) {
+  if (dramaRenderInProgress(project)) return true;
+  return (project?.shots || []).some((shot) => (
+    ACTIVE_DRAMA_STATUSES.includes(shot?.status || "")
+    || ACTIVE_DRAMA_STATUSES.includes(shot?.keyframe_status || "")
+  ));
+}
+
+export function invalidateDramaFilm(project) {
+  return {
+    ...project,
+    render_output_url: "",
+    render_job_id: "",
+    render_status: "",
+    render_queue: [],
+    render_job_ids: {},
+    render_fingerprints: {},
+  };
+}
+
+export function prepareDramaMissingShotRetry(project, missingIds = []) {
+  const missing = new Set((missingIds || []).map((item) => String(item || "")).filter(Boolean));
+  const retryIds = new Set();
+  let upstreamNeedsRetry = false;
+  for (const [index, shot] of (project?.shots || []).entries()) {
+    const chained = index > 0 && shot.chain !== false;
+    const retry = missing.has(shot.id) || (chained && upstreamNeedsRetry);
+    if (retry) retryIds.add(shot.id);
+    upstreamNeedsRetry = retry;
+  }
+  return {
+    ...invalidateDramaFilm({
+      ...project,
+      shots: (project?.shots || []).map((shot) => (
+        retryIds.has(shot.id)
+          ? {
+              ...shot,
+              status: "draft",
+              job_id: "",
+              output_url: "",
+              output_path: "",
+              output_name: "",
+              output_fingerprint: "",
+              source_job_id: "",
+            }
+          : shot
+      )),
+    }),
+    render_status: "queued",
+    render_queue: (project?.shots || []).filter((shot) => retryIds.has(shot.id)).map((shot) => shot.id),
+  };
+}
+
 export function dramaId(prefix) {
   const suffix = globalThis.crypto?.randomUUID?.().replaceAll("-", "").slice(0, 12)
     || `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
   return `${prefix}-${suffix}`;
 }
 
+export function dramaShotSeconds(shot) {
+  const seconds = Number(shot?.seconds);
+  if (!Number.isFinite(seconds) || seconds === 0) return 5;
+  return Math.max(0.2, Math.min(120, seconds));
+}
+
 export function dramaTotalFrames(shots = []) {
   return (shots || []).reduce(
-    (sum, shot) => sum + alignFramesUp(Math.round((Number(shot.seconds) || 5) * 24)),
+    (sum, shot) => sum + alignFramesUp(Math.round(dramaShotSeconds(shot) * 24)),
     0
   );
 }
@@ -144,6 +212,9 @@ export function createDramaProject({
     shots: [],
     extensions: [],
     render_job_id: "",
+    render_job_ids: {},
+    render_fingerprints: {},
+    render_queue: [],
     render_status: "",
     render_output_url: "",
     status: "draft",
@@ -593,7 +664,7 @@ export function composeExtensionPrompt(project, extension) {
 export function recomputeShotChain(shots) {
   return (Array.isArray(shots) ? shots : []).map((shot, index) => ({
     ...shot,
-    chain: index > 0,
+    chain: index === 0 ? false : shot.chain !== false,
   }));
 }
 
@@ -703,7 +774,7 @@ export function buildStoryboardPayload(project) {
       .filter(Boolean);
     return {
       prompt: composeShotPrompt(project, shot),
-      seconds: Math.max(0.2, Number(shot.seconds) || 5),
+      seconds: dramaShotSeconds(shot),
       chain: index > 0 && shot.chain !== false,
       ...(refs.length ? { ref: refs } : {}),
       ...(refmods.length ? { refmod: refmods } : {}),
@@ -791,6 +862,25 @@ export function planDramaJobBatch(project, plan = planDramaRender(project)) {
   });
 }
 
+/**
+ * Build and validate every pending payload before the first job is submitted.
+ * A later invalid shot must not leave earlier jobs orphaned on the server.
+ */
+export function prepareDramaJobBatch(project, plan = planDramaRender(project)) {
+  const entries = planDramaJobBatch(project, plan);
+  const fingerprints = new Map(plan.entries.map((entry) => [entry.shot.id, entry.fingerprint]));
+  return entries.map((entry) => ({
+    ...entry,
+    expectedFingerprint: fingerprints.get(entry.shotId) || "",
+    payload: buildSingleShotPayload(project, entry.shot, {
+      dramaLabel: entry.label,
+      shotIndex: entry.shotIndex,
+      shotTotal: entry.shotTotal,
+      firstFrameFromJob: entry.chainFrom?.jobId || "",
+    }),
+  }));
+}
+
 /** Small stable hash so shot fingerprints can be stored without bloating project JSON. */
 function dramaHash(value) {
   let hash = 0x811c9dc5;
@@ -807,7 +897,7 @@ function dramaHash(value) {
  * re-rendering an earlier shot automatically invalidates every chained shot
  * after it without any extra bookkeeping.
  */
-export function dramaShotFingerprint(project, shot, upstreamFingerprint = "") {
+export function dramaShotFingerprint(project, shot, upstreamFingerprint = "", isChained = shot?.chain !== false) {
   const model = project?.model || {};
   const { width, height } = alignedResolution(project?.aspect, project?.megapixels);
   const characters = (shot.character_ids || [])
@@ -821,12 +911,12 @@ export function dramaShotFingerprint(project, shot, upstreamFingerprint = "") {
   const refmods = characters
     .map((item) => String(item.refmod || "").trim())
     .filter(Boolean);
-  const chained = dramaChainedUpscale(project);
+  const upscale = dramaChainedUpscale(project);
   const parts = [
     "drama-shot-v1",
     composeShotPrompt(project, shot),
     String(shot.negative_prompt || "").trim(),
-    String(alignFramesUp(Math.round((Number(shot.seconds) || 5) * 24))),
+    String(alignFramesUp(Math.round(dramaShotSeconds(shot) * 24))),
     shot.seed ?? "", shot.steps ?? "", shot.cfg ?? "",
     String(width), String(height),
     project?.precision || "", project?.audio || "",
@@ -835,8 +925,8 @@ export function dramaShotFingerprint(project, shot, upstreamFingerprint = "") {
     model.sampler || "", model.steps ?? "", model.cfg ?? "", model.spark !== false,
     JSON.stringify(String(model.quant || "").split(/\s+/).filter(Boolean)),
     JSON.stringify(refs), JSON.stringify(refmods),
-    chained.enabled ? JSON.stringify(chained) : "",
-    shot.chain === false ? "chain-off" : "chain-on",
+    upscale.enabled ? JSON.stringify(upscale) : "",
+    isChained ? "chain-on" : "chain-off",
     upstreamFingerprint,
   ];
   return dramaHash(parts.join("\u0001"));
@@ -850,17 +940,20 @@ export function planDramaRender(project) {
   const shots = Array.isArray(project?.shots) ? project.shots : [];
   const entries = [];
   let upstream = "";
+  let upstreamPending = false;
   for (const shot of shots) {
-    const chain = shot.chain !== false;
-    const fingerprint = dramaShotFingerprint(project, shot, chain ? upstream : "");
+    const chain = entries.length > 0 && shot.chain !== false;
+    const fingerprint = dramaShotFingerprint(project, shot, chain ? upstream : "", chain);
     const reusable = Boolean(
-      shot.output_path
+      !(chain && upstreamPending)
+      && shot.output_path
       && shot.output_fingerprint
       && shot.output_fingerprint === fingerprint
       && !["failed", "canceled", "interrupted", "stale"].includes(shot.status)
     );
     entries.push({ shot, index: entries.length, fingerprint, reusable, chain });
     upstream = fingerprint;
+    upstreamPending = !reusable;
   }
   return {
     entries,
@@ -870,12 +963,41 @@ export function planDramaRender(project) {
   };
 }
 
+export function markStaleDramaShots(project) {
+  const staleIds = new Set(
+    planDramaRender(project).entries
+      .filter((entry) => (
+        !entry.reusable
+        && entry.shot.output_url
+        && !ACTIVE_DRAMA_STATUSES.includes(entry.shot.status || "")
+      ))
+      .map((entry) => entry.shot.id)
+  );
+  if (!staleIds.size) return project;
+  return {
+    ...project,
+    shots: (project.shots || []).map((shot) => (
+      staleIds.has(shot.id) ? { ...shot, status: "draft" } : shot
+    )),
+  };
+}
+
 export function dramaShotFingerprintMap(project) {
   const map = new Map();
   for (const entry of planDramaRender(project).entries) {
     map.set(entry.shot.id, entry.fingerprint);
   }
   return map;
+}
+
+export function dramaStoryboardInputChanged(previous, next) {
+  const before = planDramaRender(previous).entries;
+  const after = planDramaRender(next).entries;
+  if (before.length !== after.length) return true;
+  return after.some((entry, index) => (
+    entry.shot.id !== before[index].shot.id
+    || entry.fingerprint !== before[index].fingerprint
+  ));
 }
 
 /** Build a low-cost still-frame job for a shot, used as a pre-render consistency check. */
@@ -962,16 +1084,27 @@ export function patchDramaProjectForJob(project, watch, job, adopted = null) {
   const status = jobTargetStatus(job);
   if (watch.type === "shot") {
     // 每个镜头只保存自己的单镜片段与生成指纹，整集 URL 永远不写进镜头。
+    const currentFingerprint = dramaShotFingerprintMap(project).get(watch.targetId) || "";
+    const expectedFingerprint = String(watch.expectedFingerprint || currentFingerprint);
     const fingerprint = status === "ready" && adopted
-      ? dramaShotFingerprintMap(project).get(watch.targetId) || ""
+      ? expectedFingerprint
       : "";
+    const staleOutput = Boolean(
+      status === "ready"
+      && adopted
+      && watch.expectedFingerprint
+      && currentFingerprint !== expectedFingerprint
+    );
+    const renderFingerprints = { ...(project.render_fingerprints || {}) };
+    delete renderFingerprints[watch.targetId];
     return {
       ...project,
+      render_fingerprints: renderFingerprints,
       shots: project.shots.map((item) => (
         item.id === watch.targetId
           ? {
               ...item,
-              status: status === "ready" ? "rendered" : status,
+              status: status === "ready" ? (staleOutput ? "draft" : "rendered") : status,
               job_id: job.id,
               ...(adopted ? {
                 output_url: adopted.url,

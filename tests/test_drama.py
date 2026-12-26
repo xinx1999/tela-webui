@@ -283,9 +283,11 @@ class PerShotRenderFieldTests(unittest.TestCase):
                 "state_carry": "上一集结尾在雨里",
                 "model": {"checkpoint": "m.safetensors"},
                 "render_queue": ["shot-2", "shot-3"],
+                "render_fingerprints": {"shot-1": "fp-1", "shot-2": "fp-2"},
                 "shots": [
                     {
                         "prompt": "镜一",
+                        "chain": True,
                         "status": "rendered",
                         "output_path": "C:/uploads/asset-1.mp4",
                         "output_fingerprint": "fp-1",
@@ -295,10 +297,19 @@ class PerShotRenderFieldTests(unittest.TestCase):
             })
             self.assertEqual(created["state_carry"], "上一集结尾在雨里")
             self.assertEqual(created["render_queue"], ["shot-2", "shot-3"])
+            self.assertEqual(
+                created["render_fingerprints"],
+                {"shot-1": "fp-1", "shot-2": "fp-2"},
+            )
             self.assertEqual(created["shots"][0]["output_fingerprint"], "fp-1")
+            self.assertFalse(created["shots"][0]["chain"])
             self.assertEqual(created["shots"][1]["output_fingerprint"], "")
             loaded = store.get(created["id"])
             self.assertEqual(loaded["render_queue"], ["shot-2", "shot-3"])
+            self.assertEqual(
+                loaded["render_fingerprints"],
+                {"shot-1": "fp-1", "shot-2": "fp-2"},
+            )
             self.assertEqual(loaded["shots"][0]["output_fingerprint"], "fp-1")
 
     def test_assemble_requires_every_shot_clip(self) -> None:

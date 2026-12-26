@@ -243,6 +243,14 @@
   border-top: 1px solid var(--border-soft);
 }
 
+.drama-settings-lock {
+  min-width: 0;
+  min-inline-size: 0;
+  margin: 0;
+  border: 0;
+  border-top: 1px solid var(--border-soft);
+}
+
 
 .drama-settings-body label { display: flex; min-width: 0; flex-direction: column; gap: 6px; }
 
@@ -1923,7 +1931,7 @@
 .drama-episode-info small { color: var(--text-muted); font-size: var(--fs-caption); font-family: var(--mono); }
 
 
-.drama-episode-delete { position: absolute; right: 8px; bottom: 8px; }
+.drama-episode-delete { position: absolute; right: 8px; top: 8px; }
 
 
 

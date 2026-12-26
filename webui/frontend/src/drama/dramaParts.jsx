@@ -5,7 +5,7 @@ import { alignFramesUp, normalizeMegapixels } from "../shared/api.js";
 import { Select } from "../ui/Select.jsx";
 import { Pagination, usePagination } from "../ui/Pagination.jsx";
 import { useFocusTrap } from "../shared/useFocusTrap.js";
-import { composeExtensionPrompt, composeShotPrompt } from "./dramaHelpers.js";
+import { composeExtensionPrompt, composeShotPrompt, dramaShotSeconds } from "./dramaHelpers.js";
 import { ThumbImage } from "../ui/ThumbImage.jsx";
 
 export const EMPTY_LIST = [];
@@ -20,6 +20,7 @@ export const STATUS_TEXT = {
   running: "生成中",
   generating: "生成中",
   assembling: "拼接中",
+  stale: "待重跑",
   completed: "已完成",
   rendered: "已成片",
   failed: "失败",
@@ -124,8 +125,9 @@ export const SHOT_FAILED_STATUSES = ["failed", "canceled", "interrupted"];
 
 export function shotStage(shot) {
   if (!shot) return "draft";
-  if (shot.output_url || shot.status === "completed" || shot.status === "rendered") return "done";
   if (SHOT_BUSY_STATUSES.includes(shot.status)) return "busy";
+  if (["draft", "stale"].includes(shot.status)) return "draft";
+  if (shot.output_url || shot.status === "completed" || shot.status === "rendered") return "done";
   if (SHOT_FAILED_STATUSES.includes(shot.status)) return "failed";
   return "draft";
 }
@@ -415,6 +417,7 @@ export function projectWatchers(project) {
         projectId: project.id,
         type: "shot",
         targetId: shot.id,
+        expectedFingerprint: project.render_fingerprints?.[shot.id] || "",
       });
     }
   }
@@ -436,7 +439,7 @@ export function projectWatchers(project) {
 }
 
 export function ScriptPanel({
-  script, onChangeScript, onSplit, onAiSplit, aiSplitting, splitCount, onChangeSplitCount, onRenderAll, busy,
+  script, onChangeScript, onSplit, onAiSplit, aiSplitting, splitCount, onChangeSplitCount, onRenderAll, busy, locked = false, canRender = true,
   onPreviewKeyframes, keyframing, stateCarry, onChangeStateCarry,
 }) {
   const splitCountId = useId();
@@ -456,17 +459,18 @@ export function ScriptPanel({
               min="1"
               max="12"
               value={splitCount}
+              disabled={locked}
               onChange={(event) => onChangeSplitCount(Number(event.target.value) || 1)}
               id={splitCountId} />
           </label>
-          <button type="button" className="mini-button accent-outline" onClick={onSplit} disabled={!script.trim()}>
+          <button type="button" className="mini-button accent-outline" onClick={onSplit} disabled={locked || !script.trim()}>
             拆分为分镜
           </button>
           <button
             type="button"
             className="mini-button accent-outline"
             onClick={onAiSplit}
-            disabled={!script.trim() || aiSplitting}
+            disabled={locked || !script.trim() || aiSplitting}
             title="调用已配置的 AI 模型，按角色和场景智能拆解为结构化分镜"
           >
             {aiSplitting ? "AI 拆解中…" : "AI 智能拆解"}
@@ -475,12 +479,12 @@ export function ScriptPanel({
             type="button"
             className="mini-button"
             onClick={onPreviewKeyframes}
-            disabled={busy || keyframing || !script.trim()}
+            disabled={locked || busy || keyframing || !script.trim()}
             title="先为每个分镜出一张静帧，确认角色与风格一致后再渲染视频"
           >
             {keyframing ? "试拍中…" : "批量试拍关键帧"}
           </button>
-          <button type="button" className="button model-path-button" onClick={onRenderAll} disabled={busy}>
+          <button type="button" className="button model-path-button" onClick={onRenderAll} disabled={locked || busy || !canRender}>
             {busy ? "提交中…" : "生成短剧成片"}
           </button>
         </div>
@@ -490,6 +494,7 @@ export function ScriptPanel({
           className="drama-script-input"
           rows="16"
           value={script}
+          disabled={locked}
           placeholder={"例如：\n场景一 · 雨夜街道\n林默撑伞走来，镜头从背后跟入，街灯在湿地面上拉出长影……\n\n---\n\n场景二 · 屋内\n林默放下伞，抬头，暖光从窗侧打在脸上。"}
           onChange={(event) => onChangeScript(event.target.value)}
         />
@@ -505,6 +510,7 @@ export function ScriptPanel({
             className="drama-state-carry-input"
             rows="3"
             value={stateCarry || ""}
+            disabled={locked}
             placeholder={"例如：从第三集起凌霜左肩受伤、改穿黑色风衣；时间是深夜；苏屿已知道她的真实身份。"}
             onChange={(event) => onChangeStateCarry?.(event.target.value)}
           />
@@ -807,7 +813,7 @@ export function DramaSeriesHome({ series, onCreate, onOpen, onDelete, onRefresh,
   );
 }
 
-export function EpisodeCard({ project, onOpen }) {
+export function EpisodeCard({ project, onOpen, onDelete }) {
   const { t } = useI18n();
   const shots = project.shots || [];
   const shotCount = shots.length;
@@ -890,6 +896,15 @@ export function EpisodeCard({ project, onOpen }) {
         </div>
         {updatedLabel ? <small className="drama-episode-updated">{t("更新")} {updatedLabel}</small> : null}
       </div>
+      {onDelete ? (
+        <button
+          type="button"
+          className="drama-card-delete drama-episode-delete"
+          onClick={(event) => { event.stopPropagation(); onDelete(project); }}
+          title={t("删除本集")}
+          aria-label={`${t("删除本集")} ${project.episodeLabel}`}
+        ><DeleteIcon /></button>
+      ) : null}
     </article>
   );
 }
@@ -944,7 +959,7 @@ export function DramaEpisodes({ seriesName, episodes, onOpen, onBack, onCreateEp
             <>
               <div className="drama-episode-grid">
                 {pager.pageItems.map((item) => (
-                  <EpisodeCard key={item.id} project={item} onOpen={onOpen} />
+                  <EpisodeCard key={item.id} project={item} onOpen={onOpen} onDelete={onDelete} />
                 ))}
                 {pager.page === pager.totalPages && statusFilter === "all" ? (
                   <button type="button" className="drama-episode-add" onClick={onCreateEpisode}>
@@ -1261,7 +1276,7 @@ export function AssetPreviewModal({ preview, onClose }) {
 
 export function ShotCard({
   index, total, shot, characters, scenes, onChange, onOptimize, onMove, onDelete, onRender, onClearOutput, busy,
-  selectable = false, checked = false, onToggleSelect,
+  selectable = false, checked = false, onToggleSelect, locked = false,
 }) {
   const shotStatus = effectiveShotStatus(shot);
   const selectId = useId();
@@ -1301,6 +1316,7 @@ export function ShotCard({
             <input
               type="checkbox"
               checked={checked}
+              disabled={locked}
               onChange={() => onToggleSelect?.()}
               aria-label={`选择镜头 ${index + 1}`}
               id={selectId} />
@@ -1343,9 +1359,9 @@ export function ShotCard({
           ) : null}
         </button>
         <div className="drama-shot-head-actions">
-          <button type="button" className="icon-button" disabled={index === 0} onClick={() => onMove(-1)} title="上移">↑</button>
-          <button type="button" className="icon-button" disabled={index === total - 1} onClick={() => onMove(1)} title="下移">↓</button>
-          <button type="button" className="icon-button danger-text" onClick={onDelete} title="删除镜头">✕</button>
+          <button type="button" className="icon-button" disabled={locked || index === 0} onClick={() => onMove(-1)} title="上移">↑</button>
+          <button type="button" className="icon-button" disabled={locked || index === total - 1} onClick={() => onMove(1)} title="下移">↓</button>
+          <button type="button" className="icon-button danger-text" onClick={onDelete} disabled={locked} title="删除镜头">✕</button>
         </div>
       </header>
 
@@ -1365,6 +1381,7 @@ export function ShotCard({
       <textarea
         rows="4"
         value={shot.prompt || ""}
+        disabled={locked}
         placeholder={`镜头 ${index + 1}：主体动作、景别、机位、光线、环境与同步声音…`}
         onChange={(event) => onChange({ prompt: event.target.value })}
       />
@@ -1374,7 +1391,7 @@ export function ShotCard({
           <button
             type="button"
             className="mini-button"
-            disabled={aiState.busy || !String(shot.prompt || "").trim()}
+            disabled={locked || aiState.busy || !String(shot.prompt || "").trim()}
             onClick={() => runAi("optimize")}
             title="结合角色、场景与前后镜优化本镜手写描述"
           >
@@ -1383,7 +1400,7 @@ export function ShotCard({
           <button
             type="button"
             className="mini-button"
-            disabled={aiState.busy || !String(shot.prompt || "").trim()}
+            disabled={locked || aiState.busy || !String(shot.prompt || "").trim()}
             onClick={() => runAi("generate")}
             title="把本镜的一句话扩写成标准单镜描述"
           >
@@ -1401,6 +1418,7 @@ export function ShotCard({
             <button
               type="button"
               className="mini-button accent-button"
+              disabled={locked}
               onClick={() => {
                 onChange({ prompt: aiState.draft });
                 setAiState({ busy: false, draft: "", error: "" });
@@ -1428,7 +1446,7 @@ export function ShotCard({
         <button
           type="button"
           className="mini-button accent-outline"
-          disabled={busy || !shot.prompt}
+          disabled={locked || busy || !shot.prompt}
           onClick={onRender}
         >
           {busy ? "试拍中…" : "试拍本镜"}
@@ -1441,7 +1459,7 @@ export function ShotCard({
             <button
               type="button"
               className="mini-button danger-text"
-              disabled={busy}
+              disabled={locked || busy}
               onClick={onClearOutput}
               title="只清除本镜在项目里的成片引用（磁盘文件保留），下次生成短剧成片会重新生成这一镜"
             >
@@ -1474,15 +1492,20 @@ export function ShotCard({
             max="120"
             step="0.5"
             value={shot.seconds}
+            disabled={locked}
             onChange={(event) => onChange({ seconds: Number(event.target.value) || 0.2 })}
+            onBlur={() => {
+              const seconds = dramaShotSeconds(shot);
+              if (Number(shot.seconds) !== seconds) onChange({ seconds });
+            }}
             id={secondsId} />
           <em>秒</em>
         </label>
         <label className="drama-check" htmlFor={chainId}>
           <input
             type="checkbox"
-            checked={Boolean(shot.chain)}
-            disabled={index === 0}
+            checked={index > 0 && Boolean(shot.chain)}
+            disabled={locked || index === 0}
             onChange={(event) => onChange({ chain: event.target.checked })}
             id={chainId} />
           <span>{index === 0 ? "首镜独立起拍" : "承接上一镜尾帧"}</span>
@@ -1500,6 +1523,7 @@ export function ShotCard({
                   <input
                     type="checkbox"
                     checked={checked}
+                    disabled={locked}
                     onChange={(event) => {
                       const current = shot.character_ids || [];
                       onChange({
@@ -1518,7 +1542,7 @@ export function ShotCard({
         </div>
         <label>
           <span className="drama-mini-label">所在场景</span>
-          <Select size="sm" value={shot.scene_id || ""} onChange={(event) => onChange({ scene_id: event.target.value })}>
+          <Select size="sm" value={shot.scene_id || ""} disabled={locked} onChange={(event) => onChange({ scene_id: event.target.value })}>
             <option value="">不指定场景</option>
             {scenes.map((scene) => <option key={scene.id} value={scene.id}>{scene.name}</option>)}
           </Select>
@@ -1543,6 +1567,7 @@ export function ShotCard({
             type="number"
             placeholder="seed"
             value={shot.seed ?? ""}
+            disabled={locked}
             onChange={(event) => onChange({ seed: event.target.value === "" ? null : Number(event.target.value) })}
           />
           <input
@@ -1551,6 +1576,7 @@ export function ShotCard({
             max="200"
             placeholder="steps"
             value={shot.steps ?? ""}
+            disabled={locked}
             onChange={(event) => onChange({ steps: event.target.value === "" ? null : Number(event.target.value) })}
           />
           <input
@@ -1560,12 +1586,14 @@ export function ShotCard({
             step="0.1"
             placeholder="cfg"
             value={shot.cfg ?? ""}
+            disabled={locked}
             onChange={(event) => onChange({ cfg: event.target.value === "" ? null : Number(event.target.value) })}
           />
         </div>
         <textarea
           rows="2"
           value={shot.negative_prompt || ""}
+          disabled={locked}
           placeholder="本镜负向提示词（可选）"
           onChange={(event) => onChange({ negative_prompt: event.target.value })}
         />

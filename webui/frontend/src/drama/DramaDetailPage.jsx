@@ -4,7 +4,7 @@ import { Pagination } from "../ui/Pagination.jsx";
 import { Select } from "../ui/Select.jsx";
 import { ASPECTS, SAMPLERS, VIDEO_MEGAPIXELS, basename } from "../shared/api.js";
 import { PreflightPanel } from "../creator/creatorParts.jsx";
-import { DRAMA_TABS, alignDramaModelForCheckpoint, createCharacter, createExtension, createScene, dramaChainedUpscale, dramaJobLabel, dramaUpscaleLabel, quantForCheckpoint } from "./dramaHelpers.js";
+import { DRAMA_TABS, alignDramaModelForCheckpoint, createCharacter, createExtension, createScene, dramaChainedUpscale, dramaJobLabel, dramaStoryboardBusy, dramaUpscaleLabel, quantForCheckpoint } from "./dramaHelpers.js";
 import { AssetCard, DramaHeadMoreMenu, ExtensionCard, FilterChips, ScriptPanel, ShotCard, assetProgressKey, effectiveRenderStatus, effectiveShotStatus, episodeNumber, parseDramaTitle, rememberSettingsOpen } from "./dramaParts.jsx";
 
 export function DramaDetailPage({ activeSeries, activeTab, addShot, aiSplitScript, aiSplitting, applyBatchShotSeconds, applyVideoPreset, assetProgress, backToEpisodes, batchShotSeconds, busy, changePrecision, characterPager, clearRenderOutput, clearShotOutput, continueExtension, deleteAsset, deleteProject, deleteShot, dirty, extensionPager, generateAssetImage, jumpToShot, keyframing, modelLabel, models, moveShot, onOpenJob, optimizeShotPrompt, openNewEpisodeDialog, preflight, previewKeyframes, project, projectRef, projects, readiness, redrawAllShots, refmods, renderCheck, renderShot, requestBatchDeleteShots, runBusy, runPreflight, saveError, saveProjectNow, saving, scenePager, selectedShotIds, seriesSyncError, setActiveTab, setAssetLibraryTarget, setAssetPreview, setBatchShotSeconds, setCurrentProject, setSelectedShotIds, setSettingsOpen, setShotFilter, setShotJumpValue, setShotSelectMode, settingsOpen, shotEntries, shotFilter, shotJumpValue, shotPager, shotSelectMode, shotStats, splitCount, splitScript, submitExtension, submitStoryboard, switchProject, toggleSelectCurrentPage, toggleSelectShot, totalFrames, updateAsset, updateExtension, updateScript, updateShot, updateSplitCount, updateStateCarry, uploadAssetImage, uploadExtensionSource }) {
@@ -18,6 +18,10 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiSplitScrip
     renderQueue.length
     || ["queued", "running", "assembling", "submitting"].includes(project.render_status || "")
   );
+  const storyboardBusy = dramaStoryboardBusy(project);
+  const shotRenderSubmitting = Object.keys(busy).some((key) => key.startsWith("shot-render-"));
+  const storyboardLocked = storyboardBusy
+    || Boolean(busy["storyboard-render"] || busy["storyboard-redraw"] || keyframing || shotRenderSubmitting);
   const queueRows = (project.shots || [])
     .map((shot, index) => ({ shot, index }))
     .filter(({ shot }) => jobMap[shot.id] || renderQueue.includes(shot.id))
@@ -131,7 +135,7 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiSplitScrip
             <span>项目设定</span>
             <em>{project.aspect} · {project.megapixels} MP · {modelLabel} · {settingsOpen ? "点击收起" : "点击展开"}</em>
           </summary>
-          <div className="drama-settings-body">
+          <fieldset className="drama-settings-body drama-settings-lock" disabled={storyboardLocked}>
             <label className="drama-wide-field" htmlFor="drama-field-1">
               <span>统一影像风格</span>
               <textarea
@@ -433,7 +437,7 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiSplitScrip
                 </>
               ) : null}
             </div>
-          </div>
+          </fieldset>
         </details>
       </section>
 
@@ -463,6 +467,8 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiSplitScrip
             onChangeSplitCount={updateSplitCount}
             onRenderAll={submitStoryboard}
             busy={Boolean(busy["storyboard-render"])}
+            locked={storyboardLocked}
+            canRender={project.shots.length > 0}
             onPreviewKeyframes={previewKeyframes}
             keyframing={keyframing}
             stateCarry={project.state_carry || ""}
@@ -606,13 +612,13 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiSplitScrip
                     生成后自动超分 · {upscaleLabel}
                   </span>
                 ) : null}
-                <button type="button" className="mini-button" onClick={addShot}>＋ 添加镜头</button>
-                {redrawAllShots ? (
+                <button type="button" className="mini-button" onClick={addShot} disabled={storyboardLocked}>＋ 添加镜头</button>
+                {redrawAllShots && project.shots.length ? (
                   <button
                     type="button"
                     className="mini-button"
                     title="清空所有镜头成片并全部重新生成（自动复用改为强制重抽）"
-                    disabled={Boolean(busy["storyboard-redraw"] || busy["storyboard-render"])}
+                    disabled={storyboardLocked || Boolean(busy["storyboard-redraw"] || busy["storyboard-render"])}
                     onClick={redrawAllShots}
                   >
                     {busy["storyboard-redraw"] ? "清理中…" : "全部重绘"}
@@ -621,10 +627,12 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiSplitScrip
                 <button
                   type="button"
                   className="button model-path-button"
-                  disabled={Boolean(busy["storyboard-render"])}
+                  disabled={storyboardLocked || !project.shots.length || Boolean(busy["storyboard-render"])}
                   onClick={submitStoryboard}
                 >
-                  {busy["storyboard-render"] ? "提交中…" : "生成短剧成片"}
+                  {busy["storyboard-render"]
+                    ? "提交中…"
+                    : storyboardBusy ? "生成中…" : "生成短剧成片"}
                 </button>
               </div>
             </header>
@@ -686,7 +694,7 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiSplitScrip
                 </div>
                 {project.render_output_url ? (
                   <video src={project.render_output_url} controls preload="metadata" />
-                ) : ["submitting", "queued", "running", "assembling", ""].includes(project.render_status || "") ? (
+                ) : ["submitting", "queued", "running", "assembling"].includes(project.render_status || "") ? (
                   <div className="drama-render-wait">
                     <span className="drama-spinner small" />
                     <p>正在逐镜渲染并拼接，完成后会自动收进项目。</p>
@@ -710,6 +718,7 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiSplitScrip
                       type="button"
                       className="mini-button danger-text"
                       onClick={clearRenderOutput}
+                      disabled={storyboardLocked}
                       title="只清除项目里的成片引用（磁盘文件保留），各镜头片段不受影响，可重新拼接或重新生成"
                     >
                       移除成片
@@ -776,7 +785,7 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiSplitScrip
                 {shotSelectMode ? (
                   <div className="drama-shot-batch">
                     <span className="drama-batch-count">已选 {selectedShotIds.length} 镜</span>
-                    <button type="button" className="mini-button" onClick={toggleSelectCurrentPage}>
+                    <button type="button" className="mini-button" onClick={toggleSelectCurrentPage} disabled={storyboardLocked}>
                       本页全选/取消
                     </button>
                     <label className="drama-batch-seconds" htmlFor="drama-field-13">
@@ -787,14 +796,16 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiSplitScrip
                         max="120"
                         step="0.5"
                         value={batchShotSeconds}
+                        disabled={storyboardLocked}
                         onChange={(event) => setBatchShotSeconds(Number(event.target.value) || 0.2)}
+                        onBlur={() => setBatchShotSeconds(Math.max(0.2, Math.min(120, Number(batchShotSeconds) || 5)))}
                        id="drama-field-13" />
                       <em>秒</em>
                     </label>
                     <button
                       type="button"
                       className="mini-button"
-                      disabled={!selectedShotIds.length}
+                      disabled={storyboardLocked || !selectedShotIds.length}
                       onClick={applyBatchShotSeconds}
                     >
                       设为该时长
@@ -802,7 +813,7 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiSplitScrip
                     <button
                       type="button"
                       className="mini-button danger-outline"
-                      disabled={!selectedShotIds.length}
+                      disabled={storyboardLocked || !selectedShotIds.length}
                       onClick={requestBatchDeleteShots}
                     >
                       删除所选
@@ -842,6 +853,7 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiSplitScrip
                             onRender={() => renderShot(shot.id)}
                             onClearOutput={() => clearShotOutput(shot.id)}
                             busy={Boolean(busy[`shot-render-${shot.id}`])}
+                            locked={storyboardLocked}
                             selectable={shotSelectMode}
                             checked={selectedShotIds.includes(shot.id)}
                             onToggleSelect={() => toggleSelectShot(shot.id)}
@@ -875,7 +887,7 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiSplitScrip
               <div className="drama-empty-state">
                 <strong>分镜台还是空的</strong>
                 <span>添加第一镜，写清主体动作、景别、镜头运动、光线与声音。</span>
-                <button type="button" className="mini-button accent-outline" onClick={addShot}>
+                <button type="button" className="mini-button accent-outline" onClick={addShot} disabled={storyboardLocked}>
                   添加第一镜
                 </button>
               </div>

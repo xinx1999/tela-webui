@@ -11,6 +11,7 @@ import Thumb from "../ui/Thumb.jsx";
 import { useI18n } from "../i18n/i18n.jsx";
 import { formatDate, formatElapsed, useLiveElapsed } from "../shared/format.js";
 import { useJobProgress, useJobsRevision } from "../shared/jobStore.js";
+import { dramaProjectIdForJob, isDramaStoryboardJob } from "../shared/appHelpers.js";
 
 const CompareView = lazy(() => import("../ui/CompareView.jsx").then((module) => ({ default: module.CompareView })));
 
@@ -369,7 +370,7 @@ function SkeletonGrid() {
   );
 }
 
-export function LibraryPage({ jobs, jobsRevision: jobsRevisionProp, selectedJobId, onOpen, onReuse, onDelete, onCancel, onRetry, onRefresh }) {
+export function LibraryPage({ jobs, jobsRevision: jobsRevisionProp, selectedJobId, onOpen, onReuse, onOpenDrama, onDelete, onCancel, onRetry, onRefresh }) {
   const { t } = useI18n();
   const storeRevision = useJobsRevision();
   const jobsRevision = jobsRevisionProp ?? storeRevision;
@@ -995,7 +996,16 @@ export function LibraryPage({ jobs, jobsRevision: jobsRevisionProp, selectedJobI
                             onClick={() => setPromptId(job.id)}
                           >T</button>
                         )}
-                        {job.params && (
+                        {!selectMode && onOpenDrama && dramaProjectIdForJob(job) && (
+                          <button
+                            type="button"
+                            className="library-icon-button"
+                            title={t("回到短剧")}
+                            aria-label={t("回到短剧")}
+                            onClick={() => onOpenDrama(job)}
+                          >↗</button>
+                        )}
+                        {job.params && !isDramaStoryboardJob(job) && (
                           <button
                             type="button"
                             className="library-icon-button"
@@ -1131,7 +1141,10 @@ export function LibraryPage({ jobs, jobsRevision: jobsRevisionProp, selectedJobI
                 {previewJob.params && (
                   <button type="button" className="mini-button" onClick={() => { setPreviewId(null); setPromptId(previewJob.id); }}>{t("查看提示词")}</button>
                 )}
-                {previewJob.params && (
+                {onOpenDrama && dramaProjectIdForJob(previewJob) && (
+                  <button type="button" className="mini-button accent-outline" onClick={() => { setPreviewId(null); onOpenDrama(previewJob); }}>{t("回到短剧")}</button>
+                )}
+                {previewJob.params && !isDramaStoryboardJob(previewJob) && (
                   <button type="button" className="mini-button" onClick={() => { setPreviewId(null); onReuse?.(previewJob); }}>{t("复用参数")}</button>
                 )}
                 {previewJob.params && onRetry && (
