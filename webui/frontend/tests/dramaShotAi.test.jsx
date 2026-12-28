@@ -104,7 +104,7 @@ describe("短剧 AI 起稿与拆镜确认", () => {
     await waitFor(() => expect(view.getAllByText("刑警接到自己的预告电话").length).toBeGreaterThan(0));
     expect(onCreate).not.toHaveBeenCalled();
     expect(view.getByText("林夏推门进入咖啡馆。")).toBeTruthy();
-    fireEvent.click(view.getByRole("button", { name: "创建并查看分镜" }));
+    fireEvent.click(view.getByRole("button", { name: "创建并查看剧本" }));
     await waitFor(() => expect(onCreate).toHaveBeenCalledWith({
       title: "雨夜来电",
       draft,

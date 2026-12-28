@@ -438,6 +438,27 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiEpisodeExp
                 </>
               ) : null}
             </div>
+            <div className="drama-qc-card">
+              <label className="drama-upscale-check" htmlFor="drama-qc-gate">
+                <input
+                  type="checkbox"
+                  id="drama-qc-gate"
+                  checked={project.qc_gate !== false}
+                  onChange={(event) => setCurrentProject({ ...project, qc_gate: event.target.checked })}
+                />
+                <span><strong>关键帧核验关卡</strong>：高风险镜（多人同框/手部特写/大幅运动/换装）须先试拍关键帧并点「通过」，才允许生成整集。</span>
+              </label>
+              <label className="drama-upscale-check" htmlFor="drama-qc-strict">
+                <input
+                  type="checkbox"
+                  id="drama-qc-strict"
+                  checked={Boolean(project.require_keyframe_all)}
+                  disabled={project.qc_gate === false}
+                  onChange={(event) => setCurrentProject({ ...project, require_keyframe_all: event.target.checked })}
+                />
+                <span>严格模式：所有镜头都必须通过关键帧核验（适合一致性要求高的连载）。</span>
+              </label>
+            </div>
           </fieldset>
         </details>
       </section>
@@ -1043,6 +1064,8 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiEpisodeExp
                             selectable={shotSelectMode}
                             checked={selectedShotIds.includes(shot.id)}
                             onToggleSelect={() => toggleSelectShot(shot.id)}
+                            requireKeyframeAll={Boolean(project.require_keyframe_all)}
+                            qcGate={project.qc_gate !== false}
                           />
                         );
                       })}

@@ -375,6 +375,40 @@
 }
 
 
+.drama-qc-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-sm);
+  background: var(--bg-soft);
+}
+
+
+.drama-qc-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-sm);
+  color: var(--text-soft);
+  font-size: var(--fs-caption);
+}
+
+
+.drama-qc-summary strong { color: var(--text); }
+
+
+.drama-shot-qc {
+  display: grid;
+  grid-template-columns: minmax(140px, 1fr) minmax(0, 1.4fr);
+  gap: 6px;
+  margin-top: 6px;
+}
+
+
 .drama-settings-body label.drama-upscale-toggle {
   flex-direction: row;
   align-items: center;
@@ -641,6 +675,37 @@
 .drama-asset-card.is-character .drama-asset-image-button > img { object-fit: contain; }
 .drama-asset-card.is-character .drama-asset-image-button:hover > img,
 .drama-asset-card.is-character .drama-asset-image-button:focus-visible > img { transform: none; }
+
+
+.drama-asset-views {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding: 8px 10px 0;
+}
+
+
+.drama-asset-view {
+  aspect-ratio: 3 / 4;
+  display: grid;
+  place-items: center;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--bg);
+  color: var(--text-muted);
+  font-size: var(--fs-caption);
+  text-align: center;
+  overflow: hidden;
+}
+
+
+.drama-asset-view > img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+}
 
 
 .drama-asset-image-button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -1110,6 +1175,12 @@
 
 
 .drama-shot-advanced > small { display: block; margin-top: 5px; color: var(--text-muted); font-size: var(--fs-caption); }
+
+
+.drama-shot-blueprint { margin-top: 8px; border-top: 1px solid var(--border-soft); padding-top: 8px; }
+.drama-shot-blueprint summary { color: var(--text-muted); font-size: var(--fs-caption); cursor: pointer; }
+.drama-shot-blueprint-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }
+.drama-shot-blueprint-grid > input:last-child { grid-column: 1 / -1; }
 
 
 

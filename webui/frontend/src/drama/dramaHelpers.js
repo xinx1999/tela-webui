@@ -165,22 +165,79 @@ export function batchSetShotChain(shots = [], selectedIds = [], enabled = false)
   )));
 }
 
-/** 统计分镜的审片进度（已通过 / 需修改 / 未审）。 */
+/** 结构化 QC 失败原因码，用于审片归因与重抽闭环。 */
+export const DRAMA_QC_REASONS = [
+  { id: "identity_drift", label: "人物身份漂移" },
+  { id: "costume_change", label: "服装/道具不一致" },
+  { id: "hand_artifact", label: "手部畸形" },
+  { id: "extra_subject", label: "多余人物/主体" },
+  { id: "lighting_mismatch", label: "光线/色温跳变" },
+  { id: "motion_blur", label: "动作模糊/失真" },
+  { id: "continuity_break", label: "动作/轴线不接" },
+  { id: "text_watermark", label: "文字/水印" },
+  { id: "other", label: "其他" },
+];
+
+export const DRAMA_HIGH_RISK_FLAGS = ["多人同框", "手部特写", "大幅运动", "换装"];
+
+/** 统计分镜的审片进度（已通过 / 需修改 / 未审）与重抽归因。 */
 export function dramaReviewStats(shots = []) {
   return (shots || []).reduce((acc, shot) => {
     acc.total += 1;
     if (shot.review === "approved") acc.approved += 1;
     if (shot.review === "needs_fix") acc.needsFix += 1;
     if (!shot.review) acc.unreviewed += 1;
+    const reruns = Number(shot.rerun_count) || 0;
+    acc.reruns += reruns;
+    if (shot.qc_code) {
+      acc.reasonCounts[shot.qc_code] = (acc.reasonCounts[shot.qc_code] || 0) + 1;
+    }
     return acc;
-  }, { total: 0, approved: 0, needsFix: 0, unreviewed: 0 });
+  }, { total: 0, approved: 0, needsFix: 0, unreviewed: 0, reruns: 0, reasonCounts: {} });
+}
+
+/** 镜头需要关键帧核验的判定（高风险镜或严格模式下全部镜头）。 */
+export function shotRequiresKeyframe(shot, requireKeyframeAll = false) {
+  if (!shot) return false;
+  if (requireKeyframeAll) return true;
+  return (shot.risk_flags || []).some((flag) => DRAMA_HIGH_RISK_FLAGS.includes(flag));
+}
+
+/** 关键帧关卡与审片关卡：返回尚未通过的分镜序号与说明。 */
+export function dramaQcGate(project) {
+  const shots = Array.isArray(project?.shots) ? project.shots : [];
+  const gate = project?.qc_gate !== false;
+  const strict = Boolean(project?.require_keyframe_all);
+  const needsFix = [];
+  const keyframePending = [];
+  shots.forEach((shot, index) => {
+    if (shot.review === "needs_fix" && shot.output_url) needsFix.push(index + 1);
+    if (gate && shotRequiresKeyframe(shot, strict)
+      && (!shot.keyframe_path || shot.review !== "approved")) {
+      keyframePending.push(index + 1);
+    }
+  });
+  const errors = [];
+  if (needsFix.length) {
+    errors.push(`第 ${needsFix.join("、")} 镜标记为「需修改」尚未修复，请先重跑并通过审片。`);
+  }
+  if (keyframePending.length) {
+    errors.push(`第 ${keyframePending.join("、")} 镜需先通过关键帧核验（试拍关键帧并点「通过」）才能生成整集。`);
+  }
+  return { ok: errors.length === 0, errors, needsFix, keyframePending, gate, strict };
 }
 
 /** 批量设置选中镜头的审片状态（approved / needs_fix / 空=未审）。 */
 export function batchSetShotReview(shots = [], selectedIds = [], review = "") {
   const selectedSet = new Set(selectedIds);
   return (shots || []).map((shot) => (
-    selectedSet.has(shot.id) ? { ...shot, review: review || "" } : shot
+    selectedSet.has(shot.id)
+      ? {
+          ...shot,
+          review: review || "",
+          ...(review === "needs_fix" ? { qc_code: shot.qc_code || "other" } : {}),
+        }
+      : shot
   ));
 }
 
@@ -335,6 +392,8 @@ export function createDramaProject({
     audio: "generate",
     model: quickVideoModel(models, precision),
     chained_upscale: { ...DEFAULT_CHAINED_UPSCALE },
+    qc_gate: true,
+    require_keyframe_all: false,
     characters: [],
     scenes: [],
     shots: [],
@@ -432,6 +491,10 @@ export function createCharacter(name = "新角色") {
     appearance: "",
     voice: "",
     style: "",
+    lock_fields: "",
+    flex_fields: "",
+    wardrobe: "",
+    ref_views: {},
     ref_path: "",
     ref_url: "",
     refmod: "",
@@ -462,9 +525,15 @@ export function createShot(previous = null) {
     prompt: "",
     seconds: Number(previous?.seconds) || 5,
     chain: previous ? null : false,
+    anchor: !previous,
     keyframe_first: false,
     character_ids: [],
     scene_id: "",
+    wardrobe: "",
+    entry_state: "",
+    exit_state: "",
+    transition: "",
+    risk_flags: [],
     negative_prompt: "",
     seed: null,
     steps: null,
@@ -480,13 +549,20 @@ export function createShot(previous = null) {
     keyframe_job_id: "",
     keyframe_status: "",
     review: "",
+    qc_code: "",
+    qc_note: "",
+    rerun_count: 0,
   };
 }
 
+/** 连续尾帧链最多 4 镜，第 5 镜强制回锚定妆参考，避免身份与色温逐镜漂移。 */
+export const DRAMA_ANCHOR_INTERVAL = 4;
+const MAX_SHOT_REFS = 8;
+
 /**
  * A stable continuity signature for automatic chaining. Shots are chained by
- * default only when they share the same scene and the same cast; scene or cast
- * changes are treated as a natural cut boundary unless the user forces a chain.
+ * default only when they share the same scene, cast and wardrobe; scene, cast
+ * or costume changes are natural cut boundaries that re-anchor the shot.
  */
 export function dramaShotContinuityKey(shot) {
   const scene = String(shot?.scene_id || "").trim();
@@ -494,13 +570,61 @@ export function dramaShotContinuityKey(shot) {
     .map((id) => String(id).trim())
     .filter(Boolean)
     .sort();
-  return `${scene}|${characters.join(",")}`;
+  const wardrobe = String(shot?.wardrobe || "").trim();
+  return `${scene}|${characters.join(",")}|${wardrobe}`;
+}
+
+/** 按镜头姿态与锚点状态挑选参考图：锚镜带正面 + 对应视角，普通链镜只带正面。 */
+export function dramaShotRefPaths(project, shot) {
+  const characters = (shot?.character_ids || [])
+    .map((id) => (project?.characters || []).find((item) => item.id === id))
+    .filter(Boolean);
+  const scene = (project?.scenes || []).find((item) => item.id === shot?.scene_id);
+  const anchor = shot?.anchor === true || shot?.chain === false;
+  const prompt = String(shot?.prompt || "");
+  const poseViews = /背对|背面|回头|后脑|背影/.test(prompt)
+    ? ["front", "back"]
+    : ["front", "three_quarter"];
+  const paths = [];
+  for (const character of characters) {
+    const views = anchor ? poseViews : ["front"];
+    for (const view of views) {
+      const path = view === "front"
+        ? (character.ref_path || character.ref_views?.front?.path || "")
+        : (character.ref_views?.[view]?.path || "");
+      if (path && !paths.includes(path)) paths.push(path);
+    }
+  }
+  const scenePath = scene?.ref_path || "";
+  if (scenePath && !paths.includes(scenePath)) paths.push(scenePath);
+  return paths.slice(0, MAX_SHOT_REFS);
 }
 
 /** Remove AI preview-only fields before persisting a storyboard shot. */
 export function stripAiPreviewShotFields(shot) {
   const { character_names: _characterNames, scene_name: _sceneName, ...rest } = shot;
   return rest;
+}
+
+/** Build an editable shot from AI storyboard output, preserving blueprint fields. */
+export function shotFromAiBlueprint(raw, index = 0) {
+  const risks = Array.isArray(raw?.risk_flags)
+    ? raw.risk_flags
+    : String(raw?.risk_flags || "").split(/[、,，/]/);
+  return {
+    ...createShot(index > 0 ? { seconds: raw?.seconds } : null),
+    prompt: String(raw?.prompt || "").slice(0, 4000),
+    seconds: dramaShotSeconds({ seconds: raw?.seconds }),
+    character_ids: Array.isArray(raw?.character_ids) ? raw.character_ids : [],
+    scene_id: String(raw?.scene_id || ""),
+    character_names: Array.isArray(raw?.character_names) ? raw.character_names : [],
+    scene_name: String(raw?.scene_name || ""),
+    entry_state: String(raw?.entry_state || "").slice(0, 600),
+    exit_state: String(raw?.exit_state || "").slice(0, 600),
+    transition: String(raw?.transition || "").slice(0, 300),
+    wardrobe: String(raw?.wardrobe || "").slice(0, 300),
+    risk_flags: risks.map((item) => String(item || "").trim()).filter(Boolean).slice(0, 8),
+  };
 }
 
 export function createExtension(source = null) {
@@ -784,6 +908,9 @@ function characterLine(character) {
   return [
     character.appearance,
     character.description,
+    character.wardrobe ? `当前造型：${character.wardrobe}` : "",
+    character.lock_fields ? `禁改项（必须保持一致）：${character.lock_fields}` : "",
+    character.flex_fields ? `可变项（允许随剧情变化）：${character.flex_fields}` : "",
     character.voice ? `声音：${character.voice}` : "",
   ].filter(Boolean).join("；");
 }
@@ -804,6 +931,47 @@ export function sceneSafeText(value, limit = 1400) {
     }
   }
   return kept.join("，").slice(0, limit);
+}
+
+// 角色定妆图只保留画风与材质质感，剔除画幅、景别、布光、氛围、剧情用途与背景词，
+// 避免项目统一风格里的镜头/氛围描述污染纯色定妆参考。
+const CHARACTER_STYLE_NOISE_CUE = /(画幅|竖屏|横屏|\d+\s*[:：]\s*\d+|分辨率|像素|宽高比|广角|全景|远景|中景|近景|特写|景别|机位|视角|构图|镜头|景深|柔焦|虚化|对焦|焦段|俯拍|仰拍|运镜|跟拍|推拉|灯光|光线|光照|布光|侧光|逆光|顺光|轮廓光|阴影|投影|曝光|色调|色温|冷暖|暖黄|冷蓝|氛围|时段|清晨|黄昏|夜色|雨夜|午后|晴天|阴天|背景|场景|环境|空间|家具|建筑|风景|街道|道具|地面|窗|桌|神态|表情|眼神|目光|姿态|动作|表演|对白|台词|语气|节奏|距离|停顿|暧昧|慵懒|妩媚|群像|多人|人群|同框|擦肩|对视|对峙|摊牌|文字|水印|字幕|标志|logo)/i;
+
+export function characterSafeText(value, limit = 1000) {
+  const kept = [];
+  for (const raw of String(value || "").split(/[；;。\n]+/)) {
+    for (const piece of raw.split(/[，,]/)) {
+      const clause = piece.trim();
+      if (!clause || SCENE_USAGE_CUE.test(clause) || CHARACTER_STYLE_NOISE_CUE.test(clause)) continue;
+      if (!kept.includes(clause)) kept.push(clause);
+    }
+  }
+  return kept.join("，").slice(0, limit);
+}
+
+// P2 参考图校色基准：角色三视图与场景空镜必须共用同一套中性布光与色温，
+// 否则不同角色/场景参考图之间会互相带偏色，后续分镜与关键帧极易出现光线/色温跳变。
+export const DRAMA_REF_NEUTRAL_LIGHTING =
+  "统一中性校色基准：均匀中性柔光，正面平光为主，5500K 中性白光，柔和低对比、无明显硬阴影；不采用侧光、逆光、顶光、彩色氛围光或冷暖色偏，肤色与服装/材质色彩真实还原，所有角色与场景参考图保持一致的色温与曝光。";
+export const DRAMA_REF_NEUTRAL_LIGHTING_NEGATIVE =
+  "冷暖色偏，偏黄，偏蓝，暖黄光，冷蓝光，彩色氛围光，霓虹光，强侧光，强逆光，硬阴影，高对比光比，过曝，欠曝";
+const REF_NEUTRAL_LIGHT_CUE = /(灯光|光线|光照|布光|侧光|逆光|顺光|顶光|轮廓光|底光|硬光|柔光|光斑|光比|阴影|投影|曝光|色调|色温|冷暖|暖色|暖黄|冷蓝|冷色|金黄|橘红|霓虹|彩色|氛围|时段|清晨|黄昏|傍晚|夜色|雨夜|午后|晴天|阴天|月光|烛光|阳光|日光|昏黄|暗调|高对比)/i;
+
+/** 按分句剔除戏剧光效与时段氛围词，只留身份、造型、空间与陈设信息。 */
+export function stripLightClause(value, limit = 1000) {
+  const kept = [];
+  for (const raw of String(value || "").split(/[；;。\n]+/)) {
+    for (const piece of raw.split(/[，,]/)) {
+      const clause = piece.trim();
+      if (!clause || REF_NEUTRAL_LIGHT_CUE.test(clause)) continue;
+      if (!kept.includes(clause)) kept.push(clause);
+    }
+  }
+  return kept.join("，").slice(0, limit);
+}
+
+export function sceneRefText(value, limit = 1400) {
+  return stripLightClause(sceneSafeText(value), limit);
 }
 
 function sceneLine(scene) {
@@ -884,13 +1052,16 @@ export function composeShotPrompt(project, shot) {
   const prefix = [
     project.style ? `统一风格：${compact(project.style, 600)}` : "",
     project.state_carry ? `剧情状态承接：${compact(project.state_carry, 400)}` : "",
-    ...characters.map((item) => (
-      `角色「${item.name}」：${compact(characterLine(item) || "保持参考图中的同一人物身份与外观", 520)}`
-    )),
+    ...characters.map((item) => {
+      const wardrobe = String(shot?.wardrobe || "").trim()
+        ? String(shot.wardrobe).trim()
+        : item.wardrobe;
+      return `角色「${item.name}」：${compact(characterLine({ ...item, wardrobe }) || "保持参考图中的同一人物身份与外观", 900)}`;
+    }),
     scene
       ? `场景「${scene.name}」：${compact(sceneLine(scene) || "保持参考图中的同一空间与光线", 520)}`
       : "",
-  ].filter(Boolean).join("\n").slice(0, 1900);
+  ].filter(Boolean).join("\n").slice(0, 2400);
   // 预留对白标记（角色 (S1) 说：<d>[Chinese]…</d>）的长度，避免末尾 </d> 被截断。
   const shotBudget = Math.max(700, 3900 - prefix.length - 120);
   const shotBody = normalizeDramaDialogue(compact(shot.prompt, shotBudget), project.characters);
@@ -907,7 +1078,7 @@ export function composeExtensionPrompt(project, extension) {
     project.state_carry ? `剧情状态承接：${compact(project.state_carry, 600)}` : "",
     "从上一段视频的结尾继续，保持人物、服装、场景、光线和动作方向连续，不重新交代已经发生的剧情。",
     ...characters.map((item) => (
-      `角色「${item.name}」：${compact(characterLine(item) || "保持参考图中的同一人物身份与外观", 520)}`
+      `角色「${item.name}」：${compact(characterLine(item) || "保持参考图中的同一人物身份与外观", 900)}`
     )),
     scene ? `场景「${scene.name}」：${compact(sceneLine(scene) || "保持参考图中的同一空间与光线", 520)}` : "",
     normalizeDramaDialogue(compact(extension.prompt, 2600), project.characters),
@@ -917,16 +1088,20 @@ export function composeExtensionPrompt(project, extension) {
 export function recomputeShotChain(shots) {
   const list = Array.isArray(shots) ? shots : [];
   let previousKey = "";
+  let chainRun = 0;
   return list.map((shot, index) => {
     const key = dramaShotContinuityKey(shot);
     const explicitChain = shot?.chain === true || shot?.chain === false;
-    const chain = index === 0
+    let chain = index === 0
       ? false
       : explicitChain
         ? Boolean(shot.chain)
         : previousKey !== "" && previousKey === key;
+    // 连续尾帧链达到上限后强制断链回锚，下一镜由定妆图或新关键帧重新起锚。
+    if (chain && chainRun >= DRAMA_ANCHOR_INTERVAL) chain = false;
+    chainRun = chain ? chainRun + 1 : 0;
     previousKey = key;
-    return { ...shot, chain };
+    return { ...shot, chain, anchor: !chain };
   });
 }
 
@@ -949,7 +1124,26 @@ export function dramaAssetReadiness(project) {
   };
 }
 
-export function buildAssetImagePayload(project, asset, kind, models) {
+/** 角色定妆多视角视图：一次补齐三张，让侧脸、回头与背面镜头有稳定锚点。 */
+export const DRAMA_REF_VIEWS = [
+  {
+    id: "front",
+    label: "正面全身",
+    pose: "单人清晰可见，正面平视视角，自然站立，双臂自然垂于身体两侧、双脚与肩同宽、不交叉不遮挡，面部、发型、年龄、全身服装与鞋履细节明确。",
+  },
+  {
+    id: "three_quarter",
+    label: "45° 侧面全身",
+    pose: "单人清晰可见，身体向右转 45° 的四分之三侧面平视视角，自然站立，双臂自然垂于身体两侧、双脚与肩同宽、不交叉不遮挡，侧脸轮廓、发型层次、服装侧面与鞋履细节明确。",
+  },
+  {
+    id: "back",
+    label: "背面全身",
+    pose: "单人清晰可见，背对镜头的背面平视视角，自然站立，双臂自然垂于身体两侧、双脚与肩同宽、不交叉不遮挡，后脑发型、背部服装结构与鞋履细节明确。",
+  },
+];
+
+export function buildAssetImagePayload(project, asset, kind, models, view = "front") {
   const preset = resolveQuickPreset("image", 6, models, project.precision || "int8");
   const presetBase = preset.base && isDramaImageModel(preset.base) && !/ideogram/i.test(dramaModelText(preset.base))
     ? preset.base
@@ -959,35 +1153,52 @@ export function buildAssetImagePayload(project, asset, kind, models) {
   if (!checkpoint) {
     throw new Error("没有找到可用的 H3-Image 主模型，请先在模型路径中配置。");
   }
-  const { width, height } = alignedResolution(project.aspect, project.megapixels);
+  // 角色定妆图固定竖版 3:4，与分镜画幅解耦：全身人物占画面高度更充分，卡片预览也更完整。
+  const aspect = kind === "character" ? "3:4" : project.aspect;
+  const { width, height } = alignedResolution(aspect, project.megapixels);
+  const characterStyle = characterSafeText(project.style, 1000);
+  const viewSpec = DRAMA_REF_VIEWS.find((item) => item.id === view) || DRAMA_REF_VIEWS[0];
   const characterPrompt = [
-    project.style ? `统一风格：${compact(project.style, 1000)}` : "",
-    `电影短剧角色定妆参考图，角色名「${asset.name}」。`,
-    asset.appearance ? `外观：${compact(asset.appearance, 1200)}` : "",
-    asset.description ? `人物设定：${compact(asset.description, 1200)}` : "",
-    asset.style ? `造型风格：${compact(asset.style, 600)}` : "",
-    "单人清晰可见，正面或四分之三视角，自然站姿，面部、发型、年龄和服装细节明确。",
+    characterStyle ? `统一画风与质感：${characterStyle}` : "",
+    `电影短剧角色定妆参考图，角色名「${asset.name}」，视图：${viewSpec.label}。`,
+    asset.appearance ? `外观：${compact(stripLightClause(asset.appearance, 1200), 1200)}` : "",
+    asset.description ? `人物设定：${compact(stripLightClause(asset.description, 1200), 1200)}` : "",
+    asset.style ? `造型风格：${compact(stripLightClause(asset.style, 600), 600)}` : "",
+    asset.wardrobe ? `当前造型：${compact(stripLightClause(asset.wardrobe, 300), 300)}` : "",
+    asset.lock_fields ? `固定禁改项（各视图必须完全一致）：${compact(asset.lock_fields, 800)}` : "",
+    viewSpec.pose,
+    ...(viewSpec.id !== "front"
+      ? ["与正面定妆参考为同一人物，保持相同身高体型、年龄感、发型发色、服装与随身配饰。"]
+      : []),
     "全身构图：从头顶到脚底完整入镜，包含头部、双手、双腿和双脚鞋子，人物占画面高度的主要部分，身体任何部位都不被裁切或出画。",
-    "纯色无背景：背景为均匀的纯白或浅灰色，不出现任何场景、家具、建筑、风景、道具、地面投影或其他人物。",
+    "纯色无背景：背景为均匀的纯白或浅灰色，不出现任何场景、家具、建筑、风景、场景道具、地面投影或其他人物；保留角色自身服装配饰与标志性随身物件。",
+    DRAMA_REF_NEUTRAL_LIGHTING,
     "不出现文字与水印。",
   ];
   // 场景图必须是空镜：项目统一风格里常带「肤质/神态/暧昧」等人物向词句，场景描述里
   // 也可能写着人物用途或群像构图，直接拼进场景提示词就会把角色画进空场景。
-  const sceneStyle = sceneSafeText(
+  // 同时剥离灯光、时段与天气氛围，让场景空镜与角色三视图共用中性校色基准。
+  const sceneStyle = sceneRefText(
     [project.style, asset.style].filter(Boolean).join("；"),
     1000
   );
   const scenePrompt = [
     sceneStyle ? `统一美术风格：${sceneStyle}` : "",
     `电影场景设定图，空镜，场景「${asset.name}」。`,
-    asset.description ? `空间与陈设：${sceneSafeText(asset.description, 1400)}` : "",
+    asset.description ? `空间与陈设：${sceneRefText(asset.description, 1400)}` : "",
     "纯环境空镜：空无一人，画面只表现建筑空间、家具陈设、材质与道具。",
-    "广角全景，空间布局、光线方向、时间与天气氛围明确，不出现文字与水印。",
+    "广角全景，空间布局、建筑结构、家具陈设与材质明确，不出现文字与水印。",
+    DRAMA_REF_NEUTRAL_LIGHTING,
   ];
-  const characterNegative = "杂乱背景，场景，环境，家具，建筑，风景，道具，其他人物，地面投影，半身，胸像，头像，近景，特写，裁切，截断，出画，腿部缺失，脚部缺失，不完整身体，低清晰度，畸形，多余肢体，错误手指，文字，字幕，标志，水印，模糊";
-  const sceneNegative = "人物，人像，人影，人群，群像，肖像，面孔，身体，肢体，手，角色，低清晰度，文字，字幕，标志，水印，模糊";
+  const characterNegative = `杂乱背景，场景，环境，家具，建筑，风景，场景道具，其他人物，地面投影，半身，胸像，头像，近景，特写，裁切，截断，出画，腿部缺失，脚部缺失，不完整身体，肢体遮挡，${DRAMA_REF_NEUTRAL_LIGHTING_NEGATIVE}，低清晰度，畸形，多余肢体，错误手指，文字，字幕，标志，水印，模糊`;
+  const sceneNegative = `人物，人像，人影，人群，群像，肖像，面孔，身体，肢体，手，角色，${DRAMA_REF_NEUTRAL_LIGHTING_NEGATIVE}，低清晰度，文字，字幕，标志，水印，模糊`;
   // 作品库直接显示「剧名 · 角色名/场景名」，与分镜任务的命名方式保持一致。
-  const dramaLabel = `${dramaJobLabel(project).series} · ${String(asset.name || "").trim() || (kind === "scene" ? "场景" : "角色")}`;
+  const baseLabel = `${dramaJobLabel(project).series} · ${String(asset.name || "").trim() || (kind === "scene" ? "场景" : "角色")}`;
+  const dramaLabel = kind === "character" ? `${baseLabel} · ${viewSpec.label}` : baseLabel;
+  const frontRefPath = asset.ref_views?.front?.path || asset.ref_path || "";
+  const refPath = kind === "character" && viewSpec.id !== "front"
+    ? frontRefPath
+    : (asset.ref_path || "");
   return {
     mode: "image",
     origin: "drama",
@@ -1009,11 +1220,7 @@ export function buildAssetImagePayload(project, asset, kind, models) {
     seed: -1,
     spark: true,
     audio: "none",
-    refs: asset.ref_path ? [{
-      path: asset.ref_path,
-      name: basename(asset.ref_path),
-      kind: "image",
-    }] : [],
+    refs: refPath ? [{ path: refPath, name: basename(refPath), kind: "image" }] : [],
     loras: [],
     quant: String(preset.quant || "").split(/\s+/).filter(Boolean),
     watermark_enabled: false,
@@ -1032,11 +1239,7 @@ export function buildStoryboardPayload(project) {
     const characters = (shot.character_ids || [])
       .map((id) => project.characters.find((item) => item.id === id))
       .filter(Boolean);
-    const scene = project.scenes.find((item) => item.id === shot.scene_id);
-    const refs = [...characters, scene]
-      .filter((item) => item?.ref_path)
-      .map((item) => item.ref_path)
-      .filter((path, pathIndex, list) => list.indexOf(path) === pathIndex);
+    const refs = dramaShotRefPaths(project, shot);
     const refmods = characters
       .map((item) => String(item.refmod || "").trim())
       .filter(Boolean);
@@ -1174,11 +1377,7 @@ export function dramaShotFingerprint(project, shot, upstreamFingerprint = "", is
   const characters = (shot.character_ids || [])
     .map((id) => (project?.characters || []).find((item) => item.id === id))
     .filter(Boolean);
-  const scene = (project?.scenes || []).find((item) => item.id === shot.scene_id);
-  const refs = [...characters, scene]
-    .map((item) => item?.ref_path || "")
-    .filter(Boolean)
-    .filter((path, index, list) => list.indexOf(path) === index);
+  const refs = dramaShotRefPaths(project, shot);
   const refmods = characters
     .map((item) => String(item.refmod || "").trim())
     .filter(Boolean);
@@ -1307,15 +1506,7 @@ export function buildKeyframePayload(project, shot, models) {
     throw new Error("没有找到可用的 H3-Image 主模型，无法试拍关键帧。");
   }
   const { width, height } = alignedResolution(project.aspect, project.megapixels);
-  const characters = (shot.character_ids || [])
-    .map((id) => project.characters.find((item) => item.id === id))
-    .filter(Boolean);
-  const scene = project.scenes.find((item) => item.id === shot.scene_id);
-  const refs = [...characters, scene]
-    .filter((item) => item?.ref_path)
-    .map((item) => item.ref_path)
-    .filter((path, index, list) => list.indexOf(path) === index)
-    .slice(0, 8)
+  const refs = dramaShotRefPaths({ ...project, shots: [shot] }, { ...shot, anchor: true })
     .map((path) => ({ path, name: basename(path), kind: "image" }));
   return {
     mode: "image",
@@ -1409,6 +1600,7 @@ export function patchDramaProjectForJob(project, watch, job, adopted = null) {
                 output_path: adopted.path,
                 output_name: adopted.name,
                 source_job_id: job.id,
+                review: "",
                 ...(fingerprint ? { output_fingerprint: fingerprint } : {}),
               } : {}),
             }
@@ -1429,6 +1621,7 @@ export function patchDramaProjectForJob(project, watch, job, adopted = null) {
               ...(adopted ? {
                 keyframe_url: adopted.url,
                 keyframe_path: adopted.path,
+                review: "",
               } : {}),
             }
           : item
@@ -1438,22 +1631,34 @@ export function patchDramaProjectForJob(project, watch, job, adopted = null) {
   }
   if (watch.type === "asset") {
     const key = watch.assetKind === "scene" ? "scenes" : "characters";
+    const view = watch.assetKind === "character" ? (watch.assetView || "front") : "";
+    const isFront = !view || view === "front";
     return {
       ...project,
-      [key]: project[key].map((item) => (
-        item.id === watch.targetId
-          ? {
-              ...item,
-              status: status === "ready" ? "ready" : status,
-              generation_job_id: job.id,
-              ...(adopted ? {
-                ref_path: adopted.path,
-                ref_url: adopted.url,
-                source_job_id: job.id,
-              } : {}),
-            }
-          : item
-      )),
+      [key]: project[key].map((item) => {
+        if (item.id !== watch.targetId) return item;
+        const next = {
+          ...item,
+          status: status === "ready" ? "ready" : status,
+          generation_job_id: isFront ? job.id : item.generation_job_id,
+          ...(adopted && isFront ? {
+            ref_path: adopted.path,
+            ref_url: adopted.url,
+            source_job_id: job.id,
+          } : {}),
+        };
+        if (view) {
+          next.ref_views = {
+            ...(item.ref_views || {}),
+            [view]: {
+              path: adopted?.path || item.ref_views?.[view]?.path || "",
+              url: adopted?.url || item.ref_views?.[view]?.url || "",
+              job_id: job.id,
+            },
+          };
+        }
+        return next;
+      }),
       updated_at: new Date().toISOString(),
     };
   }
