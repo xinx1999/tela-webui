@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, postJson, toast } from "../shared/api.js";
+import { jobStore } from "../shared/jobStore.js";
 import { saveSnapshotWithMerge } from "../shared/optimisticSave.js";
 import { patchDramaProjectForJob, planDramaRender } from "./dramaHelpers.js";
 import {
@@ -264,8 +265,13 @@ export function useDramaWatchers({
       if (ticking || stopped) return;
       ticking = true;
       try {
+        const liveProgress = jobStore.getProgressMap();
         for (const watch of watchersRef.current) {
+          const live = liveProgress.get(watch.jobId);
           let job = jobById.get(watch.jobId);
+          // SSE progress 帧只就地更新 progressMap，不改变 jobs 数组引用；
+          // 这里合并最新进度/状态，角色与场景卡片的百分比才能实时前进。
+          if (job && live) job = { ...job, ...live };
           if (!job) {
             try {
               job = await api(`/api/jobs/${encodeURIComponent(watch.jobId)}`);
@@ -282,10 +288,18 @@ export function useDramaWatchers({
           if (stopped) return;
           if (watch.type === "asset") {
             const key = assetProgressKey(watch.projectId, watch.targetId);
+            const nextProgress = Math.max(0, Math.min(100, Number(job.progress) || 0));
+            const nextStatus = job.status || "running";
             setAssetProgress((previous) => {
               if (
                 FINAL_STATUSES.includes(previous[key]?.status)
-                && !FINAL_STATUSES.includes(job.status)
+                && !FINAL_STATUSES.includes(nextStatus)
+              ) {
+                return previous;
+              }
+              if (
+                previous[key]?.progress === nextProgress
+                && previous[key]?.status === nextStatus
               ) {
                 return previous;
               }
@@ -293,8 +307,8 @@ export function useDramaWatchers({
                 ...previous,
                 [key]: {
                   ...previous[key],
-                  progress: Math.max(0, Math.min(100, Number(job.progress) || 0)),
-                  status: job.status || "running",
+                  progress: nextProgress,
+                  status: nextStatus,
                 },
               };
             });
@@ -308,7 +322,13 @@ export function useDramaWatchers({
       }
     };
     tick();
-    return () => { stopped = true; };
+    const unsubscribeProgress = jobStore.subscribe("progress")(() => {
+      tick();
+    });
+    return () => {
+      stopped = true;
+      unsubscribeProgress();
+    };
   }, [jobById, watchers.length, finishWatcher]);
 
   useEffect(() => {

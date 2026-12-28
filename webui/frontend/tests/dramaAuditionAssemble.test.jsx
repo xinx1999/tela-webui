@@ -7,6 +7,7 @@ vi.mock("../src/shared/api.js", async (importOriginal) => {
 });
 
 import { postJson, toast } from "../src/shared/api.js";
+import { jobStore } from "../src/shared/jobStore.js";
 import { dramaShotFingerprintMap, planDramaRender } from "../src/drama/dramaHelpers.js";
 import { useDramaWatchers } from "../src/drama/useDramaWatchers.js";
 
@@ -251,6 +252,43 @@ describe("drama per-shot audition auto assemble", () => {
       ref_url: "/api/output/drama/asset-job-asset.png",
     });
     expect(options).toEqual({ quiet: true });
+  });
+
+
+  it("asset watcher percent follows SSE progress frames without a jobs snapshot", async () => {
+    const project = {
+      ...makeProject([]),
+      series_id: "s1",
+      characters: [{
+        id: "c1",
+        name: "黑风寨主",
+        status: "generating",
+        generation_job_id: "job-asset-progress",
+        ref_path: "",
+        ref_url: "",
+      }],
+    };
+    const { result } = renderWatchers(project, [
+      { id: "job-asset-progress", status: "running", progress: 1 },
+    ]);
+
+    act(() => {
+      result.current.addWatchers([{
+        key: "job-asset-progress:asset:c1",
+        jobId: "job-asset-progress",
+        projectId: "drama-1",
+        type: "asset",
+        assetKind: "character",
+        targetId: "c1",
+      }]);
+    });
+    await waitFor(() => expect(result.current.assetProgress["drama-1:c1"]?.progress).toBe(1));
+
+    act(() => {
+      jobStore.patchProgress({ id: "job-asset-progress", status: "running", progress: 48 });
+    });
+    await waitFor(() => expect(result.current.assetProgress["drama-1:c1"]?.progress).toBe(48));
+    expect(result.current.assetProgress["drama-1:c1"]?.status).toBe("running");
   });
 
   it("queue advance keeps a single continuation call", async () => {
