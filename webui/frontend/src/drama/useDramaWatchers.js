@@ -26,6 +26,7 @@ export function useDramaWatchers({
   revisionRef,
   savedProjectSnapshotsRef,
   continueQueueRef,
+  syncSeriesFromProject,
 }) {
   const [watchers, setWatchers] = useState([]);
   const [assetProgress, setAssetProgress] = useState({});
@@ -126,6 +127,11 @@ export function useDramaWatchers({
       setProjects((previous) => previous.map((item) => (
         item.id === saved.id ? landed : item
       )));
+      if (watch.type === "asset") {
+        // 角色/场景是系列共享资产：任务结果只写回分集会让系列库停留在 generating，
+        // 下次切到角色页时旧状态会把刚生成好的参考图覆盖掉。
+        await syncSeriesFromProject?.(saved, { quiet: true });
+      }
       if (projectRef.current?.id === watch.projectId && revisionRef.current === revision) {
         setDirty(false);
       }
@@ -211,6 +217,7 @@ export function useDramaWatchers({
             savedProjectSnapshotsRef?.current?.get(watch.projectId),
           );
           savedProjectSnapshotsRef?.current?.set(saveResult.saved.id, saveResult.saved);
+          await syncSeriesFromProject?.(saveResult.saved, { quiet: true });
           if (projectRef.current?.id === watch.projectId) {
             const current = {
               ...projectRef.current,
@@ -237,6 +244,7 @@ export function useDramaWatchers({
     setDirty,
     setProject,
     setProjects,
+    syncSeriesFromProject,
   ]);
 
   const jobById = useMemo(() => {

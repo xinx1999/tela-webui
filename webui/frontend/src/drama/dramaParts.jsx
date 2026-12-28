@@ -67,6 +67,21 @@ export function groupDramaSeries(projects) {
   return Array.from(groups.values());
 }
 
+/** Keep a locally ready asset when the shared series copy is still generating
+ * or has lost its reference (e.g. a job finished before the series sync ran). */
+export function mergeSharedAssets(localAssets, sharedAssets) {
+  if (!Array.isArray(sharedAssets)) {
+    return Array.isArray(localAssets) ? localAssets : [];
+  }
+  if (!Array.isArray(localAssets) || !localAssets.length) return sharedAssets;
+  const localById = new Map(localAssets.map((item) => [item.id, item]));
+  return sharedAssets.map((shared) => {
+    const local = localById.get(shared.id);
+    if (local?.ref_path && !shared.ref_path) return local;
+    return shared;
+  });
+}
+
 /** Overlay shared series assets (characters/scenes/style/model) onto an episode.
  * The episode keeps its own shots/script/status; only reusable assets come from the series. */
 export function hydrateProjectFromSeries(project, seriesList) {
@@ -81,8 +96,12 @@ export function hydrateProjectFromSeries(project, seriesList) {
   if (!series) return normalized;
   return {
     ...normalized,
-    characters: Array.isArray(series.characters) ? series.characters : normalized.characters,
-    scenes: Array.isArray(series.scenes) ? series.scenes : normalized.scenes,
+    characters: Array.isArray(series.characters)
+      ? mergeSharedAssets(normalized.characters, series.characters)
+      : normalized.characters,
+    scenes: Array.isArray(series.scenes)
+      ? mergeSharedAssets(normalized.scenes, series.scenes)
+      : normalized.scenes,
     style: series.style ?? normalized.style,
     aspect: series.aspect ?? normalized.aspect,
     megapixels: normalizeMegapixels(

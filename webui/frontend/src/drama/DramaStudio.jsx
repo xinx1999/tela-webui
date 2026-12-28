@@ -62,6 +62,7 @@ import {
   groupDramaSeries,
   hydrateProjectFromSeries,
   mergeWatchers,
+  mergeSharedAssets,
   nextEpisodeLabel,
   parseDramaTitle,
   projectWatchers,
@@ -125,6 +126,67 @@ export function DramaStudio({
   const scrollMemoryRef = useRef({});
   const scrollKeyRef = useRef("");
 
+  const syncSeriesFromProject = useCallback(async (saved, { quiet = true } = {}) => {
+    if (!saved?.series_id) {
+      seriesSyncErrorRef.current = "";
+      lastSeriesSyncAlertRef.current = "";
+      setSeriesSyncError("");
+      return null;
+    }
+    try {
+      const baseSeries = seriesLibraryRef.current.find((item) => item.id === saved.series_id) || null;
+      const sharedFields = {
+        characters: saved.characters,
+        scenes: saved.scenes,
+        style: saved.style,
+        aspect: saved.aspect,
+        megapixels: saved.megapixels,
+        precision: saved.precision,
+        audio: saved.audio,
+        state_carry: saved.state_carry,
+        model: saved.model,
+      };
+      const seriesSnapshot = baseSeries
+        ? { ...baseSeries, ...sharedFields }
+        : sharedFields;
+      const seriesResult = await saveSnapshotWithMerge(
+        `/api/drama/series/${encodeURIComponent(saved.series_id)}`,
+        seriesSnapshot,
+        baseSeries,
+      );
+      const updatedSeries = seriesResult.saved;
+      if (seriesResult.conflicts.length) {
+        toast(
+          `系列资产也已被其他窗口修改，已合并 ${seriesResult.conflicts.length} 处同字段冲突。`,
+          "warning",
+          7200,
+        );
+      }
+      const nextLibrary = seriesLibraryRef.current.map((item) => (
+        item.id === updatedSeries.id ? updatedSeries : item
+      ));
+      seriesLibraryRef.current = nextLibrary;
+      setSeriesLibrary(nextLibrary);
+      setSeriesSyncError("");
+      lastSeriesSyncAlertRef.current = "";
+      return updatedSeries;
+    } catch (error) {
+      // 本集已落盘，但系列级资产没更新；必须告诉用户，否则其他分集看起来“改了没生效”。
+      const message = error?.message || "未知错误";
+      seriesSyncErrorRef.current = message;
+      setSeriesSyncError(message);
+      if (!quiet || lastSeriesSyncAlertRef.current !== message) {
+        lastSeriesSyncAlertRef.current = message;
+        toast(
+          `本集已保存，但系列资产同步失败：${message}。其他分集暂时看不到本次修改，请再次保存重试。`,
+          "error",
+          8000
+        );
+      }
+      return null;
+    }
+  }, []);
+
   const { setWatchers, watchersRef, addWatchers, assetProgress, setAssetProgress } = useDramaWatchers({
     jobs,
     projectRef,
@@ -135,6 +197,7 @@ export function DramaStudio({
     revisionRef,
     savedProjectSnapshotsRef,
     continueQueueRef,
+    syncSeriesFromProject,
   });
 
   const dialogs = useDramaDialogs();
@@ -304,69 +367,7 @@ export function DramaStudio({
           7600,
         );
       }
-      if (saved.series_id) {
-        try {
-          const baseSeries = seriesLibraryRef.current.find((item) => item.id === saved.series_id) || null;
-          const seriesSnapshot = baseSeries ? {
-            ...baseSeries,
-            characters: saved.characters,
-            scenes: saved.scenes,
-            style: saved.style,
-            aspect: saved.aspect,
-            megapixels: saved.megapixels,
-            precision: saved.precision,
-            audio: saved.audio,
-            state_carry: saved.state_carry,
-            model: saved.model,
-          } : {
-            characters: saved.characters,
-            scenes: saved.scenes,
-            style: saved.style,
-            aspect: saved.aspect,
-            megapixels: saved.megapixels,
-            precision: saved.precision,
-            audio: saved.audio,
-            state_carry: saved.state_carry,
-            model: saved.model,
-          };
-          const seriesResult = await saveSnapshotWithMerge(
-            `/api/drama/series/${encodeURIComponent(saved.series_id)}`,
-            seriesSnapshot,
-            baseSeries,
-          );
-          const updatedSeries = seriesResult.saved;
-          if (seriesResult.conflicts.length) {
-            toast(
-              `系列资产也已被其他窗口修改，已合并 ${seriesResult.conflicts.length} 处同字段冲突。`,
-              "warning",
-              7200,
-            );
-          }
-          const nextLibrary = seriesLibraryRef.current.map((item) => (
-            item.id === updatedSeries.id ? updatedSeries : item
-          ));
-          seriesLibraryRef.current = nextLibrary;
-          setSeriesLibrary(nextLibrary);
-          setSeriesSyncError("");
-          lastSeriesSyncAlertRef.current = "";
-        } catch (error) {
-          // 本集已落盘，但系列级资产没更新；必须告诉用户，否则其他分集看起来“改了没生效”。
-          const message = error?.message || "未知错误";
-          seriesSyncErrorRef.current = message;
-          setSeriesSyncError(message);
-          if (!quiet || lastSeriesSyncAlertRef.current !== message) {
-            lastSeriesSyncAlertRef.current = message;
-            toast(
-              `本集已保存，但系列资产同步失败：${message}。其他分集暂时看不到本次修改，请再次保存重试。`,
-              "error",
-              8000
-            );
-          }
-        }
-      } else {
-        setSeriesSyncError("");
-        lastSeriesSyncAlertRef.current = "";
-      }
+      await syncSeriesFromProject(saved, { quiet });
       setProjects((previous) => previous.map((item) => (
         item.id === saved.id ? saved : item
       )));
@@ -403,7 +404,7 @@ export function DramaStudio({
       saveCountRef.current = Math.max(0, saveCountRef.current - 1);
       if (saveCountRef.current === 0) setSaving(false);
     }
-  }, []);
+  }, [syncSeriesFromProject]);
 
   useEffect(() => {
     if (!dirty || !project) return undefined;
@@ -1334,22 +1335,32 @@ export function DramaStudio({
         ) return;
         const field = nextTab === "characters" ? "characters" : "scenes";
         if (!Array.isArray(source[field])) return;
+        const localField = Array.isArray(projectRef.current?.[field]) ? projectRef.current[field] : [];
+        const mergedField = mergeSharedAssets(localField, source[field]);
+        const healedSeries = mergedField.some((item, index) => item !== source[field][index]);
         setCurrentProject(
-          { ...projectRef.current, [field]: source[field] },
+          { ...projectRef.current, [field]: mergedField },
           { markDirty: false }
         );
         const baseSnapshot = savedProjectSnapshotsRef.current.get(projectId);
         if (baseSnapshot) {
           savedProjectSnapshotsRef.current.set(projectId, {
             ...baseSnapshot,
-            [field]: source[field],
+            [field]: mergedField,
           });
+        }
+        if (healedSeries && projectRef.current?.series_id) {
+          // 任务完成时系列同步失败的旧数据：用分集里已就绪的参考图修复系列库。
+          await syncSeriesFromProject(
+            { ...projectRef.current, [field]: mergedField },
+            { quiet: true },
+          );
         }
       } catch (error) {
         toast(error?.message || "拉取最新数据失败，请稍后重试。", "error", 5000);
       }
     })();
-  }, [persistNow, setCurrentProject]);
+  }, [persistNow, setCurrentProject, syncSeriesFromProject]);
 
   useEffect(() => {
     const projectId = String(initialTarget?.projectId || "").trim();

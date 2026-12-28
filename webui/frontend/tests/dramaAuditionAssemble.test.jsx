@@ -93,7 +93,7 @@ function mockDramaApi() {
   });
 }
 
-function renderWatchers(project, jobs = []) {
+function renderWatchers(project, jobs = [], overrides = {}) {
   const projectRef = { current: project };
   const continueQueueRef = { current: vi.fn() };
   const props = {
@@ -105,6 +105,8 @@ function renderWatchers(project, jobs = []) {
     handlingRef: { current: new Set() },
     revisionRef: { current: 0 },
     continueQueueRef,
+    syncSeriesFromProject: vi.fn(),
+    ...overrides,
   };
   const view = renderHook((current) => useDramaWatchers(current), { initialProps: props });
   return { ...view, props, projectRef, continueQueueRef };
@@ -199,6 +201,56 @@ describe("drama per-shot audition auto assemble", () => {
     expect(dramaShotFingerprintMap(next).get("s2")).not.toBe(expectedFingerprint);
     expect(planDramaRender(next).pending).toContain("s2");
     expect(continueQueueRef.current).not.toHaveBeenCalled();
+  });
+
+  it("asset watcher syncs a completed reference image back to the shared series", async () => {
+    postJson.mockImplementation(async (path, body) => {
+      if (path === "/api/jobs/job-asset/adopt") {
+        return {
+          url: "/api/output/drama/asset-job-asset.png",
+          path: "C:/output/asset-job-asset.png",
+          name: "asset-job-asset.png",
+        };
+      }
+      if (path === "/api/drama/projects/drama-1") return body;
+      if (path === "/api/drama/series/s1") return { ...body, id: "s1", rev: 2 };
+      return {};
+    });
+    const project = {
+      ...makeProject([]),
+      series_id: "s1",
+      characters: [{
+        id: "c1",
+        name: "林小凡",
+        status: "generating",
+        generation_job_id: "job-asset",
+        ref_path: "",
+        ref_url: "",
+      }],
+    };
+    const { result, rerender, props } = renderWatchers(project);
+
+    act(() => {
+      result.current.addWatchers([{
+        key: "job-asset:asset:c1",
+        jobId: "job-asset",
+        projectId: "drama-1",
+        type: "asset",
+        assetKind: "character",
+        targetId: "c1",
+      }]);
+    });
+    rerender({ ...props, jobs: [{ id: "job-asset", status: "completed", progress: 100 }] });
+
+    await waitFor(() => expect(props.syncSeriesFromProject).toHaveBeenCalledTimes(1));
+    const [saved, options] = props.syncSeriesFromProject.mock.calls[0];
+    expect(saved.series_id).toBe("s1");
+    expect(saved.characters[0]).toMatchObject({
+      status: "ready",
+      ref_path: "C:/output/asset-job-asset.png",
+      ref_url: "/api/output/drama/asset-job-asset.png",
+    });
+    expect(options).toEqual({ quiet: true });
   });
 
   it("queue advance keeps a single continuation call", async () => {

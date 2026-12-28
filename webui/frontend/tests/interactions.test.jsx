@@ -490,6 +490,63 @@ describe("DramaStudio", () => {
     expect(await screen.findByDisplayValue("服务端最新角色名")).toBeTruthy();
   });
 
+  it("角色页不会被仍停留在生成中的旧系列资产覆盖，并把已就绪参考图回写修复系列", async () => {
+    const readyCharacter = {
+      id: "c1",
+      name: "林小凡",
+      status: "ready",
+      generation_job_id: "job-1",
+      source_job_id: "job-1",
+      ref_path: "C:/output/asset-job-1.png",
+      ref_url: "/api/output/drama/asset-job-1.png",
+    };
+    const staleSeriesCharacter = {
+      id: "c1",
+      name: "林小凡",
+      status: "generating",
+      generation_job_id: "job-1",
+      ref_path: "",
+      ref_url: "",
+    };
+    const projectWithReady = { ...PROJECT, characters: [readyCharacter] };
+    const seriesPosts = [];
+    mockDramaApi({
+      api: (path) => {
+        if (path === "/api/drama/projects") return Promise.resolve({ projects: [projectWithReady] });
+        if (path === `/api/drama/projects/${PROJECT.id}`) return Promise.resolve(projectWithReady);
+        if (path === "/api/drama/series/s1") {
+          return Promise.resolve({ ...SERIES, characters: [staleSeriesCharacter], rev: 3 });
+        }
+        return undefined;
+      },
+      postJson: (path, payload) => {
+        if (path === "/api/drama/series/s1") {
+          seriesPosts.push(payload);
+          return Promise.resolve({ ...payload, id: "s1", rev: 4 });
+        }
+        return undefined;
+      },
+    });
+    render(<DramaStudio settings={{}} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: /打开短剧 系列A/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /进入 第一集/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^角色/ }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("img", { name: "林小凡" }).getAttribute("src"))
+        .toBe("/api/output/drama/asset-job-1.png");
+    });
+    expect(screen.getByText("已就绪")).toBeTruthy();
+    await waitFor(() => expect(seriesPosts.length).toBeGreaterThan(0));
+    expect(seriesPosts.at(-1).characters[0]).toMatchObject({
+      id: "c1",
+      status: "ready",
+      ref_path: "C:/output/asset-job-1.png",
+      ref_url: "/api/output/drama/asset-job-1.png",
+    });
+  });
+
   it("无分镜的剧集进入时也默认打开剧本页", async () => {
     mockDramaApi();
     render(<DramaStudio settings={{}} />);
