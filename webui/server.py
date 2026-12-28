@@ -54,7 +54,7 @@ from webui.engine.tela_caps import (
     supports_flag,
 )
 from webui.engine.tela_hud import TelaHudParser, should_replace_hud_frame, split_hud_row
-from webui.engine.tela_runtime import prepare_tela_command
+from webui.engine.tela_runtime import cleanup_stale_staging, prepare_tela_command
 from webui.base.events import EventBus, format_sse
 from webui.server_parts.http import (
     GET_PATTERNS,
@@ -2915,12 +2915,23 @@ class App:
             raise ApiError(
                 f"一次最多连续解码 {latent_chain.MAX_CHAIN_SEGMENTS} 段潜变量。"
             )
+        # Keep decode inputs inside known data/output locations so an API caller
+        # cannot point ``tela decode`` at arbitrary files on disk.
+        allowed_roots = [
+            Path(settings_output_root(settings)).resolve(),
+            DATA_DIR.resolve(),
+        ]
+        tela_path_setting = str(settings.get("tela_path") or "").strip()
+        if tela_path_setting:
+            tela_bin_dir = Path(tela_path_setting).resolve().parent
+            if tela_bin_dir.name.lower() == "bin":
+                allowed_roots.append((tela_bin_dir.parent / "tmp").resolve())
         resolved: list[str] = []
         for raw in raw_latents:
             text = str(raw or "").strip()
             if not text:
                 continue
-            # Accept either an absolute latent path or a job ID whose sidecar
+            # Accept either a latent path or a job ID whose sidecar
             # latent we stored during render.
             if not Path(text).is_file() and "/" not in text and "\\" not in text:
                 with self.jobs.lock:
@@ -2930,13 +2941,21 @@ class App:
             if not text:
                 raise ApiError("找不到对应的潜变量文件，请确认任务已开启「最终潜变量留存」。")
             path = Path(text)
-            if not path.is_file():
+            try:
+                resolved_path = path.resolve()
+            except OSError as error:
+                raise ApiError(f"无法解析潜变量路径：{path.name}") from error
+            if not any(resolved_path.is_relative_to(root) for root in allowed_roots):
+                raise ApiError(
+                    "潜变量路径不在允许的输出或数据目录内，请改用作品库任务或输出目录中的文件。"
+                )
+            if not resolved_path.is_file():
                 raise ApiError(f"潜变量文件不存在：{path.name}")
             try:
-                latent_chain.inspect_latent(path)
+                latent_chain.inspect_latent(resolved_path)
             except ValueError as error:
                 raise ApiError(str(error)) from error
-            resolved.append(str(path))
+            resolved.append(str(resolved_path))
         if not resolved:
             raise ApiError("请选择至少一个最终视频潜变量文件。")
         overlap = payload.get("overlap") or "auto"
@@ -4764,6 +4783,12 @@ def main() -> int:
             print(f"已清理残留溢出目录：{name}")
     except Exception as error:
         print(f"清理残留溢出目录失败（不影响 WebUI 启动）：{error}")
+    try:
+        removed_staging = cleanup_stale_staging()
+        if removed_staging:
+            print(f"已清理残留临时映射目录 {len(removed_staging)} 个。")
+    except Exception as error:
+        print(f"清理残留临时映射目录失败（不影响 WebUI 启动）：{error}")
     try:
         thumb_cleanup = thumbnails.cleanup_cache_on_startup()
         if thumb_cleanup.get("removed"):

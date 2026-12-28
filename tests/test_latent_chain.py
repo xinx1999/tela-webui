@@ -261,10 +261,12 @@ class LatentChainTests(unittest.TestCase):
         app.jobs = JobManager(self.settings, jobs_file=self.root / "jobs.json")
         app.capabilities = lambda: CAPABLE
         try:
-            latent = _write_latent(self.root / "chain1.latent.safetensors")
+            latent = _write_latent(
+                self.output_dir / "chain1.latent.safetensors"
+            )
             job = app.create_latent_chain_job({"latents": [str(latent)]})
             self.assertEqual(job["params"]["kind"], "latent_chain")
-            self.assertEqual(job["params"]["latents"], [str(latent)])
+            self.assertEqual(job["params"]["latents"], [str(latent.resolve())])
             self.assertIn("decode", job["command"])
             app.capabilities = lambda: LEGACY
             with self.assertRaises(ApiError):
@@ -272,14 +274,82 @@ class LatentChainTests(unittest.TestCase):
             app.capabilities = lambda: CAPABLE
             with self.assertRaises(ApiError):
                 app.create_latent_chain_job(
-                    {"latents": [str(self.root / "missing.safetensors")]}
+                    {"latents": [str(self.output_dir / "missing.safetensors")]}
                 )
-            bad = self.root / "bad.safetensors"
+            bad = self.output_dir / "bad.safetensors"
             _write_latent(bad, fmt="", family="")
             with self.assertRaises(ApiError):
                 app.create_latent_chain_job({"latents": [str(bad)]})
         finally:
             app.jobs.shutdown()
+
+    def test_app_create_latent_chain_rejects_paths_outside_allowed_roots(self) -> None:
+        app = App.__new__(App)
+        app.settings = self.settings
+        app.jobs = JobManager(self.settings, jobs_file=self.root / "jobs.json")
+        app.capabilities = lambda: CAPABLE
+        try:
+            outside = _write_latent(self.root / "outside.latent.safetensors")
+            with self.assertRaises(ApiError) as caught:
+                app.create_latent_chain_job({"latents": [str(outside)]})
+            self.assertIn("目录", str(caught.exception))
+
+            # Job IDs pointing at a sidecar outside the allowed roots are refused too.
+            with app.jobs.lock:
+                app.jobs.jobs["job-outside"] = {
+                    "id": "job-outside",
+                    "params": {"latent_path": str(outside)},
+                }
+            with self.assertRaises(ApiError):
+                app.create_latent_chain_job({"latents": ["job-outside"]})
+
+            inside = _write_latent(self.output_dir / "ok.latent.safetensors")
+            job = app.create_latent_chain_job({"latents": [str(inside)]})
+            self.assertIn(str(inside.resolve()), job["command"])
+        finally:
+            app.jobs.shutdown()
+
+    def test_job_latent_download_respects_expose_output(self) -> None:
+        import threading
+        from types import SimpleNamespace
+
+        from webui.server_parts.http import WebUIHandler
+
+        latent = _write_latent(self.output_dir / "hidden.latent.safetensors")
+        app = App.__new__(App)
+        app.jobs = SimpleNamespace(
+            lock=threading.Lock(),
+            jobs={
+                "j1": {
+                    "id": "j1",
+                    "expose_output": False,
+                    "params": {"latent_path": str(latent)},
+                },
+                "j2": {
+                    "id": "j2",
+                    "expose_output": True,
+                    "params": {"latent_path": str(latent)},
+                },
+            },
+        )
+        handler = WebUIHandler.__new__(WebUIHandler)
+        handler.server = SimpleNamespace(app=app)
+        served: list[Path] = []
+        handler._serve_path = lambda path, **kw: served.append(Path(path))
+
+        def ctx_for(job_id: str):
+            return SimpleNamespace(
+                match=SimpleNamespace(group=lambda _index, jid=job_id: jid),
+                head_only=False,
+            )
+
+        with self.assertRaises(ApiError) as caught:
+            handler._get_job_latent(ctx_for("j1"))
+        self.assertEqual(caught.exception.status, 404)
+        self.assertEqual(served, [])
+
+        handler._get_job_latent(ctx_for("j2"))
+        self.assertEqual(served, [latent])
 
 
 if __name__ == "__main__":

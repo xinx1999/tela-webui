@@ -209,5 +209,27 @@ class DiagnosisTests(unittest.TestCase):
         self.assertIn("sidecar", diagnosis["hint"])
 
 
+class StagingCleanupTests(unittest.TestCase):
+    def test_cleanup_removes_only_stale_staging_dirs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old_dir = root / "tela-webui-oldrun"
+            new_dir = root / "tela-webui-freshrun"
+            other = root / "keep-me"
+            for directory in (old_dir, new_dir, other):
+                directory.mkdir()
+                (directory / "prompt.txt").write_text("x", encoding="utf-8")
+            stale_ts = 1_600_000_000
+            os.utime(old_dir, (stale_ts, stale_ts))
+
+            removed = tela_runtime.cleanup_stale_staging(
+                max_age_hours=24, staging_root=root
+            )
+            self.assertEqual(removed, ["tela-webui-oldrun"])
+            self.assertFalse(old_dir.exists())
+            self.assertTrue(new_dir.exists())
+            self.assertTrue(other.exists())
+
+
 if __name__ == "__main__":
     unittest.main()

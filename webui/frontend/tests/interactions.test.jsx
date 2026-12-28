@@ -433,6 +433,34 @@ describe("DramaStudio", () => {
     );
   });
 
+  it("系列缺少或给出非法镜头数时不把镜头数输入框写成 NaN", async () => {
+    mockDramaApi();
+    render(<DramaStudio settings={{}} />);
+    fireEvent.click(await screen.findByRole("button", { name: /打开短剧 系列A/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /进入 第一集/ }));
+
+    const countInput = await screen.findByLabelText("镜头数");
+    await waitFor(() => expect(countInput.value).toBe("4"));
+    expect(countInput.value).not.toBe("NaN");
+  });
+
+  it("系列给出合法镜头数时仍按规划回填镜头数", async () => {
+    mockDramaApi({
+      api: (path) => {
+        if (path === "/api/drama/series") {
+          return Promise.resolve({ series: [{ ...SERIES, shots_per_episode: 8 }] });
+        }
+        return undefined;
+      },
+    });
+    render(<DramaStudio settings={{}} />);
+    fireEvent.click(await screen.findByRole("button", { name: /打开短剧 系列A/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /进入 第一集/ }));
+
+    const countInput = await screen.findByLabelText("镜头数");
+    await waitFor(() => expect(countInput.value).toBe("8"));
+  });
+
   it("进入剧集无论有无分镜都默认打开剧本页，点击角色页时拉取最新系列角色", async () => {
     const projectWithShots = {
       ...PROJECT,

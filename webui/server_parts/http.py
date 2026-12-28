@@ -1037,6 +1037,8 @@ class WebUIHandler(BaseHTTPRequestHandler):
             job = self.app.jobs.jobs.get(job_id)
             if not job:
                 raise ApiError("任务不存在。", 404)
+            if not job.get("expose_output", True):
+                raise ApiError("该任务没有可下载的输出。", 404)
             latent_raw = str((job.get("params") or {}).get("latent_path") or "")
             latent_path = Path(latent_raw) if latent_raw else None
             if latent_path is None or not latent_path.is_file():

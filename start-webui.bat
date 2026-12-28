@@ -1,5 +1,5 @@
 @echo off
-setlocal EnableExtensions
+setlocal EnableExtensions EnableDelayedExpansion
 title Tela WebUI
 cd /d "%~dp0"
 
@@ -8,9 +8,13 @@ net session >nul 2>&1
 if "%ERRORLEVEL%"=="0" goto :elevated
 
 echo Requesting administrator privileges for Tela WebUI...
-set "ELEVATE_ARGS="
-if not "%~1"=="" set "ELEVATE_ARGS=-ArgumentList '%*'"
-powershell -NoProfile -ExecutionPolicy Bypass -Command "Start-Process -FilePath '%~f0' %ELEVATE_ARGS% -Verb RunAs"
+set "TELA_ELEVATE_FILE=%~f0"
+set "TELA_ELEVATE_ARGS=%*"
+if "%~1"=="" (
+    powershell -NoProfile -ExecutionPolicy Bypass -Command "Start-Process -FilePath $env:TELA_ELEVATE_FILE -Verb RunAs"
+) else (
+    powershell -NoProfile -ExecutionPolicy Bypass -Command "Start-Process -FilePath $env:TELA_ELEVATE_FILE -ArgumentList $env:TELA_ELEVATE_ARGS -Verb RunAs"
+)
 if not "%ERRORLEVEL%"=="0" (
     echo [ERROR] Failed to request administrator privileges.
     pause
@@ -23,9 +27,14 @@ exit /b 0
 rem Usage: double click to start on port 8790, or run: start-webui.bat 8791
 set "PORT=8790"
 if not "%~1"=="" set "PORT=%~1"
+for /f "delims=0123456789" %%A in ("%PORT%") do (
+    echo [ERROR] Invalid port: %PORT%
+    pause
+    exit /b 1
+)
 
 set "PY="
-where python >nul 2>nul && set "PY=python"
+for /f "delims=" %%P in ('where python 2^>nul ^| findstr /V /I /C:"WindowsApps"') do if "!PY!"=="" set "PY=%%P"
 if not defined PY (
     where py >nul 2>nul && set "PY=py -3"
 )

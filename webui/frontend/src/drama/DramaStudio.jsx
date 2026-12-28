@@ -550,7 +550,7 @@ export function DramaStudio({
     if (!current?.id || splitPlanProjectRef.current === current.id) return;
     const seriesPlan = seriesLibraryRef.current.find((item) => item.id === current?.series_id);
     const plannedShots = Math.trunc(Number(seriesPlan?.shots_per_episode));
-    if (plannedShots < 1 || plannedShots > 12) return;
+    if (!Number.isFinite(plannedShots) || plannedShots < 1 || plannedShots > 12) return;
     splitPlanProjectRef.current = current.id;
     setSplitCount(plannedShots);
   }, [project?.id, seriesLibrary]);

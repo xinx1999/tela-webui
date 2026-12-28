@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import tempfile
+import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -117,6 +118,47 @@ def _split_path_suffix(value: str) -> tuple[str, str]:
     if index < 0:
         return text, ""
     return text[:index], text[index:]
+
+
+def cleanup_stale_staging(
+    max_age_hours: float = 24.0,
+    staging_root: Path | None = None,
+) -> list[str]:
+    """Remove leftover ``tela-webui-*`` staging dirs from interrupted runs.
+
+    Only directories older than ``max_age_hours`` inside the dedicated staging
+    root are removed, so in-flight renders from this or a parallel session keep
+    their temporary files.
+    """
+    root = (
+        Path(staging_root)
+        if staging_root is not None
+        else DATA_DIR / "tela-staging"
+    )
+    if not root.is_dir():
+        return []
+    cutoff = time.time() - max(0.0, max_age_hours) * 3600
+    try:
+        entries = sorted(root.iterdir())
+    except OSError:
+        return []
+    removed: list[str] = []
+    for entry in entries:
+        if (
+            not entry.name.startswith("tela-webui-")
+            or entry.is_symlink()
+            or not entry.is_dir()
+        ):
+            continue
+        try:
+            if entry.stat().st_mtime > cutoff:
+                continue
+        except OSError:
+            continue
+        shutil.rmtree(entry, ignore_errors=True)
+        if not entry.exists():
+            removed.append(entry.name)
+    return removed
 
 
 def _ascii_stage_root() -> Path:
