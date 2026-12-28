@@ -2,7 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import {
   buildAssetImagePayload,
+  buildKeyframePayload,
   composeShotPrompt,
+  createDramaProject,
+  pickDramaImageModel,
+  pickDramaVideoModel,
+  quickVideoModel,
   sceneSafeText,
 } from "../src/drama/dramaHelpers.js";
 
@@ -97,5 +102,97 @@ describe("scene text sanitizing", () => {
     expect(prompt).not.toContain("多人同框");
     expect(prompt).not.toContain("群像构图");
     expect(prompt).toContain("她走下楼梯");
+  });
+});
+
+describe("短剧默认精度与模型自动识别", () => {
+  const videoInt8 = {
+    name: "Minimax-h3_Singularity_ref2va_Pruned_v1.3_int8.safetensors",
+    path: "C:/models/diffusion_models/Minimax-h3_Singularity_ref2va_Pruned_v1.3_int8.safetensors",
+  };
+  const videoInt4 = {
+    name: "minimax-h3-fl2va-int4.safetensors",
+    path: "C:/models/diffusion_models/minimax-h3-fl2va-int4.safetensors",
+  };
+  const imageInt8 = {
+    name: "minimax_h3_image_pruned_int8_convrot.safetensors",
+    path: "C:/models/diffusion_models/minimax_h3_image_pruned_int8_convrot.safetensors",
+  };
+  const ideogram = {
+    name: "ideogram_4.6_int8_convrot.safetensors",
+    path: "C:/models/diffusion_models/ideogram_4.6_int8_convrot.safetensors",
+  };
+  const mixedModels = {
+    checkpoints: [ideogram, videoInt8, imageInt8, videoInt4],
+    text_encoders: models.text_encoders,
+    loras: [],
+  };
+
+  it("新建短剧默认 INT8，并自动选用视频主模型而不是图片模型", () => {
+    const project = createDramaProject({ models: mixedModels });
+    expect(project.precision).toBe("int8");
+    expect(project.model.checkpoint).toBe(videoInt8.path);
+    expect(project.model.quant).toBe("dit=int8");
+  });
+
+  it("角色、场景与关键帧自动使用图片模型，分镜自动使用视频模型", () => {
+    const character = {
+      id: "char-1",
+      name: "林小凡",
+      description: "落魄少年",
+      appearance: "18 岁黑色短碎发",
+      ref_path: "",
+    };
+    const assetPayload = buildAssetImagePayload(project, character, "character", mixedModels);
+    expect(assetPayload.checkpoint).toBe(imageInt8.path);
+    expect(assetPayload.mode).toBe("image");
+
+    const scenePayload = buildAssetImagePayload(project, scene, "scene", mixedModels);
+    expect(scenePayload.checkpoint).toBe(imageInt8.path);
+
+    const keyframePayload = buildKeyframePayload(
+      { ...project, characters: [character] },
+      { id: "shot-1", prompt: "推门", seconds: 5, character_ids: ["char-1"], scene_id: scene.id },
+      mixedModels,
+    );
+    expect(keyframePayload.checkpoint).toBe(imageInt8.path);
+
+    expect(pickDramaImageModel(mixedModels).path).toBe(imageInt8.path);
+    expect(pickDramaVideoModel(mixedModels, "int8").path).toBe(videoInt8.path);
+    expect(quickVideoModel(mixedModels, "int8", 6).checkpoint).toBe(videoInt8.path);
+    expect(quickVideoModel(mixedModels, "int4", 6).checkpoint).toBe(videoInt4.path);
+  });
+
+  it("模型缺少名称特征时按 role 元数据区分图片与视频模型", () => {
+    const roleModels = {
+      checkpoints: [
+        { name: "model-a.safetensors", path: "C:/models/model-a.safetensors", role: "image", precision: "int8" },
+        { name: "model-b.safetensors", path: "C:/models/model-b.safetensors", role: "ref2va", precision: "int8" },
+      ],
+      text_encoders: models.text_encoders,
+      loras: [],
+    };
+    const character = { id: "char-1", name: "林小凡", description: "", appearance: "", ref_path: "" };
+    expect(buildAssetImagePayload(project, character, "character", roleModels).checkpoint)
+      .toBe("C:/models/model-a.safetensors");
+    expect(quickVideoModel(roleModels, "int8", 6).checkpoint)
+      .toBe("C:/models/model-b.safetensors");
+  });
+
+  it("角色定妆图要求纯色无背景，并在负面词排除场景与背景元素", () => {
+    const character = {
+      id: "char-1",
+      name: "林小凡",
+      description: "落魄少年",
+      appearance: "18 岁黑色短碎发",
+      ref_path: "",
+    };
+    const payload = buildAssetImagePayload(project, character, "character", mixedModels);
+    expect(payload.prompt).toContain("纯色无背景");
+    expect(payload.prompt).toContain("纯白或浅灰");
+    expect(payload.prompt).not.toContain("背景简洁");
+    expect(payload.negative_prompt).toContain("杂乱背景");
+    expect(payload.negative_prompt).toContain("场景");
+    expect(payload.negative_prompt).toContain("家具");
   });
 });

@@ -32,6 +32,7 @@ import {
   dramaStoryboardBusy,
   dramaStoryboardInputChanged,
   invalidateDramaFilm,
+  isDramaVideoModel,
   markStaleDramaShots,
   normalizeDramaDraftEpisodes,
   planDramaRender,
@@ -312,6 +313,28 @@ export function DramaStudio({
       setDirty(true);
     }
   }, []);
+
+  // 模型列表就绪后，自动纠正分镜/续写主模型：空值或误选了图片/Ideogram 模型时
+  // 换成视频模型；分集里用户手动指定的外部视频模型保持不动。
+  useEffect(() => {
+    const current = projectRef.current;
+    if (!current || !Array.isArray(models?.checkpoints) || !models.checkpoints.length) return;
+    const checkpoint = String(current.model?.checkpoint || "").trim();
+    const matched = models.checkpoints.find((item) => (
+      item.path === checkpoint || item.name === basename(checkpoint)
+    ));
+    if (checkpoint) {
+      if (matched && isDramaVideoModel(matched)) return;
+      if (!matched && !/image|ideogram/i.test(checkpoint)) return;
+    }
+    const model = quickVideoModel(
+      models,
+      current.precision || "int8",
+      Number(current.model?.steps) || 6,
+    );
+    if (!model.checkpoint || model.checkpoint === checkpoint) return;
+    setCurrentProject({ ...current, model: { ...current.model, ...model } });
+  }, [models, project?.id, setCurrentProject]);
 
   const commitDramaSnapshot = useCallback((next, options = {}) => {
     if (!next) return;
@@ -1048,7 +1071,7 @@ export function DramaStudio({
         : createDramaProject({
             title,
             models,
-            precision: projectRef.current?.precision || "int4",
+            precision: projectRef.current?.precision || "int8",
           });
 
       let seriesId = "";
@@ -1128,7 +1151,7 @@ export function DramaStudio({
       title: `${seriesTitle}·第${formatEpisodeNumber(episodePlan[0].number)}集`,
       script: String(draft?.script || ""),
       models,
-      precision: projectRef.current?.precision || "int4",
+      precision: projectRef.current?.precision || "int8",
     });
     blank.style = String(draft?.style || blank.style);
     blank.aspect = String(draft?.aspect || "9:16");
@@ -1229,8 +1252,8 @@ export function DramaStudio({
     const importProject = async () => {
       try {
         const imported = initialImport.kind === "job"
-          ? projectFromJob(initialImport.job, models, projectRef.current?.precision || "int4")
-          : projectFromExample(initialImport.example, models, projectRef.current?.precision || "int4", promptLanguage);
+          ? projectFromJob(initialImport.job, models, projectRef.current?.precision || "int8")
+          : projectFromExample(initialImport.example, models, projectRef.current?.precision || "int8", promptLanguage);
         const saved = await postJson("/api/drama/projects", imported.project);
         savedProjectSnapshotsRef.current.set(saved.id, saved);
         setProjects((previous) => [saved, ...previous]);

@@ -3,7 +3,7 @@ import { useI18n } from "../i18n/i18n.jsx";
 import { Pagination } from "../ui/Pagination.jsx";
 import { Select } from "../ui/Select.jsx";
 import { ASPECTS, SAMPLERS, VIDEO_MEGAPIXELS, basename } from "../shared/api.js";
-import { DRAMA_TABS, alignDramaModelForCheckpoint, createCharacter, createExtension, createScene, dramaChainedUpscale, dramaJobLabel, dramaRerunImpact, dramaStoryboardBusy, dramaUpscaleLabel, quantForCheckpoint } from "./dramaHelpers.js";
+import { DRAMA_TABS, alignDramaModelForCheckpoint, createCharacter, createExtension, createScene, dramaChainedUpscale, dramaJobLabel, dramaRerunImpact, dramaStoryboardBusy, dramaUpscaleLabel, isDramaVideoModel, quantForCheckpoint } from "./dramaHelpers.js";
 import { AssetCard, DramaHeadMoreMenu, DramaTimeline, ExtensionCard, FilterChips, PreflightPanel, ScriptPanel, ShotCard, assetProgressKey, effectiveRenderStatus, effectiveShotStatus, episodeNumber, parseDramaTitle, rememberSettingsOpen } from "./dramaParts.jsx";
 
 export function DramaDetailPage({ activeSeries, activeTab, addShot, aiEpisodeExpanding, aiEpisodePreview, aiExpandEpisode, aiSplitPreview, aiSplitScript, aiSplitting, applyAiSplit, applyBatchShotCharacters, applyBatchShotChain, applyBatchShotKeyframeFirst, applyBatchShotReview, applyBatchShotScene, applyBatchShotSeconds, applyVideoPreset, assetProgress, backToEpisodes, batchShotCharacterIds, setBatchShotCharacterIds, batchShotCharacterMode, setBatchShotCharacterMode, batchShotChain, setBatchShotChain, batchShotKeyframeFirst, setBatchShotKeyframeFirst, batchShotSceneId, setBatchShotSceneId, batchShotSeconds, busy, canExpandEpisode, cancelAiEpisode, cancelAiSplit, changePrecision, characterPager, clearRenderOutput, clearShotOutput, continueExtension, createMissingAiAssets, deleteAsset, deleteProject, deleteShot, dirty, extensionPager, generateAssetImage, jumpToShot, jumpToShotIndex, keyframing, modelLabel, models, moveShot, onOpenJob, optimizeShotPrompt, openNewEpisodeDialog, preflight, previewKeyframes, project, projectRef, projects, readiness, redrawAllShots, rerunNeedsFixShots, refmods, renderCheck, renderShot, replaceWithAiSplit, requestApplyAiEpisode, requestBatchDeleteShots, runBusy, runPreflight, saveError, saveProjectNow, saving, scenePager, selectedShotIds, seriesSyncError, setActiveTab, setAssetLibraryTarget, setAssetPreview, setBatchShotSeconds, setCurrentProject, setSelectedShotIds, setSettingsOpen, setShotFilter, setShotJumpValue, setShotSelectMode, settingsOpen, shotEntries, shotFilter, shotJumpValue, shotFilterCounts, shotPager, shotSelectMode, shotStats, splitCount, splitScript, submitExtension, onUpdateAiPreviewShot, submitStoryboard, switchProject, toggleSelectCurrentPage, toggleSelectShot, totalFrames, updateAsset, updateExtension, updateScript, updateShot, updateSplitCount, updateStateCarry, uploadAssetImage, uploadExtensionSource }) {
@@ -33,6 +33,7 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiEpisodeExp
       chained: shot.chain !== false && index > 0,
     }));
   const queueLabel = dramaJobLabel(project).label;
+  const videoCheckpoints = (models?.checkpoints || []).filter(isDramaVideoModel);
   const upscaleModels = models?.upscalers || [];
   const upscalerText = String(chainedUpscale.upscaler || "").toLowerCase();
   const upscalerFamily = upscalerText.includes("seedvr2")
@@ -201,7 +202,7 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiEpisodeExp
                   }}
                 >
                   <option value="">请选择主模型</option>
-                  {models.checkpoints.map((item) => <option key={item.path} value={item.path}>{item.name}</option>)}
+                  {videoCheckpoints.map((item) => <option key={item.path} value={item.path}>{item.name}</option>)}
                 </Select>
               </label>
               <label className="drama-model-field"><span>文本编码器</span>

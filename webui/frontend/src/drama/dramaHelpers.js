@@ -211,6 +211,65 @@ export function quantForCheckpoint(checkpoint) {
   return "dit=int8";
 }
 
+function dramaModelText(item) {
+  return String(typeof item === "string" ? item : (item?.name || item?.path || ""));
+}
+
+/** 图片类主模型（H3-Image / Ideogram），用于把图片资产和视频分镜的模型区分开。 */
+export function isDramaImageModel(item) {
+  if (!item) return false;
+  const role = String(item.role || "").toLowerCase();
+  const name = dramaModelText(item);
+  if (role === "image" || role === "ideogram") return true;
+  if (/ideogram/i.test(name)) return true;
+  return /h3[-_]image/i.test(name) || /(^|[-_])image([-_]|$)/i.test(name);
+}
+
+/** 可供分镜/续写使用的视频主模型（排除图片与 Ideogram 模型）。 */
+export function isDramaVideoModel(item) {
+  if (!item || isDramaImageModel(item)) return false;
+  const role = String(item.role || "").toLowerCase();
+  if (["ref2va", "fl2va", "t2va", "hybrid"].includes(role)) return true;
+  const modes = Array.isArray(item.compatible_modes) ? item.compatible_modes : [];
+  if (modes.length) {
+    return modes.some((mode) => ["t2va", "fl2va", "ref2va"].includes(mode));
+  }
+  if (role && role !== "unknown") return false;
+  return true;
+}
+
+/** 角色/场景/关键帧统一自动选用 H3-Image 图片模型（优先 INT8）。 */
+export function pickDramaImageModel(models) {
+  const candidates = (models?.checkpoints || []).filter((item) => (
+    isDramaImageModel(item) && !/ideogram/i.test(dramaModelText(item))
+    && String(item.role || "").toLowerCase() !== "ideogram"
+  ));
+  const h3 = candidates.filter((item) => /h3[-_]image|minimax.*image/i.test(dramaModelText(item)));
+  const pool = h3.length ? h3 : candidates;
+  return pool.find((item) => (
+    String(item.precision || "").toLowerCase() === "int8"
+    || /int8/i.test(dramaModelText(item))
+  )) || pool[0] || null;
+}
+
+/** 分镜/续写统一自动选用视频主模型（优先 INT8 Singularity Ref2VA，排除图片模型）。 */
+export function pickDramaVideoModel(models, precision = "int8") {
+  const wanted = precision === "int4" ? "int4" : "int8";
+  const candidates = (models?.checkpoints || []).filter(isDramaVideoModel);
+  const matching = candidates.filter((item) => {
+    const name = dramaModelText(item);
+    const declared = String(item.precision || "").toLowerCase();
+    if (declared === "int4" || declared === "nvfp4") return wanted === "int4";
+    if (declared === "int8") return wanted === "int8";
+    return wanted === "int4" ? /int4|w4a4|nvfp4/i.test(name) : /int8/i.test(name);
+  });
+  const pool = matching.length ? matching : candidates;
+  return pool.find((item) => /singularity.*ref2va/i.test(dramaModelText(item)))
+    || pool.find((item) => /ref2va/i.test(dramaModelText(item)) || String(item.role || "").toLowerCase() === "ref2va")
+    || pool[0]
+    || null;
+}
+
 export function alignDramaModelForCheckpoint(model, checkpoint) {
   const current = model || {};
   const prequant = /int4|w4a4|nvfp4/i.test(basename(checkpoint || ""));
@@ -227,9 +286,15 @@ export function alignDramaModelForCheckpoint(model, checkpoint) {
   };
 }
 
-export function quickVideoModel(models, precision = "int4", steps = 6) {
+export function quickVideoModel(models, precision = "int8", steps = 6) {
   const preset = resolveQuickPreset("t2va", steps, models, precision);
-  const base = preset.base || models.checkpoints?.[0] || null;
+  const presetBase = preset.base && isDramaVideoModel(preset.base) ? preset.base : null;
+  const base = presetBase || pickDramaVideoModel(models, precision);
+  const baseName = dramaModelText(base);
+  const baseHasPrecision = /int4|w4a4|w4a8|nvfp4|int8/i.test(baseName);
+  const effectivePrecision = baseHasPrecision
+    ? (/int4|w4a4|w4a8|nvfp4/i.test(baseName) ? "int4" : "int8")
+    : preset.precision;
   return {
     checkpoint: base?.path || "",
     text_encoder: preset.textEncoder?.path || "",
@@ -239,14 +304,16 @@ export function quickVideoModel(models, precision = "int4", steps = 6) {
     preset: "",
     knots: preset.recipe?.knots || "",
     shift: preset.recipe?.shift || "",
-    quant: preset.quant || "",
+    quant: effectivePrecision === preset.precision
+      ? preset.quant
+      : (effectivePrecision === "int4" ? "dit=w4a8" : "dit=int8"),
     spark: true,
     loras: preset.lora ? [{
       path: preset.lora.path,
       strength: 1,
-      // modifier 必须跟随 preset 实际选用的精度：4 步 AnyFlow2 会强制切到 INT8
+      // modifier 必须跟随实际选用的精度：4 步 AnyFlow2 会强制切到 INT8
       // checkpoint，此时应用 fold 而非 branch，避免出现 INT8 + branch 的非标准搭配。
-      modifier: preset.precision === "int4" ? "branch" : "fold",
+      modifier: effectivePrecision === "int4" ? "branch" : "fold",
     }] : [],
   };
 }
@@ -255,7 +322,7 @@ export function createDramaProject({
   title = "未命名短剧",
   script = "",
   models = { checkpoints: [], loras: [], text_encoders: [] },
-  precision = "int4",
+  precision = "int8",
 } = {}) {
   return {
     id: dramaId("drama"),
@@ -326,7 +393,7 @@ export function dramaEpisodePlanScript(episode = {}) {
 export function createEpisodeFromProject(source, title = "新分集") {
   const base = createDramaProject({
     title,
-    precision: source?.precision || "int4",
+    precision: source?.precision || "int8",
   });
   if (!source) return base;
   const clone = (value) => JSON.parse(JSON.stringify(value ?? null));
@@ -519,7 +586,7 @@ function legacyShot(shot, language = "en") {
   };
 }
 
-export function projectFromExample(example, models, precision = "int4", language = "en") {
+export function projectFromExample(example, models, precision = "int8", language = "en") {
   const creative = example?.creative || {};
   const project = createDramaProject({
     title: example?.title || "示例短剧",
@@ -568,7 +635,7 @@ export function isDramaJobParams(params = {}) {
   );
 }
 
-export function projectFromJob(job, models, precision = "int4") {
+export function projectFromJob(job, models, precision = "int8") {
   const params = job?.params || {};
   const width = Number(params.width) || 1280;
   const height = Number(params.height) || 736;
@@ -672,7 +739,7 @@ function videoBasePayload(project) {
     mode: "t2va",
     origin: "drama",
     drama_project_id: project?.id || "",
-    precision: project.precision || "int4",
+    precision: project.precision || "int8",
     prompt: "",
     negative_prompt: "",
     checkpoint: model.checkpoint || "",
@@ -815,9 +882,12 @@ export function dramaAssetReadiness(project) {
 }
 
 export function buildAssetImagePayload(project, asset, kind, models) {
-  const preset = resolveQuickPreset("image", 6, models, project.precision || "int4");
-  const fallback = (models.checkpoints || []).find((item) => /image/i.test(item.name));
-  const checkpoint = preset.base?.path || fallback?.path || "";
+  const preset = resolveQuickPreset("image", 6, models, project.precision || "int8");
+  const presetBase = preset.base && isDramaImageModel(preset.base) && !/ideogram/i.test(dramaModelText(preset.base))
+    ? preset.base
+    : null;
+  const fallback = pickDramaImageModel(models);
+  const checkpoint = presetBase?.path || fallback?.path || "";
   if (!checkpoint) {
     throw new Error("没有找到可用的 H3-Image 主模型，请先在模型路径中配置。");
   }
@@ -828,7 +898,9 @@ export function buildAssetImagePayload(project, asset, kind, models) {
     asset.appearance ? `外观：${compact(asset.appearance, 1200)}` : "",
     asset.description ? `人物设定：${compact(asset.description, 1200)}` : "",
     asset.style ? `造型风格：${compact(asset.style, 600)}` : "",
-    "单人清晰可见，正面或四分之三视角，自然站姿，面部、发型、年龄和服装细节明确，背景简洁，不出现文字与水印。",
+    "单人清晰可见，正面或四分之三视角，自然站姿，面部、发型、年龄和服装细节明确。",
+    "纯色无背景：背景为均匀的纯白或浅灰色，不出现任何场景、家具、建筑、风景、道具、地面投影或其他人物。",
+    "不出现文字与水印。",
   ];
   // 场景图必须是空镜：项目统一风格里常带「肤质/神态/暧昧」等人物向词句，场景描述里
   // 也可能写着人物用途或群像构图，直接拼进场景提示词就会把角色画进空场景。
@@ -843,7 +915,7 @@ export function buildAssetImagePayload(project, asset, kind, models) {
     "纯环境空镜：空无一人，画面只表现建筑空间、家具陈设、材质与道具。",
     "广角全景，空间布局、光线方向、时间与天气氛围明确，不出现文字与水印。",
   ];
-  const characterNegative = "低清晰度，畸形，多余肢体，错误手指，文字，字幕，标志，水印，模糊";
+  const characterNegative = "杂乱背景，场景，环境，家具，建筑，风景，道具，其他人物，地面投影，低清晰度，畸形，多余肢体，错误手指，文字，字幕，标志，水印，模糊";
   const sceneNegative = "人物，人像，人影，人群，群像，肖像，面孔，身体，肢体，手，角色，低清晰度，文字，字幕，标志，水印，模糊";
   // 作品库直接显示「剧名 · 角色名/场景名」，与分镜任务的命名方式保持一致。
   const dramaLabel = `${dramaJobLabel(project).series} · ${String(asset.name || "").trim() || (kind === "scene" ? "场景" : "角色")}`;
@@ -1156,9 +1228,12 @@ export function dramaStoryboardInputChanged(previous, next) {
 
 /** Build a low-cost still-frame job for a shot, used as a pre-render consistency check. */
 export function buildKeyframePayload(project, shot, models) {
-  const preset = resolveQuickPreset("image", 6, models, project.precision || "int4");
-  const fallback = (models.checkpoints || []).find((item) => /image/i.test(item.name));
-  const checkpoint = preset.base?.path || fallback?.path || "";
+  const preset = resolveQuickPreset("image", 6, models, project.precision || "int8");
+  const presetBase = preset.base && isDramaImageModel(preset.base) && !/ideogram/i.test(dramaModelText(preset.base))
+    ? preset.base
+    : null;
+  const fallback = pickDramaImageModel(models);
+  const checkpoint = presetBase?.path || fallback?.path || "";
   if (!checkpoint) {
     throw new Error("没有找到可用的 H3-Image 主模型，无法试拍关键帧。");
   }
