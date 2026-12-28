@@ -1142,6 +1142,50 @@ class AiStoryboardTests(unittest.TestCase):
         self.assertEqual(shots[1]["scene_id"], "scene-office")
         self.assertEqual(shots[1]["seconds"], 15.0)
 
+    def test_normalize_ai_storyboard_keeps_raw_names_for_asset_binding(self) -> None:
+        from webui.server import _normalize_ai_storyboard
+
+        characters = [{"id": "character-ling", "name": "凌霜"}]
+        scenes = [{"id": "scene-office", "name": "顶层办公室"}]
+        raw = [
+            {
+                "prompt": "她推开门",
+                "characters": ["凌霜", "苏屿"],
+                "scene": "顶层办公室",
+                "seconds": 6,
+            },
+        ]
+        shots = _normalize_ai_storyboard(raw, characters, scenes, max_shots=5)
+        self.assertEqual(shots[0]["character_ids"], ["character-ling"])
+        self.assertEqual(shots[0]["character_names"], ["凌霜", "苏屿"])
+        self.assertEqual(shots[0]["scene_id"], "scene-office")
+        self.assertEqual(shots[0]["scene_name"], "顶层办公室")
+
+    def test_extract_ai_storyboard_missing_assets_finds_unmatched(self) -> None:
+        from webui.server import _extract_ai_storyboard_missing_assets
+
+        characters = [{"id": "character-ling", "name": "凌霜"}]
+        scenes = [{"id": "scene-office", "name": "顶层办公室"}]
+        raw = [
+            {"prompt": "凌霜与苏屿对峙", "characters": ["凌霜", "苏屿"], "scene": "顶层办公室"},
+            {"prompt": "苏屿独自走在雨夜街道", "characters": ["苏屿"], "scene": "雨夜街道"},
+        ]
+        missing = _extract_ai_storyboard_missing_assets(raw, characters, scenes)
+        self.assertEqual(missing["characters"], ["苏屿"])
+        self.assertEqual(missing["scenes"], ["雨夜街道"])
+
+    def test_extract_ai_storyboard_missing_assets_skips_existing(self) -> None:
+        from webui.server import _extract_ai_storyboard_missing_assets
+
+        characters = [{"id": "character-ling", "name": "凌霜"}]
+        scenes = [{"id": "scene-office", "name": "顶层办公室"}]
+        raw = [
+            {"prompt": "凌霜在办公室", "characters": ["凌霜"], "scene": "顶层办公室"},
+        ]
+        missing = _extract_ai_storyboard_missing_assets(raw, characters, scenes)
+        self.assertEqual(missing["characters"], [])
+        self.assertEqual(missing["scenes"], [])
+
     def test_extract_and_normalize_ai_drama_draft(self) -> None:
         from webui.server import _extract_json_object, _normalize_ai_drama_draft
 

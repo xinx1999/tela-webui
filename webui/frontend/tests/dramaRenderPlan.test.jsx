@@ -1,14 +1,25 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  batchSetShotCharacters,
+  batchSetShotChain,
+  batchSetShotReview,
+  batchSetShotKeyframeFirst,
+  batchSetShotScene,
+  batchSetShotSeconds,
+  createShot,
   buildSingleShotPayload,
   dramaJobLabel,
+  dramaRerunImpact,
+  dramaShotContinuityKey,
   dramaShotFingerprintMap,
   dramaStoryboardInputChanged,
   dramaStoryboardBusy,
+  dramaReviewStats,
   invalidateDramaFilm,
   markStaleDramaShots,
   planDramaJobBatch,
+  collectNeedsFixShots,
   planDramaRender,
   prepareDramaJobBatch,
   prepareDramaMissingShotRetry,
@@ -382,6 +393,106 @@ describe("storyboard state invalidation", () => {
   });
 });
 
+describe("drama automatic continuity boundaries", () => {
+  it("treats createShot as an auto-chain shot until recompute resolves it", () => {
+    const first = createShot(null);
+    const next = createShot(first);
+    expect(first.chain).toBe(false);
+    expect(next.chain).toBeNull();
+    expect(next.keyframe_first).toBe(false);
+  });
+
+  it("chains shots that share scene and cast, and cuts when either changes", () => {
+    const autoShots = recomputeShotChain([
+      { id: "s1", scene_id: "scene-a", character_ids: ["c1"] },
+      { id: "s2", scene_id: "scene-a", character_ids: ["c1"] },
+      { id: "s3", scene_id: "scene-b", character_ids: ["c1"] },
+      { id: "s4", scene_id: "scene-b", character_ids: ["c1", "c2"] },
+      { id: "s5", scene_id: "scene-b", character_ids: ["c1", "c2"] },
+    ]);
+    expect(autoShots.map((shot) => shot.chain)).toEqual([false, true, false, false, true]);
+    expect(dramaShotContinuityKey({ scene_id: "scene-a", character_ids: ["c2", "c1"] }))
+      .toBe(dramaShotContinuityKey({ scene_id: "scene-a", character_ids: ["c1", "c2"] }));
+  });
+
+  it("preserves explicit chain choices over automatic boundaries", () => {
+    const shots = recomputeShotChain([
+      { id: "s1", scene_id: "scene-a", character_ids: ["c1"] },
+      { id: "s2", scene_id: "scene-b", character_ids: ["c1"], chain: true },
+      { id: "s3", scene_id: "scene-b", character_ids: ["c1"], chain: false },
+    ]);
+    expect(shots.map((shot) => shot.chain)).toEqual([false, true, false]);
+  });
+});
+
+describe("drama keyframe anchoring and rerun impact", () => {
+  it("uses a confirmed keyframe as the first frame and breaks chain dependency", () => {
+    const project = makeProject([
+      shot("s1", "第一镜", false),
+      shot("s2", "第二镜", true, {
+        keyframe_first: true,
+        keyframe_path: "C:/uploads/shot-2.png",
+        keyframe_url: "/api/uploads/shot-2.png",
+      }),
+    ]);
+    const batch = prepareDramaJobBatch(project);
+    expect(batch[1].keyframeFirst).toBe(true);
+    expect(batch[1].chainFrom).toBeNull();
+    expect(batch[1].payload.storyboard[0].first_frame).toBe("C:/uploads/shot-2.png");
+    expect(batch[1].payload.first_frame_from_job).toBeUndefined();
+  });
+
+  it("does not cascade upstream changes through a keyframe-anchored shot", () => {
+    const project = rendered(makeProject([
+      shot("s1", "第一镜", false),
+      shot("s2", "第二镜", true, {
+        keyframe_first: true,
+        keyframe_path: "C:/uploads/shot-2.png",
+        keyframe_url: "/api/uploads/shot-2.png",
+        output_fingerprint: dramaShotFingerprintMap(makeProject([
+          shot("s1", "第一镜", false),
+          shot("s2", "第二镜", true, {
+            keyframe_first: true,
+            keyframe_path: "C:/uploads/shot-2.png",
+          }),
+        ])).get("s2"),
+      }),
+      shot("s3", "第三镜", true),
+    ]));
+    const edited = {
+      ...project,
+      shots: project.shots.map((item) => (
+        item.id === "s1" ? { ...item, prompt: "第一镜改了" } : item
+      )),
+    };
+    const plan = planDramaRender(edited);
+    expect(plan.pending).toEqual(["s1"]);
+    expect(plan.reusableCount).toBe(2);
+  });
+
+  it("summarizes pending shots for the preflight rerun panel", () => {
+    const project = rendered(makeProject([
+      shot("s1", "第一镜", false),
+      shot("s2", "第二镜", true),
+      shot("s3", "第三镜", true),
+      shot("s4", "第四镜", false),
+    ]));
+    const edited = {
+      ...project,
+      shots: project.shots.map((item) => (
+        item.id === "s2" ? { ...item, prompt: "第二镜改了" } : item
+      )),
+    };
+    expect(dramaRerunImpact(edited)).toMatchObject({
+      total: 4,
+      reusableCount: 2,
+      pendingCount: 2,
+      first: 2,
+      last: 3,
+    });
+  });
+});
+
 describe("drama effective status display", () => {
   it("shows 已成片 whenever a shot already has a video, even with a stale failure status", () => {
     for (const status of ["interrupted", "canceled", "failed"]) {
@@ -419,3 +530,74 @@ describe("drama effective status display", () => {
       .toEqual({ text: "已中断", tone: "error" });
   });
 });
+
+describe("drama batch shot operations", () => {
+  const shots = [
+    { id: "s1", prompt: "a", seconds: 5, character_ids: ["c1"], scene_id: "sc1", chain: false, status: "completed", output_url: "o1" },
+    { id: "s2", prompt: "b", seconds: 5, character_ids: ["c1"], scene_id: "sc1", chain: true, status: "completed", output_url: "o2" },
+    { id: "s3", prompt: "c", seconds: 5, character_ids: [], scene_id: "sc2", chain: false, status: "draft" },
+  ];
+
+  it("batchSetShotSeconds updates only selected shots and marks draft", () => {
+    const next = batchSetShotSeconds(shots, ["s1", "s3"], 8);
+    expect(next[0].seconds).toBe(8);
+    expect(next[0].status).toBe("draft");
+    expect(next[1].seconds).toBe(5);
+    expect(next[2].seconds).toBe(8);
+  });
+
+  it("batchSetShotCharacters adds or replaces cast and recomputes chain", () => {
+    const add = batchSetShotCharacters(shots, ["s3"], ["c2"], "add");
+    expect(add[2].character_ids).toEqual(["c2"]);
+    const replace = batchSetShotCharacters(shots, ["s1"], ["c2"], "replace");
+    expect(replace[0].character_ids).toEqual(["c2"]);
+    expect(replace[0].status).toBe("draft");
+  });
+
+  it("batchSetShotScene sets scene on selected shots", () => {
+    const next = batchSetShotScene(shots, ["s1", "s2"], "sc2");
+    expect(next[0].scene_id).toBe("sc2");
+    expect(next[1].scene_id).toBe("sc2");
+    expect(next[2].scene_id).toBe("sc2");
+  });
+
+  it("batchSetShotKeyframeFirst toggles keyframe_first", () => {
+    const on = batchSetShotKeyframeFirst(shots, ["s1"], true);
+    expect(on[0].keyframe_first).toBe(true);
+    const off = batchSetShotKeyframeFirst(shots, ["s1"], false);
+    expect(off[0].keyframe_first).toBe(false);
+  });
+
+  it("batchSetShotChain sets explicit chain on selected shots", () => {
+    const chained = batchSetShotChain(shots, ["s3"], true);
+    expect(chained[2].chain).toBe(true);
+    const independent = batchSetShotChain(shots, ["s2"], false);
+    expect(independent[1].chain).toBe(false);
+  });
+
+  it("batchSetShotReview sets review status on selected shots", () => {
+    const next = batchSetShotReview(shots, ["s1"], "approved");
+    expect(next[0].review).toBe("approved");
+    expect(next[1].review).toBeFalsy();
+  });
+
+  it("collectNeedsFixShots returns shots marked needs_fix with output", () => {
+    const marked = [
+      { id: "s1", review: "needs_fix", output_url: "o1" },
+      { id: "s2", review: "approved", output_url: "o2" },
+      { id: "s3", review: "needs_fix", output_url: "" },
+    ];
+    const needsFix = collectNeedsFixShots(marked);
+    expect(needsFix.map((shot) => shot.id)).toEqual(["s1"]);
+  });
+
+  it("dramaReviewStats counts review statuses", () => {
+    const stats = dramaReviewStats([
+      { review: "approved" },
+      { review: "approved" },
+      { review: "needs_fix" },
+      { review: "" },
+      { review: null },
+    ]);
+    expect(stats).toEqual({ total: 5, approved: 2, needsFix: 1, unreviewed: 2 });
+  });});

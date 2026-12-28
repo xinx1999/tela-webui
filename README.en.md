@@ -47,7 +47,7 @@ Use the **`中` / `EN`** buttons on the right side of the top bar to switch the 
 | **Image Studio** | H3-Image / Ideogram 4.6 | Text-to-image, outfit/face swap posters, refinement, layout & zero-mask edit | Multi-reference, H3-Image 6-step PDD or Ideogram 4.6 12-step CFG-free Euler, Snapback |
 | **Standalone Upscale** | RelayVSR / SeedVR2 | Upscale existing images or videos | No main DiT checkpoint loaded, preserves video FPS and audio track |
 
-Drama creation (series/episodes/shots, `--shots` batch queueing, previous-shot tail-frame chaining) and Infinite Canvas are available in the app and documented in the [Chinese README](README.md).
+Drama creation (series/episodes/shots, `--shots` batch queueing, same-scene/cast tail-frame chaining, keyframe-first rendering, rerun-impact preflight, AI storyboard preview with per-shot editing and automatic missing-asset creation, batch shot operations for duration/cast/scene/keyframe-first/chaining, and an interactive per-episode timeline view with editable shot durations, keyframe/clip thumbnails and jump-to-storyboard, plus per-shot review status (approve/needs-fix) with a review progress overview, review-based filtering and a one-click rerun of only the shots that need fixing) and Infinite Canvas are available in the app and documented in the [Chinese README](README.md).
 
 ## UI at a glance
 

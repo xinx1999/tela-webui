@@ -69,11 +69,17 @@ def _drama_shot(raw: Any, index: int) -> dict[str, Any] | None:
         value = _drama_text(item, 80)
         if value and value not in cleaned_ids:
             cleaned_ids.append(value)
+    raw_chain = raw.get("chain")
+    chain: bool | None = raw_chain if isinstance(raw_chain, bool) or raw_chain is None else None
+    if index == 0:
+        chain = False
+    raw_keyframe_first = raw.get("keyframe_first")
     return {
         "id": _drama_id(raw.get("id"), f"shot-{index + 1}"),
         "prompt": prompt,
         "seconds": round(seconds, 2),
-        "chain": index > 0 and bool(raw.get("chain", True)),
+        "chain": chain,
+        "keyframe_first": bool(raw_keyframe_first),
         "character_ids": cleaned_ids,
         "scene_id": _drama_text(raw.get("scene_id"), 80),
         "negative_prompt": _drama_text(raw.get("negative_prompt"), 4000),
@@ -91,6 +97,7 @@ def _drama_shot(raw: Any, index: int) -> dict[str, Any] | None:
         "keyframe_path": _drama_text(raw.get("keyframe_path"), 2000),
         "keyframe_job_id": _drama_text(raw.get("keyframe_job_id"), 120),
         "keyframe_status": _drama_text(raw.get("keyframe_status"), 40),
+        "review": _drama_text(raw.get("review"), 40),
     }
 
 def _drama_extension(raw: Any, index: int) -> dict[str, Any] | None:
@@ -513,9 +520,57 @@ def _normalize_ai_storyboard(
             "prompt": prompt,
             "seconds": round(min(15.0, max(1.0, seconds)), 2),
             "character_ids": char_ids,
+            "character_names": raw_chars if isinstance(raw_chars, list) else [],
             "scene_id": scene_id,
+            "scene_name": scene_name,
         })
     return result
+
+
+def _extract_ai_storyboard_missing_assets(
+    raw_shots: list[Any],
+    characters: list[dict[str, Any]],
+    scenes: list[dict[str, Any]],
+) -> dict[str, list[str]]:
+    """Collect character/scene names in AI shots that have no matching existing asset.
+
+    The frontend can turn these into confirmed pending assets before writing the
+    storyboard, so AI-generated names are not silently dropped and shots can be
+    bound to the same reference image later.
+    """
+    char_names = {
+        str(item.get("name", "")).strip()
+        for item in characters if isinstance(item, dict) and item.get("name")
+    }
+    scene_names = {
+        str(item.get("name", "")).strip()
+        for item in scenes if isinstance(item, dict) and item.get("name")
+    }
+    missing_characters: list[str] = []
+    missing_scenes: list[str] = []
+
+    def is_matched(name: str, existing: set[str]) -> bool:
+        if not name:
+            return True
+        if name in existing:
+            return True
+        return any(name in other or other in name for other in existing)
+
+    for raw in raw_shots:
+        if not isinstance(raw, dict):
+            continue
+        raw_chars = raw.get("characters") or raw.get("角色") or []
+        if isinstance(raw_chars, str):
+            raw_chars = [part for part in re.split(r"[、,，/]", raw_chars) if part.strip()]
+        if isinstance(raw_chars, list):
+            for name in raw_chars[:12]:
+                clean = _drama_text(name, 120)
+                if clean and not is_matched(clean, char_names) and clean not in missing_characters:
+                    missing_characters.append(clean)
+        scene_name = _drama_text(raw.get("scene") or raw.get("场景"), 120)
+        if scene_name and not is_matched(scene_name, scene_names) and scene_name not in missing_scenes:
+            missing_scenes.append(scene_name)
+    return {"characters": missing_characters, "scenes": missing_scenes}
 
 
 def _normalize_ai_drama_assets(

@@ -160,6 +160,7 @@ from webui.engine.llm_vram import (
 from webui.workspaces.canvas import CanvasProjectStore
 from webui.workspaces.drama import (
     _drama_text,
+    _extract_ai_storyboard_missing_assets,
     _extract_json_array,
     _extract_json_object,
     _normalize_ai_storyboard,
@@ -4275,6 +4276,11 @@ class App:
             "title": _drama_text(episode.get("title"), 80),
             "script": script,
             "shots": shots,
+            "missing_assets": _extract_ai_storyboard_missing_assets(
+                raw_shots,
+                series.get("characters") if isinstance(series.get("characters"), list) else [],
+                series.get("scenes") if isinstance(series.get("scenes"), list) else [],
+            ),
             "model": str(settings.get("ai_model") or ""),
             "usage": usage,
         }
@@ -4333,6 +4339,7 @@ class App:
             raise ApiError("AI 没有返回可用的分镜，请重试或换模型。", 502)
         return {
             "shots": shots,
+            "missing_assets": _extract_ai_storyboard_missing_assets(raw_shots, characters, scenes),
             "model": str(settings.get("ai_model") or ""),
             "usage": usage,
             "skills": [skill.id for skill in selected],

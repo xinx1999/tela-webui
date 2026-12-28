@@ -11,6 +11,7 @@ export const DRAMA_TABS = [
   ["characters", "角色"],
   ["scenes", "场景"],
   ["shots", "分镜"],
+  ["timeline", "时间线"],
   ["extensions", "续写"],
 ];
 
@@ -48,7 +49,7 @@ export function prepareDramaMissingShotRetry(project, missingIds = []) {
   const retryIds = new Set();
   let upstreamNeedsRetry = false;
   for (const [index, shot] of (project?.shots || []).entries()) {
-    const chained = index > 0 && shot.chain !== false;
+    const chained = index > 0 && shot.chain !== false && !shot.keyframe_first;
     const retry = missing.has(shot.id) || (chained && upstreamNeedsRetry);
     if (retry) retryIds.add(shot.id);
     upstreamNeedsRetry = retry;
@@ -126,6 +127,66 @@ export function batchSetShotSeconds(shots = [], selectedIds = [], seconds = 5) {
   return (shots || []).map((shot) => (
     selectedSet.has(shot.id) ? { ...shot, seconds, status: "draft" } : shot
   ));
+}
+
+/** 批量为选中镜头添加或替换出场角色，并按新的场/角色重算衔接。 */
+export function batchSetShotCharacters(shots = [], selectedIds = [], characterIds = [], mode = "add") {
+  const selectedSet = new Set(selectedIds);
+  const incoming = (characterIds || []).filter(Boolean);
+  return recomputeShotChain((shots || []).map((shot) => {
+    if (!selectedSet.has(shot.id)) return shot;
+    const current = shot.character_ids || [];
+    const next = mode === "replace" ? incoming : [...new Set([...current, ...incoming])];
+    return { ...shot, character_ids: next, status: "draft" };
+  }));
+}
+
+/** 批量设置选中镜头的所在场景，并重算衔接。 */
+export function batchSetShotScene(shots = [], selectedIds = [], sceneId = "") {
+  const selectedSet = new Set(selectedIds);
+  return recomputeShotChain((shots || []).map((shot) => (
+    selectedSet.has(shot.id) ? { ...shot, scene_id: sceneId || "", status: "draft" } : shot
+  )));
+}
+
+/** 批量开关选中镜头的「用本镜关键帧作首帧」。 */
+export function batchSetShotKeyframeFirst(shots = [], selectedIds = [], enabled = false) {
+  const selectedSet = new Set(selectedIds);
+  return (shots || []).map((shot) => (
+    selectedSet.has(shot.id) ? { ...shot, keyframe_first: Boolean(enabled), status: "draft" } : shot
+  ));
+}
+
+/** 批量设置选中镜头是否承接上一镜尾帧（显式覆盖自动衔接）。 */
+export function batchSetShotChain(shots = [], selectedIds = [], enabled = false) {
+  const selectedSet = new Set(selectedIds);
+  return recomputeShotChain((shots || []).map((shot) => (
+    selectedSet.has(shot.id) ? { ...shot, chain: Boolean(enabled) } : shot
+  )));
+}
+
+/** 统计分镜的审片进度（已通过 / 需修改 / 未审）。 */
+export function dramaReviewStats(shots = []) {
+  return (shots || []).reduce((acc, shot) => {
+    acc.total += 1;
+    if (shot.review === "approved") acc.approved += 1;
+    if (shot.review === "needs_fix") acc.needsFix += 1;
+    if (!shot.review) acc.unreviewed += 1;
+    return acc;
+  }, { total: 0, approved: 0, needsFix: 0, unreviewed: 0 });
+}
+
+/** 批量设置选中镜头的审片状态（approved / needs_fix / 空=未审）。 */
+export function batchSetShotReview(shots = [], selectedIds = [], review = "") {
+  const selectedSet = new Set(selectedIds);
+  return (shots || []).map((shot) => (
+    selectedSet.has(shot.id) ? { ...shot, review: review || "" } : shot
+  ));
+}
+
+/** 收集需要重跑的镜头（审片标记为需修改且已有成片）。 */
+export function collectNeedsFixShots(shots = []) {
+  return (shots || []).filter((shot) => shot.review === "needs_fix" && shot.output_url);
 }
 
 export function removeShotsById(shots = [], selectedIds = []) {
@@ -333,7 +394,8 @@ export function createShot(previous = null) {
     id: dramaId("shot"),
     prompt: "",
     seconds: Number(previous?.seconds) || 5,
-    chain: Boolean(previous),
+    chain: previous ? null : false,
+    keyframe_first: false,
     character_ids: [],
     scene_id: "",
     negative_prompt: "",
@@ -350,7 +412,28 @@ export function createShot(previous = null) {
     keyframe_path: "",
     keyframe_job_id: "",
     keyframe_status: "",
+    review: "",
   };
+}
+
+/**
+ * A stable continuity signature for automatic chaining. Shots are chained by
+ * default only when they share the same scene and the same cast; scene or cast
+ * changes are treated as a natural cut boundary unless the user forces a chain.
+ */
+export function dramaShotContinuityKey(shot) {
+  const scene = String(shot?.scene_id || "").trim();
+  const characters = [...(shot?.character_ids || [])]
+    .map((id) => String(id).trim())
+    .filter(Boolean)
+    .sort();
+  return `${scene}|${characters.join(",")}`;
+}
+
+/** Remove AI preview-only fields before persisting a storyboard shot. */
+export function stripAiPreviewShotFields(shot) {
+  const { character_names: _characterNames, scene_name: _sceneName, ...rest } = shot;
+  return rest;
 }
 
 export function createExtension(source = null) {
@@ -419,7 +502,8 @@ function legacyShot(shot, language = "en") {
       0.2,
       Number(shot?.seconds) || (Number(shot?.frames) || 120) / 24 || 5
     ),
-    chain: shot?.chain !== false,
+    chain: shot?.chain === false ? false : shot?.chain === true ? true : null,
+    keyframe_first: false,
     character_ids: [],
     scene_id: "",
     negative_prompt: text(shot?.prompt_neg || shot?.negative_prompt, 4000),
@@ -696,10 +780,19 @@ export function composeExtensionPrompt(project, extension) {
 }
 
 export function recomputeShotChain(shots) {
-  return (Array.isArray(shots) ? shots : []).map((shot, index) => ({
-    ...shot,
-    chain: index === 0 ? false : shot.chain !== false,
-  }));
+  const list = Array.isArray(shots) ? shots : [];
+  let previousKey = "";
+  return list.map((shot, index) => {
+    const key = dramaShotContinuityKey(shot);
+    const explicitChain = shot?.chain === true || shot?.chain === false;
+    const chain = index === 0
+      ? false
+      : explicitChain
+        ? Boolean(shot.chain)
+        : previousKey !== "" && previousKey === key;
+    previousKey = key;
+    return { ...shot, chain };
+  });
 }
 
 export function dramaAssetReadiness(project) {
@@ -809,7 +902,7 @@ export function buildStoryboardPayload(project) {
     return {
       prompt: composeShotPrompt(project, shot),
       seconds: dramaShotSeconds(shot),
-      chain: index > 0 && shot.chain !== false,
+      chain: index > 0 && shot.chain !== false && !shot.keyframe_first,
       ...(refs.length ? { ref: refs } : {}),
       ...(refmods.length ? { refmod: refmods } : {}),
       ...(String(shot.negative_prompt || "").trim()
@@ -879,7 +972,7 @@ export function planDramaJobBatch(project, plan = planDramaRender(project)) {
     const shot = index >= 0 ? shots[index] : null;
     const previous = index > 0 ? shots[index - 1] : null;
     let chainFrom = null;
-    if (shot?.chain !== false && previous) {
+    if (shot?.chain !== false && previous && !shot?.keyframe_first) {
       chainFrom = pendingSet.has(previous.id)
         ? { pendingShotId: previous.id }
         : { jobId: String(previous.source_job_id || "") };
@@ -891,6 +984,7 @@ export function planDramaJobBatch(project, plan = planDramaRender(project)) {
       shotIndex: index + 1,
       shotTotal: shots.length,
       label,
+      keyframeFirst: Boolean(shot?.keyframe_first && shot?.keyframe_path),
       chainFrom,
     };
   });
@@ -910,7 +1004,8 @@ export function prepareDramaJobBatch(project, plan = planDramaRender(project)) {
       dramaLabel: entry.label,
       shotIndex: entry.shotIndex,
       shotTotal: entry.shotTotal,
-      firstFrameFromJob: entry.chainFrom?.jobId || "",
+      firstFrameFromJob: entry.keyframeFirst ? "" : entry.chainFrom?.jobId || "",
+      firstFramePath: entry.keyframeFirst ? entry.shot?.keyframe_path || "" : "",
     }),
   }));
 }
@@ -933,6 +1028,7 @@ function dramaHash(value) {
  */
 export function dramaShotFingerprint(project, shot, upstreamFingerprint = "", isChained = shot?.chain !== false) {
   const model = project?.model || {};
+  const keyframeFirst = Boolean(shot?.keyframe_first && shot?.keyframe_path);
   const { width, height } = alignedResolution(project?.aspect, project?.megapixels);
   const characters = (shot.character_ids || [])
     .map((id) => (project?.characters || []).find((item) => item.id === id))
@@ -960,7 +1056,8 @@ export function dramaShotFingerprint(project, shot, upstreamFingerprint = "", is
     JSON.stringify(String(model.quant || "").split(/\s+/).filter(Boolean)),
     JSON.stringify(refs), JSON.stringify(refmods),
     upscale.enabled ? JSON.stringify(upscale) : "",
-    isChained ? "chain-on" : "chain-off",
+    isChained && !keyframeFirst ? "chain-on" : "chain-off",
+    keyframeFirst ? String(shot?.keyframe_path || "") : "",
     upstreamFingerprint,
   ];
   return dramaHash(parts.join("\u0001"));
@@ -976,7 +1073,7 @@ export function planDramaRender(project) {
   let upstream = "";
   let upstreamPending = false;
   for (const shot of shots) {
-    const chain = entries.length > 0 && shot.chain !== false;
+    const chain = entries.length > 0 && shot.chain !== false && !shot.keyframe_first;
     const fingerprint = dramaShotFingerprint(project, shot, chain ? upstream : "", chain);
     const reusable = Boolean(
       !(chain && upstreamPending)
@@ -994,6 +1091,29 @@ export function planDramaRender(project) {
     pending: entries.filter((entry) => !entry.reusable).map((entry) => entry.shot.id),
     reusableCount: entries.filter((entry) => entry.reusable).length,
     total: entries.length,
+  };
+}
+
+/**
+ * Summarize how many shots would be generated (or regenerated) for the current
+ * project state. This makes the hidden cascade cost of chained shots visible
+ * before the user submits a whole-episode render.
+ */
+export function dramaRerunImpact(project) {
+  const plan = planDramaRender(project);
+  const pending = plan.pending;
+  const first = pending.length
+    ? plan.entries.find((entry) => entry.shot.id === pending[0])?.index + 1
+    : 0;
+  const last = pending.length
+    ? plan.entries.find((entry) => entry.shot.id === pending[pending.length - 1])?.index + 1
+    : 0;
+  return {
+    total: plan.total,
+    reusableCount: plan.reusableCount,
+    pendingCount: pending.length,
+    first,
+    last,
   };
 }
 

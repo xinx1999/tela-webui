@@ -2,6 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "../shared/api.js";
 import { usePagination } from "../ui/Pagination.jsx";
 import {
+  batchSetShotCharacters,
+  batchSetShotChain,
+  batchSetShotKeyframeFirst,
+  batchSetShotReview,
+  batchSetShotScene,
   batchSetShotSeconds,
   dramaStoryboardBusy,
   invalidateDramaFilm,
@@ -15,14 +20,39 @@ export function useDramaShotSelection({ project, projectRef, setCurrentProject, 
   const [shotSelectMode, setShotSelectMode] = useState(false);
   const [selectedShotIds, setSelectedShotIds] = useState([]);
   const [batchShotSeconds, setBatchShotSeconds] = useState(5);
+  const [batchShotCharacterIds, setBatchShotCharacterIds] = useState([]);
+  const [batchShotCharacterMode, setBatchShotCharacterMode] = useState("add");
+  const [batchShotSceneId, setBatchShotSceneId] = useState("");
+  const [batchShotKeyframeFirst, setBatchShotKeyframeFirst] = useState(false);
+  const [batchShotChain, setBatchShotChain] = useState(true);
   const [shotJumpValue, setShotJumpValue] = useState("");
   const pendingShotJumpRef = useRef(0);
 
   const shotList = project?.shots || EMPTY_LIST;
+
+  const matchesShotFilter = (shot, filter) => {
+    if (filter === "all") return true;
+    if (filter === "needs_fix") return shot.review === "needs_fix";
+    if (filter === "approved") return shot.review === "approved";
+    if (filter === "unreviewed") return !shot.review;
+    return shotStage(shot) === filter;
+  };
+
+  const shotFilterCounts = useMemo(() => {
+    const base = { all: shotList.length, draft: 0, busy: 0, failed: 0, done: 0, needs_fix: 0, approved: 0, unreviewed: 0 };
+    for (const shot of shotList) {
+      const stage = shotStage(shot);
+      if (base[stage] !== undefined) base[stage] += 1;
+      if (shot.review === "needs_fix") base.needs_fix += 1;
+      if (shot.review === "approved") base.approved += 1;
+      if (!shot.review) base.unreviewed += 1;
+    }
+    return base;
+  }, [shotList]);
+
   const shotEntries = useMemo(() => {
     const entries = shotList.map((shot, index) => ({ shot, index }));
-    if (shotFilter === "all") return entries;
-    return entries.filter((entry) => shotStage(entry.shot) === shotFilter);
+    return entries.filter((entry) => matchesShotFilter(entry.shot, shotFilter));
   }, [shotList, shotFilter]);
   const shotPager = usePagination(shotEntries, {
     resetKey: `${projectResetKey}|${shotFilter}`,
@@ -109,6 +139,28 @@ export function useDramaShotSelection({ project, projectRef, setCurrentProject, 
     });
   }, [project?.shots?.length, shotEntries, shotJumpValue]);
 
+  const jumpToShotIndex = useCallback((index) => {
+    const total = project?.shots?.length || 0;
+    if (!total) return;
+    const clamped = Math.max(1, Math.min(total, index + 1));
+    const entries = shotEntries;
+    const position = entries.findIndex((entry) => entry.index === clamped - 1);
+    if (position < 0) {
+      pendingShotJumpRef.current = clamped;
+      setShotFilter("all");
+      return;
+    }
+    shotPagerRef.current.setPage(Math.floor(position / shotPagerRef.current.pageSize) + 1);
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        document.getElementById(`drama-shot-${entries[position].shot.id}`)?.scrollIntoView({
+          block: "center",
+          behavior: "smooth",
+        });
+      });
+    });
+  }, [project?.shots?.length, shotEntries]);
+
   const applyBatchShotSeconds = useCallback(() => {
     const current = projectRef.current;
     if (!current || !selectedShotIds.length) return;
@@ -123,6 +175,78 @@ export function useDramaShotSelection({ project, projectRef, setCurrentProject, 
     }));
     toast(`已把选中的 ${selectedShotIds.length} 个镜头时长设为 ${seconds} 秒。`, "success", 3600);
   }, [batchShotSeconds, projectRef, selectedShotIds, setCurrentProject]);
+
+  const applyBatchShotCharacters = useCallback(() => {
+    const current = projectRef.current;
+    if (!current || !selectedShotIds.length) return;
+    if (dramaStoryboardBusy(current)) {
+      toast("分镜正在生成，请等待当前任务结束后再批量修改。", "warning", 4600);
+      return;
+    }
+    setCurrentProject(invalidateDramaFilm({
+      ...current,
+      shots: batchSetShotCharacters(current.shots, selectedShotIds, batchShotCharacterIds, batchShotCharacterMode),
+    }));
+    const label = batchShotCharacterMode === "replace" ? "替换为" : "添加";
+    toast(`已${label}选中 ${selectedShotIds.length} 个镜头的出场角色。`, "success", 4000);
+  }, [batchShotCharacterIds, batchShotCharacterMode, projectRef, selectedShotIds, setCurrentProject]);
+
+  const applyBatchShotScene = useCallback(() => {
+    const current = projectRef.current;
+    if (!current || !selectedShotIds.length) return;
+    if (dramaStoryboardBusy(current)) {
+      toast("分镜正在生成，请等待当前任务结束后再批量修改。", "warning", 4600);
+      return;
+    }
+    setCurrentProject(invalidateDramaFilm({
+      ...current,
+      shots: batchSetShotScene(current.shots, selectedShotIds, batchShotSceneId),
+    }));
+    toast(`已把选中的 ${selectedShotIds.length} 个镜头场景设为「${batchShotSceneId || "不指定"}」。`, "success", 4000);
+  }, [batchShotSceneId, projectRef, selectedShotIds, setCurrentProject]);
+
+  const applyBatchShotKeyframeFirst = useCallback(() => {
+    const current = projectRef.current;
+    if (!current || !selectedShotIds.length) return;
+    if (dramaStoryboardBusy(current)) {
+      toast("分镜正在生成，请等待当前任务结束后再批量修改。", "warning", 4600);
+      return;
+    }
+    setCurrentProject(invalidateDramaFilm({
+      ...current,
+      shots: batchSetShotKeyframeFirst(current.shots, selectedShotIds, batchShotKeyframeFirst),
+    }));
+    toast(`已把选中的 ${selectedShotIds.length} 个镜头的关键帧首帧设为${batchShotKeyframeFirst ? "开启" : "关闭"}。`, "success", 4000);
+  }, [batchShotKeyframeFirst, projectRef, selectedShotIds, setCurrentProject]);
+
+  const applyBatchShotChain = useCallback(() => {
+    const current = projectRef.current;
+    if (!current || !selectedShotIds.length) return;
+    if (dramaStoryboardBusy(current)) {
+      toast("分镜正在生成，请等待当前任务结束后再批量修改。", "warning", 4600);
+      return;
+    }
+    setCurrentProject(invalidateDramaFilm({
+      ...current,
+      shots: batchSetShotChain(current.shots, selectedShotIds, batchShotChain),
+    }));
+    toast(`已把选中的 ${selectedShotIds.length} 个镜头的衔接设为${batchShotChain ? "承接上一镜" : "独立起拍"}。`, "success", 4000);
+  }, [batchShotChain, projectRef, selectedShotIds, setCurrentProject]);
+
+  const applyBatchShotReview = useCallback((review) => {
+    const current = projectRef.current;
+    if (!current || !selectedShotIds.length) return;
+    if (dramaStoryboardBusy(current)) {
+      toast("分镜正在生成，请等待当前任务结束后再批量审片。", "warning", 4600);
+      return;
+    }
+    setCurrentProject(invalidateDramaFilm({
+      ...current,
+      shots: batchSetShotReview(current.shots, selectedShotIds, review),
+    }));
+    const label = review === "approved" ? "已通过" : review === "needs_fix" ? "需修改" : "未审";
+    toast(`已把选中的 ${selectedShotIds.length} 个镜头审片状态设为「${label}」。`, "success", 4000);
+  }, [projectRef, selectedShotIds, setCurrentProject]);
 
   const requestBatchDeleteShots = useCallback(() => {
     if (!selectedShotIds.length) return;
@@ -163,10 +287,16 @@ export function useDramaShotSelection({ project, projectRef, setCurrentProject, 
     shotSelectMode, setShotSelectMode,
     selectedShotIds, setSelectedShotIds,
     batchShotSeconds, setBatchShotSeconds,
+    batchShotCharacterIds, setBatchShotCharacterIds,
+    batchShotCharacterMode, setBatchShotCharacterMode,
+    batchShotSceneId, setBatchShotSceneId,
+    batchShotKeyframeFirst, setBatchShotKeyframeFirst,
+    batchShotChain, setBatchShotChain,
     shotJumpValue, setShotJumpValue,
     pendingShotJumpRef,
-    shotEntries, shotPager,
+    shotEntries, shotPager, shotFilterCounts,
     toggleSelectShot, toggleSelectCurrentPage,
-    jumpToShot, applyBatchShotSeconds, requestBatchDeleteShots,
+    jumpToShot, jumpToShotIndex, applyBatchShotSeconds, requestBatchDeleteShots,
+    applyBatchShotCharacters, applyBatchShotScene, applyBatchShotKeyframeFirst, applyBatchShotChain, applyBatchShotReview,
   };
 }

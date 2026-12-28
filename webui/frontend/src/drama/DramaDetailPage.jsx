@@ -3,11 +3,10 @@ import { useI18n } from "../i18n/i18n.jsx";
 import { Pagination } from "../ui/Pagination.jsx";
 import { Select } from "../ui/Select.jsx";
 import { ASPECTS, SAMPLERS, VIDEO_MEGAPIXELS, basename } from "../shared/api.js";
-import { PreflightPanel } from "../creator/creatorParts.jsx";
-import { DRAMA_TABS, alignDramaModelForCheckpoint, createCharacter, createExtension, createScene, dramaChainedUpscale, dramaJobLabel, dramaStoryboardBusy, dramaUpscaleLabel, quantForCheckpoint } from "./dramaHelpers.js";
-import { AssetCard, DramaHeadMoreMenu, ExtensionCard, FilterChips, ScriptPanel, ShotCard, assetProgressKey, effectiveRenderStatus, effectiveShotStatus, episodeNumber, parseDramaTitle, rememberSettingsOpen } from "./dramaParts.jsx";
+import { DRAMA_TABS, alignDramaModelForCheckpoint, createCharacter, createExtension, createScene, dramaChainedUpscale, dramaJobLabel, dramaRerunImpact, dramaStoryboardBusy, dramaUpscaleLabel, quantForCheckpoint } from "./dramaHelpers.js";
+import { AssetCard, DramaHeadMoreMenu, DramaTimeline, ExtensionCard, FilterChips, PreflightPanel, ScriptPanel, ShotCard, assetProgressKey, effectiveRenderStatus, effectiveShotStatus, episodeNumber, parseDramaTitle, rememberSettingsOpen } from "./dramaParts.jsx";
 
-export function DramaDetailPage({ activeSeries, activeTab, addShot, aiEpisodeExpanding, aiEpisodePreview, aiExpandEpisode, aiSplitPreview, aiSplitScript, aiSplitting, applyAiSplit, applyBatchShotSeconds, applyVideoPreset, assetProgress, backToEpisodes, batchShotSeconds, busy, canExpandEpisode, cancelAiEpisode, cancelAiSplit, changePrecision, characterPager, clearRenderOutput, clearShotOutput, continueExtension, deleteAsset, deleteProject, deleteShot, dirty, extensionPager, generateAssetImage, jumpToShot, keyframing, modelLabel, models, moveShot, onOpenJob, optimizeShotPrompt, openNewEpisodeDialog, preflight, previewKeyframes, project, projectRef, projects, readiness, redrawAllShots, refmods, renderCheck, renderShot, replaceWithAiSplit, requestApplyAiEpisode, requestBatchDeleteShots, runBusy, runPreflight, saveError, saveProjectNow, saving, scenePager, selectedShotIds, seriesSyncError, setActiveTab, setAssetLibraryTarget, setAssetPreview, setBatchShotSeconds, setCurrentProject, setSelectedShotIds, setSettingsOpen, setShotFilter, setShotJumpValue, setShotSelectMode, settingsOpen, shotEntries, shotFilter, shotJumpValue, shotPager, shotSelectMode, shotStats, splitCount, splitScript, submitExtension, submitStoryboard, switchProject, toggleSelectCurrentPage, toggleSelectShot, totalFrames, updateAsset, updateExtension, updateScript, updateShot, updateSplitCount, updateStateCarry, uploadAssetImage, uploadExtensionSource }) {
+export function DramaDetailPage({ activeSeries, activeTab, addShot, aiEpisodeExpanding, aiEpisodePreview, aiExpandEpisode, aiSplitPreview, aiSplitScript, aiSplitting, applyAiSplit, applyBatchShotCharacters, applyBatchShotChain, applyBatchShotKeyframeFirst, applyBatchShotReview, applyBatchShotScene, applyBatchShotSeconds, applyVideoPreset, assetProgress, backToEpisodes, batchShotCharacterIds, setBatchShotCharacterIds, batchShotCharacterMode, setBatchShotCharacterMode, batchShotChain, setBatchShotChain, batchShotKeyframeFirst, setBatchShotKeyframeFirst, batchShotSceneId, setBatchShotSceneId, batchShotSeconds, busy, canExpandEpisode, cancelAiEpisode, cancelAiSplit, changePrecision, characterPager, clearRenderOutput, clearShotOutput, continueExtension, createMissingAiAssets, deleteAsset, deleteProject, deleteShot, dirty, extensionPager, generateAssetImage, jumpToShot, jumpToShotIndex, keyframing, modelLabel, models, moveShot, onOpenJob, optimizeShotPrompt, openNewEpisodeDialog, preflight, previewKeyframes, project, projectRef, projects, readiness, redrawAllShots, rerunNeedsFixShots, refmods, renderCheck, renderShot, replaceWithAiSplit, requestApplyAiEpisode, requestBatchDeleteShots, runBusy, runPreflight, saveError, saveProjectNow, saving, scenePager, selectedShotIds, seriesSyncError, setActiveTab, setAssetLibraryTarget, setAssetPreview, setBatchShotSeconds, setCurrentProject, setSelectedShotIds, setSettingsOpen, setShotFilter, setShotJumpValue, setShotSelectMode, settingsOpen, shotEntries, shotFilter, shotJumpValue, shotFilterCounts, shotPager, shotSelectMode, shotStats, splitCount, splitScript, submitExtension, onUpdateAiPreviewShot, submitStoryboard, switchProject, toggleSelectCurrentPage, toggleSelectShot, totalFrames, updateAsset, updateExtension, updateScript, updateShot, updateSplitCount, updateStateCarry, uploadAssetImage, uploadExtensionSource }) {
   const { t } = useI18n();
   const chainedUpscale = dramaChainedUpscale(project);
   const upscaleLabel = dramaUpscaleLabel(project);
@@ -19,6 +18,7 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiEpisodeExp
     || ["queued", "running", "assembling", "submitting"].includes(project.render_status || "")
   );
   const storyboardBusy = dramaStoryboardBusy(project);
+  const rerunImpact = project ? dramaRerunImpact(project) : null;
   const shotRenderSubmitting = Object.keys(busy).some((key) => key.startsWith("shot-render-"));
   const storyboardLocked = storyboardBusy
     || Boolean(busy["storyboard-render"] || busy["storyboard-redraw"] || keyframing || shotRenderSubmitting);
@@ -119,7 +119,7 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiEpisodeExp
         </div>
       </section>
 
-      <PreflightPanel preflight={preflight} renderCheck={renderCheck} onRefresh={() => runPreflight(projectRef.current)} />
+      <PreflightPanel preflight={preflight} renderCheck={renderCheck} rerunImpact={rerunImpact} onRefresh={() => runPreflight(projectRef.current)} />
 
       <section className="drama-overview">
         <details
@@ -450,7 +450,7 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiEpisodeExp
             onClick={() => setActiveTab(id)}
           >
             {label}
-            <span>{id === "script" ? (project.script ? project.script.length : 0) : id === "characters" ? project.characters.length : id === "scenes" ? project.scenes.length : id === "shots" ? project.shots.length : project.extensions.length}</span>
+            <span>{id === "script" ? (project.script ? project.script.length : 0) : id === "characters" ? project.characters.length : id === "scenes" ? project.scenes.length : id === "shots" ? project.shots.length : id === "timeline" ? project.shots.length : project.extensions.length}</span>
           </button>
         ))}
       </nav>
@@ -485,6 +485,8 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiEpisodeExp
             onCancelAiEpisode={cancelAiEpisode}
             characters={project.characters || []}
             scenes={project.scenes || []}
+            onCreateMissingAssets={createMissingAiAssets}
+            onUpdateAiPreviewShot={onUpdateAiPreviewShot}
           />
         ) : null}
 
@@ -636,6 +638,18 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiEpisodeExp
                     {busy["storyboard-redraw"] ? "清理中…" : "全部重绘"}
                   </button>
                 ) : null}
+                {(rerunNeedsFixShots
+                  && (project.shots || []).some((shot) => shot.review === "needs_fix" && shot.output_url)) ? (
+                  <button
+                    type="button"
+                    className="mini-button"
+                    title="清空所有标记为「需修改」且已生成的镜头，重新生成这些镜头，其余镜头自动复用"
+                    disabled={storyboardLocked || Boolean(busy["storyboard-render"])}
+                    onClick={rerunNeedsFixShots}
+                  >
+                    {busy["storyboard-render"] ? "重跑中…" : "重跑需修改镜头"}
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   className="button model-path-button"
@@ -667,6 +681,26 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiEpisodeExp
                   {shotStats.busy ? <span className="busy">生成中 {shotStats.busy}</span> : null}
                   {shotStats.failed ? <span className="error">失败 {shotStats.failed}</span> : null}
                   <span>草稿 {shotStats.draft}</span>
+                </div>
+              </div>
+            ) : null}
+            {shotStats.total ? (
+              <div className="drama-review-progress" aria-label="审片进度概览">
+                <div className="drama-review-progress-head">
+                  <strong>审片进度</strong>
+                  <span>已通过 {shotStats.approved}/{shotStats.total} · 需修改 {shotStats.needsFix} · 未审 {shotStats.unreviewed}</span>
+                </div>
+                <div className="drama-review-progress-bar">
+                  <span
+                    className="approved"
+                    style={{ width: `${shotStats.total ? Math.round((shotStats.approved / shotStats.total) * 100) : 0}%` }}
+                    title={`已通过 ${shotStats.approved} 镜`}
+                  />
+                  <span
+                    className="needs-fix"
+                    style={{ width: `${shotStats.total ? Math.round((shotStats.needsFix / shotStats.total) * 100) : 0}%` }}
+                    title={`需修改 ${shotStats.needsFix} 镜`}
+                  />
                 </div>
               </div>
             ) : null}
@@ -748,11 +782,14 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiEpisodeExp
                     value={shotFilter}
                     onChange={setShotFilter}
                     options={[
-                      ["all", "全部", shotStats.total],
-                      ["draft", "草稿", shotStats.draft],
-                      ["busy", "生成中", shotStats.busy],
-                      ["failed", "失败", shotStats.failed],
-                      ["done", "已成片", shotStats.done],
+                      ["all", "全部", shotFilterCounts.all],
+                      ["needs_fix", "需修改", shotFilterCounts.needs_fix],
+                      ["approved", "已通过", shotFilterCounts.approved],
+                      ["unreviewed", "未审", shotFilterCounts.unreviewed],
+                      ["draft", "草稿", shotFilterCounts.draft],
+                      ["busy", "生成中", shotFilterCounts.busy],
+                      ["failed", "失败", shotFilterCounts.failed],
+                      ["done", "已成片", shotFilterCounts.done],
                     ]}
                   />
                   <div className="drama-shot-toolbar-right">
@@ -822,6 +859,142 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiEpisodeExp
                     >
                       设为该时长
                     </button>
+                    <details className="drama-batch-more">
+                      <summary>更多批量</summary>
+                      <div className="drama-batch-more-body">
+                        <div className="drama-batch-group">
+                          <span className="drama-mini-label">出场角色</span>
+                          <div className="drama-batch-chips">
+                            {(project.characters || []).map((character) => (
+                              <label
+                                key={character.id}
+                                className={`drama-batch-chip${batchShotCharacterIds.includes(character.id) ? " active" : ""}`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={batchShotCharacterIds.includes(character.id)}
+                                  disabled={storyboardLocked}
+                                  onChange={() => setBatchShotCharacterIds((previous) => (
+                                    previous.includes(character.id)
+                                      ? previous.filter((id) => id !== character.id)
+                                      : [...previous, character.id]
+                                  ))}
+                                />
+                                {character.name}
+                              </label>
+                            ))}
+                          </div>
+                          <div className="drama-batch-row">
+                            <Select
+                              size="sm"
+                              value={batchShotCharacterMode}
+                              disabled={storyboardLocked}
+                              onChange={(event) => setBatchShotCharacterMode(event.target.value)}
+                            >
+                              <option value="add">添加角色</option>
+                              <option value="replace">替换角色</option>
+                            </Select>
+                            <button
+                              type="button"
+                              className="mini-button"
+                              disabled={storyboardLocked || !selectedShotIds.length}
+                              onClick={applyBatchShotCharacters}
+                            >
+                              应用角色
+                            </button>
+                          </div>
+                        </div>
+                        <div className="drama-batch-group">
+                          <span className="drama-mini-label">所在场景</span>
+                          <div className="drama-batch-row">
+                            <Select
+                              size="sm"
+                              value={batchShotSceneId}
+                              disabled={storyboardLocked}
+                              onChange={(event) => setBatchShotSceneId(event.target.value)}
+                            >
+                              <option value="">不指定</option>
+                              {(project.scenes || []).map((scene) => <option key={scene.id} value={scene.id}>{scene.name}</option>)}
+                            </Select>
+                            <button
+                              type="button"
+                              className="mini-button"
+                              disabled={storyboardLocked || !selectedShotIds.length}
+                              onClick={applyBatchShotScene}
+                            >
+                              应用场景
+                            </button>
+                          </div>
+                        </div>
+                        <div className="drama-batch-group">
+                          <span className="drama-mini-label">关键帧首帧</span>
+                          <div className="drama-batch-row">
+                            <label className="drama-check" htmlFor="drama-batch-kf">
+                              <input
+                                id="drama-batch-kf"
+                                type="checkbox"
+                                checked={batchShotKeyframeFirst}
+                                disabled={storyboardLocked}
+                                onChange={(event) => setBatchShotKeyframeFirst(event.target.checked)}
+                              />
+                              <span>用本镜关键帧作首帧</span>
+                            </label>
+                            <button
+                              type="button"
+                              className="mini-button"
+                              disabled={storyboardLocked || !selectedShotIds.length}
+                              onClick={applyBatchShotKeyframeFirst}
+                            >
+                              应用关键帧
+                            </button>
+                          </div>
+                        </div>
+                        <div className="drama-batch-group">
+                          <span className="drama-mini-label">衔接关系</span>
+                          <div className="drama-batch-row">
+                            <label className="drama-check" htmlFor="drama-batch-chain">
+                              <input
+                                id="drama-batch-chain"
+                                type="checkbox"
+                                checked={batchShotChain}
+                                disabled={storyboardLocked}
+                                onChange={(event) => setBatchShotChain(event.target.checked)}
+                              />
+                              <span>承接上一镜尾帧</span>
+                            </label>
+                            <button
+                              type="button"
+                              className="mini-button"
+                              disabled={storyboardLocked || !selectedShotIds.length}
+                              onClick={applyBatchShotChain}
+                            >
+                              应用衔接
+                            </button>
+                          </div>
+                        </div>
+                        <div className="drama-batch-group">
+                          <span className="drama-mini-label">审片状态</span>
+                          <div className="drama-batch-row">
+                            <button
+                              type="button"
+                              className="mini-button"
+                              disabled={storyboardLocked || !selectedShotIds.length}
+                              onClick={() => applyBatchShotReview?.("approved")}
+                            >
+                              批量通过
+                            </button>
+                            <button
+                              type="button"
+                              className="mini-button danger-outline"
+                              disabled={storyboardLocked || !selectedShotIds.length}
+                              onClick={() => applyBatchShotReview?.("needs_fix")}
+                            >
+                              批量标记需修改
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </details>
                     <button
                       type="button"
                       className="mini-button danger-outline"
@@ -905,6 +1078,20 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiEpisodeExp
               </div>
             )}
           </section>
+        ) : null}
+
+        {activeTab === "timeline" ? (
+          <DramaTimeline
+            project={project}
+            characters={project.characters || []}
+            scenes={project.scenes || []}
+            jobMap={project.render_job_ids || {}}
+            renderQueue={Array.isArray(project.render_queue) ? project.render_queue : []}
+            rerunImpact={rerunImpact}
+            onOpenJob={onOpenJob}
+            onUpdateShot={updateShot}
+            onJumpToShot={jumpToShotIndex}
+          />
         ) : null}
 
         {activeTab === "extensions" ? (

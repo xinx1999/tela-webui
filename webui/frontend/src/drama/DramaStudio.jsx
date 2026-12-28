@@ -21,7 +21,9 @@ import {
   buildSingleShotPayload,
   createDramaProject,
   createEpisodeFromProject,
+  createCharacter,
   createExtension,
+  createScene,
   createShot,
   dramaAssetReadiness,
   dramaEpisodePlanScript,
@@ -37,9 +39,13 @@ import {
   prepareDramaMissingShotRetry,
   projectFromExample,
   projectFromJob,
+  collectNeedsFixShots,
+  dramaRerunImpact,
+  dramaReviewStats,
   quickVideoModel,
   recomputeShotChain,
   splitScriptToShots,
+  stripAiPreviewShotFields,
 } from "./dramaHelpers.js";
 
 import {
@@ -264,8 +270,14 @@ export function DramaStudio({
     shotFilter, setShotFilter, shotSelectMode, setShotSelectMode,
     selectedShotIds, setSelectedShotIds, batchShotSeconds, setBatchShotSeconds,
     shotJumpValue, setShotJumpValue, pendingShotJumpRef,
-    shotEntries, shotPager, toggleSelectShot, toggleSelectCurrentPage,
-    jumpToShot, applyBatchShotSeconds, requestBatchDeleteShots,
+    shotEntries, shotPager, shotFilterCounts, toggleSelectShot, toggleSelectCurrentPage,
+    jumpToShot, jumpToShotIndex, applyBatchShotSeconds, requestBatchDeleteShots,
+    batchShotCharacterIds, setBatchShotCharacterIds,
+    batchShotCharacterMode, setBatchShotCharacterMode,
+    batchShotSceneId, setBatchShotSceneId,
+    batchShotKeyframeFirst, setBatchShotKeyframeFirst,
+    batchShotChain, setBatchShotChain,
+    applyBatchShotCharacters, applyBatchShotScene, applyBatchShotKeyframeFirst, applyBatchShotChain, applyBatchShotReview,
   } = shotSelection;
 
   const persistNow = useCallback(async (snapshot = projectRef.current, { quiet = true } = {}) => {
@@ -618,6 +630,8 @@ export function DramaStudio({
         seconds: dramaShotSeconds({ seconds: raw.seconds }),
         character_ids: Array.isArray(raw.character_ids) ? raw.character_ids : [],
         scene_id: String(raw.scene_id || ""),
+        character_names: Array.isArray(raw.character_names) ? raw.character_names : [],
+        scene_name: String(raw.scene_name || ""),
       }));
       const latest = projectRef.current;
       if (!latest || latest.id !== current.id) return;
@@ -628,6 +642,8 @@ export function DramaStudio({
       setAiSplitPreview({
         projectId: current.id,
         shots: nextShots,
+        originalShots: nextShots.map((shot) => ({ ...shot })),
+        missingAssets: payload.missing_assets || { characters: [], scenes: [] },
         model: String(payload.model || ""),
       });
       toast(`AI 已生成 ${nextShots.length} 个镜头预览，请确认后再写入分镜。`, "success", 4600);
@@ -648,8 +664,8 @@ export function DramaStudio({
     }
     const incoming = preview.shots.map((shot, index) => (
       mode === "append" && index === 0 && current.shots.length
-        ? { ...shot, chain: true }
-        : shot
+        ? { ...stripAiPreviewShotFields(shot), chain: true }
+        : stripAiPreviewShotFields(shot)
     ));
     const shots = mode === "replace"
       ? incoming
@@ -670,6 +686,63 @@ export function DramaStudio({
       4200,
     );
   }, [aiSplitPreview, pendingShotJumpRef, setCurrentProject, setShotFilter]);
+
+  const createMissingAiAssets = useCallback(async (mode = "split") => {
+    const preview = mode === "split" ? aiSplitPreview : aiEpisodePreview;
+    const setter = mode === "split" ? setAiSplitPreview : setAiEpisodePreview;
+    const current = projectRef.current;
+    if (!preview || !current || preview.projectId !== current.id) return;
+    if (dramaStoryboardBusy(current)) {
+      toast("分镜正在生成，请等待当前任务结束后再创建缺失资产。", "warning", 4600);
+      return;
+    }
+    const missing = preview.missingAssets || { characters: [], scenes: [] };
+    const nextCharacters = [...(current.characters || [])];
+    const nextScenes = [...(current.scenes || [])];
+    for (const name of missing.characters || []) {
+      const clean = String(name || "").trim();
+      if (!clean || nextCharacters.some((item) => item.name === clean)) continue;
+      nextCharacters.push(createCharacter(clean));
+    }
+    for (const name of missing.scenes || []) {
+      const clean = String(name || "").trim();
+      if (!clean || nextScenes.some((item) => item.name === clean)) continue;
+      nextScenes.push(createScene(clean));
+    }
+    const characterMap = new Map(nextCharacters.map((item) => [item.name, item.id]));
+    const sceneMap = new Map(nextScenes.map((item) => [item.name, item.id]));
+    const updatedShots = (preview.shots || []).map((shot) => {
+      const ids = [...(shot.character_ids || [])];
+      for (const name of shot.character_names || []) {
+        const id = characterMap.get(String(name).trim());
+        if (id && !ids.includes(id)) ids.push(id);
+      }
+      const sceneName = String(shot.scene_name || "").trim();
+      const sceneId = shot.scene_id || sceneMap.get(sceneName) || "";
+      return { ...shot, character_ids: ids, scene_id: sceneId };
+    });
+    const nextProject = { ...current, characters: nextCharacters, scenes: nextScenes };
+    projectRef.current = nextProject;
+    setCurrentProject(nextProject);
+    await persistNow(nextProject, { quiet: true });
+    setter({
+      ...preview,
+      shots: updatedShots,
+      missingAssets: { characters: [], scenes: [] },
+      createdAssets: { characters: nextCharacters.length, scenes: nextScenes.length },
+    });
+    toast("已创建并绑定 AI 拆解中缺失的角色和场景，可继续调整。", "success", 5200);
+  }, [aiEpisodePreview, aiSplitPreview, persistNow, setCurrentProject]);
+  const updateAiPreviewShot = useCallback((mode, index, patch) => {
+    const preview = mode === "split" ? aiSplitPreview : aiEpisodePreview;
+    const setter = mode === "split" ? setAiSplitPreview : setAiEpisodePreview;
+    if (!preview || !Array.isArray(preview.shots)) return;
+    if (index < 0 || index >= preview.shots.length) return;
+    const shots = preview.shots.slice();
+    shots[index] = { ...shots[index], ...patch };
+    setter({ ...preview, shots });
+  }, [aiEpisodePreview, aiSplitPreview]);
+
 
   const replaceWithAiSplit = useCallback(() => {
     const current = projectRef.current;
@@ -732,6 +805,8 @@ export function DramaStudio({
         seconds: dramaShotSeconds({ seconds: raw.seconds }),
         character_ids: Array.isArray(raw.character_ids) ? raw.character_ids : [],
         scene_id: String(raw.scene_id || ""),
+        character_names: Array.isArray(raw.character_names) ? raw.character_names : [],
+        scene_name: String(raw.scene_name || ""),
       }));
       const latest = projectRef.current;
       if (!latest || latest.id !== current.id) return;
@@ -744,6 +819,8 @@ export function DramaStudio({
         episodeNumber: currentEpisode,
         script: nextScript,
         shots: nextShots,
+        originalShots: nextShots.map((shot) => ({ ...shot })),
+        missingAssets: payload.missing_assets || { characters: [], scenes: [] },
         title: String(payload.title || ""),
         model: String(payload.model || ""),
       });
@@ -763,7 +840,7 @@ export function DramaStudio({
       toast("分镜正在生成，请等待当前任务结束后再写入 AI 扩写结果。", "warning", 4600);
       return;
     }
-    const shots = recomputeShotChain(preview.shots);
+    const shots = recomputeShotChain(preview.shots.map(stripAiPreviewShotFields));
     setCurrentProject(invalidateDramaFilm({
       ...current,
       script: preview.script,
@@ -1778,6 +1855,7 @@ export function DramaStudio({
       }
       const plan = planDramaRender(current);
       if (!plan.total) throw new Error("至少添加一个分镜后才能生成。");
+      const impact = dramaRerunImpact(current);
       // 所有待生成镜头都先完成载荷校验，避免中途报错后留下无项目记录的任务。
       const batch = prepareDramaJobBatch(current, plan);
       // 按分镜顺序一次性全部提交：服务端是单 worker FIFO 队列，提交顺序即执行顺序。
@@ -1836,7 +1914,7 @@ export function DramaStudio({
       const last = batch[batch.length - 1].shotIndex;
       toast(
         `${batch[0].label}：已按镜头顺序一次性排入 ${batch.length} 个任务（第 ${first}~${last}/${next.shots.length} 镜），`
-        + "服务端严格逐个执行，衔接镜头自动取上一镜尾帧。",
+        + `服务端严格逐个执行，衔接镜头自动取上一镜尾帧；本次预计重新生成 ${impact.pendingCount} 镜。`,
         "success", 7200
       );
     });
@@ -1872,6 +1950,49 @@ export function DramaStudio({
       commitDramaSnapshot(next, { markDirty: false });
       await persistNow(next, { quiet: true });
       toast("已清空全部镜头成片，将全部重新生成。", "success", 4200);
+      await submitStoryboard(next);
+    });
+  }, [checkProject, commitDramaSnapshot, persistNow, runBusy, settings?.tela_exists, submitStoryboard]);
+
+  /** 只清空标记为「需修改」的镜头成片并重新生成，其余镜头按指纹复用。 */
+  const rerunNeedsFixShots = useCallback(() => {
+    runBusy("storyboard-redraw", async () => {
+      const current = projectRef.current;
+      if (!current?.shots?.length) throw new Error("没有可重跑的镜头。");
+      const needsFix = collectNeedsFixShots(current.shots);
+      if (!needsFix.length) {
+        toast("没有标记为「需修改」的镜头。", "warning", 4200);
+        return;
+      }
+      if (dramaStoryboardBusy(current)) {
+        toast("分镜任务正在生成，请等待当前任务结束后再重跑。", "warning", 4800);
+        return;
+      }
+      if (!settings?.tela_exists) throw new Error("找不到 Tela 可执行文件，请先检查模型路径设置。");
+      const needsFixIds = new Set(needsFix.map((shot) => shot.id));
+      const next = {
+        ...invalidateDramaFilm(current),
+        shots: current.shots.map((shot) => (
+          needsFixIds.has(shot.id) ? {
+            ...shot,
+            status: "draft",
+            job_id: "",
+            output_url: "",
+            output_path: "",
+            output_name: "",
+            output_fingerprint: "",
+            source_job_id: "",
+          } : shot
+        )),
+      };
+      prepareDramaJobBatch(next);
+      const finalCheck = await checkProject(next);
+      if (finalCheck && !finalCheck.ok) {
+        throw new Error(`提交前检查未通过：${(finalCheck.errors || []).slice(0, 3).join(" ")}`);
+      }
+      commitDramaSnapshot(next, { markDirty: false });
+      await persistNow(next, { quiet: true });
+      toast(`已清空 ${needsFix.length} 个需修改镜头的成片，将重新生成，其余镜头自动复用。`, "success", 5200);
       await submitStoryboard(next);
     });
   }, [checkProject, commitDramaSnapshot, persistNow, runBusy, settings?.tela_exists, submitStoryboard]);
@@ -1977,7 +2098,9 @@ export function DramaStudio({
       const index = current.shots.findIndex((item) => item.id === shotId);
       const previous = index > 0 ? current.shots[index - 1] : null;
       let firstFramePath = "";
-      if (shot.chain !== false && previous?.source_job_id) {
+      if (shot.keyframe_first && shot.keyframe_path) {
+        firstFramePath = shot.keyframe_path;
+      } else if (shot.chain !== false && previous?.source_job_id) {
         try {
           const frame = await postJson(
             `/api/jobs/${encodeURIComponent(previous.source_job_id)}/frame?position=last`,
@@ -2386,11 +2509,11 @@ export function DramaStudio({
   const totalFrames = dramaTotalFrames(project.shots);
   const readiness = dramaAssetReadiness(project);
   const modelLabel = dramaModelLabel(project);
-  const shotStats = (project.shots || []).reduce((acc, shot) => {
+  const shotStats = { ...(project.shots || []).reduce((acc, shot) => {
     acc.total += 1;
     acc[shotStage(shot)] += 1;
     return acc;
-  }, { total: 0, done: 0, busy: 0, failed: 0, draft: 0 });
+  }, { total: 0, done: 0, busy: 0, failed: 0, draft: 0 }), ...dramaReviewStats(project.shots) };
 
   const addShot = () => {
     const current = projectRef.current;
@@ -2417,7 +2540,7 @@ export function DramaStudio({
   return (
     <div className="drama-page" ref={pageRef} onScroll={handlePageScroll}>
       <DramaDetailPage
-        {...{ activeSeries, activeTab, addShot, aiEpisodeExpanding, aiEpisodePreview, aiExpandEpisode, aiSplitPreview, aiSplitScript, aiSplitting, applyAiEpisode, applyAiSplit, applyBatchShotSeconds, applyVideoPreset, assetProgress, backToEpisodes, batchShotSeconds, busy, canExpandEpisode, cancelAiEpisode, cancelAiSplit, changePrecision, characterPager, clearRenderOutput, clearShotOutput, continueExtension, deleteAsset, deleteProject, deleteShot, dirty, extensionPager, generateAssetImage, jumpToShot, keyframing, modelLabel, models, moveShot, onOpenJob, openNewEpisodeDialog, preflight, previewKeyframes, project, projectRef, projects, readiness, redrawAllShots, refmods, renderCheck, renderShot, replaceWithAiSplit, requestApplyAiEpisode, requestBatchDeleteShots, runBusy, runPreflight, saveError, saveProjectNow, saving, scenePager, selectedShotIds, seriesSyncError, setActiveTab: handleTabChange, setAssetLibraryTarget, setAssetPreview, setBatchShotSeconds, setCurrentProject, setSelectedShotIds, setSettingsOpen, setShotFilter, setShotJumpValue, setShotSelectMode, settingsOpen, shotEntries, shotFilter, shotJumpValue, shotPager, shotSelectMode, shotStats, splitCount, splitScript, submitExtension, submitStoryboard, switchProject, toggleSelectCurrentPage, toggleSelectShot, totalFrames, optimizeShotPrompt, updateAsset, updateExtension, updateScript, updateShot, updateSplitCount, updateStateCarry, uploadAssetImage, uploadExtensionSource }}
+        {...{ activeSeries, activeTab, addShot, aiEpisodeExpanding, aiEpisodePreview, aiExpandEpisode, aiSplitPreview, aiSplitScript, aiSplitting, applyAiEpisode, applyAiSplit, applyBatchShotCharacters, applyBatchShotKeyframeFirst, applyBatchShotChain, applyBatchShotReview, applyBatchShotScene, applyBatchShotSeconds, applyVideoPreset, assetProgress, backToEpisodes, batchShotCharacterIds, batchShotCharacterMode, batchShotChain, batchShotKeyframeFirst, batchShotSceneId, batchShotSeconds, busy, canExpandEpisode, cancelAiEpisode, cancelAiSplit, changePrecision, characterPager, clearRenderOutput, clearShotOutput, continueExtension, createMissingAiAssets, deleteAsset, deleteProject, deleteShot, dirty, extensionPager, generateAssetImage, jumpToShot, jumpToShotIndex, keyframing, modelLabel, models, moveShot, onOpenJob, onUpdateAiPreviewShot: updateAiPreviewShot, openNewEpisodeDialog, preflight, previewKeyframes, project, projectRef, projects, readiness, redrawAllShots, rerunNeedsFixShots, refmods, renderCheck, renderShot, replaceWithAiSplit, requestApplyAiEpisode, requestBatchDeleteShots, runBusy, runPreflight, saveError, saveProjectNow, saving, scenePager, selectedShotIds, seriesSyncError, setActiveTab: handleTabChange, setAssetLibraryTarget, setAssetPreview, setBatchShotCharacterIds, setBatchShotCharacterMode, setBatchShotChain, setBatchShotKeyframeFirst, setBatchShotSceneId, setBatchShotSeconds, setCurrentProject, setSelectedShotIds, setSettingsOpen, setShotFilter, setShotJumpValue, setShotSelectMode, settingsOpen, shotEntries, shotFilter, shotJumpValue, shotPager, shotSelectMode, shotFilterCounts, shotStats, splitCount, splitScript, submitExtension, submitStoryboard, switchProject, toggleSelectCurrentPage, toggleSelectShot, totalFrames, optimizeShotPrompt, updateAsset, updateExtension, updateScript, updateShot, updateSplitCount, updateStateCarry, uploadAssetImage, uploadExtensionSource }}
       />
       {assetPreview ? (
         <AssetPreviewModal preview={assetPreview} onClose={closeAssetPreview} />

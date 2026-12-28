@@ -446,3 +446,22 @@ class KeyframeFieldTests(unittest.TestCase):
         self.assertEqual(shot["keyframe_url"], "/api/uploads/kf.png")
         self.assertEqual(shot["keyframe_job_id"], "job-1")
         self.assertEqual(shot["keyframe_status"], "completed")
+
+    def test_drama_shot_keeps_keyframe_first_and_tri_state_chain(self) -> None:
+        from webui.workspaces.drama import _drama_shot
+
+        auto_shot = _drama_shot({
+            "prompt": "自动衔接",
+            "chain": None,
+            "keyframe_first": True,
+        }, 1)
+        self.assertIsNone(auto_shot["chain"])
+        self.assertTrue(auto_shot["keyframe_first"])
+
+        independent = _drama_shot({
+            "prompt": "独立镜头",
+            "chain": False,
+            "keyframe_first": False,
+        }, 0)
+        self.assertFalse(independent["chain"])
+        self.assertFalse(independent["keyframe_first"])
