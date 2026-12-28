@@ -637,6 +637,12 @@
 .drama-asset-image-button:focus-visible > img { filter: brightness(1.06); transform: scale(1.015); }
 
 
+/* 角色定妆图保持全身完整显示，避免 4:3 卡片裁掉头顶或双脚 */
+.drama-asset-card.is-character .drama-asset-image-button > img { object-fit: contain; }
+.drama-asset-card.is-character .drama-asset-image-button:hover > img,
+.drama-asset-card.is-character .drama-asset-image-button:focus-visible > img { transform: none; }
+
+
 .drama-asset-image-button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 

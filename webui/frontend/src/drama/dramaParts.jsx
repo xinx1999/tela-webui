@@ -1778,7 +1778,7 @@ export function AssetCard({
   const currentRefmod = String(asset.refmod || "").trim();
   const refmodKnown = !currentRefmod || validRefmods.some((item) => item.name === currentRefmod);
   return (
-    <article className="drama-asset-card">
+    <article className={`drama-asset-card${isCharacter ? " is-character" : ""}`}>
       <div className="drama-asset-preview">
         {asset.ref_url ? (
           <button

@@ -5,6 +5,7 @@ import {
   buildKeyframePayload,
   composeShotPrompt,
   createDramaProject,
+  normalizeDramaDialogue,
   pickDramaImageModel,
   pickDramaVideoModel,
   quickVideoModel,
@@ -74,6 +75,10 @@ describe("scene reference image stays an empty set", () => {
     expect(payload.prompt).toContain("角色定妆参考图");
     expect(payload.prompt).toContain("银白色长发");
     expect(payload.prompt).toContain("单人清晰可见");
+    expect(payload.prompt).toContain("全身构图");
+    expect(payload.prompt).toContain("从头顶到脚底");
+    expect(payload.negative_prompt).toContain("半身");
+    expect(payload.negative_prompt).toContain("裁切");
     expect(payload.negative_prompt).not.toContain("人影");
   });
 });
@@ -194,5 +199,77 @@ describe("短剧默认精度与模型自动识别", () => {
     expect(payload.negative_prompt).toContain("杂乱背景");
     expect(payload.negative_prompt).toContain("场景");
     expect(payload.negative_prompt).toContain("家具");
+  });
+
+  it("角色定妆图强制全身入镜，并在负面词排除半身与裁切", () => {
+    const character = {
+      id: "char-1",
+      name: "林小凡",
+      description: "落魄少年",
+      appearance: "18 岁黑色短碎发",
+      ref_path: "",
+    };
+    const payload = buildAssetImagePayload(project, character, "character", mixedModels);
+    expect(payload.prompt).toContain("全身构图");
+    expect(payload.prompt).toContain("从头顶到脚底");
+    expect(payload.prompt).toContain("双脚鞋子");
+    for (const cue of ["半身", "胸像", "头像", "裁切", "腿部缺失", "脚部缺失"]) {
+      expect(payload.negative_prompt).toContain(cue);
+    }
+  });
+});
+
+describe("短剧分镜对白符合 H3 标记要求", () => {
+  const characters = [
+    { id: "c1", name: "沈青岩" },
+    { id: "c2", name: "沈青禾" },
+    { id: "c3", name: "裴砚" },
+  ];
+  const baseProject = {
+    ...project,
+    style: "",
+    characters,
+    scenes: [scene],
+  };
+
+  it("把「台词：角色：内容」转换为 (S1) 与 <d>[Chinese]…</d>", () => {
+    const prompt = normalizeDramaDialogue(
+      "特写，固定机位，沈青岩气息微弱地抓住沈青禾手腕。\n台词：沈青岩：青禾，别去……擂台是柳家的局。",
+      characters,
+    );
+    expect(prompt).toContain("沈青岩 (S1) 说：<d>[Chinese]青禾，别去……擂台是柳家的局。</d>");
+    expect(prompt).not.toContain("台词：");
+  });
+
+  it("同一镜多说话人按顺序分配 (S1)/(S2)", () => {
+    const prompt = normalizeDramaDialogue(
+      "台词：裴砚：姑娘的针，比剑快。沈青禾：公子看错了。",
+      characters,
+    );
+    expect(prompt).toContain("裴砚 (S1) 说：<d>[Chinese]姑娘的针，比剑快。</d>");
+    expect(prompt).toContain("沈青禾 (S2) 说：<d>[Chinese]公子看错了。</d>");
+  });
+
+  it("未登记角色的台词也会套用稳定说话人标记", () => {
+    const prompt = normalizeDramaDialogue("台词：壮汉：绣娘也敢上擂？", characters);
+    expect(prompt).toBe("壮汉 (S1) 说：<d>[Chinese]绣娘也敢上擂？</d>");
+  });
+
+  it("已经带 <d> 标记的提示词不会重复包装", () => {
+    const tagged = "沈青岩 (S1) 说：<d>[Chinese]青禾，别去。</d>";
+    expect(normalizeDramaDialogue(tagged, characters)).toBe(tagged);
+  });
+
+  it("composeShotPrompt 输出可直接渲染的合规对白", () => {
+    const shot = {
+      id: "shot-1",
+      prompt: "特写，固定机位，沈青岩气息微弱地开口。\n台词：沈青岩：青禾，别去……擂台是柳家的局。",
+      seconds: 6,
+      character_ids: ["c1"],
+      scene_id: scene.id,
+    };
+    const prompt = composeShotPrompt(baseProject, shot);
+    expect(prompt).toContain("沈青岩 (S1) 说：<d>[Chinese]青禾，别去……擂台是柳家的局。</d>");
+    expect(prompt).toContain("本镜：特写，固定机位");
   });
 });

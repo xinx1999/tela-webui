@@ -1419,7 +1419,8 @@ def build_ai_drama_episode_messages(payload: dict[str, Any]) -> list[dict[str, s
             continuity_line,
             "如果提供了剧情状态承接或本集已有草稿，必须优先保持其中的人物状态、伤势、服装、时间、关系和关键设定。",
             "不要改动系列标题、角色、场景、分集数量或后续分集规划。",
-            "prompt 写主体动作、景别、机位、光线和环境，不重复角色固定外貌；characters 只填规划 characters 中的名字，scene 只填规划 scenes 中的场景名。",
+            "prompt 写主体动作、景别、机位、光线、环境与同步声音（环境底噪、动作音效），不重复角色固定外貌；characters 只填规划 characters 中的名字，scene 只填规划 scenes 中的场景名。",
+            "dialogue 有台词时按「角色名 (S1)：<d>[Chinese]逐字台词</d>」格式填写，同一镜第二个说话人用 (S2)；没有台词用空字符串。",
             seconds_line,
             "所有内容使用简体中文，角色名和场景名与系列规划完全一致。",
         ]

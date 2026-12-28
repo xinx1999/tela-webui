@@ -810,6 +810,72 @@ function sceneLine(scene) {
   return [sceneSafeText(scene.description), sceneSafeText(scene.style)].filter(Boolean).join("；");
 }
 
+const DIALOGUE_LINE_RE = /^\s*(?:台词|对白|旁白)\s*[:：]\s*(.+)$/;
+const CJK_TEXT_RE = /[\u3400-\u9fff]/;
+
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function parseDialogueSegments(content, names) {
+  const text = String(content || "").trim();
+  if (!text) return [];
+  const known = [...new Set((names || []).map((name) => String(name || "").trim()).filter(Boolean))]
+    .sort((a, b) => b.length - a.length);
+  if (known.length) {
+    const pattern = new RegExp(`(^|[。！？!?]\\s*)(${known.map(escapeRegExp).join("|")})\\s*[:：]`, "g");
+    const matches = [...text.matchAll(pattern)];
+    if (matches.length) {
+      return matches.map((match, index) => {
+        const start = match.index + match[0].length;
+        const end = index + 1 < matches.length
+          ? matches[index + 1].index + matches[index + 1][1].length
+          : text.length;
+        return { speaker: match[2], text: text.slice(start, end).trim() };
+      }).filter((item) => item.text);
+    }
+  }
+  const generic = text.match(/^\s*([^：:\n]{1,12}?)\s*[:：]\s*([\s\S]+)$/);
+  if (generic) {
+    return [{ speaker: generic[1].trim(), text: generic[2].trim() }];
+  }
+  return [];
+}
+
+/**
+ * Convert plain ``台词：角色：内容`` lines into the H3 dialogue markup
+ * (``角色（S1）说：<d>[Chinese]内容</d>``). Prompts that already carry <d>
+ * tags are left untouched so manual markup is never doubled.
+ */
+export function normalizeDramaDialogue(prompt, characters = []) {
+  const source = String(prompt || "");
+  if (!source.trim()) return source;
+  const names = (Array.isArray(characters) ? characters : []).map((item) => (
+    typeof item === "string" ? item : item?.name
+  ));
+  const speakerIds = new Map();
+  const speakerId = (speaker) => {
+    const key = speaker || "__speaker__";
+    if (!speakerIds.has(key)) speakerIds.set(key, `S${speakerIds.size + 1}`);
+    return speakerIds.get(key);
+  };
+  return source.split(/\r?\n/).map((line) => {
+    const match = line.match(DIALOGUE_LINE_RE);
+    if (!match || /<d>/i.test(line)) return line;
+    const segments = parseDialogueSegments(match[1], names);
+    if (!segments.length) {
+      const content = match[1].trim();
+      if (!content) return line;
+      const lang = CJK_TEXT_RE.test(content) ? "Chinese" : "English";
+      return `(${speakerId("")}) 说：<d>[${lang}]${content}</d>`;
+    }
+    return segments.map(({ speaker, text }) => {
+      const lang = CJK_TEXT_RE.test(text) ? "Chinese" : "English";
+      return `${speaker} (${speakerId(speaker)}) 说：<d>[${lang}]${text}</d>`;
+    }).join("\n");
+  }).join("\n");
+}
+
 export function composeShotPrompt(project, shot) {
   const characters = (shot.character_ids || [])
     .map((id) => project.characters.find((item) => item.id === id))
@@ -825,8 +891,10 @@ export function composeShotPrompt(project, shot) {
       ? `场景「${scene.name}」：${compact(sceneLine(scene) || "保持参考图中的同一空间与光线", 520)}`
       : "",
   ].filter(Boolean).join("\n").slice(0, 1900);
-  const shotBudget = Math.max(700, 3900 - prefix.length - 8);
-  return `${prefix ? `${prefix}\n` : ""}本镜：${compact(shot.prompt, shotBudget)}`.slice(0, 3900);
+  // 预留对白标记（角色 (S1) 说：<d>[Chinese]…</d>）的长度，避免末尾 </d> 被截断。
+  const shotBudget = Math.max(700, 3900 - prefix.length - 120);
+  const shotBody = normalizeDramaDialogue(compact(shot.prompt, shotBudget), project.characters);
+  return `${prefix ? `${prefix}\n` : ""}本镜：${shotBody}`.slice(0, 3900);
 }
 
 export function composeExtensionPrompt(project, extension) {
@@ -842,7 +910,7 @@ export function composeExtensionPrompt(project, extension) {
       `角色「${item.name}」：${compact(characterLine(item) || "保持参考图中的同一人物身份与外观", 520)}`
     )),
     scene ? `场景「${scene.name}」：${compact(sceneLine(scene) || "保持参考图中的同一空间与光线", 520)}` : "",
-    compact(extension.prompt, 2600),
+    normalizeDramaDialogue(compact(extension.prompt, 2600), project.characters),
   ].filter(Boolean).join("\n");
 }
 
@@ -899,6 +967,7 @@ export function buildAssetImagePayload(project, asset, kind, models) {
     asset.description ? `人物设定：${compact(asset.description, 1200)}` : "",
     asset.style ? `造型风格：${compact(asset.style, 600)}` : "",
     "单人清晰可见，正面或四分之三视角，自然站姿，面部、发型、年龄和服装细节明确。",
+    "全身构图：从头顶到脚底完整入镜，包含头部、双手、双腿和双脚鞋子，人物占画面高度的主要部分，身体任何部位都不被裁切或出画。",
     "纯色无背景：背景为均匀的纯白或浅灰色，不出现任何场景、家具、建筑、风景、道具、地面投影或其他人物。",
     "不出现文字与水印。",
   ];
@@ -915,7 +984,7 @@ export function buildAssetImagePayload(project, asset, kind, models) {
     "纯环境空镜：空无一人，画面只表现建筑空间、家具陈设、材质与道具。",
     "广角全景，空间布局、光线方向、时间与天气氛围明确，不出现文字与水印。",
   ];
-  const characterNegative = "杂乱背景，场景，环境，家具，建筑，风景，道具，其他人物，地面投影，低清晰度，畸形，多余肢体，错误手指，文字，字幕，标志，水印，模糊";
+  const characterNegative = "杂乱背景，场景，环境，家具，建筑，风景，道具，其他人物，地面投影，半身，胸像，头像，近景，特写，裁切，截断，出画，腿部缺失，脚部缺失，不完整身体，低清晰度，畸形，多余肢体，错误手指，文字，字幕，标志，水印，模糊";
   const sceneNegative = "人物，人像，人影，人群，群像，肖像，面孔，身体，肢体，手，角色，低清晰度，文字，字幕，标志，水印，模糊";
   // 作品库直接显示「剧名 · 角色名/场景名」，与分镜任务的命名方式保持一致。
   const dramaLabel = `${dramaJobLabel(project).series} · ${String(asset.name || "").trim() || (kind === "scene" ? "场景" : "角色")}`;

@@ -494,7 +494,8 @@ def _normalize_ai_storyboard(
             continue
         dialogue = _drama_text(raw.get("dialogue") or raw.get("台词"), 1200)
         if dialogue and dialogue not in prompt:
-            prompt = f"{prompt}\n台词：{dialogue}"
+            # 已是 H3 对白标记（(S1) + <d>[Chinese]…</d>）时原样追加，避免再套一层「台词：」。
+            prompt = f"{prompt}\n{dialogue}" if "<d>" in dialogue.lower() else f"{prompt}\n台词：{dialogue}"
         raw_chars = raw.get("characters") or raw.get("角色") or []
         if isinstance(raw_chars, str):
             raw_chars = [part for part in re.split(r"[、,，/]", raw_chars) if part.strip()]
