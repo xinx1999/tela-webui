@@ -1,6 +1,7 @@
 """Tests for the pre-render red/yellow/green host memory check."""
 from __future__ import annotations
 
+import os
 import unittest
 
 from webui.engine import memory_guard
@@ -54,8 +55,11 @@ class TrafficLightTests(unittest.TestCase):
         self.assertIn("偏紧", light["summary"])
         self.assertTrue(light["reasons"])
 
+    def test_yellow_when_pagefile_small_on_windows(self) -> None:
         # Plenty of current headroom, but a <=32 GB RAM machine with a small
-        # page-file ceiling still gets a configuration warning.
+        # page-file ceiling still gets a configuration warning (Windows only).
+        if os.name != "nt":
+            self.skipTest("Windows 页面文件配置检查仅适用于 Windows")
         small_page = _snapshot(headroom=4 * GIB, commit_available=9 * GIB)
         warning = memory_guard.traffic_light(small_page, NEED, pagefiles=PAGE_SMALL)
         self.assertEqual(warning["level"], "warn")

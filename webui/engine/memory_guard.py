@@ -894,7 +894,8 @@ def parse_kill_list(value: object) -> list[str]:
         raw_items = re.split(r"[,;，；\s]+", str(value or ""))
     result: list[str] = []
     for item in raw_items:
-        name = Path(str(item).strip().strip('"')).name.lower()
+        raw = str(item).strip().strip('"')
+        name = re.split(r"[\\/]", raw)[-1].strip().lower()
         if not name or not name.endswith(".exe"):
             continue
         if name in KILL_LIST_BLOCKED_NAMES or name.startswith("tela"):

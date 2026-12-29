@@ -37,6 +37,10 @@ class ApiKeySecurityTests(unittest.TestCase):
         self.temporary.cleanup()
 
     def test_api_key_is_encrypted_or_keyring_and_round_trips(self) -> None:
+        from webui.base import settings as settings_module
+
+        if not settings_module._dpapi_available() and not settings_module._keyring_available():
+            self.skipTest("当前环境没有 DPAPI / keyring，API key 只能明文保存")
         self.store.update_ai({"ai_api_key": "sk-secret-test", "ai_model": "m"})
         raw_text = self.settings_file.read_text(encoding="utf-8")
         raw = json.loads(raw_text)
