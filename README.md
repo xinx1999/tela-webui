@@ -197,13 +197,17 @@ tela-webui/
 ├─ LICENSE                  # 本仓库代码采用 MIT 许可
 ├─ 启动Tela-WebUI.bat / .sh   # Windows / Linux 启动脚本
 ├─ start-webui.bat             # 英文名 Windows 启动脚本（行为同启动Tela-WebUI.bat）
-├─ .github/workflows/ci.yml    # 后端 unittest、前端 lint/test/build、构建产物一致性校验
-├─ docs/                       # 参数说明、模型配方速查与界面截图
+├─ pyproject.toml              # ruff 静态检查配置（E4/E7/E9/F）
+├─ .github/workflows/ci.yml    # 后端 ruff + unittest、前端 lint/test/build、构建产物一致性校验
+├─ docs/                       # 安装、使用要点、许可、常见问题、参数说明、模型配方速查与界面截图
 ├─ tests/                      # Python 后端单元测试
 └─ webui/
-   ├─ server.py                # 启动入口、串行任务队列、请求处理与删除联动
-   ├─ server_parts/            # 从 server.py 拆出的 HTTP 层
-   │  └─ http.py               # 路由表、WebUIHandler、TelaHTTPServer
+   ├─ server.py                # 启动入口、App 编排、任务队列入口与关停
+   ├─ server_parts/            # 从 server.py 拆出的服务层
+   │  ├─ http.py               # 路由表、WebUIHandler、TelaHTTPServer
+   │  ├─ drama_service.py      # 短剧删除/引用清理与资产读取校验
+   │  ├─ ai_service.py         # AI 提示词、短剧起稿、分集扩写与拆解
+   │  └─ jobs/                 # JobManager 的三个 mixin：store（持久化/查询）、planner（创建/规划）、runner（执行/内存/关停）
    ├─ base/                    # 基础配置与通用工具
    │  ├─ core.py               # 常量、错误类型、JSON/路径工具、输出分类目录
    │  ├─ settings.py           # 配置读写与校验
@@ -251,14 +255,14 @@ tela-webui/
    │  ├─ scripts/              # i18n 校验、CSS token 校验、静态产物 gzip 打包
    │  └─ src/
    │     ├─ main.jsx / App.jsx # 应用入口与顶层壳（根目录仅保留这两个文件；hash 路由与弹窗编排）
-   │     ├─ shared/            # API 客户端、工作流注册、能力门控、参数解析、jobStore 切片订阅与通用纯函数/hooks
+   │     ├─ shared/            # API 客户端、工作流注册、参数解析、jobStore 切片订阅、storage.js 安全存储封装与通用 hooks
    │     ├─ ui/                # 通用 UI 组件（共享 Modal、图标、下拉、分页、确认框、缩略图、对比视图、错误边界等）
    │     ├─ i18n/              # 中英文切换基建与词典（i18n.jsx、i18nCore.js、locales/）
    │     ├─ creator/           # 创作台五步分栏向导、模型/超分面板、HUD 采样预览画布与最近任务
    │     ├─ storyboard/        # 分镜数据、提示词模板与分镜编辑器
    │     ├─ library/           # 作品库页面与素材挑选弹窗
-   │     ├─ drama/             # 短剧工作区、详情页与镜头数据逻辑
-   │     ├─ canvas/            # 无限画布及画布数据/导入导出/引用逻辑
+   │     ├─ drama/             # 短剧工作区、详情页（分镜台/项目设定/系列资产页）、useDrama* hooks 与按领域拆分的视图组件
+   │     ├─ canvas/            # 无限画布、useCanvas* hooks（持久化/生成/选择/节点/项目/AI）与画布数据逻辑
    │     ├─ models/            # 模型下载、引擎升级、RefMod 管理弹窗
    │     ├─ settings/          # 设置弹窗、AI 配置与提示词技能管理弹窗
    │     ├─ layout/            # 顶栏、任务胶囊与硬件状态组件
@@ -316,7 +320,7 @@ npm test          # i18n 覆盖校验 + Node 单元测试 + Vitest 组件测试
 npm run build     # 写入 webui/static/ 并生成 .gz 预压缩产物
 ```
 
-开发时可运行 `npm run dev`，并把 API 代理到 `127.0.0.1:8790`。后端测试可在仓库根目录执行 `python -X utf8 -m unittest discover -s tests -p "test_*.py"`。
+开发时可运行 `npm run dev`，并把 API 代理到 `127.0.0.1:8790`。后端静态检查与测试可在仓库根目录执行 `python -m ruff check webui tests` 与 `python -X utf8 -m unittest discover -s tests -p "test_*.py"`。
 
 ## 安全与隐私
 
