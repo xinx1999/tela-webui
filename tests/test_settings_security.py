@@ -357,6 +357,8 @@ class LocalLlmVramTests(unittest.TestCase):
         from webui.server import auto_cleanup_for_memory
 
         with patch(
+            "webui.server.deep_clean.is_elevated", return_value=False
+        ), patch(
             "webui.server.unload_local_llms",
             return_value={"unloaded_count": 0},
         ) as unload, patch(
@@ -392,6 +394,8 @@ class LocalLlmVramTests(unittest.TestCase):
             skipped_foreground=2,
         )
         with patch(
+            "webui.server.deep_clean.is_elevated", return_value=False
+        ), patch(
             "webui.server.unload_local_llms", return_value={"unloaded_count": 0}
         ), patch(
             "webui.server.cleanup_orphan_spill_dirs", return_value=[]
