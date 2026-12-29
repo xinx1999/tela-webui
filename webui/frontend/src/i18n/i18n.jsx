@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { writeStorage } from "../shared/storage.js";
 import {
   DEFAULT_LANGUAGE,
   LANGUAGE_STORAGE_KEY,
@@ -43,7 +44,7 @@ export function I18nProvider({ children }) {
       document.documentElement.lang = lang;
     }
     try {
-      localStorage.setItem(LANGUAGE_STORAGE_KEY, lang);
+      writeStorage(LANGUAGE_STORAGE_KEY, lang);
     } catch {
       // Storage may be unavailable; language still applies for this session.
     }

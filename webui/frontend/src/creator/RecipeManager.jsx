@@ -1,4 +1,5 @@
 import React, { useRef, useState } from "react";
+import { readJsonStorage, writeJsonStorage } from "../shared/storage.js";
 import { toast } from "../shared/api.js";
 import { getWorkflow } from "../shared/workflows.js";
 import { useI18n } from "../i18n/i18n.jsx";
@@ -6,22 +7,12 @@ import { useI18n } from "../i18n/i18n.jsx";
 const STORAGE_KEY = "tela-webui-recipes-v1";
 
 export function readRecipes() {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    const parsed = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+  const parsed = readJsonStorage(STORAGE_KEY, []);
+  return Array.isArray(parsed) ? parsed : [];
 }
 
 export function writeRecipes(recipes) {
-  try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(recipes));
-    return true;
-  } catch {
-    return false;
-  }
+  return writeJsonStorage(STORAGE_KEY, recipes);
 }
 
 function recipeTime(value) {

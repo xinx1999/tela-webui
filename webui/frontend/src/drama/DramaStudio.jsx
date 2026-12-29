@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { removeStorage } from "../shared/storage.js";
 import { useI18n } from "../i18n/i18n.jsx";
 import {
   api, postJson, toast, basename,
@@ -214,7 +215,7 @@ export function DramaStudio({
 
   useEffect(() => {
     try {
-      window.localStorage.removeItem("tela.drama.tab");
+      removeStorage("tela.drama.tab");
     } catch {
       // 本地存储不可用时忽略。
     }
@@ -305,13 +306,6 @@ export function DramaStudio({
     splitPlanProjectRef.current = current.id;
     setSplitCount(plannedShots);
   }, [project?.id, seriesLibrary, setAiEpisodePreview, setAiSplitPreview]);
-
-  useEffect(() => {
-    if (activeTab !== "script") {
-      setAiSplitPreview(null);
-      setAiEpisodePreview(null);
-    }
-  }, [activeTab, setAiEpisodePreview, setAiSplitPreview]);
 
   const updateScript = useCallback((script) => {
     const current = projectRef.current;

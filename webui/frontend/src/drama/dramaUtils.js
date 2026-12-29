@@ -1,4 +1,5 @@
 import { normalizeMegapixels } from "../shared/api.js";
+import { readSession, writeSession } from "../shared/storage.js";
 import { recomputeShotChain } from "./dramaHelpers.js";
 
 export const EMPTY_LIST = [];
@@ -93,7 +94,7 @@ export const EPISODE_CN_DIGITS = ["零", "一", "二", "三", "四", "五", "六
 
 export function readSettingsOpen() {
   try {
-    return window.sessionStorage.getItem(DRAMA_SETTINGS_OPEN_KEY) === "1";
+    return readSession(DRAMA_SETTINGS_OPEN_KEY) === "1";
   } catch {
     return false;
   }
@@ -101,7 +102,7 @@ export function readSettingsOpen() {
 
 export function rememberSettingsOpen(open) {
   try {
-    window.sessionStorage.setItem(DRAMA_SETTINGS_OPEN_KEY, open ? "1" : "0");
+    writeSession(DRAMA_SETTINGS_OPEN_KEY, open ? "1" : "0");
   } catch {
     // 本地存储不可用时仅保留本次会话。
   }

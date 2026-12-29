@@ -1,3 +1,4 @@
+import { readStorage } from "./storage.js";
 const DEFAULT_TIMEOUT_MS = 15_000;
 
 // Backend LLM / model scan / network routes may legitimately take minutes.
@@ -323,7 +324,7 @@ const TOAST_PREFIXES = {
 
 function toastEnglish() {
   try {
-    const saved = localStorage.getItem("tela.lang") || localStorage.getItem("tela.ui.language") || "";
+    const saved = readStorage("tela.lang") || readStorage("tela.ui.language") || "";
     return saved.trim().toLowerCase() === "en" || saved.trim().toLowerCase().startsWith("en-");
   } catch {
     return false;

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { readStorage, writeStorage, removeStorage } from "./storage.js";
 import { api, postJson, toast } from "./api.js";
 import { playChime } from "./appHelpers.js";
 import {
@@ -22,7 +23,7 @@ let notificationPermissionRequested = false;
 
 function readStoredSelectedJobId() {
   try {
-    return localStorage.getItem(SELECTED_JOB_STORAGE_KEY) || null;
+    return readStorage(SELECTED_JOB_STORAGE_KEY, null);
   } catch {
     return null;
   }
@@ -30,8 +31,8 @@ function readStoredSelectedJobId() {
 
 function persistSelectedJobId(id) {
   try {
-    if (id) localStorage.setItem(SELECTED_JOB_STORAGE_KEY, id);
-    else localStorage.removeItem(SELECTED_JOB_STORAGE_KEY);
+    if (id) writeStorage(SELECTED_JOB_STORAGE_KEY, id);
+    else removeStorage(SELECTED_JOB_STORAGE_KEY);
   } catch {
     // 本地存储不可用时只保留当前会话选择
   }

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { readStorage, writeStorage } from "../shared/storage.js";
 import { Select } from "./Select.jsx";
 import { useI18n } from "../i18n/i18n.jsx";
 
@@ -8,7 +9,7 @@ const EMPTY_LIST = [];
 
 export function readPageSize(key, fallback = DEFAULT_PAGE_SIZE) {
   try {
-    const value = Number(window.localStorage.getItem(key));
+    const value = Number(readStorage(key, "0"));
     return PAGE_SIZES.includes(value) ? value : fallback;
   } catch {
     return fallback;
@@ -120,7 +121,7 @@ export function usePagination(items, {
     setPageSizeState(next);
     if (storageKey) {
       try {
-        window.localStorage.setItem(storageKey, String(next));
+        writeStorage(storageKey, String(next));
       } catch {
         // 本地存储不可用时仅保留本次会话的每页数量。
       }
@@ -144,7 +145,7 @@ export function usePagination(items, {
     setPageSizeState(defaultSize);
     if (storageKey) {
       try {
-        window.localStorage.setItem(storageKey, String(defaultSize));
+        writeStorage(storageKey, String(defaultSize));
       } catch {
         // 忽略本地存储不可用。
       }

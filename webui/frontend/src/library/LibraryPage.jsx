@@ -1,4 +1,5 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import { readJsonStorage, writeJsonStorage, readSessionJson, writeSessionJson } from "../shared/storage.js";
 import { STATUS_LABELS, api, postJson, toast } from "../shared/api.js";
 import { workflowForParams, workflowLabel } from "../shared/workflows.js";
 import { Select } from "../ui/Select.jsx";
@@ -35,7 +36,7 @@ const MEDIA_FILTERS = ["all", "video", "image"];
 
 function readSavedOrder() {
   try {
-    const parsed = JSON.parse(window.localStorage.getItem(LIBRARY_ORDER_KEY) || "[]");
+    const parsed = readJsonStorage(LIBRARY_ORDER_KEY, []);
     return Array.isArray(parsed) ? parsed.filter((id) => typeof id === "string") : [];
   } catch {
     return [];
@@ -56,7 +57,7 @@ function readLibraryState() {
     pageSize: DEFAULT_PAGE_SIZE,
   };
   try {
-    const parsed = JSON.parse(window.sessionStorage.getItem(LIBRARY_VIEW_STATE_KEY) || "null");
+    const parsed = readSessionJson(LIBRARY_VIEW_STATE_KEY, null);
     if (!parsed || typeof parsed !== "object") return base;
     const pageValue = Number(parsed.page);
     const sizeValue = Number(parsed.pageSize);
@@ -417,7 +418,7 @@ export function LibraryPage({ jobs, jobsRevision: jobsRevisionProp, selectedJobI
 
   useEffect(() => {
     try {
-      window.localStorage.setItem(LIBRARY_ORDER_KEY, JSON.stringify(manualOrder));
+      writeJsonStorage(LIBRARY_ORDER_KEY, manualOrder);
     } catch {
       // 本地存储不可用时仅保留本次会话的顺序。
     }
@@ -434,7 +435,7 @@ export function LibraryPage({ jobs, jobsRevision: jobsRevisionProp, selectedJobI
   // 把筛选/排序/分页写入 sessionStorage，刷新页面后仍回到原位置。
   useEffect(() => {
     try {
-      window.sessionStorage.setItem(LIBRARY_VIEW_STATE_KEY, JSON.stringify({
+      writeSessionJson(LIBRARY_VIEW_STATE_KEY, {
         filter,
         originFilter,
         workflowFilter,
@@ -445,7 +446,7 @@ export function LibraryPage({ jobs, jobsRevision: jobsRevisionProp, selectedJobI
         sort,
         page,
         pageSize,
-      }));
+      });
     } catch {
       // 会话存储不可用时忽略。
     }

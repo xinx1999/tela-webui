@@ -1,1 +1,1 @@
-var e=`tela.prompt_skill_version`;function t(t){let n=String(t||``).trim();if(!n)return!1;try{let t=localStorage.getItem(e)||``;return localStorage.setItem(e,n),!!(t&&t!==n)}catch{return!1}}export{t};
+import{i as e,l as t}from"./storage.js";var n=`tela.prompt_skill_version`;function r(r){let i=String(r||``).trim();if(!i)return!1;try{let r=e(n,``);return t(n,i),!!(r&&r!==i)}catch{return!1}}export{r as t};

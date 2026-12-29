@@ -1,4 +1,5 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { readStorage, writeStorage } from "./shared/storage.js";
 import {
   api, postJson, toast,
 } from "./shared/api.js";
@@ -99,7 +100,7 @@ export default function App() {
   const [confirmDialog, setConfirmDialog] = useState(null);
   const [promptLanguage, setPromptLanguage] = useState(() => {
     try {
-      return localStorage.getItem("tela.promptLanguage") === "en" ? "en" : "zh";
+      return readStorage("tela.promptLanguage") === "en" ? "en" : "zh";
     } catch {
       return "zh";
     }
@@ -256,7 +257,7 @@ export default function App() {
     const next = value === "en" ? "en" : "zh";
     setPromptLanguage(next);
     try {
-      localStorage.setItem("tela.promptLanguage", next);
+      writeStorage("tela.promptLanguage", next);
     } catch {
       // 本地存储不可用时只保留当前会话设置
     }

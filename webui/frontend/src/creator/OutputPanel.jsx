@@ -1,4 +1,5 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import { readStorage, writeStorage } from "../shared/storage.js";
 import { STATUS_LABELS, postJson, toast } from "../shared/api.js";
 import { formatElapsed } from "../shared/format.js";
 import { comparePairForJob } from "../ui/comparePair.js";
@@ -133,7 +134,7 @@ export function OutputPanel({
   const comparePair = useMemo(() => comparePairForJob(selectedJob), [selectedJob]);
   const [logsOpen, setLogsOpen] = useState(() => {
     try {
-      return window.localStorage.getItem(LOG_VISIBILITY_KEY) !== "0";
+      return readStorage(LOG_VISIBILITY_KEY) !== "0";
     } catch {
       return true;
     }
@@ -216,7 +217,7 @@ export function OutputPanel({
     const next = !logsOpen;
     setLogsOpen(next);
     try {
-      window.localStorage.setItem(LOG_VISIBILITY_KEY, next ? "1" : "0");
+      writeStorage(LOG_VISIBILITY_KEY, next ? "1" : "0");
     } catch {}
     if (next) {
       stickLogsToBottom?.();
