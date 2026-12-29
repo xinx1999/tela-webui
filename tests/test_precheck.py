@@ -3,12 +3,13 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
+
+from webui.engine.tela_caps import supports_flag
 from webui.server import (
     ApiError,
     build_render_command,
     precheck_render_payload,
 )
-from webui.engine.tela_caps import supports_flag
 
 try:
     from webui.support import argument_after, arguments_after
@@ -299,13 +300,13 @@ class IdeogramSupportTests(unittest.TestCase):
     """Ideogram 4.6 family: 12-step CFG-free Euler, snapback, Flux.2 VAE."""
 
     def setUp(self) -> None:
+        from webui.engine.tela_caps import SEMANTIC_CAPABILITY_RULES
         from webui.models.model_files import (
             ROLE_LABELS,
             _checkpoint_role,
             _compatible_modes,
             _vae_kind,
         )
-        from webui.engine.tela_caps import SEMANTIC_CAPABILITY_RULES
 
         self.ROLE_LABELS = ROLE_LABELS
         self._checkpoint_role = _checkpoint_role

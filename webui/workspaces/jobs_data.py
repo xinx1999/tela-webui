@@ -10,14 +10,15 @@ from pathlib import Path
 from typing import Any
 
 from webui.base.core import (
+    JOB_ORIGIN_DIRS,
     JOB_ORIGIN_DRAMA,
     JOB_ORIGIN_STUDIO,
     JOB_ORIGINS,
-    JOB_ORIGIN_DIRS,
     UPLOADS_DIR,
     UPSCALE_IMAGE_EXTENSIONS,
 )
 from webui.engine.render_flags import diagnose_job_error
+
 
 def upload_preview_url(value: Any) -> str:
     """Return the WebUI media URL for uploads or per-origin output files."""

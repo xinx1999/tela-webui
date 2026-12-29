@@ -32,44 +32,39 @@ from typing import TYPE_CHECKING, Any, Callable
 if TYPE_CHECKING:
     from webui.server import App
 
-from webui.base.events import EventStreamClosed, format_sse
-
-
 # Core modules used by the server; tests import shared helpers from their own modules.
 from webui.base import instance_guard
-from webui.models import thumbnails
+from webui.base.core import (
+    ALLOWED_EXTENSIONS,
+    JOB_ORIGIN_DIRS,
+    MAX_JSON_BYTES,
+    MAX_UPLOAD_BYTES,
+    STATIC_DIR,
+    ApiError,
+    all_origin_output_dirs,
+    json_dumps,
+    origin_output_dir,
+    settings_output_root,
+)
+from webui.base.events import EventStreamClosed, format_sse
+from webui.base.field_meta import payload_meta
 from webui.base.settings import (
     browse_paths,
 )
-from webui.workspaces.jobs_data import (
-    _query_int,
-)
-from webui.base.core import (
-    STATIC_DIR,
-    MAX_JSON_BYTES,
-    MAX_UPLOAD_BYTES,
-    ALLOWED_EXTENSIONS,
-    ApiError,
-    json_dumps,
-    JOB_ORIGIN_DIRS,
-    origin_output_dir,
-    all_origin_output_dirs,
-    settings_output_root,
+from webui.engine import memory_guard, vram_guard
+from webui.engine.commands import (
+    resolve_ram_budget,
 )
 from webui.engine.render_flags import (
     parse_presets,
 )
+from webui.models import thumbnails
 from webui.models.refmods import (
     refmods_directory,
 )
-from webui.engine.commands import (
-    resolve_ram_budget,
+from webui.workspaces.jobs_data import (
+    _query_int,
 )
-from webui.base.field_meta import payload_meta
-from webui.engine import memory_guard
-from webui.engine import vram_guard
-
-
 
 
 def _uploads_dir() -> Path:
@@ -662,7 +657,7 @@ class WebUIHandler(BaseHTTPRequestHandler):
         self,
         routes: dict[str, str],
         patterns: tuple[tuple[str, str], ...],
-        ctx: "_RequestContext",
+        ctx: _RequestContext,
     ) -> bool:
         """Dispatch a request through the declared route tables."""
         handler_name = routes.get(ctx.path)
@@ -690,26 +685,26 @@ class WebUIHandler(BaseHTTPRequestHandler):
         raise ApiError("未找到该页面。", 404)
 
     # --- GET route handlers -------------------------------------------------
-    def _get_events(self, ctx: "_RequestContext") -> None:
+    def _get_events(self, ctx: _RequestContext) -> None:
         if ctx.head_only:
             raise ApiError("SSE 流不支持 HEAD 请求。", 405)
         self._handle_events()
 
-    def _get_index(self, ctx: "_RequestContext") -> None:
+    def _get_index(self, ctx: _RequestContext) -> None:
         self._serve_static("index.html", ctx.head_only)
 
-    def _get_identity(self, ctx: "_RequestContext") -> None:
+    def _get_identity(self, ctx: _RequestContext) -> None:
         self._send_json(200, instance_guard.webui_identity(self._request_port()))
 
-    def _get_thumb(self, ctx: "_RequestContext") -> None:
+    def _get_thumb(self, ctx: _RequestContext) -> None:
         job_id = str((ctx.query.get("job") or [""])[0] or "").strip()
         width = _query_int(ctx.query, "w", 360, minimum=96, maximum=960)
         self._serve_job_thumb(job_id, width, ctx.head_only)
 
-    def _get_bootstrap(self, ctx: "_RequestContext") -> None:
+    def _get_bootstrap(self, ctx: _RequestContext) -> None:
         self._send_json(200, self.app.bootstrap(bool(ctx.query.get("refresh"))))
 
-    def _get_capabilities(self, ctx: "_RequestContext") -> None:
+    def _get_capabilities(self, ctx: _RequestContext) -> None:
         capabilities = self.app.capabilities()
         self._send_json(
             200,
@@ -721,10 +716,10 @@ class WebUIHandler(BaseHTTPRequestHandler):
             },
         )
 
-    def _get_doctor(self, ctx: "_RequestContext") -> None:
+    def _get_doctor(self, ctx: _RequestContext) -> None:
         self._send_json(200, self.app.bootstrap(True))
 
-    def _get_system_memory(self, ctx: "_RequestContext") -> None:
+    def _get_system_memory(self, ctx: _RequestContext) -> None:
         query = ctx.query
         settings = self.app.settings.snapshot()
         preview = query.get("ram_budget")
@@ -790,10 +785,10 @@ class WebUIHandler(BaseHTTPRequestHandler):
         )
         self._send_json(200, report)
 
-    def _get_serve_status(self, ctx: "_RequestContext") -> None:
+    def _get_serve_status(self, ctx: _RequestContext) -> None:
         self._send_json(200, self.app.serve_status())
 
-    def _get_serve_proxy(self, ctx: "_RequestContext") -> None:
+    def _get_serve_proxy(self, ctx: _RequestContext) -> None:
         target = str((ctx.query.get("path") or [""])[0] or "").strip()
         if not target.startswith("/"):
             raise ApiError("缺少要转发的路径。")
@@ -804,7 +799,7 @@ class WebUIHandler(BaseHTTPRequestHandler):
             status, payload, served_type or "application/json", ctx.head_only
         )
 
-    def _get_jobs(self, ctx: "_RequestContext") -> None:
+    def _get_jobs(self, ctx: _RequestContext) -> None:
         query = ctx.query
         self._send_json(
             200,
@@ -822,40 +817,40 @@ class WebUIHandler(BaseHTTPRequestHandler):
             ),
         )
 
-    def _get_canvas_projects(self, ctx: "_RequestContext") -> None:
+    def _get_canvas_projects(self, ctx: _RequestContext) -> None:
         self._send_json(200, {"projects": self.app.canvas.list()})
 
-    def _get_canvas_project(self, ctx: "_RequestContext") -> None:
+    def _get_canvas_project(self, ctx: _RequestContext) -> None:
         project_id = urllib.parse.unquote(ctx.match.group(1))
         self._send_json(200, self.app.canvas.get(project_id))
 
-    def _get_drama_projects(self, ctx: "_RequestContext") -> None:
+    def _get_drama_projects(self, ctx: _RequestContext) -> None:
         self._send_json(200, {
             "projects": [self.app.sanitize_drama_assets(item) for item in self.app.drama.list()],
         })
 
-    def _get_drama_series(self, ctx: "_RequestContext") -> None:
+    def _get_drama_series(self, ctx: _RequestContext) -> None:
         self._send_json(200, {
             "series": [self.app.sanitize_drama_assets(item) for item in self.app.drama_series.list()],
         })
 
-    def _get_drama_series_item(self, ctx: "_RequestContext") -> None:
+    def _get_drama_series_item(self, ctx: _RequestContext) -> None:
         series_id = urllib.parse.unquote(ctx.match.group(1))
         self._send_json(200, self.app.sanitize_drama_assets(
             self.app.drama_series.get(series_id)
         ))
 
-    def _get_drama_project(self, ctx: "_RequestContext") -> None:
+    def _get_drama_project(self, ctx: _RequestContext) -> None:
         project_id = urllib.parse.unquote(ctx.match.group(1))
         self._send_json(200, self.app.sanitize_drama_assets(self.app.drama.get(project_id)))
 
-    def _get_model_downloads(self, ctx: "_RequestContext") -> None:
+    def _get_model_downloads(self, ctx: _RequestContext) -> None:
         self._send_json(200, self.app.downloads.list())
 
-    def _get_refmods(self, ctx: "_RequestContext") -> None:
+    def _get_refmods(self, ctx: _RequestContext) -> None:
         self._send_json(200, self.app.refmods_info())
 
-    def _get_refmod_thumb(self, ctx: "_RequestContext") -> None:
+    def _get_refmod_thumb(self, ctx: _RequestContext) -> None:
         name = Path(urllib.parse.unquote(ctx.match.group(1))).name
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*\.thumb\.png", name):
             raise ApiError("无效的缩略图名称。", 400)
@@ -868,32 +863,32 @@ class WebUIHandler(BaseHTTPRequestHandler):
             target, cache_control="public, max-age=3600", head_only=ctx.head_only
         )
 
-    def _get_engine_upgrade(self, ctx: "_RequestContext") -> None:
+    def _get_engine_upgrade(self, ctx: _RequestContext) -> None:
         self._send_json(200, self.app.engine_upgrade_info(bool(ctx.query.get("refresh"))))
 
-    def _get_tela_pull(self, ctx: "_RequestContext") -> None:
+    def _get_tela_pull(self, ctx: _RequestContext) -> None:
         self._send_json(200, self.app.tela_pull_info())
 
-    def _get_system_power(self, ctx: "_RequestContext") -> None:
+    def _get_system_power(self, ctx: _RequestContext) -> None:
         self._send_json(200, self.app.power_status())
 
-    def _get_llm_status(self, ctx: "_RequestContext") -> None:
+    def _get_llm_status(self, ctx: _RequestContext) -> None:
         self._send_json(200, self.app.llm_vram_status())
 
-    def _get_uploads_stats(self, ctx: "_RequestContext") -> None:
+    def _get_uploads_stats(self, ctx: _RequestContext) -> None:
         self._send_json(200, self.app.uploads_stats())
 
-    def _get_job(self, ctx: "_RequestContext") -> None:
+    def _get_job(self, ctx: _RequestContext) -> None:
         self._send_json(200, self.app.jobs.get_job(ctx.match.group(1)))
 
-    def _get_job_logs(self, ctx: "_RequestContext") -> None:
+    def _get_job_logs(self, ctx: _RequestContext) -> None:
         try:
             tail = int((ctx.query.get("tail") or ["320"])[0])
         except ValueError:
             tail = 320
         self._send_json(200, self.app.jobs.read_logs(ctx.match.group(1), tail))
 
-    def _get_job_output(self, ctx: "_RequestContext") -> None:
+    def _get_job_output(self, ctx: _RequestContext) -> None:
         job_id = ctx.match.group(1)
         want_stage1 = str((ctx.query.get("stage") or [""])[0]).strip() == "1"
         with self.app.jobs.lock:
@@ -917,7 +912,7 @@ class WebUIHandler(BaseHTTPRequestHandler):
             output_path, cache_control="no-cache", head_only=ctx.head_only
         )
 
-    def _get_job_latent(self, ctx: "_RequestContext") -> None:
+    def _get_job_latent(self, ctx: _RequestContext) -> None:
         job_id = urllib.parse.unquote(ctx.match.group(1))
         with self.app.jobs.lock:
             job = self.app.jobs.jobs.get(job_id)
@@ -933,7 +928,7 @@ class WebUIHandler(BaseHTTPRequestHandler):
             latent_path, cache_control="no-cache", head_only=ctx.head_only
         )
 
-    def _get_output_file(self, ctx: "_RequestContext") -> None:
+    def _get_output_file(self, ctx: _RequestContext) -> None:
         category = ctx.match.group(1)
         if category not in JOB_ORIGIN_DIRS.values():
             raise ApiError("未知的输出分类。", 404)
@@ -945,7 +940,7 @@ class WebUIHandler(BaseHTTPRequestHandler):
             head_only=ctx.head_only,
         )
 
-    def _get_upload(self, ctx: "_RequestContext") -> None:
+    def _get_upload(self, ctx: _RequestContext) -> None:
         name = Path(ctx.path[len("/api/uploads/") :]).name
         target = _uploads_dir() / name
         if not target.is_file():
@@ -961,7 +956,7 @@ class WebUIHandler(BaseHTTPRequestHandler):
             head_only=ctx.head_only,
         )
 
-    def _get_favicon(self, ctx: "_RequestContext") -> None:
+    def _get_favicon(self, ctx: _RequestContext) -> None:
         self._send_bytes(204, b"", "image/x-icon", head_only=ctx.head_only)
 
     def do_GET(self) -> None:
@@ -1043,26 +1038,26 @@ class WebUIHandler(BaseHTTPRequestHandler):
             raise ApiError("接口不存在。", 404)
 
     # --- POST route handlers ------------------------------------------------
-    def _post_upload(self, ctx: "_RequestContext") -> None:
+    def _post_upload(self, ctx: _RequestContext) -> None:
         self._send_json(201, self._upload())
 
-    def _post_serve_start(self, ctx: "_RequestContext") -> None:
+    def _post_serve_start(self, ctx: _RequestContext) -> None:
         self._drain_body()
         self._send_json(200, self.app.serve_start())
 
-    def _post_serve_stop(self, ctx: "_RequestContext") -> None:
+    def _post_serve_stop(self, ctx: _RequestContext) -> None:
         self._drain_body()
         self._send_json(200, self.app.serve_stop())
 
-    def _post_serve_free(self, ctx: "_RequestContext") -> None:
+    def _post_serve_free(self, ctx: _RequestContext) -> None:
         self._drain_body()
         self._send_json(200, self.app.serve_free())
 
-    def _post_free_vram(self, ctx: "_RequestContext") -> None:
+    def _post_free_vram(self, ctx: _RequestContext) -> None:
         self._drain_body()
         self._send_json(200, self.app.free_all_vram())
 
-    def _post_serve_proxy(self, ctx: "_RequestContext") -> None:
+    def _post_serve_proxy(self, ctx: _RequestContext) -> None:
         target = str((ctx.query.get("path") or [""])[0] or "").strip()
         if not target.startswith("/"):
             raise ApiError("缺少要转发的路径。")
@@ -1080,96 +1075,96 @@ class WebUIHandler(BaseHTTPRequestHandler):
         )
         self._send_bytes(status, payload, served_type or "application/json")
 
-    def _post_precheck(self, ctx: "_RequestContext") -> None:
+    def _post_precheck(self, ctx: _RequestContext) -> None:
         self._send_json(200, self.app.precheck_command(self._read_json()))
 
-    def _post_preview(self, ctx: "_RequestContext") -> None:
+    def _post_preview(self, ctx: _RequestContext) -> None:
         self._send_json(200, self.app.preview_command(self._read_json()))
 
-    def _post_upscale_preview(self, ctx: "_RequestContext") -> None:
+    def _post_upscale_preview(self, ctx: _RequestContext) -> None:
         payload = self._read_json()
         payload["kind"] = "upscale"
         self._send_json(200, self.app.preview_command(payload))
 
-    def _post_upscale(self, ctx: "_RequestContext") -> None:
+    def _post_upscale(self, ctx: _RequestContext) -> None:
         payload = self._read_json()
         payload["kind"] = "upscale"
         job = self.app.jobs.create_job(payload, capabilities=self.app.capabilities())
         self._send_json(202, job)
 
-    def _post_refmod_bake(self, ctx: "_RequestContext") -> None:
+    def _post_refmod_bake(self, ctx: _RequestContext) -> None:
         payload = self._read_json()
         payload["kind"] = "refmod"
         self._send_json(202, self.app.jobs.create_job(payload))
 
-    def _post_refmod_delete(self, ctx: "_RequestContext") -> None:
+    def _post_refmod_delete(self, ctx: _RequestContext) -> None:
         self._send_json(200, self.app.delete_refmod(self._read_json()))
 
-    def _post_refmod_update(self, ctx: "_RequestContext") -> None:
+    def _post_refmod_update(self, ctx: _RequestContext) -> None:
         self._send_json(200, self.app.update_refmod(self._read_json()))
 
-    def _post_jobs(self, ctx: "_RequestContext") -> None:
+    def _post_jobs(self, ctx: _RequestContext) -> None:
         self._send_json(202, self.app.create_job(self._read_json()))
 
-    def _post_latent_chain(self, ctx: "_RequestContext") -> None:
+    def _post_latent_chain(self, ctx: _RequestContext) -> None:
         self._send_json(202, self.app.create_latent_chain_job(self._read_json()))
 
-    def _post_job_adopt(self, ctx: "_RequestContext") -> None:
+    def _post_job_adopt(self, ctx: _RequestContext) -> None:
         self._drain_body()
         job_id = urllib.parse.unquote(ctx.match.group(1))
         self._send_json(201, self.app.adopt_job_output(job_id))
 
-    def _post_job_frame(self, ctx: "_RequestContext") -> None:
+    def _post_job_frame(self, ctx: _RequestContext) -> None:
         self._drain_body()
         job_id = urllib.parse.unquote(ctx.match.group(1))
         position = (ctx.query.get("position") or ["first"])[0]
         self._send_json(201, self.app.adopt_job_frame(job_id, position))
 
-    def _post_canvas_create(self, ctx: "_RequestContext") -> None:
+    def _post_canvas_create(self, ctx: _RequestContext) -> None:
         self._send_json(201, self.app.canvas.create(self._read_json()))
 
-    def _post_canvas_update(self, ctx: "_RequestContext") -> None:
+    def _post_canvas_update(self, ctx: _RequestContext) -> None:
         project_id = urllib.parse.unquote(ctx.match.group(1))
         self._send_json(200, self.app.canvas.update(project_id, self._read_json()))
 
-    def _post_drama_project_create(self, ctx: "_RequestContext") -> None:
+    def _post_drama_project_create(self, ctx: _RequestContext) -> None:
         self._send_json(201, self.app.drama.create(
             self.app.sanitize_drama_assets(self._read_json())
         ))
 
-    def _post_drama_series_create(self, ctx: "_RequestContext") -> None:
+    def _post_drama_series_create(self, ctx: _RequestContext) -> None:
         self._send_json(201, self.app.drama_series.create(
             self.app.sanitize_drama_assets(self._read_json())
         ))
 
-    def _post_drama_series_update(self, ctx: "_RequestContext") -> None:
+    def _post_drama_series_update(self, ctx: _RequestContext) -> None:
         series_id = urllib.parse.unquote(ctx.match.group(1))
         self._send_json(200, self.app.drama_series.update(
             series_id, self.app.sanitize_drama_assets(self._read_json())
         ))
 
-    def _post_drama_project_update(self, ctx: "_RequestContext") -> None:
+    def _post_drama_project_update(self, ctx: _RequestContext) -> None:
         project_id = urllib.parse.unquote(ctx.match.group(1))
         self._send_json(200, self.app.drama.update(
             project_id, self.app.sanitize_drama_assets(self._read_json())
         ))
 
-    def _post_job_cancel(self, ctx: "_RequestContext") -> None:
+    def _post_job_cancel(self, ctx: _RequestContext) -> None:
         self._drain_body()
         job_id = urllib.parse.unquote(ctx.match.group(1))
         self._send_json(200, self.app.jobs.cancel_job(job_id))
 
-    def _post_job_retry(self, ctx: "_RequestContext") -> None:
+    def _post_job_retry(self, ctx: _RequestContext) -> None:
         self._drain_body()
         job_id = urllib.parse.unquote(ctx.match.group(1))
         self._send_json(202, self.app.retry_job(job_id))
 
-    def _post_job_retry_stage2(self, ctx: "_RequestContext") -> None:
+    def _post_job_retry_stage2(self, ctx: _RequestContext) -> None:
         self._drain_body()
         job_id = urllib.parse.unquote(ctx.match.group(1))
         self._send_json(202, self.app.retry_stage2(job_id))
 
-    def _post_download_cancel(self, ctx: "_RequestContext") -> None:
+    def _post_download_cancel(self, ctx: _RequestContext) -> None:
         self._drain_body()
         download_id = urllib.parse.unquote(ctx.match.group(1))
         try:
@@ -1177,82 +1172,82 @@ class WebUIHandler(BaseHTTPRequestHandler):
         except ValueError as error:
             raise ApiError(str(error), 409) from error
 
-    def _post_model_download(self, ctx: "_RequestContext") -> None:
+    def _post_model_download(self, ctx: _RequestContext) -> None:
         self._send_json(202, self.app.start_model_download(self._read_json()))
 
-    def _get_model_requirements(self, ctx: "_RequestContext") -> None:
+    def _get_model_requirements(self, ctx: _RequestContext) -> None:
         self._send_json(200, self.app.model_requirements_info())
 
-    def _post_model_requirements_start(self, ctx: "_RequestContext") -> None:
+    def _post_model_requirements_start(self, ctx: _RequestContext) -> None:
         body = self._read_json()
         key = str(body.get("key") or "").strip()
         if not key:
             raise ApiError("缺少模型标识 key。")
         self._send_json(202, self.app.start_required_models([key]))
 
-    def _post_model_requirements_start_all(self, ctx: "_RequestContext") -> None:
+    def _post_model_requirements_start_all(self, ctx: _RequestContext) -> None:
         self._drain_body()
         self._send_json(202, self.app.start_required_models(None))
 
-    def _post_model_requirements_delete(self, ctx: "_RequestContext") -> None:
+    def _post_model_requirements_delete(self, ctx: _RequestContext) -> None:
         body = self._read_json()
         relative = str(body.get("relative") or "").strip()
         self._send_json(200, self.app.delete_extra_model(relative))
 
-    def _post_engine_upgrade(self, ctx: "_RequestContext") -> None:
+    def _post_engine_upgrade(self, ctx: _RequestContext) -> None:
         self._send_json(202, self.app.start_engine_upgrade(self._read_json()))
 
-    def _post_tela_pull_cancel(self, ctx: "_RequestContext") -> None:
+    def _post_tela_pull_cancel(self, ctx: _RequestContext) -> None:
         self._drain_body()
         self._send_json(200, self.app.cancel_tela_pull())
 
-    def _post_tela_pull(self, ctx: "_RequestContext") -> None:
+    def _post_tela_pull(self, ctx: _RequestContext) -> None:
         self._send_json(202, self.app.start_tela_pull(self._read_json()))
 
-    def _post_uploads_cleanup(self, ctx: "_RequestContext") -> None:
+    def _post_uploads_cleanup(self, ctx: _RequestContext) -> None:
         self._send_json(200, self.app.cleanup_uploads(self._read_json()))
 
-    def _post_shutdown_cancel(self, ctx: "_RequestContext") -> None:
+    def _post_shutdown_cancel(self, ctx: _RequestContext) -> None:
         self._send_json(200, self.app.cancel_shutdown())
 
-    def _post_llm_unload(self, ctx: "_RequestContext") -> None:
+    def _post_llm_unload(self, ctx: _RequestContext) -> None:
         self._drain_body()
         self._send_json(200, self.app.unload_llm_vram())
 
-    def _post_ai_config(self, ctx: "_RequestContext") -> None:
+    def _post_ai_config(self, ctx: _RequestContext) -> None:
         self._send_json(200, self.app.update_ai_config(self._read_json()))
 
-    def _post_ai_test(self, ctx: "_RequestContext") -> None:
+    def _post_ai_test(self, ctx: _RequestContext) -> None:
         self._send_json(200, self.app.test_ai_config(self._read_json()))
 
-    def _post_ai_models(self, ctx: "_RequestContext") -> None:
+    def _post_ai_models(self, ctx: _RequestContext) -> None:
         self._send_json(200, self.app.list_ai_models(self._read_json()))
 
-    def _post_ai_scan(self, ctx: "_RequestContext") -> None:
+    def _post_ai_scan(self, ctx: _RequestContext) -> None:
         self._send_json(200, self.app.scan_ai_models(self._read_json()))
 
-    def _get_prompt_skills(self, ctx: "_RequestContext") -> None:
+    def _get_prompt_skills(self, ctx: _RequestContext) -> None:
         self._send_json(200, self.app.prompt_skills())
 
-    def _get_prompt_brief_options(self, ctx: "_RequestContext") -> None:
+    def _get_prompt_brief_options(self, ctx: _RequestContext) -> None:
         self._send_json(200, self.app.brief_options())
 
-    def _post_prompt_brief_compose(self, ctx: "_RequestContext") -> None:
+    def _post_prompt_brief_compose(self, ctx: _RequestContext) -> None:
         self._send_json(200, self.app.compose_brief(self._read_json()))
 
-    def _post_prompt_skill_save(self, ctx: "_RequestContext") -> None:
+    def _post_prompt_skill_save(self, ctx: _RequestContext) -> None:
         self._send_json(200, self.app.save_prompt_skill(self._read_json()))
 
-    def _post_prompt_skill_delete(self, ctx: "_RequestContext") -> None:
+    def _post_prompt_skill_delete(self, ctx: _RequestContext) -> None:
         self._send_json(200, self.app.delete_prompt_skill(self._read_json()))
 
-    def _post_prompt_skill_reload(self, ctx: "_RequestContext") -> None:
+    def _post_prompt_skill_reload(self, ctx: _RequestContext) -> None:
         self._send_json(200, self.app.reload_prompt_skills())
 
-    def _post_prompt_skill_import(self, ctx: "_RequestContext") -> None:
+    def _post_prompt_skill_import(self, ctx: _RequestContext) -> None:
         self._send_json(200, self.app.import_prompt_skill(self._read_json()))
 
-    def _post_prompt_assistant(self, ctx: "_RequestContext") -> None:
+    def _post_prompt_assistant(self, ctx: _RequestContext) -> None:
         self._send_json(
             200,
             _run_ai_request_local(
@@ -1262,7 +1257,7 @@ class WebUIHandler(BaseHTTPRequestHandler):
             ),
         )
 
-    def _post_drama_ai_storyboard(self, ctx: "_RequestContext") -> None:
+    def _post_drama_ai_storyboard(self, ctx: _RequestContext) -> None:
         self._send_json(
             200,
             _run_ai_request_local(
@@ -1272,7 +1267,7 @@ class WebUIHandler(BaseHTTPRequestHandler):
             ),
         )
 
-    def _post_drama_ai_draft(self, ctx: "_RequestContext") -> None:
+    def _post_drama_ai_draft(self, ctx: _RequestContext) -> None:
         self._send_json(
             200,
             _run_ai_request_local(
@@ -1282,7 +1277,7 @@ class WebUIHandler(BaseHTTPRequestHandler):
             ),
         )
 
-    def _post_drama_ai_episode(self, ctx: "_RequestContext") -> None:
+    def _post_drama_ai_episode(self, ctx: _RequestContext) -> None:
         self._send_json(
             200,
             _run_ai_request_local(
@@ -1292,30 +1287,30 @@ class WebUIHandler(BaseHTTPRequestHandler):
             ),
         )
 
-    def _post_job_delete(self, ctx: "_RequestContext") -> None:
+    def _post_job_delete(self, ctx: _RequestContext) -> None:
         self._drain_body()
         job_id = urllib.parse.unquote(ctx.match.group(1))
         self._send_json(200, self.app.delete_job_with_links(job_id))
 
-    def _post_settings(self, ctx: "_RequestContext") -> None:
+    def _post_settings(self, ctx: _RequestContext) -> None:
         incoming = self._read_json()
         updated = self.app.settings.update(incoming)
         self.app.presets = parse_presets(updated)
         self.app.inspector.get(force=True)
         self._send_json(200, self.app.bootstrap())
 
-    def _post_drama_preflight(self, ctx: "_RequestContext") -> None:
+    def _post_drama_preflight(self, ctx: _RequestContext) -> None:
         incoming = self._read_json() if self._content_length() > 0 else {}
         project_id = urllib.parse.unquote(ctx.match.group(1))
         payload = incoming.get("project") if isinstance(incoming.get("project"), dict) else None
         self._send_json(200, self.app.drama_preflight(project_id, payload))
 
-    def _post_drama_assemble(self, ctx: "_RequestContext") -> None:
+    def _post_drama_assemble(self, ctx: _RequestContext) -> None:
         self._drain_body()
         project_id = urllib.parse.unquote(ctx.match.group(1))
         self._send_json(201, self.app.assemble_drama_video(project_id))
 
-    def _post_browse_paths(self, ctx: "_RequestContext") -> None:
+    def _post_browse_paths(self, ctx: _RequestContext) -> None:
         incoming = self._read_json()
         listing = browse_paths(
             str(incoming.get("path") or ""),
@@ -1337,12 +1332,12 @@ class WebUIHandler(BaseHTTPRequestHandler):
             raise ApiError(f"无法打开{label}：{error}") from error
         self._send_json(200, {"ok": True, "path": str(directory)})
 
-    def _post_open_output(self, ctx: "_RequestContext") -> None:
+    def _post_open_output(self, ctx: _RequestContext) -> None:
         self._drain_body()
         directory = Path(settings_output_root(self.app.settings.snapshot()))
         self._open_directory(directory, "输出目录")
 
-    def _post_open_spill(self, ctx: "_RequestContext") -> None:
+    def _post_open_spill(self, ctx: _RequestContext) -> None:
         self._drain_body()
         snapshot = self.app.settings.snapshot()
         directory = Path(memory_guard.resolve_spill_dir(snapshot))
@@ -1415,7 +1410,7 @@ class TelaHTTPServer(ThreadingHTTPServer):
     # and never allows two simultaneous listeners.
     allow_reuse_address = os.name != "nt"
 
-    def __init__(self, address: tuple[str, int], app: "App") -> None:
+    def __init__(self, address: tuple[str, int], app: App) -> None:
         self.app = app
         super().__init__(address, WebUIHandler)
 

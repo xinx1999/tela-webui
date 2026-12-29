@@ -13,11 +13,11 @@ from pathlib import Path
 from typing import Any
 
 from webui.base.core import (
-    ApiError,
     H3_MAX_SINGLE_PASS_FRAMES,
     H3_REF2VA_SWAP_LORA,
     SAMPLERS,
     UPSCALE_IMAGE_EXTENSIONS,
+    ApiError,
 )
 from webui.base.field_meta import BATCH_SEED_MODES
 from webui.engine.render_flags import (

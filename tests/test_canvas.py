@@ -7,7 +7,6 @@ from pathlib import Path
 from unittest.mock import patch
 
 from webui.base.core import ApiError
-from webui.workspaces.canvas import CanvasProjectStore, normalize_canvas_project
 from webui.server import (
     App,
     DramaProjectStore,
@@ -15,6 +14,7 @@ from webui.server import (
     precheck_render_payload,
     precheck_upscale_payload,
 )
+from webui.workspaces.canvas import CanvasProjectStore, normalize_canvas_project
 
 
 class CanvasProjectTests(unittest.TestCase):

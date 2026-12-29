@@ -6,7 +6,6 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-
 FLAG_RE = re.compile(r"(?<![\w-])(--[a-z0-9][a-z0-9-]*)", re.IGNORECASE)
 VERSION_RE = re.compile(
     r"(?:sfumato\s+tela|tela)\s+v?(\d+\.\d+\.\d+(?:[-+][0-9a-z.-]+)?)",

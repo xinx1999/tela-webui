@@ -10,11 +10,11 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from webui.base.core import (
-    ApiError,
     H3_BASIC_SECTIONS,
     H3_PROMPT_MAX_CHARS,
     H3_REFERENCE_SECTIONS,
     H3_RETENTION_KEYWORDS,
+    ApiError,
     json_dumps,
 )
 from webui.base.net import urlopen_direct_if_local
@@ -23,10 +23,10 @@ from webui.workspaces.prompt_skills import (
     DIALOGUE_ISSUE_KEYS,
     FRAME_ALIGNMENT_MISSING_KEYS,
     PHASE_ISSUE_KEYS,
+    REGISTRY,
     SCHEMA_ISSUE_KEYS,
     TIMELINE_ISSUE_KEYS,
     PromptContext,
-    REGISTRY,
     guard_flags,
 )
 

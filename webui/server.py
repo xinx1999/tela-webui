@@ -26,21 +26,86 @@ import webbrowser
 from pathlib import Path
 from typing import Any, Callable
 
-from webui.models.model_downloads import ModelDownloadManager
+from webui.base import instance_guard
+from webui.base.core import (
+    ALLOWED_EXTENSIONS,
+    DATA_DIR,
+    DEFAULT_HOST,
+    DEFAULT_PORT,
+    JOB_ORIGIN_DIRS,
+    JOB_ORIGIN_DRAMA,
+    JOB_ORIGIN_STUDIO,
+    JOB_ORIGINS,
+    JOBS_FILE,
+    UPLOADS_DIR,
+    ApiError,
+    all_origin_output_dirs,
+    origin_output_dir,
+    read_json,
+    settings_output_root,
+)
+from webui.base.events import EventBus
+from webui.base.field_meta import payload_meta
+from webui.base.payload_schema import normalize_payload, payload_kind
+from webui.base.settings import (
+    SettingsStore,
+    _ai_settings_from_payload,
+)
+from webui.engine import latent_chain, memory_guard, tela_pull
+from webui.engine.commands import (  # noqa: F401
+    _upscale_output_extension,
+    build_render_command,
+    build_upscale_command,  # noqa: F401 - re-exported
+    compile_render_plan,
+    compile_upscale_plan,
+    precheck_render_payload,
+    precheck_upscale_payload,
+    preview_render_command,
+)
+from webui.engine.deep_clean import deep_clean
 from webui.engine.engine_upgrade import (
     check_latest,
     compare,
     start_upgrade,
-    status as upgrade_status,
 )
-from webui.engine import tela_pull, latent_chain
+from webui.engine.engine_upgrade import status as upgrade_status
+from webui.engine.llm_vram import (
+    auto_unload_local_llms,
+    status_local_llms,
+    unload_local_llms,
+)
+from webui.engine.render_flags import (
+    diagnose_job_error,  # noqa: F401 - re-exported
+    parse_presets,
+)
+from webui.engine.serve_manager import (
+    ServeManager,
+    terminate_tela_pid,  # noqa: F401 - patched in tests / referenced by mixins
+)
 from webui.engine.tela_runtime import cleanup_stale_staging
-from webui.base.events import EventBus
-from webui.server_parts.drama_service import DramaService, _referenced_media_names
-from webui.server_parts.jobs.store import JobStoreMixin
-from webui.server_parts.jobs.planner import JobPlannerMixin
-from webui.server_parts.jobs.runner import JobRunnerMixin
+
+# Core modules used by the server; tests import shared helpers from their own modules.
+from webui.models import media as _media_module
+from webui.models import thumbnails
+from webui.models.media import (
+    _find_ffmpeg,
+    _find_ffprobe,
+    concat_video_chunks,
+    probe_media_duration,  # noqa: F401 - patched in tests / referenced by mixins
+    split_video_chunks,  # noqa: F401 - patched in tests / referenced by mixins
+)
+from webui.models.model_downloads import ModelDownloadManager
+from webui.models.models import ModelInspector, tela_environment
+from webui.models.refmods import (
+    _parse_retention,
+    _validate_refmod_name,
+    inspect_refmod,
+    refmods_directory,
+    rewrite_refmod_metadata,
+    scan_refmods,
+)
 from webui.server_parts.ai_service import AiService
+from webui.server_parts.drama_service import DramaService, _referenced_media_names
 from webui.server_parts.http import (  # noqa: F401 - re-exported for tests
     GET_PATTERNS,
     GET_ROUTES,
@@ -49,108 +114,39 @@ from webui.server_parts.http import (  # noqa: F401 - re-exported for tests
     TelaHTTPServer,
     WebUIHandler,
 )
-from webui.workspaces.ai_prompts import ai_prompt_section_names  # noqa: F401
-from webui.engine.commands import (  # noqa: F401
-    build_render_command,
-    precheck_render_payload,
-    precheck_upscale_payload,
-)
-
-
-# Core modules used by the server; tests import shared helpers from their own modules.
-from webui.models import media as _media_module
-from webui.engine.serve_manager import ServeManager
-from webui.base import instance_guard
-from webui.models import thumbnails
-from webui.base.settings import (
-    SettingsStore,
-    _ai_settings_from_payload,
-)
-from webui.models.models import tela_environment, ModelInspector
-from webui.workspaces.jobs_data import (
-    _job_origin,
-    collect_drama_job_ids,
-    _pid_alive,
-)
-from webui.models.media import (
-    _find_ffmpeg,
-    _find_ffprobe,
-    concat_video_chunks,
-)
-from webui.base.core import (
-    DATA_DIR,
-    UPLOADS_DIR,
-    JOBS_FILE,
-    DEFAULT_HOST,
-    DEFAULT_PORT,
-    ALLOWED_EXTENSIONS,
-    ApiError,
-    read_json,
-    JOB_ORIGIN_STUDIO,
-    JOB_ORIGIN_DRAMA,
-    JOB_ORIGINS,
-    JOB_ORIGIN_DIRS,
-    origin_output_dir,
-    all_origin_output_dirs,
-    settings_output_root,
-)
+from webui.server_parts.jobs.planner import JobPlannerMixin
+from webui.server_parts.jobs.runner import JobRunnerMixin
+from webui.server_parts.jobs.store import JobStoreMixin
 from webui.workspaces.ai_prompts import (
+    ai_generate_allows_segments,  # noqa: F401 - re-exported for tests
+    ai_prompt_section_names,  # noqa: F401
+    ai_prompt_validation_issues,  # noqa: F401 - re-exported for tests
+    build_ai_prompt_messages,  # noqa: F401 - re-exported for tests
     call_ai_chat,  # noqa: F401 - patched in tests / referenced by AiService
+    clean_ai_prompt,  # noqa: F401 - re-exported for tests
     fetch_ai_models,
+    normalize_explicit_ai_segments,  # noqa: F401 - re-exported for tests
+    requested_ai_segment_count,  # noqa: F401 - re-exported for tests
     scan_ai_models,
 )
-from webui.workspaces.prompt_skills import REGISTRY, USER_SKILLS_DIR
 from webui.workspaces.brief_composer import brief_options, compose_brief
-from webui.workspaces.skill_import import import_skill
-from webui.engine.llm_vram import (
-    auto_unload_local_llms,
-    status_local_llms,
-    unload_local_llms,
-)
 from webui.workspaces.canvas import CanvasProjectStore
 from webui.workspaces.drama import (
     DramaProjectStore,
     DramaSeriesStore,
+    _extract_ai_storyboard_missing_assets,  # noqa: F401 - re-exported for tests
+    _extract_json_array,  # noqa: F401 - re-exported for tests
+    _extract_json_object,  # noqa: F401 - re-exported for tests
+    _normalize_ai_drama_draft,  # noqa: F401 - re-exported for tests
+    _normalize_ai_storyboard,  # noqa: F401 - re-exported for tests
 )
-from webui.engine.render_flags import (
-    parse_presets,
+from webui.workspaces.jobs_data import (
+    _job_origin,
+    _pid_alive,
+    collect_drama_job_ids,
 )
-from webui.models.refmods import (
-    refmods_directory,
-    inspect_refmod,
-    rewrite_refmod_metadata,
-    scan_refmods,
-    _validate_refmod_name,
-    _parse_retention,
-)
-from webui.engine.commands import (
-    _upscale_output_extension,
-    compile_render_plan,
-    compile_upscale_plan,
-    preview_render_command,
-)
-from webui.base.field_meta import payload_meta
-from webui.base.payload_schema import normalize_payload, payload_kind
-from webui.engine import memory_guard
-from webui.engine.deep_clean import deep_clean
-from webui.engine.commands import build_upscale_command  # noqa: F401 - re-exported
-from webui.engine.render_flags import diagnose_job_error  # noqa: F401 - re-exported
-from webui.models.media import probe_media_duration  # noqa: F401 - patched in tests / referenced by mixins
-from webui.models.media import split_video_chunks  # noqa: F401 - patched in tests / referenced by mixins
-from webui.engine.serve_manager import terminate_tela_pid  # noqa: F401 - patched in tests / referenced by mixins
-from webui.workspaces.drama import _extract_ai_storyboard_missing_assets  # noqa: F401 - re-exported for tests
-from webui.workspaces.drama import _extract_json_array  # noqa: F401 - re-exported for tests
-from webui.workspaces.drama import _extract_json_object  # noqa: F401 - re-exported for tests
-from webui.workspaces.drama import _normalize_ai_drama_draft  # noqa: F401 - re-exported for tests
-from webui.workspaces.drama import _normalize_ai_storyboard  # noqa: F401 - re-exported for tests
-from webui.workspaces.ai_prompts import ai_generate_allows_segments  # noqa: F401 - re-exported for tests
-from webui.workspaces.ai_prompts import ai_prompt_validation_issues  # noqa: F401 - re-exported for tests
-from webui.workspaces.ai_prompts import build_ai_prompt_messages  # noqa: F401 - re-exported for tests
-from webui.workspaces.ai_prompts import clean_ai_prompt  # noqa: F401 - re-exported for tests
-from webui.workspaces.ai_prompts import normalize_explicit_ai_segments  # noqa: F401 - re-exported for tests
-from webui.workspaces.ai_prompts import requested_ai_segment_count  # noqa: F401 - re-exported for tests
-
-
+from webui.workspaces.prompt_skills import REGISTRY, USER_SKILLS_DIR
+from webui.workspaces.skill_import import import_skill
 
 
 def _is_material_file(category: str, name: str) -> bool:

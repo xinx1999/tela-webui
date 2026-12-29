@@ -1,7 +1,9 @@
 from __future__ import annotations
-import webui.server as _server
+
 import re
 from typing import Any
+
+import webui.server as _server
 from webui.base.core import ApiError
 from webui.workspaces.ai_prompts import (
     ai_generate_allows_segments,
@@ -27,9 +29,10 @@ from webui.workspaces.drama import (
     _normalize_ai_storyboard,
 )
 from webui.workspaces.prompt_skills import (
-    PromptContext,
     REGISTRY,
+    PromptContext,
 )
+
 
 class AiService:
     """AI 提示词、短剧起稿、分集扩写与 AI 拆解的后端封装。

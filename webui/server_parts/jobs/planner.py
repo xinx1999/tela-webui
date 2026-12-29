@@ -1,5 +1,5 @@
 from __future__ import annotations
-import webui.server as _server
+
 import json
 import os
 import secrets
@@ -8,11 +8,13 @@ import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+
+import webui.server as _server
 from webui.base.core import (
-    ApiError,
     JOB_ORIGIN_DRAMA,
     JOB_ORIGIN_STUDIO,
     UPSCALE_VIDEO_EXTENSIONS,
+    ApiError,
     all_origin_output_dirs,
     origin_output_dir,
     settings_output_root,
@@ -49,6 +51,7 @@ from webui.workspaces.jobs_data import (
     _normalized_origin,
     public_job,
 )
+
 
 class JobPlannerMixin:
     """任务创建、重试、阶段规划与清理。"""

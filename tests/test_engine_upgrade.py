@@ -7,11 +7,12 @@ import unittest
 import zipfile
 from pathlib import Path
 from unittest.mock import patch
+
+from webui.engine import engine_upgrade
 from webui.engine.engine_upgrade import (
     check_latest,
     select_windows_asset,
 )
-from webui.engine import engine_upgrade
 
 
 class EngineUpgradeStreamHashTests(unittest.TestCase):

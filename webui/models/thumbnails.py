@@ -28,7 +28,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from webui.base.core import ApiError, DATA_DIR
+from webui.base.core import DATA_DIR, ApiError
 
 THUMB_CACHE_DIR = DATA_DIR / "thumb_cache"
 MAX_CACHE_FILES = 1500
@@ -276,6 +276,7 @@ def _windows_shell_thumbnail(source: Path, temporary: Path, max_side: int) -> bo
         return False
     try:
         from ctypes import wintypes
+
         from PIL import Image
     except Exception:
         return False

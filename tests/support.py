@@ -5,7 +5,6 @@ import shutil
 
 from webui.models.media import _find_watermark_font
 
-
 FFMPEG = shutil.which("ffmpeg")
 WATERMARK_FONT = _find_watermark_font()
 

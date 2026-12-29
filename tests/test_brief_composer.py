@@ -10,8 +10,8 @@ import urllib.request
 from types import SimpleNamespace
 
 from webui.base.core import ApiError
-from webui.workspaces.brief_composer import brief_options, compose_brief
 from webui.workspaces.ai_prompts import ai_prompt_validation_issues
+from webui.workspaces.brief_composer import brief_options, compose_brief
 
 
 class BriefComposerTests(unittest.TestCase):
@@ -88,8 +88,9 @@ class BriefComposerTests(unittest.TestCase):
         self.assertIn(first["selections"]["visual_tier"], values)
 
     def test_composed_brief_does_not_trigger_prompt_craft_validator(self) -> None:
-        from webui.workspaces.prompt_skills import CRAFT_ISSUE_KEYS, SkillRegistry, BUILTIN_SKILLS_DIR
         from pathlib import Path
+
+        from webui.workspaces.prompt_skills import BUILTIN_SKILLS_DIR, CRAFT_ISSUE_KEYS, SkillRegistry
 
         result = compose_brief({
             "story": "雨夜街头，女孩撑伞回头",

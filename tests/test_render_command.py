@@ -5,6 +5,8 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+
+from webui.base.settings import _validate_budget
 from webui.engine.render_flags import (
     _parse_controlnet,
     estimate_render_metrics,
@@ -15,7 +17,6 @@ from webui.server import (
     build_render_command,
     diagnose_job_error,
 )
-from webui.base.settings import _validate_budget
 
 try:
     from webui.support import argument_after, arguments_after

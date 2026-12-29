@@ -5,8 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-from webui.models.models import scan_model_directory
-from webui.models.model_files import compute_model_readiness
+
 from webui.engine import tela_pull
 from webui.engine.tela_caps import (
     derive_capabilities,
@@ -15,6 +14,8 @@ from webui.engine.tela_caps import (
     supports_flag,
     version_at_least,
 )
+from webui.models.model_files import compute_model_readiness
+from webui.models.models import scan_model_directory
 
 try:
     from webui.support import MemorySettings
@@ -498,6 +499,7 @@ class TelaPullTests(unittest.TestCase):
     def test_optional_catalog_and_single_vs_all_download_scope(self) -> None:
         """可选清单单独返回并可按 key 下载；一键全部下载只下必需缺失项，不带可选扩展。"""
         import types
+
         from webui.server import App
 
         models = self.root / "models_opt"

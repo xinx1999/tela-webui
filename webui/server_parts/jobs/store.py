@@ -1,16 +1,18 @@
 from __future__ import annotations
-import webui.server as _server
+
 import re
 import time
 from pathlib import Path
 from typing import Any
+
+import webui.server as _server
 from webui.base.core import (
-    ApiError,
-    JOB_ORIGINS,
     JOB_ORIGIN_CANVAS,
     JOB_ORIGIN_DRAMA,
     JOB_ORIGIN_STUDIO,
+    JOB_ORIGINS,
     JOB_WORKFLOW_LABELS,
+    ApiError,
     strip_ansi,
     utc_now,
     write_json_atomic,
@@ -24,6 +26,7 @@ from webui.workspaces.jobs_data import (
     _job_workflow_id,
     public_job,
 )
+
 
 class JobStoreMixin:
     """任务持久化、分页查询、日志与进度更新。"""

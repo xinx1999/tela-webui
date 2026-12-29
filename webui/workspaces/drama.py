@@ -10,14 +10,15 @@ from pathlib import Path
 from typing import Any
 
 from webui.base.core import (
-    ApiError,
     DRAMA_PROJECTS_DIR,
     DRAMA_SERIES_DIR,
+    ApiError,
     read_json,
     utc_now,
     write_json_atomic,
 )
 from webui.workspaces.revision import next_record_revision, with_record_revision
+
 
 def _drama_text(value: Any, limit: int = 4000) -> str:
     text = str(value or "").replace("\r\n", "\n").replace("\r", "\n").strip()

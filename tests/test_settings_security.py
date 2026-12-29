@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
+
 from webui.server import (
     ApiError,
     JobManager,
@@ -509,6 +510,7 @@ class LanAccessGuardTests(unittest.TestCase):
     def _handler(self, *, client: str, method_path: str, extra_headers: dict[str, str] | None = None):
         from email.message import Message
         from types import SimpleNamespace
+
         from webui.server_parts.http import WebUIHandler
 
         handler = WebUIHandler.__new__(WebUIHandler)

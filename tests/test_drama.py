@@ -6,6 +6,7 @@ import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+
 from webui.base.core import ApiError
 from webui.server import (
     DramaProjectStore,
@@ -366,6 +367,7 @@ class PerShotRenderFieldTests(unittest.TestCase):
 
     def test_assemble_requires_every_shot_clip(self) -> None:
         from types import SimpleNamespace
+
         from webui.server import App
 
         with tempfile.TemporaryDirectory() as temporary:
@@ -393,6 +395,7 @@ class PerShotRenderFieldTests(unittest.TestCase):
 
     def test_assemble_concatenates_shot_clips_in_order(self) -> None:
         from types import SimpleNamespace
+
         from webui.server import App
 
         with tempfile.TemporaryDirectory() as temporary:

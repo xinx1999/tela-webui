@@ -13,7 +13,6 @@ from typing import Iterable
 
 from webui.base.core import DATA_DIR
 
-
 _PATH_FLAGS = {
     "--checkpoint",
     "--text-encoder",

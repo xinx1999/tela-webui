@@ -7,15 +7,16 @@ import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+
 from webui.server import (
-    App,
     ApiError,
+    App,
     JobManager,
     build_render_command,
     build_upscale_command,
+    precheck_render_payload,
     precheck_upscale_payload,
     preview_render_command,
-    precheck_render_payload,
 )
 
 try:

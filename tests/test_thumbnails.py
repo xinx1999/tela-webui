@@ -13,10 +13,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from webui.models import thumbnails
-from webui.base.core import ApiError
-from webui.server import TelaHTTPServer
 from tests.support import MemorySettings
+from webui.base.core import ApiError
+from webui.models import thumbnails
+from webui.server import TelaHTTPServer
 
 try:
     from PIL import Image

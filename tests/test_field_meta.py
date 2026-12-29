@@ -9,7 +9,6 @@ import urllib.request
 from pathlib import Path
 from types import SimpleNamespace
 
-from webui.engine.commands import _parse_lora_mode, expand_batch_seeds
 from webui.base.core import SAMPLERS, ApiError
 from webui.base.field_meta import (
     BATCH_COUNT_MAX,
@@ -20,6 +19,7 @@ from webui.base.field_meta import (
     LORA_MODES,
     payload_meta,
 )
+from webui.engine.commands import _parse_lora_mode, expand_batch_seeds
 from webui.engine.render_flags import (
     _parse_color_match,
     _parse_decode,
@@ -278,13 +278,14 @@ class RouteTableTests(unittest.TestCase):
                 _re.compile(pattern)
 
     def test_route_tables_cover_all_urls(self) -> None:
+        import re as _re
+
         from webui.server import (
             GET_PATTERNS,
             GET_ROUTES,
             POST_PATTERNS,
             POST_ROUTES,
         )
-        import re as _re
 
         def matches(path: str, table: dict, patterns: tuple) -> bool:
             if path in table:

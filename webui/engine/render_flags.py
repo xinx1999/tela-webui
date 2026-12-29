@@ -10,9 +10,10 @@ from pathlib import Path
 from typing import Any
 
 from webui.base.core import (
+    _EXTRA_ARG_FLAG_RE,
     APP_ROOT,
-    ApiError,
     EXTRA_ARGS_FORBIDDEN_FLAGS,
+    H3_DEFAULT_WINDOW_OVERLAP,
     H3_FPS,
     H3_IMAGE_SECONDS_PER_MP_STEP,
     H3_INT4_SPEED_FACTOR,
@@ -20,17 +21,16 @@ from webui.base.core import (
     H3_NVFP4_SPEED_FACTOR,
     H3_RECOMMENDED_WINDOW_FRAMES,
     H3_VIDEO_SECONDS_PER_FRAME_MP_STEP,
-    H3_DEFAULT_WINDOW_OVERLAP,
     LATENT_UPSCALER_DIRECTORIES,
     PREVIEW_MODES,
     PROMPT_PLACEHOLDER_RE,
-    RenderFlagSpec,
     UPSCALER_ALIASES,
     UPSCALER_DIRECTORIES,
     UPSCALER_MODIFIER_KEYS,
     VIDEO_PRESET_NVENC,
     VIDEO_PRESET_X264,
-    _EXTRA_ARG_FLAG_RE,
+    ApiError,
+    RenderFlagSpec,
     _upscaler_family,
     write_json_atomic,
 )
@@ -41,6 +41,7 @@ from webui.base.field_meta import (
     MASK_PIXEL_MIN,
 )
 from webui.engine.tela_caps import supports_flag
+
 
 def align_frames_up(value: int) -> int:
     if value <= 5:

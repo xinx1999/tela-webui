@@ -19,8 +19,9 @@ from webui.base.core import (
     strip_ansi,
     utc_now,
 )
-from webui.models.model_files import compute_model_readiness, inspect_model_entry
 from webui.engine.tela_caps import derive_capabilities, probe_tela_capabilities
+from webui.models.model_files import compute_model_readiness, inspect_model_entry
+
 
 def tela_environment(settings: dict[str, Any]) -> dict[str, str]:
     environment = os.environ.copy()

@@ -469,7 +469,6 @@ class PromptSkillsTests(unittest.TestCase):
         except ImportError:
             from support import MemorySettings
         from webui.server import App
-
         from webui.workspaces.prompt_skills import REGISTRY
 
         saved = REGISTRY.save_user_skill(

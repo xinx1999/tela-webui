@@ -6,10 +6,10 @@ from pathlib import Path
 from typing import Any
 
 from webui.base.core import (
-    ApiError,
     H3_FPS,
     H3_MAX_SINGLE_PASS_FRAMES,
     PRECHECK_CRITICAL_CAPABILITY_FIELDS,
+    ApiError,
     _upscaler_family,
     is_ideogram_checkpoint,
 )
@@ -17,6 +17,17 @@ from webui.base.field_meta import (
     BATCH_COUNT_MAX,
     BATCH_COUNT_MIN,
     BATCH_SEED_MODES,
+)
+from webui.engine.commands import (
+    CHUNK_DEFAULT_SECONDS,
+    CHUNK_DEFAULT_THRESHOLD,
+    _default_render_steps,
+    _ideogram_quant_filter,
+    _parse_chained_upscale,
+    _parse_chunk_options,
+    _preset_has_fold_lora,
+    _upscale_output_extension,
+    _upscale_source_kind,
 )
 from webui.engine.render_features import (
     _extra_lora_entries,
@@ -26,61 +37,40 @@ from webui.engine.render_features import (
     _resolve_dual_pass,
 )
 from webui.engine.render_flags import (
-    build_latent_upscaler_spec,
-    _latent_upscaler_split,
     _is_character_swap_checkpoint,
+    _latent_upscaler_split,
     _normalize_upscaler_spec,
     _parse_audio_file,
     _parse_color_match,
+    _parse_decode,
+    _parse_float_in_range,
     _parse_knots,
     _parse_pins,
     _parse_preview_mode,
-    engine_preset_family,
-    _parse_shift,
-    _parse_step_number,
-    _parse_float_in_range,
-    _parse_decode,
-    _parse_save_dtype,
     _parse_reuse_schedule,
+    _parse_save_dtype,
+    _parse_shift,
     _parse_spark_min_rows,
     _parse_spark_tau,
     _parse_spark_topk,
     _parse_spark_warmup,
-    build_controlnet_spec,
-    build_mask_spec,
+    _parse_step_number,
     _parse_video_preset,
     _parse_watermark_options,
+    _payload_bool,
     _split_model_spec,
     _structured_upscaler_modifiers,
-    _payload_bool,
     _validate_latent_upscaler,
+    build_controlnet_spec,
+    build_latent_upscaler_spec,
+    build_mask_spec,
     compute_window_for_beats,
     count_h3_windows,
     count_prompt_window_beats,
+    engine_preset_family,
     recommend_long_video_beats,
 )
 from webui.engine.tela_caps import supports_flag
-
-
-
-
-
-
-
-
-
-
-from webui.engine.commands import (
-    CHUNK_DEFAULT_SECONDS,
-    CHUNK_DEFAULT_THRESHOLD,
-    _parse_chained_upscale,
-    _parse_chunk_options,
-    _upscale_output_extension,
-    _upscale_source_kind,
-    _default_render_steps,
-    _ideogram_quant_filter,
-    _preset_has_fold_lora,
-)
 
 
 def _precheck_float(value: Any, default: float | None = None) -> float | None:

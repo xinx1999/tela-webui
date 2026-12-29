@@ -7,12 +7,8 @@ import re
 from pathlib import Path
 from typing import Any
 
-from webui.models.model_files import checkpoint_mode_check
-from webui.engine import memory_guard
-from webui.engine import vram_guard
 from webui.base.core import (
     ALLOWED_EXTENSIONS,
-    ApiError,
     CHARACTER_SWAP_RECOMMENDED_MEGAPIXELS,
     H3_FPS,
     H3_IMAGE_DEFAULT_STEPS,
@@ -22,41 +18,42 @@ from webui.base.core import (
     H3_REF2VA_SWAP_LORA,
     IDEOGRAM_DEFAULT_SAMPLER,
     IDEOGRAM_DEFAULT_STEPS,
+    JOB_ORIGIN_STUDIO,
     RENDER_FLAG_SPECS,
     RENDER_REPEATED_FLAG_SPECS,
     RENDER_TAIL_FLAG_SPECS,
     SAMPLERS,
     UPSCALE_IMAGE_EXTENSIONS,
     UPSCALE_VIDEO_EXTENSIONS,
+    ApiError,
     _upscaler_family,
     is_ideogram_checkpoint,
-    JOB_ORIGIN_STUDIO,
     origin_output_dir,
     settings_output_root,
 )
-from webui.engine.render_features import (
+from webui.base.field_meta import BATCH_SEED_MODES  # noqa: F401
+from webui.base.payload_schema import normalize_payload
+from webui.engine import memory_guard, vram_guard
+from webui.engine.render_features import (  # noqa: F401
     DUAL_PASS_LATENT_SUFFIX,
     _color_match_source,
     _is_prequantized_checkpoint,
     _maybe_augment_prompt,
+    _parse_lora_mode,
     _precheck_conflict,
     _resolve_dual_pass,
     _resolve_dual_pass_loras,
     _resolve_render_loras,
     _resolve_repro_flags,
+    expand_batch_seeds,
 )
-from webui.base.payload_schema import normalize_payload
-from webui.base.field_meta import BATCH_SEED_MODES  # noqa: F401
-from webui.engine.render_features import _parse_lora_mode, expand_batch_seeds  # noqa: F401
 from webui.engine.render_flags import (
     _align_h3_dit_quant,
     _align_h3_text_quant,
     _append_supported_flag,
     _apply_flag_specs,
     _audit_extra_args,
-    command_display,
     _find_codecopsd_lora,
-    build_latent_upscaler_spec,
     _is_character_swap_checkpoint,
     _is_h3_ref2va_swap_checkpoint,
     _normalize_choice,
@@ -66,6 +63,7 @@ from webui.engine.render_flags import (
     _parse_audio_file,
     _parse_color_match,
     _parse_crf,
+    _parse_cuda_graph,
     _parse_denoise,
     _parse_extend_clip,
     _parse_extra_args,
@@ -75,7 +73,6 @@ from webui.engine.render_flags import (
     _parse_knots,
     _parse_metadata,
     _parse_nonnegative_int,
-    _parse_cuda_graph,
     _parse_onoff,
     _parse_pins,
     _parse_pix_fmt,
@@ -87,49 +84,44 @@ from webui.engine.render_flags import (
     _parse_ref_tokens,
     _parse_repeatable,
     _parse_required_path,
-    engine_preset_family,
     _parse_shift,
     _parse_slg,
-    _parse_spectral,
-    _parse_step_cache,
     _parse_spark_min_rows,
     _parse_spark_tau,
     _parse_spark_topk,
     _parse_spark_warmup,
-    build_controlnet_spec,
-    build_mask_spec,
+    _parse_spectral,
+    _parse_step_cache,
     _parse_vae_path,
     _parse_video_codec,
     _parse_video_preset,
     _parse_watermark_options,
-    _resolve_file_payload,
-    _split_model_spec,
-    _structured_upscaler_modifiers,
     _parse_window_blend,
     _parse_window_number,
     _parse_window_rope,
     _payload_bool,
+    _resolve_file_payload,
+    _split_model_spec,
+    _structured_upscaler_modifiers,
     _validate_latent_upscaler,
     _write_storyboard_file,
     align_frames_up,
+    build_controlnet_spec,
     build_extend_spec,
+    build_latent_upscaler_spec,
+    build_mask_spec,
+    command_display,
     compute_window_for_beats,
     count_h3_windows,
     count_prompt_window_beats,
+    engine_preset_family,
     estimate_render_metrics,
     parse_presets,
     recommend_long_video_beats,
     strip_prompt_placeholder_labels,
 )
 from webui.engine.tela_caps import supports_flag
-
-
-
-
-
-
-
-
+from webui.models.model_files import checkpoint_mode_check
 
 
 def _upscale_source_kind(path: Path) -> str:

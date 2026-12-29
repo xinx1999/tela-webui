@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from tests.support import argument_after
 from webui.engine import tela_runtime
 from webui.engine.commands import (
     _metadata_estimate_chars,
@@ -15,7 +16,6 @@ from webui.engine.commands import (
     build_render_command,
 )
 from webui.engine.render_flags import diagnose_job_error
-from tests.support import argument_after
 
 
 class PreparedCommandTests(unittest.TestCase):

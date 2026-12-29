@@ -10,8 +10,8 @@ from pathlib import Path
 from typing import Any
 
 from webui.base.core import (
-    ApiError,
     CANVAS_PROJECTS_DIR,
+    ApiError,
     read_json,
     utc_now,
     write_json_atomic,

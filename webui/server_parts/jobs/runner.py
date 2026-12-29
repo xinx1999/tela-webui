@@ -1,5 +1,5 @@
 from __future__ import annotations
-import webui.server as _server
+
 import math
 import os
 import queue
@@ -11,6 +11,8 @@ import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+
+import webui.server as _server
 from webui.base.core import (
     APP_ROOT,
     ApiError,
@@ -37,6 +39,7 @@ from webui.workspaces.jobs_data import (
     _query_gpu_memory_used_mb,
     public_job,
 )
+
 
 class JobRunnerMixin:
     """worker 执行循环、取消/删除、宿主内存守护与关停。"""

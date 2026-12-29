@@ -9,7 +9,8 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from webui.base.core import ApiError, WATERMARK_FONT_CANDIDATES
+from webui.base.core import WATERMARK_FONT_CANDIDATES, ApiError
+
 
 def _find_ffmpeg(settings: dict[str, Any]) -> str:
     configured = shutil.which("ffmpeg")

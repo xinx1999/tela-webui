@@ -5,7 +5,6 @@ import struct
 from pathlib import Path
 from typing import Any
 
-
 MAX_HEADER_BYTES = 100 * 1024 * 1024
 
 ROLE_LABELS = {

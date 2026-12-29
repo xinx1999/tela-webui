@@ -16,12 +16,12 @@ from pathlib import Path
 from typing import Any
 
 from webui.base.core import (
-    ApiError,
     AI_WORKFLOW_LABELS,
     DATA_DIR,
     H3_BASIC_SECTIONS,
     H3_REFERENCE_SECTIONS,
     WEBUI_DIR,
+    ApiError,
 )
 
 BUILTIN_SKILLS_DIR = WEBUI_DIR / "skills" / "builtin"
@@ -260,8 +260,9 @@ class PromptContext:
     flags: dict[str, bool] = field(default_factory=dict)
 
     @classmethod
-    def from_payload(cls, payload: dict[str, Any]) -> "PromptContext":
+    def from_payload(cls, payload: dict[str, Any]) -> PromptContext:
         # Local imports keep the dependency graph acyclic (ai_prompts imports this module).
+        from webui.base.core import H3_PROMPT_MAX_CHARS
         from webui.workspaces.ai_prompts import (
             _ai_frame_alignment_instruction,
             ai_prompt_schema,
@@ -269,7 +270,6 @@ class PromptContext:
             ai_prompt_segment_count,
             requested_ai_segment_count,
         )
-        from webui.base.core import H3_PROMPT_MAX_CHARS
 
         mode = str(payload.get("mode") or "optimize").strip().lower()
         if mode not in {"optimize", "generate", "storyboard-split"}:
@@ -487,7 +487,7 @@ class PromptContext:
         )
 
     @classmethod
-    def _from_storyboard_split(cls, payload: dict[str, Any]) -> "PromptContext":
+    def _from_storyboard_split(cls, payload: dict[str, Any]) -> PromptContext:
         """Normalize the drama script-splitting request into a skill context."""
         script = str(payload.get("script") or "").strip()
         if not script:

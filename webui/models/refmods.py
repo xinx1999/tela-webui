@@ -12,12 +12,13 @@ from pathlib import Path
 from typing import Any
 
 from webui.base.core import (
-    ApiError,
     REFMOD_NAME_RE,
     REFMOD_RETENTION_PRESETS,
     UPSCALE_IMAGE_EXTENSIONS,
+    ApiError,
 )
 from webui.engine.render_flags import _resolve_file_payload
+
 
 def refmods_directory(models_dir: Path) -> Path:
     return models_dir / "refmods"

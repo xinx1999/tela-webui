@@ -6,30 +6,20 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-from webui.workspaces.ai_prompts import (
-    _ai_models_endpoint,
-    _extract_ai_models,
-    ai_output_language_ok,
-    ai_prompt_invalid_retention_words,
-    ai_prompt_schema,
-    ai_prompt_segment_count,
-    has_bare_ai_prompt_separator,
-    parse_ai_prompt_sections,
-    split_ai_prompt_beats,
-)
+
 from webui.base.core import (
     H3_BASIC_SECTIONS,
     H3_PROMPT_MAX_CHARS,
     H3_REFERENCE_SECTIONS,
 )
-from webui.models.media import build_watermark_filter
 from webui.engine.render_flags import (
     _parse_watermark_options,
     strip_prompt_placeholder_labels,
 )
+from webui.models.media import build_watermark_filter
 from webui.server import (
-    App,
     ApiError,
+    App,
     SettingsStore,
     _ai_settings_from_payload,
     ai_generate_allows_segments,
@@ -42,11 +32,22 @@ from webui.server import (
     parse_presets,
     requested_ai_segment_count,
 )
+from webui.workspaces.ai_prompts import (
+    _ai_models_endpoint,
+    _extract_ai_models,
+    ai_output_language_ok,
+    ai_prompt_invalid_retention_words,
+    ai_prompt_schema,
+    ai_prompt_segment_count,
+    has_bare_ai_prompt_separator,
+    parse_ai_prompt_sections,
+    split_ai_prompt_beats,
+)
 
 try:
-    from webui.support import FFMPEG, MemorySettings, WATERMARK_FONT
+    from webui.support import FFMPEG, WATERMARK_FONT, MemorySettings
 except ImportError:
-    from support import FFMPEG, MemorySettings, WATERMARK_FONT
+    from support import FFMPEG, WATERMARK_FONT, MemorySettings
 
 
 class AIPromptTests(unittest.TestCase):
