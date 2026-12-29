@@ -8,6 +8,11 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     __package__ = "webui"
 
+if __name__ == "__main__":
+    # 直接执行 `python webui/server.py` 时，让 server_parts/* 的
+    # `import webui.server as _server` 复用 __main__，避免二次加载导致循环导入。
+    sys.modules.setdefault("webui.server", sys.modules["__main__"])
+
 import argparse
 import gc
 import os
