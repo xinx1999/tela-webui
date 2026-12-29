@@ -36,7 +36,7 @@ from webui.models.model_files import (
 class _CommandCase(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
-        self.root = Path(self.temporary.name)
+        self.root = Path(self.temporary.name).resolve()
         self.executable = self.root / "tela.exe"
         self.executable.write_bytes(b"fake")
         self.models = self.root / "models"

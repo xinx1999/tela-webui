@@ -57,4 +57,6 @@ jobs:
         run: npm run build
       - name: Static bundle must match sources
         working-directory: .
-        run: git diff --exit-code -- webui/static
+        # .gz 是预压缩副本：gzip 头 OS 字段已固定，但不同平台的 zlib 压缩流仍可能有字节差异，
+        # 因此只校验 .js/.css/.html 等源产物与源码一致。
+        run: git diff --exit-code -- webui/static ':(exclude)webui/static/*.gz'

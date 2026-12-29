@@ -273,7 +273,7 @@ def _download(url: str, destination: Path, total: int) -> None:
 
 
 def _install(archive: Path, install_dir: Path, tela_path: Path) -> str:
-    staging = archive.parent / "unpacked"
+    staging = (archive.parent / "unpacked").resolve()
     staging.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(archive) as bundle:
         if bundle.testzip() is not None:
