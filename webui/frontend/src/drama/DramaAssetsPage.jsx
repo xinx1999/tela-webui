@@ -33,7 +33,7 @@ export function DramaAssetsPage({
           <p>角色与场景在整个短剧系列内共享，修改一次后各分集自动沿用。</p>
         </div>
         <div className="drama-list-actions">
-          <button type="button" className="button secondary-button" onClick={onBack}>返回分集</button>
+          <button type="button" className="button secondary-button" onClick={onBack}>返回本集</button>
         </div>
       </header>
     <section>
