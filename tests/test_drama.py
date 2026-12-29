@@ -399,7 +399,7 @@ class PerShotRenderFieldTests(unittest.TestCase):
         from webui.server import App
 
         with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
+            root = Path(temporary).resolve()
             drama_out = root / "output" / "drama"
             drama_out.mkdir(parents=True)
             clips = []
