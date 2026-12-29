@@ -4,10 +4,10 @@ import { DramaShotsTab } from "./DramaShotsTab.jsx";
 import { DramaOverviewSettings } from "./DramaOverviewSettings.jsx";
 import { Pagination } from "../ui/Pagination.jsx";
 import { Select } from "../ui/Select.jsx";
-import { DRAMA_TABS, createCharacter, createExtension, createScene, dramaChainedUpscale, dramaJobLabel, dramaRerunImpact, dramaStoryboardBusy, dramaUpscaleLabel, isDramaVideoModel } from "./dramaHelpers.js";
-import { AssetCard, DramaHeadMoreMenu, DramaTimeline, ExtensionCard, PreflightPanel, ScriptPanel, assetProgressKey, effectiveRenderStatus, effectiveShotStatus, episodeNumber, parseDramaTitle } from "./dramaParts.jsx";
+import { DRAMA_TABS, createExtension, dramaChainedUpscale, dramaJobLabel, dramaRerunImpact, dramaStoryboardBusy, dramaUpscaleLabel, isDramaVideoModel } from "./dramaHelpers.js";
+import { DramaHeadMoreMenu, DramaTimeline, ExtensionCard, PreflightPanel, ScriptPanel, effectiveRenderStatus, effectiveShotStatus, episodeNumber, parseDramaTitle } from "./dramaParts.jsx";
 
-export function DramaDetailPage({ activeSeries, activeTab, addShot, aiEpisodeExpanding, aiEpisodePreview, aiExpandEpisode, aiSplitPreview, aiSplitScript, aiSplitting, applyAiSplit, applyBatchShotCharacters, applyBatchShotChain, applyBatchShotKeyframeFirst, applyBatchShotReview, applyBatchShotScene, applyBatchShotSeconds, applyVideoPreset, assetProgress, backToEpisodes, batchShotCharacterIds, setBatchShotCharacterIds, batchShotCharacterMode, setBatchShotCharacterMode, batchShotChain, setBatchShotChain, batchShotKeyframeFirst, setBatchShotKeyframeFirst, batchShotSceneId, setBatchShotSceneId, batchShotSeconds, busy, canExpandEpisode, cancelAiEpisode, cancelAiSplit, changePrecision, characterPager, clearRenderOutput, clearShotOutput, continueExtension, createMissingAiAssets, deleteAsset, deleteProject, deleteShot, dirty, extensionPager, generateAssetImage, jumpToShot, jumpToShotIndex, keyframing, modelLabel, models, moveShot, onOpenJob, optimizeShotPrompt, openNewEpisodeDialog, preflight, previewKeyframes, project, projectRef, projects, readiness, redrawAllShots, rerunNeedsFixShots, refmods, renderCheck, renderShot, replaceWithAiSplit, requestApplyAiEpisode, requestBatchDeleteShots, runBusy, runPreflight, saveError, saveProjectNow, saving, scenePager, selectedShotIds, seriesSyncError, setActiveTab, setAssetLibraryTarget, setAssetPreview, setBatchShotSeconds, setCurrentProject, setSelectedShotIds, setSettingsOpen, setShotFilter, setShotJumpValue, setShotSelectMode, settingsOpen, shotEntries, shotFilter, shotJumpValue, shotFilterCounts, shotPager, shotSelectMode, shotStats, splitCount, splitScript, submitExtension, onUpdateAiPreviewShot, submitStoryboard, switchProject, toggleSelectCurrentPage, toggleSelectShot, totalFrames, updateAsset, updateExtension, updateScript, updateShot, updateSplitCount, updateStateCarry, uploadAssetImage, uploadExtensionSource }) {
+export function DramaDetailPage({ activeSeries, activeTab, onOpenAssets, addShot, aiEpisodeExpanding, aiEpisodePreview, aiExpandEpisode, aiSplitPreview, aiSplitScript, aiSplitting, applyAiSplit, applyBatchShotCharacters, applyBatchShotChain, applyBatchShotKeyframeFirst, applyBatchShotReview, applyBatchShotScene, applyBatchShotSeconds, applyVideoPreset, assetProgress, backToEpisodes, batchShotCharacterIds, setBatchShotCharacterIds, batchShotCharacterMode, setBatchShotCharacterMode, batchShotChain, setBatchShotChain, batchShotKeyframeFirst, setBatchShotKeyframeFirst, batchShotSceneId, setBatchShotSceneId, batchShotSeconds, busy, canExpandEpisode, cancelAiEpisode, cancelAiSplit, changePrecision, characterPager, clearRenderOutput, clearShotOutput, continueExtension, createMissingAiAssets, deleteAsset, deleteProject, deleteShot, dirty, extensionPager, generateAssetImage, jumpToShot, jumpToShotIndex, keyframing, modelLabel, models, moveShot, onOpenJob, optimizeShotPrompt, openNewEpisodeDialog, preflight, previewKeyframes, project, projectRef, projects, readiness, redrawAllShots, rerunNeedsFixShots, refmods, renderCheck, renderShot, replaceWithAiSplit, requestApplyAiEpisode, requestBatchDeleteShots, runBusy, runPreflight, saveError, saveProjectNow, saving, scenePager, selectedShotIds, seriesSyncError, setActiveTab, setAssetLibraryTarget, setAssetPreview, setBatchShotSeconds, setCurrentProject, setSelectedShotIds, setSettingsOpen, setShotFilter, setShotJumpValue, setShotSelectMode, settingsOpen, shotEntries, shotFilter, shotJumpValue, shotFilterCounts, shotPager, shotSelectMode, shotStats, splitCount, splitScript, submitExtension, onUpdateAiPreviewShot, submitStoryboard, switchProject, toggleSelectCurrentPage, toggleSelectShot, totalFrames, updateAsset, updateExtension, updateScript, updateShot, updateSplitCount, updateStateCarry, uploadAssetImage, uploadExtensionSource }) {
   const { t } = useI18n();
   const chainedUpscale = dramaChainedUpscale(project);
   const upscaleLabel = dramaUpscaleLabel(project);
@@ -151,9 +151,13 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiEpisodeExp
             onClick={() => setActiveTab(id)}
           >
             {label}
-            <span>{id === "script" ? (project.script ? project.script.length : 0) : id === "characters" ? project.characters.length : id === "scenes" ? project.scenes.length : id === "shots" ? project.shots.length : id === "timeline" ? project.shots.length : project.extensions.length}</span>
+            <span>{id === "script" ? (project.script ? project.script.length : 0) : id === "shots" || id === "timeline" ? project.shots.length : project.extensions.length}</span>
           </button>
         ))}
+        <button type="button" className="drama-tab-assets" onClick={onOpenAssets}>
+          系列资产
+          <span>{project.characters.length + project.scenes.length}</span>
+        </button>
       </nav>
 
       <main className="drama-workspace">
@@ -189,128 +193,6 @@ export function DramaDetailPage({ activeSeries, activeTab, addShot, aiEpisodeExp
             onCreateMissingAssets={createMissingAiAssets}
             onUpdateAiPreviewShot={onUpdateAiPreviewShot}
           />
-        ) : null}
-
-        {activeTab === "characters" ? (
-          <section>
-            <header className="drama-section-head">
-              <div>
-                <span className="eyebrow">CAST</span>
-                <h2>角色库</h2>
-                <p>每个角色只维护一次外观与 RefMod，分镜里勾选即可复用，并自动作为该镜的人物参考。</p>
-              </div>
-              <button
-                type="button"
-                className="button model-path-button"
-                onClick={() => {
-                  const next = createCharacter(`角色 ${project.characters.length + 1}`);
-                  setCurrentProject({ ...project, characters: [...project.characters, next] });
-                  characterPager.setPage(Math.max(1, Math.ceil((project.characters.length + 1) / characterPager.pageSize)));
-                }}
-              >
-                ＋ 添加角色
-              </button>
-            </header>
-            {project.characters.length ? (
-              <>
-                <div className="drama-asset-grid">
-                  {characterPager.pageItems.map((character) => (
-                    <AssetCard
-                      key={character.id}
-                      kind="character"
-                      asset={character}
-                      refmods={refmods}
-                      busy={Boolean(busy[`asset-upload-${character.id}`] || busy[`asset-generate-${character.id}`])}
-                      progress={assetProgress[assetProgressKey(project.id, character.id)]}
-                      onChange={(patch) => updateAsset("character", character.id, patch)}
-                      onDelete={() => deleteAsset("character", character.id)}
-                      onUpload={(file) => uploadAssetImage("character", character.id, file)}
-                      onGenerate={() => generateAssetImage("character", character.id)}
-                      onPreview={setAssetPreview}
-                      onSelectLibrary={() => setAssetLibraryTarget({ kind: "character", id: character.id })}
-                    />
-                  ))}
-                </div>
-                {characterPager.total > characterPager.pageSize ? (
-                  <Pagination
-                    className="drama-pager"
-                    page={characterPager.page}
-                    pageSize={characterPager.pageSize}
-                    total={characterPager.total}
-                    unit="个角色"
-                    onPageChange={characterPager.setPage}
-                    onPageSizeChange={characterPager.setPageSize}
-                  />
-                ) : null}
-              </>
-            ) : (
-              <div className="drama-empty-state">
-                <strong>还没有角色</strong>
-                <span>先添加主角和配角，后续每个分镜都能沿用同一套人物参考。</span>
-              </div>
-            )}
-          </section>
-        ) : null}
-
-        {activeTab === "scenes" ? (
-          <section>
-            <header className="drama-section-head">
-              <div>
-                <span className="eyebrow">LOCATIONS</span>
-                <h2>场景库</h2>
-                <p>一个项目可反复使用同一场景图，保持空间布局、时间、天气和光线方向一致。</p>
-              </div>
-              <button
-                type="button"
-                className="button model-path-button"
-                onClick={() => {
-                  const next = createScene(`场景 ${project.scenes.length + 1}`);
-                  setCurrentProject({ ...project, scenes: [...project.scenes, next] });
-                  scenePager.setPage(Math.max(1, Math.ceil((project.scenes.length + 1) / scenePager.pageSize)));
-                }}
-              >
-                ＋ 添加场景
-              </button>
-            </header>
-            {project.scenes.length ? (
-              <>
-                <div className="drama-asset-grid">
-                  {scenePager.pageItems.map((scene) => (
-                    <AssetCard
-                      key={scene.id}
-                      kind="scene"
-                      asset={scene}
-                      refmods={refmods}
-                      busy={Boolean(busy[`asset-upload-${scene.id}`] || busy[`asset-generate-${scene.id}`])}
-                      progress={assetProgress[assetProgressKey(project.id, scene.id)]}
-                      onChange={(patch) => updateAsset("scene", scene.id, patch)}
-                      onDelete={() => deleteAsset("scene", scene.id)}
-                      onUpload={(file) => uploadAssetImage("scene", scene.id, file)}
-                      onGenerate={() => generateAssetImage("scene", scene.id)}
-                      onPreview={setAssetPreview}
-                      onSelectLibrary={() => setAssetLibraryTarget({ kind: "scene", id: scene.id })}
-                    />
-                  ))}
-                </div>
-                {scenePager.total > scenePager.pageSize ? (
-                  <Pagination
-                    className="drama-pager"
-                    page={scenePager.page}
-                    pageSize={scenePager.pageSize}
-                    total={scenePager.total}
-                    unit="个场景"
-                    onPageChange={scenePager.setPage}
-                    onPageSizeChange={scenePager.setPageSize}
-                  />
-                ) : null}
-              </>
-            ) : (
-              <div className="drama-empty-state">
-                <strong>还没有场景</strong>
-                <span>先建立主场景和常用空间，续写与新镜头都能继续沿用相同视觉。</span>
-              </div>
-            )}
-          </section>
         ) : null}
 
         {activeTab === "shots" ? (

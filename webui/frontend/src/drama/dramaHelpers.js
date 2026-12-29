@@ -8,8 +8,6 @@ import { DEFAULT_CHAINED_UPSCALE } from "../creator/UpscalePanel.jsx";
 
 export const DRAMA_TABS = [
   ["script", "剧本"],
-  ["characters", "角色"],
-  ["scenes", "场景"],
   ["shots", "分镜"],
   ["timeline", "时间线"],
   ["extensions", "续写"],

@@ -6,6 +6,7 @@ import {
 import { ConfirmDialog } from "../ui/ConfirmDialog.jsx";
 import { requestPromptAssistant } from "../shared/promptAssistantClient.js";
 import { DramaDetailPage } from "./DramaDetailPage.jsx";
+import { DramaAssetsPage } from "./DramaAssetsPage.jsx";
 import { useDramaWatchers } from "./useDramaWatchers.js";
 import { useDramaAiAssist } from "./useDramaAiAssist.js";
 import { useDramaRenderQueue } from "./useDramaRenderQueue.js";
@@ -654,12 +655,15 @@ export function DramaStudio({
   // 角色与场景属于系列共享资产，切到对应页签时拉取最新数据；本地未保存内容先落盘，拉取期间有新输入则不覆盖。
   const handleTabChange = useCallback((nextTab) => {
     setActiveTab(nextTab);
-    if (nextTab !== "characters" && nextTab !== "scenes") return;
+  }, []);
+
+  const openAssets = useCallback(() => {
     const current = projectRef.current;
     if (!current?.id) return;
     const projectId = current.id;
     const seq = tabSyncSeqRef.current + 1;
     tabSyncSeqRef.current = seq;
+    setView("assets");
     (async () => {
       try {
         if (dirtyRef.current) {
@@ -689,26 +693,36 @@ export function DramaStudio({
           || projectRef.current?.id !== projectId
           || revisionRef.current !== revisionAtFetch
         ) return;
-        const field = nextTab === "characters" ? "characters" : "scenes";
-        if (!Array.isArray(source[field])) return;
-        const localField = Array.isArray(projectRef.current?.[field]) ? projectRef.current[field] : [];
-        const mergedField = mergeSharedAssets(localField, source[field]);
-        const healedSeries = mergedField.some((item, index) => item !== source[field][index]);
+        const localCharacters = Array.isArray(projectRef.current?.characters) ? projectRef.current.characters : [];
+        const localScenes = Array.isArray(projectRef.current?.scenes) ? projectRef.current.scenes : [];
+        const mergedCharacters = Array.isArray(source.characters)
+          ? mergeSharedAssets(localCharacters, source.characters)
+          : localCharacters;
+        const mergedScenes = Array.isArray(source.scenes)
+          ? mergeSharedAssets(localScenes, source.scenes)
+          : localScenes;
+        const healed = (
+          (Array.isArray(source.characters)
+            && mergedCharacters.some((item, index) => item !== source.characters[index]))
+          || (Array.isArray(source.scenes)
+            && mergedScenes.some((item, index) => item !== source.scenes[index]))
+        );
         setCurrentProject(
-          { ...projectRef.current, [field]: mergedField },
+          { ...projectRef.current, characters: mergedCharacters, scenes: mergedScenes },
           { markDirty: false }
         );
         const baseSnapshot = savedProjectSnapshotsRef.current.get(projectId);
         if (baseSnapshot) {
           savedProjectSnapshotsRef.current.set(projectId, {
             ...baseSnapshot,
-            [field]: mergedField,
+            characters: mergedCharacters,
+            scenes: mergedScenes,
           });
         }
-        if (healedSeries && projectRef.current?.series_id) {
+        if (healed && projectRef.current?.series_id) {
           // 任务完成时系列同步失败的旧数据：用分集里已就绪的参考图修复系列库。
           await syncSeriesFromProject(
-            { ...projectRef.current, [field]: mergedField },
+            { ...projectRef.current, characters: mergedCharacters, scenes: mergedScenes },
             { quiet: true },
           );
         }
@@ -1431,9 +1445,28 @@ export function DramaStudio({
 
   return (
     <div className="drama-page" ref={pageRef} onScroll={handlePageScroll}>
+      {view === "assets" ? (
+        <DramaAssetsPage
+          project={project}
+          setCurrentProject={setCurrentProject}
+          characterPager={characterPager}
+          scenePager={scenePager}
+          refmods={refmods}
+          busy={busy}
+          assetProgress={assetProgress}
+          updateAsset={updateAsset}
+          deleteAsset={deleteAsset}
+          uploadAssetImage={uploadAssetImage}
+          generateAssetImage={generateAssetImage}
+          setAssetPreview={setAssetPreview}
+          setAssetLibraryTarget={setAssetLibraryTarget}
+          onBack={() => setView("detail")}
+        />
+      ) : (
       <DramaDetailPage
-        {...{ activeSeries, activeTab, addShot, aiEpisodeExpanding, aiEpisodePreview, aiExpandEpisode, aiSplitPreview, aiSplitScript, aiSplitting, applyAiEpisode, applyAiSplit, applyBatchShotCharacters, applyBatchShotKeyframeFirst, applyBatchShotChain, applyBatchShotReview, applyBatchShotScene, applyBatchShotSeconds, applyVideoPreset, assetProgress, backToEpisodes, batchShotCharacterIds, batchShotCharacterMode, batchShotChain, batchShotKeyframeFirst, batchShotSceneId, batchShotSeconds, busy, canExpandEpisode, cancelAiEpisode, cancelAiSplit, changePrecision, characterPager, clearRenderOutput, clearShotOutput, continueExtension, createMissingAiAssets, deleteAsset, deleteProject, deleteShot, dirty, extensionPager, generateAssetImage, jumpToShot, jumpToShotIndex, keyframing, modelLabel, models, moveShot, onOpenJob, onUpdateAiPreviewShot: updateAiPreviewShot, openNewEpisodeDialog, preflight, previewKeyframes, project, projectRef, projects, readiness, redrawAllShots, rerunNeedsFixShots, refmods, renderCheck, renderShot, replaceWithAiSplit, requestApplyAiEpisode, requestBatchDeleteShots, runBusy, runPreflight, saveError, saveProjectNow, saving, scenePager, selectedShotIds, seriesSyncError, setActiveTab: handleTabChange, setAssetLibraryTarget, setAssetPreview, setBatchShotCharacterIds, setBatchShotCharacterMode, setBatchShotChain, setBatchShotKeyframeFirst, setBatchShotSceneId, setBatchShotSeconds, setCurrentProject, setSelectedShotIds, setSettingsOpen, setShotFilter, setShotJumpValue, setShotSelectMode, settingsOpen, shotEntries, shotFilter, shotJumpValue, shotPager, shotSelectMode, shotFilterCounts, shotStats, splitCount, splitScript, submitExtension, submitStoryboard, switchProject, toggleSelectCurrentPage, toggleSelectShot, totalFrames, optimizeShotPrompt, updateAsset, updateExtension, updateScript, updateShot, updateSplitCount, updateStateCarry, uploadAssetImage, uploadExtensionSource }}
+        {...{ activeSeries, activeTab, onOpenAssets: openAssets, addShot, aiEpisodeExpanding, aiEpisodePreview, aiExpandEpisode, aiSplitPreview, aiSplitScript, aiSplitting, applyAiEpisode, applyAiSplit, applyBatchShotCharacters, applyBatchShotKeyframeFirst, applyBatchShotChain, applyBatchShotReview, applyBatchShotScene, applyBatchShotSeconds, applyVideoPreset, assetProgress, backToEpisodes, batchShotCharacterIds, batchShotCharacterMode, batchShotChain, batchShotKeyframeFirst, batchShotSceneId, batchShotSeconds, busy, canExpandEpisode, cancelAiEpisode, cancelAiSplit, changePrecision, characterPager, clearRenderOutput, clearShotOutput, continueExtension, createMissingAiAssets, deleteAsset, deleteProject, deleteShot, dirty, extensionPager, generateAssetImage, jumpToShot, jumpToShotIndex, keyframing, modelLabel, models, moveShot, onOpenJob, onUpdateAiPreviewShot: updateAiPreviewShot, openNewEpisodeDialog, preflight, previewKeyframes, project, projectRef, projects, readiness, redrawAllShots, rerunNeedsFixShots, refmods, renderCheck, renderShot, replaceWithAiSplit, requestApplyAiEpisode, requestBatchDeleteShots, runBusy, runPreflight, saveError, saveProjectNow, saving, scenePager, selectedShotIds, seriesSyncError, setActiveTab: handleTabChange, setAssetLibraryTarget, setAssetPreview, setBatchShotCharacterIds, setBatchShotCharacterMode, setBatchShotChain, setBatchShotKeyframeFirst, setBatchShotSceneId, setBatchShotSeconds, setCurrentProject, setSelectedShotIds, setSettingsOpen, setShotFilter, setShotJumpValue, setShotSelectMode, settingsOpen, shotEntries, shotFilter, shotJumpValue, shotPager, shotSelectMode, shotFilterCounts, shotStats, splitCount, splitScript, submitExtension, submitStoryboard, switchProject, toggleSelectCurrentPage, toggleSelectShot, totalFrames, optimizeShotPrompt, updateAsset, updateExtension, updateScript, updateShot, updateSplitCount, updateStateCarry, uploadAssetImage, uploadExtensionSource }}
       />
+      )}
       {assetPreview ? (
         <AssetPreviewModal preview={assetPreview} onClose={closeAssetPreview} />
       ) : null}

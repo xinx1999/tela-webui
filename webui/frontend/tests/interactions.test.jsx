@@ -461,7 +461,7 @@ describe("DramaStudio", () => {
     await waitFor(() => expect(countInput.value).toBe("8"));
   });
 
-  it("进入剧集无论有无分镜都默认打开剧本页，点击角色页时拉取最新系列角色", async () => {
+  it("进入剧集无论有无分镜都默认打开剧本页，点击系列资产时拉取最新系列角色", async () => {
     const projectWithShots = {
       ...PROJECT,
       shots: [{ id: "shot-1", prompt: "推门", seconds: 5 }],
@@ -486,11 +486,11 @@ describe("DramaStudio", () => {
     fireEvent.click(await screen.findByRole("button", { name: /进入 第一集/ }));
     await waitFor(() => expect(screen.getByRole("button", { name: /^剧本/ }).classList.contains("active")).toBe(true));
 
-    fireEvent.click(screen.getByRole("button", { name: /^角色/ }));
+    fireEvent.click(screen.getByRole("button", { name: /系列资产/ }));
     expect(await screen.findByDisplayValue("服务端最新角色名")).toBeTruthy();
   });
 
-  it("角色页不会被仍停留在生成中的旧系列资产覆盖，并把已就绪参考图回写修复系列", async () => {
+  it("系列资产页不会被仍停留在生成中的旧系列资产覆盖，并把已就绪参考图回写修复系列", async () => {
     const readyCharacter = {
       id: "c1",
       name: "林小凡",
@@ -531,7 +531,7 @@ describe("DramaStudio", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: /打开短剧 系列A/ }));
     fireEvent.click(await screen.findByRole("button", { name: /进入 第一集/ }));
-    fireEvent.click(await screen.findByRole("button", { name: /^角色/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /系列资产/ }));
 
     await waitFor(() => {
       expect(screen.getByRole("img", { name: "林小凡" }).getAttribute("src"))
