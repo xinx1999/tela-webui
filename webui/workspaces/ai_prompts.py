@@ -10,17 +10,13 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from webui.base.core import (
-    AI_WORKFLOW_LABELS,
     ApiError,
-    DEFAULT_AI_BASE_URL,
-    DEFAULT_AI_MODEL,
     H3_BASIC_SECTIONS,
     H3_PROMPT_MAX_CHARS,
     H3_REFERENCE_SECTIONS,
     H3_RETENTION_KEYWORDS,
     json_dumps,
 )
-from webui.engine.tela_caps import probe_tela_capabilities
 from webui.base.net import urlopen_direct_if_local
 from webui.workspaces.prompt_skills import (
     CRAFT_ISSUE_KEYS,
