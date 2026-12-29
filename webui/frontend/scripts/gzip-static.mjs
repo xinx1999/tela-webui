@@ -42,6 +42,12 @@ for (const entry of entries) {
   const source = readFileSync(sourcePath);
   const sourceStat = statSync(sourcePath);
   const compressed = gzipSync(source, { mtime: 0, level: 9 });
+  // gzip 头第 9 字节是 OS 字段：Windows 生成 0x0a、Linux 生成 0x03，
+  // 会让 CI（Linux）重建的 .gz 与 Windows 提交的字节不一致；统一写成 0xff（unknown）。
+  compressed[9] = 0xff;
+  // gzip 头第 9 字节是 OS 字段：Windows 生成 0x0a、Linux 生成 0x03，
+  // 会让 CI（Linux）重建的 .gz 与 Windows 提交的字节不一致；统一写成 0xff（unknown）。
+  compressed[9] = 0xff;
 
   if (existsSync(gzPath)) {
     try {
