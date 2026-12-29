@@ -8,6 +8,7 @@ import { requestPromptAssistant } from "../shared/promptAssistantClient.js";
 import { saveSnapshotWithMerge } from "../shared/optimisticSave.js";
 import { DramaDetailPage } from "./DramaDetailPage.jsx";
 import { useDramaWatchers } from "./useDramaWatchers.js";
+import { useDramaAiAssist } from "./useDramaAiAssist.js";
 import { useDramaShotSelection } from "./useDramaShotSelection.js";
 import { useDramaDialogs } from "./useDramaDialogs.js";
 import { usePagination } from "../ui/Pagination.jsx";
@@ -21,14 +22,11 @@ import {
   buildSingleShotPayload,
   createDramaProject,
   createEpisodeFromProject,
-  createCharacter,
   createExtension,
-  createScene,
   createShot,
   dramaAssetReadiness,
   dramaEpisodePlanScript,
   dramaJobLabel,
-  dramaShotSeconds,
   dramaStoryboardBusy,
   dramaStoryboardInputChanged,
   invalidateDramaFilm,
@@ -46,7 +44,6 @@ import {
   quickVideoModel,
   recomputeShotChain,
   splitScriptToShots,
-  stripAiPreviewShotFields,
 } from "./dramaHelpers.js";
 
 import {
@@ -100,10 +97,6 @@ export function DramaStudio({
   const [preflight, setPreflight] = useState(null);
   const [renderCheck, setRenderCheck] = useState({ loading: false, issues: [] });
   const [splitCount, setSplitCount] = useState(4);
-  const [aiSplitting, setAiSplitting] = useState(false);
-  const [aiSplitPreview, setAiSplitPreview] = useState(null);
-  const [aiEpisodeExpanding, setAiEpisodeExpanding] = useState(false);
-  const [aiEpisodePreview, setAiEpisodePreview] = useState(null);
   const [aiDraftOpen, setAiDraftOpen] = useState(false);
   const [keyframing, setKeyframing] = useState(false);
   const [view, setView] = useState("list");
@@ -473,6 +466,35 @@ export function DramaStudio({
     loadProjects();
   }, [loadProjects, refreshKey]);
 
+  const {
+    aiSplitting,
+    aiSplitPreview,
+    setAiSplitPreview,
+    aiEpisodeExpanding,
+    aiEpisodePreview,
+    setAiEpisodePreview,
+    aiSplitScript,
+    applyAiSplit,
+    createMissingAiAssets,
+    updateAiPreviewShot,
+    replaceWithAiSplit,
+    cancelAiSplit,
+    aiExpandEpisode,
+    applyAiEpisode,
+    requestApplyAiEpisode,
+    cancelAiEpisode,
+  } = useDramaAiAssist({
+    projectRef,
+    seriesLibraryRef,
+    pendingShotJumpRef,
+    splitCount,
+    setCurrentProject,
+    persistNow,
+    setConfirmDialog,
+    setShotFilter,
+    setActiveTab,
+  });
+
   const checkProject = useCallback(async (snapshot = projectRef.current, { full = false } = {}) => {
     if (!snapshot?.id) return null;
     try {
@@ -567,7 +589,7 @@ export function DramaStudio({
     setAiSplitPreview(null);
     setAiEpisodePreview(null);
     splitPlanProjectRef.current = "";
-  }, [project?.id]);
+  }, [project?.id, setAiEpisodePreview, setAiSplitPreview]);
 
   useEffect(() => {
     const current = projectRef.current;
@@ -577,14 +599,14 @@ export function DramaStudio({
     if (!Number.isFinite(plannedShots) || plannedShots < 1 || plannedShots > 12) return;
     splitPlanProjectRef.current = current.id;
     setSplitCount(plannedShots);
-  }, [project?.id, seriesLibrary]);
+  }, [project?.id, seriesLibrary, setAiEpisodePreview, setAiSplitPreview]);
 
   useEffect(() => {
     if (activeTab !== "script") {
       setAiSplitPreview(null);
       setAiEpisodePreview(null);
     }
-  }, [activeTab]);
+  }, [activeTab, setAiEpisodePreview, setAiSplitPreview]);
 
   const updateScript = useCallback((script) => {
     const current = projectRef.current;
@@ -592,14 +614,14 @@ export function DramaStudio({
     setAiSplitPreview(null);
     setAiEpisodePreview(null);
     setCurrentProject({ ...current, script });
-  }, [setCurrentProject]);
+  }, [setAiEpisodePreview, setAiSplitPreview, setCurrentProject]);
 
   const updateStateCarry = useCallback((state_carry) => {
     const current = projectRef.current;
     if (!current || dramaStoryboardBusy(current)) return;
     setAiEpisodePreview(null);
     setCurrentProject(invalidateDramaFilm({ ...current, state_carry }));
-  }, [setCurrentProject]);
+  }, [setAiEpisodePreview, setCurrentProject]);
 
   const splitScript = useCallback((count) => {
     const current = projectRef.current;
@@ -626,283 +648,6 @@ export function DramaStudio({
     toast(`已从剧本拆分 ${nextShots.length} 个镜头。`, "success", 4200);
   }, [pendingShotJumpRef, setCurrentProject, setShotFilter]);
 
-  const aiSplitScript = useCallback(async () => {
-    const current = projectRef.current;
-    if (!current || !String(current.script || "").trim() || aiSplitting) return;
-    if (dramaStoryboardBusy(current)) {
-      toast("分镜正在生成，请等待当前任务结束后再拆解剧本。", "warning", 4600);
-      return;
-    }
-    setAiSplitting(true);
-    setAiEpisodePreview(null);
-    try {
-      const payload = await postJson("/api/drama/ai-storyboard", {
-        script: current.script,
-        shot_count: splitCount,
-        characters: current.characters || [],
-        scenes: current.scenes || [],
-        style: current.style || "",
-      });
-      const rawShots = Array.isArray(payload.shots) ? payload.shots : [];
-      if (!rawShots.length) {
-        toast("AI 没有返回可用分镜，请重试。", "warning", 4200);
-        return;
-      }
-      const nextShots = rawShots.map((raw, index) => ({
-        ...createShot(index > 0 ? { seconds: raw.seconds } : null),
-        prompt: String(raw.prompt || "").slice(0, 4000),
-        seconds: dramaShotSeconds({ seconds: raw.seconds }),
-        character_ids: Array.isArray(raw.character_ids) ? raw.character_ids : [],
-        scene_id: String(raw.scene_id || ""),
-        character_names: Array.isArray(raw.character_names) ? raw.character_names : [],
-        scene_name: String(raw.scene_name || ""),
-      }));
-      const latest = projectRef.current;
-      if (!latest || latest.id !== current.id) return;
-      if (dramaStoryboardBusy(latest)) {
-        toast("AI 拆解完成时项目已有新任务在生成，结果未写入，请稍后重试。", "warning", 5600);
-        return;
-      }
-      setAiSplitPreview({
-        projectId: current.id,
-        shots: nextShots,
-        originalShots: nextShots.map((shot) => ({ ...shot })),
-        missingAssets: payload.missing_assets || { characters: [], scenes: [] },
-        model: String(payload.model || ""),
-      });
-      toast(`AI 已生成 ${nextShots.length} 个镜头预览，请确认后再写入分镜。`, "success", 4600);
-    } catch (error) {
-      toast(error.message, "error", 7200);
-    } finally {
-      setAiSplitting(false);
-    }
-  }, [aiSplitting, splitCount]);
-
-  const applyAiSplit = useCallback((mode = "append") => {
-    const preview = aiSplitPreview;
-    const current = projectRef.current;
-    if (!preview || !current || preview.projectId !== current.id) return;
-    if (dramaStoryboardBusy(current)) {
-      toast("分镜正在生成，请等待当前任务结束后再写入 AI 拆解结果。", "warning", 4600);
-      return;
-    }
-    const incoming = preview.shots.map((shot, index) => (
-      mode === "append" && index === 0 && current.shots.length
-        ? { ...stripAiPreviewShotFields(shot), chain: true }
-        : stripAiPreviewShotFields(shot)
-    ));
-    const shots = mode === "replace"
-      ? incoming
-      : [...current.shots, ...incoming];
-    setCurrentProject(invalidateDramaFilm({
-      ...current,
-      shots: recomputeShotChain(shots),
-    }));
-    setAiSplitPreview(null);
-    setShotFilter("all");
-    pendingShotJumpRef.current = mode === "replace" ? 1 : current.shots.length + 1;
-    setActiveTab("shots");
-    toast(
-      mode === "replace"
-        ? `已用 AI 结果替换为 ${incoming.length} 个镜头。`
-        : `已追加 ${incoming.length} 个 AI 镜头。`,
-      "success",
-      4200,
-    );
-  }, [aiSplitPreview, pendingShotJumpRef, setCurrentProject, setShotFilter]);
-
-  const createMissingAiAssets = useCallback(async (mode = "split") => {
-    const preview = mode === "split" ? aiSplitPreview : aiEpisodePreview;
-    const setter = mode === "split" ? setAiSplitPreview : setAiEpisodePreview;
-    const current = projectRef.current;
-    if (!preview || !current || preview.projectId !== current.id) return;
-    if (dramaStoryboardBusy(current)) {
-      toast("分镜正在生成，请等待当前任务结束后再创建缺失资产。", "warning", 4600);
-      return;
-    }
-    const missing = preview.missingAssets || { characters: [], scenes: [] };
-    const nextCharacters = [...(current.characters || [])];
-    const nextScenes = [...(current.scenes || [])];
-    for (const name of missing.characters || []) {
-      const clean = String(name || "").trim();
-      if (!clean || nextCharacters.some((item) => item.name === clean)) continue;
-      nextCharacters.push(createCharacter(clean));
-    }
-    for (const name of missing.scenes || []) {
-      const clean = String(name || "").trim();
-      if (!clean || nextScenes.some((item) => item.name === clean)) continue;
-      nextScenes.push(createScene(clean));
-    }
-    const characterMap = new Map(nextCharacters.map((item) => [item.name, item.id]));
-    const sceneMap = new Map(nextScenes.map((item) => [item.name, item.id]));
-    const updatedShots = (preview.shots || []).map((shot) => {
-      const ids = [...(shot.character_ids || [])];
-      for (const name of shot.character_names || []) {
-        const id = characterMap.get(String(name).trim());
-        if (id && !ids.includes(id)) ids.push(id);
-      }
-      const sceneName = String(shot.scene_name || "").trim();
-      const sceneId = shot.scene_id || sceneMap.get(sceneName) || "";
-      return { ...shot, character_ids: ids, scene_id: sceneId };
-    });
-    const nextProject = { ...current, characters: nextCharacters, scenes: nextScenes };
-    projectRef.current = nextProject;
-    setCurrentProject(nextProject);
-    await persistNow(nextProject, { quiet: true });
-    setter({
-      ...preview,
-      shots: updatedShots,
-      missingAssets: { characters: [], scenes: [] },
-      createdAssets: { characters: nextCharacters.length, scenes: nextScenes.length },
-    });
-    toast("已创建并绑定 AI 拆解中缺失的角色和场景，可继续调整。", "success", 5200);
-  }, [aiEpisodePreview, aiSplitPreview, persistNow, setCurrentProject]);
-  const updateAiPreviewShot = useCallback((mode, index, patch) => {
-    const preview = mode === "split" ? aiSplitPreview : aiEpisodePreview;
-    const setter = mode === "split" ? setAiSplitPreview : setAiEpisodePreview;
-    if (!preview || !Array.isArray(preview.shots)) return;
-    if (index < 0 || index >= preview.shots.length) return;
-    const shots = preview.shots.slice();
-    shots[index] = { ...shots[index], ...patch };
-    setter({ ...preview, shots });
-  }, [aiEpisodePreview, aiSplitPreview]);
-
-
-  const replaceWithAiSplit = useCallback(() => {
-    const current = projectRef.current;
-    if (!aiSplitPreview || !current) return;
-    if (!current.shots.length) {
-      applyAiSplit("replace");
-      return;
-    }
-    setConfirmDialog({
-      title: "替换现有分镜",
-      message: `要用 AI 结果替换现有的 ${current.shots.length} 个镜头吗？`,
-      detail: "现有分镜及其已生成片段引用会被移除，磁盘文件保留。此操作可以在保存前继续编辑，但不会自动恢复旧分镜。",
-      confirmLabel: "确认替换",
-      cancelLabel: "取消",
-      tone: "danger",
-      onConfirm: () => applyAiSplit("replace"),
-    });
-  }, [aiSplitPreview, applyAiSplit, setConfirmDialog]);
-
-  const cancelAiSplit = useCallback(() => {
-    setAiSplitPreview(null);
-  }, []);
-
-  const aiExpandEpisode = useCallback(async () => {
-    const current = projectRef.current;
-    if (!current || aiEpisodeExpanding) return;
-    const seriesPlan = seriesLibraryRef.current.find((item) => item.id === current.series_id);
-    if (!seriesPlan || !Array.isArray(seriesPlan.episodes) || !seriesPlan.episodes.length) {
-      toast("当前短剧缺少分集规划，请先使用「AI 帮我起稿」。", "warning", 4600);
-      return;
-    }
-    if (dramaStoryboardBusy(current)) {
-      toast("分镜正在生成，请等待当前任务结束后再扩写本集。", "warning", 4600);
-      return;
-    }
-    const currentEpisode = episodeNumber(parseDramaTitle(current.title).episode);
-    if (currentEpisode < 1 || currentEpisode > seriesPlan.episodes.length) {
-      toast("当前集数不在短剧规划范围内。", "warning", 4600);
-      return;
-    }
-    setAiEpisodeExpanding(true);
-    setAiSplitPreview(null);
-    try {
-      const payload = await postJson("/api/drama/ai-episode", {
-        series_id: current.series_id,
-        episode_number: currentEpisode,
-        shot_count: splitCount,
-        state_carry: current.state_carry || "",
-        script: current.script || "",
-      });
-      const nextScript = String(payload.script || "").trim();
-      const rawShots = Array.isArray(payload.shots) ? payload.shots : [];
-      if (!nextScript || !rawShots.length) {
-        toast("AI 没有返回可用的本集剧本或分镜，请重试。", "warning", 4200);
-        return;
-      }
-      const nextShots = rawShots.map((raw, index) => ({
-        ...createShot(index > 0 ? { seconds: raw.seconds } : null),
-        prompt: String(raw.prompt || "").slice(0, 4000),
-        seconds: dramaShotSeconds({ seconds: raw.seconds }),
-        character_ids: Array.isArray(raw.character_ids) ? raw.character_ids : [],
-        scene_id: String(raw.scene_id || ""),
-        character_names: Array.isArray(raw.character_names) ? raw.character_names : [],
-        scene_name: String(raw.scene_name || ""),
-      }));
-      const latest = projectRef.current;
-      if (!latest || latest.id !== current.id) return;
-      if (dramaStoryboardBusy(latest)) {
-        toast("AI 扩写完成时项目已有新任务在生成，结果未写入，请稍后重试。", "warning", 5600);
-        return;
-      }
-      setAiEpisodePreview({
-        projectId: current.id,
-        episodeNumber: currentEpisode,
-        script: nextScript,
-        shots: nextShots,
-        originalShots: nextShots.map((shot) => ({ ...shot })),
-        missingAssets: payload.missing_assets || { characters: [], scenes: [] },
-        title: String(payload.title || ""),
-        model: String(payload.model || ""),
-      });
-      toast(`AI 已生成第 ${currentEpisode} 集剧本与 ${nextShots.length} 个镜头预览，请确认后再写入。`, "success", 5000);
-    } catch (error) {
-      toast(error.message, "error", 7200);
-    } finally {
-      setAiEpisodeExpanding(false);
-    }
-  }, [aiEpisodeExpanding, splitCount]);
-
-  const applyAiEpisode = useCallback(() => {
-    const preview = aiEpisodePreview;
-    const current = projectRef.current;
-    if (!preview || !current || preview.projectId !== current.id) return;
-    if (dramaStoryboardBusy(current)) {
-      toast("分镜正在生成，请等待当前任务结束后再写入 AI 扩写结果。", "warning", 4600);
-      return;
-    }
-    const shots = recomputeShotChain(preview.shots.map(stripAiPreviewShotFields));
-    setCurrentProject(invalidateDramaFilm({
-      ...current,
-      script: preview.script,
-      shots,
-    }));
-    setAiEpisodePreview(null);
-    setAiSplitPreview(null);
-    setShotFilter("all");
-    pendingShotJumpRef.current = 1;
-    setActiveTab("shots");
-    toast(
-      `已用 AI 扩写结果更新第 ${preview.episodeNumber} 集剧本和 ${shots.length} 个分镜。`,
-      "success",
-      4800,
-    );
-  }, [aiEpisodePreview, pendingShotJumpRef, setCurrentProject, setShotFilter]);
-
-  const requestApplyAiEpisode = useCallback(() => {
-    const current = projectRef.current;
-    if (!aiEpisodePreview || !current) return;
-    if (!current.shots.length) {
-      applyAiEpisode();
-      return;
-    }
-    setConfirmDialog({
-      title: "替换本集剧本与分镜",
-      message: `要用 AI 扩写结果替换本集现有剧本和 ${current.shots.length} 个分镜吗？`,
-      detail: "现有分镜及其已生成片段引用会被移除，磁盘文件保留。此操作可以在保存前继续编辑，但不会自动恢复旧内容。",
-      confirmLabel: "确认替换",
-      cancelLabel: "取消",
-      tone: "danger",
-      onConfirm: applyAiEpisode,
-    });
-  }, [aiEpisodePreview, applyAiEpisode, setConfirmDialog]);
-
-  const cancelAiEpisode = useCallback(() => {
-    setAiEpisodePreview(null);
-  }, []);
 
   const previewKeyframes = useCallback(async () => {
     const current = projectRef.current;
