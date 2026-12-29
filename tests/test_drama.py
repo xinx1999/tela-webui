@@ -147,9 +147,9 @@ class DramaProjectTests(unittest.TestCase):
 
                 results = {}
 
-                def run():
-                    started.set()
-                    results["updated"] = store.update(record["id"], {"title": "renamed"})
+                def run(_started=started, _results=results, _store=store, _record=record):
+                    _started.set()
+                    _results["updated"] = _store.update(_record["id"], {"title": "renamed"})
 
                 with patch(target, side_effect=wrapped):
                     with store.lock:

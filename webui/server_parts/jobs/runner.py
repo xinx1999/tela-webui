@@ -775,7 +775,7 @@ class JobRunnerMixin:
                                 stage["output"],
                                 settings,
                                 original_audio=stage.get("original"),
-                                should_cancel=lambda: bool(job.get("cancel_requested")),
+                                should_cancel=lambda _job=job: bool(_job.get("cancel_requested")),
                             )
                             source_duration = _server.probe_media_duration(
                                 Path(stage["original"]), settings

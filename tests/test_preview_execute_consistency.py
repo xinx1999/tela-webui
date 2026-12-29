@@ -272,7 +272,7 @@ class PreviewExecuteConsistencyTests(unittest.TestCase):
                 )
                 try:
                     with patch.object(
-                        JobManager, "_new_job_id", staticmethod(lambda: fixed_id)
+                        JobManager, "_new_job_id", staticmethod(lambda _fixed_id=fixed_id: _fixed_id)
                     ):
                         job = manager.create_job(payload)
                     self.assertEqual(job["id"], fixed_id)
