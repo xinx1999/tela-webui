@@ -11,14 +11,12 @@ from pathlib import Path
 
 from webui.engine.commands import (
     build_render_command,
-    compile_render_plan,
     expand_batch_seeds,
     precheck_render_payload,
 )
 from webui.base.core import ApiError
 from webui.models.media import color_match_image
 from webui.base.payload_schema import normalize_payload
-from webui.engine.render_flags import build_controlnet_spec, build_mask_spec
 from webui.server import ApiError as ServerApiError
 from webui.server import JobManager
 

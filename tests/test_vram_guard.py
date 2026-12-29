@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from webui.engine import vram_guard
 from webui.engine.commands import build_render_command, build_upscale_command
-from tests.support import argument_after, arguments_after
+from tests.support import argument_after
 
 
 class VramGuardUnitTests(unittest.TestCase):

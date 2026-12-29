@@ -778,7 +778,6 @@ def required_files_status(settings: dict[str, Any], downloads_mgr: Any = None) -
     catalog_paths = _catalog_relative_paths()
     extra = list_extra_models(models_dir_raw, catalog_paths) if models_dir_raw else []
     optional_installed = sum(1 for item in optional if item["installed"])
-    optional_missing = [item for item in optional if not item["installed"]]
     return {
         "ok": True,
         "models_dir": models_dir_raw,
@@ -909,7 +908,7 @@ def classify_extra_item(item: dict[str, Any]) -> dict[str, Any]:
     usage = ""
     note = "位于标准模型目录，可能被引擎或界面功能加载，默认保护。"
 
-    if item.get("valid") is False and not (top_dir in _STANDARD_MODEL_DIRS):
+    if item.get("valid") is False and top_dir not in _STANDARD_MODEL_DIRS:
         deletable = True
         usage = "位于非标准目录的损坏/残缺文件，引擎无法正常加载。"
         note = "不在标准模型检索目录中，且文件头校验失败，未被项目使用，可移入回收站清理。"

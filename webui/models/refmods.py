@@ -6,7 +6,6 @@ import math
 import os
 import re
 import struct
-import time
 import urllib.parse
 from datetime import datetime, timezone
 from pathlib import Path
@@ -14,7 +13,6 @@ from typing import Any
 
 from webui.base.core import (
     ApiError,
-    MODEL_DIRECTORIES,
     REFMOD_NAME_RE,
     REFMOD_RETENTION_PRESETS,
     UPSCALE_IMAGE_EXTENSIONS,

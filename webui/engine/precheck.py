@@ -1,117 +1,42 @@
 """Submission-time prechecks for render and upscale payloads."""
 from __future__ import annotations
 
-import json
-import math
-import os
 import re
-import secrets
 from pathlib import Path
 from typing import Any
 
-from webui.models.model_files import checkpoint_mode_check
-from webui.engine import memory_guard
-from webui.engine import vram_guard
 from webui.base.core import (
-    ALLOWED_EXTENSIONS,
     ApiError,
-    CHARACTER_SWAP_RECOMMENDED_MEGAPIXELS,
     H3_FPS,
-    H3_IMAGE_DEFAULT_STEPS,
     H3_MAX_SINGLE_PASS_FRAMES,
-    H3_REF2VA_SWAP_GUIDE_SIZE,
-    H3_REF2VA_SWAP_IMAGE_SIZE,
-    H3_REF2VA_SWAP_LORA,
-    IDEOGRAM_DEFAULT_SAMPLER,
-    IDEOGRAM_DEFAULT_STEPS,
     PRECHECK_CRITICAL_CAPABILITY_FIELDS,
-    RENDER_FLAG_SPECS,
-    RENDER_REPEATED_FLAG_SPECS,
-    RENDER_TAIL_FLAG_SPECS,
-    SAMPLERS,
-    UPSCALE_IMAGE_EXTENSIONS,
-    UPSCALE_VIDEO_EXTENSIONS,
     _upscaler_family,
     is_ideogram_checkpoint,
-    JOB_ORIGIN_STUDIO,
-    origin_output_dir,
-    settings_output_root,
 )
 from webui.base.field_meta import (
     BATCH_COUNT_MAX,
     BATCH_COUNT_MIN,
     BATCH_SEED_MODES,
-    LORA_MODES,
-    MASK_PIXEL_MAX,
-    MASK_PIXEL_MIN,
 )
 from webui.engine.render_features import (
-    DUAL_PASS_LATENT_SUFFIX,
-    _color_match_source,
     _extra_lora_entries,
     _is_prequantized_checkpoint,
-    _maybe_augment_prompt,
-    _normalize_lora_strength,
     _parse_lora_mode,
     _precheck_conflict,
     _resolve_dual_pass,
-    _resolve_dual_pass_loras,
-    _resolve_lora_payload_path,
-    _resolve_render_loras,
-    _resolve_repro_flags,
-    expand_batch_seeds,
 )
-from webui.base.payload_schema import normalize_payload
 from webui.engine.render_flags import (
-    _align_h3_dit_quant,
-    _align_h3_text_quant,
-    _append_supported_flag,
-    _apply_flag_specs,
-    _audit_extra_args,
-    command_display,
-    _find_codecopsd_lora,
-    _find_in_models,
     build_latent_upscaler_spec,
-    has_latent_upscaler_options,
     _latent_upscaler_split,
     _is_character_swap_checkpoint,
-    _is_h3_ref2va_swap_checkpoint,
-    _normalize_choice,
-    _normalize_latent_upscaler_spec,
-    _normalize_refmod_specs,
-    _normalize_storyboard,
     _normalize_upscaler_spec,
     _parse_audio_file,
     _parse_color_match,
-    _parse_controlnet,
-    _parse_crf,
-    _parse_denoise,
-    _parse_extend_clip,
-    _parse_extra_args,
-    _parse_gpu_limit,
-    _parse_guidance,
-    _parse_keyframe_until,
     _parse_knots,
-    _parse_mask,
-    _parse_metadata,
-    _parse_nonnegative_int,
-    _parse_cuda_graph,
-    _parse_onoff,
     _parse_pins,
-    _parse_pix_fmt,
     _parse_preview_mode,
-    _parse_qkv_chunk,
-    _parse_quant,
-    _parse_ref_cache,
-    _parse_ref_mask,
-    _parse_ref_tokens,
-    _parse_repeatable,
-    _parse_required_path,
     engine_preset_family,
     _parse_shift,
-    _parse_slg,
-    _parse_spectral,
-    _parse_step_cache,
     _parse_step_number,
     _parse_float_in_range,
     _parse_decode,
@@ -123,28 +48,16 @@ from webui.engine.render_flags import (
     _parse_spark_warmup,
     build_controlnet_spec,
     build_mask_spec,
-    _parse_vae_path,
-    _parse_video_codec,
     _parse_video_preset,
     _parse_watermark_options,
-    _resolve_file_payload,
     _split_model_spec,
     _structured_upscaler_modifiers,
-    _parse_window_blend,
-    _parse_window_number,
-    _parse_window_rope,
     _payload_bool,
     _validate_latent_upscaler,
-    _write_storyboard_file,
-    align_frames_up,
-    build_extend_spec,
     compute_window_for_beats,
     count_h3_windows,
     count_prompt_window_beats,
-    estimate_render_metrics,
-    parse_presets,
     recommend_long_video_beats,
-    strip_prompt_placeholder_labels,
 )
 from webui.engine.tela_caps import supports_flag
 
@@ -779,7 +692,6 @@ def precheck_render_payload(
     from_pre = _precheck_clean(payload.get("from_path"))
     request_pre = _precheck_clean(payload.get("request_path"))
     save_request_pre = _precheck_clean(payload.get("save_request"))
-    decode_pre = _precheck_clean(payload.get("decode"))
     stop_after_pre = _precheck_clean(payload.get("stop_after_step"))
     stop_preview_pre = _precheck_clean(payload.get("stop_preview"))
     resume_pre = _precheck_clean(payload.get("resume_step"))

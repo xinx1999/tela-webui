@@ -9,177 +9,63 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     __package__ = "webui"
 
-import argparse
-import gc
 import hmac
 import ipaddress
 import json
-import math
 import mimetypes
 import os
 import queue
 import re
 import secrets
-import shlex
-import shutil
 import socket
-import struct
 import subprocess
 import sys
-import threading
-import time
 import urllib.error
 import urllib.parse
 import urllib.request
-import webbrowser
 from datetime import datetime
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
-from webui.models.model_files import (
-    checkpoint_mode_check,
-    compute_model_readiness,
-    inspect_model_entry,
-)
-from webui.models.model_downloads import ModelDownloadManager
-from webui.engine.engine_upgrade import (
-    check_latest,
-    compare,
-    start_upgrade,
-    status as upgrade_status,
-)
-from webui.engine import tela_pull
-from webui.engine.tela_caps import (
-    derive_capabilities,
-    probe_tela_capabilities,
-    supports_flag,
-)
-from webui.engine.tela_hud import TelaHudParser, should_replace_hud_frame, split_hud_row
-from webui.engine.tela_runtime import prepare_tela_command
-from webui.base.events import EventBus, EventStreamClosed, format_sse
+if TYPE_CHECKING:
+    from webui.server import App
+
+from webui.base.events import EventStreamClosed, format_sse
 
 
 # Core modules used by the server; tests import shared helpers from their own modules.
-from webui.models import media as _media_module
-from webui.engine.serve_manager import ServeManager, terminate_tela_pid
 from webui.base import instance_guard
 from webui.models import thumbnails
 from webui.base.settings import (
     browse_paths,
-    SettingsStore,
-    _ai_settings_from_payload,
 )
-from webui.models.models import tela_environment, ModelInspector
 from webui.workspaces.jobs_data import (
-    public_job,
-    _job_basename,
-    _job_workflow_id,
-    _job_is_image,
-    _job_lora_names,
-    _normalized_origin,
-    _job_origin,
-    collect_drama_job_ids,
     _query_int,
-    _pid_alive,
-    _query_gpu_memory_used_mb,
-)
-from webui.models.media import (
-    _find_ffmpeg,
-    _find_ffprobe,
-    color_match_image,
-    probe_media_duration,
-    split_video_chunks,
-    concat_video_chunks,
 )
 from webui.base.core import (
-    APP_ROOT,
     STATIC_DIR,
-    DATA_DIR,
-    UPLOADS_DIR,
-    JOBS_FILE,
-    DEFAULT_HOST,
-    DEFAULT_PORT,
     MAX_JSON_BYTES,
     MAX_UPLOAD_BYTES,
     ALLOWED_EXTENSIONS,
-    UPSCALE_VIDEO_EXTENSIONS,
     ApiError,
-    utc_now,
-    read_json,
-    write_json_atomic,
-    strip_ansi,
     json_dumps,
-    JOB_WORKFLOW_LABELS,
-    JOB_ORIGIN_STUDIO,
-    JOB_ORIGIN_DRAMA,
-    JOB_ORIGINS,
     JOB_ORIGIN_DIRS,
-    JOB_ORIGIN_CANVAS,
     origin_output_dir,
     all_origin_output_dirs,
     settings_output_root,
 )
-from webui.workspaces.ai_prompts import (
-    call_ai_chat,
-    fetch_ai_models,
-    clean_ai_prompt,
-    ai_prompt_section_names,
-    requested_ai_segment_count,
-    ai_generate_allows_segments,
-    ai_prompt_validation_issues,
-    normalize_explicit_ai_segments,
-    build_ai_prompt_messages,
-)
-from webui.engine.llm_vram import (
-    auto_unload_local_llms,
-    status_local_llms,
-    unload_local_llms,
-)
-from webui.workspaces.canvas import CanvasProjectStore
-from webui.workspaces.drama import (
-    _drama_text,
-    _extract_json_array,
-    _normalize_ai_storyboard,
-    DramaProjectStore,
-    DramaSeriesStore,
-)
 from webui.engine.render_flags import (
     parse_presets,
-    _payload_bool,
-    diagnose_job_error,
-    command_display,
-    _resolve_file_payload,
 )
 from webui.models.refmods import (
     refmods_directory,
-    inspect_refmod,
-    rewrite_refmod_metadata,
-    make_refmod_thumbnail,
-    scan_refmods,
-    _validate_refmod_name,
-    _parse_retention,
-    build_refmod_command,
 )
 from webui.engine.commands import (
-    BATCH_SEED_MODES,
-    expand_batch_seeds,
-    _color_match_source,
-    _effective_ram_budget,
     resolve_ram_budget,
-    _upscale_output_extension,
-    build_upscale_command,
-    build_render_command,
-    compile_render_plan,
-    compile_upscale_plan,
-    precheck_render_payload,
-    precheck_upscale_payload,
-    preview_render_command,
-    _upscale_payload_from_params,
 )
-from webui.base.field_meta import BATCH_COUNT_MAX, BATCH_COUNT_MIN, payload_meta
-from webui.base.payload_schema import normalize_payload, payload_kind
+from webui.base.field_meta import payload_meta
 from webui.engine import memory_guard
 from webui.engine import vram_guard
 

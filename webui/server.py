@@ -10,18 +10,13 @@ if __package__ in (None, ""):
 
 import argparse
 import gc
-import ipaddress
 import json
 import math
-import mimetypes
 import os
 import queue
 import re
 import secrets
-import shlex
 import shutil
-import socket
-import struct
 import subprocess
 import sys
 import threading
@@ -31,14 +26,11 @@ import urllib.parse
 import urllib.request
 import webbrowser
 from datetime import datetime
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable
 
 from webui.models.model_files import (
     checkpoint_mode_check,
-    compute_model_readiness,
-    inspect_model_entry,
 )
 from webui.models.model_downloads import ModelDownloadManager
 from webui.engine.engine_upgrade import (
@@ -48,27 +40,23 @@ from webui.engine.engine_upgrade import (
     status as upgrade_status,
 )
 from webui.engine import tela_pull, latent_chain
-from webui.engine.tela_caps import (
-    derive_capabilities,
-    probe_tela_capabilities,
-    supports_flag,
-)
 from webui.engine.tela_hud import TelaHudParser, should_replace_hud_frame, split_hud_row
 from webui.engine.tela_runtime import cleanup_stale_staging, prepare_tela_command
-from webui.base.events import EventBus, format_sse
+from webui.base.events import EventBus
 from webui.server_parts.drama_service import DramaService, _referenced_media_names
-from webui.server_parts.http import (
+from webui.server_parts.http import (  # noqa: F401 - re-exported for tests
     GET_PATTERNS,
     GET_ROUTES,
     POST_PATTERNS,
     POST_ROUTES,
     TelaHTTPServer,
     WebUIHandler,
-    _LOOPBACK_HOSTS,
-    _RequestContext,
-    _WILDCARD_BIND_HOSTS,
-    _is_ip_literal,
-    _split_host_header,
+)
+from webui.workspaces.ai_prompts import ai_prompt_section_names  # noqa: F401
+from webui.engine.commands import (  # noqa: F401
+    build_render_command,
+    precheck_render_payload,
+    precheck_upscale_payload,
 )
 
 
@@ -78,7 +66,6 @@ from webui.engine.serve_manager import ServeManager, terminate_tela_pid
 from webui.base import instance_guard
 from webui.models import thumbnails
 from webui.base.settings import (
-    browse_paths,
     SettingsStore,
     _ai_settings_from_payload,
 )
@@ -92,7 +79,6 @@ from webui.workspaces.jobs_data import (
     _normalized_origin,
     _job_origin,
     collect_drama_job_ids,
-    _query_int,
     _pid_alive,
     _query_gpu_memory_used_mb,
 )
@@ -106,14 +92,11 @@ from webui.models.media import (
 )
 from webui.base.core import (
     APP_ROOT,
-    STATIC_DIR,
     DATA_DIR,
     UPLOADS_DIR,
     JOBS_FILE,
     DEFAULT_HOST,
     DEFAULT_PORT,
-    MAX_JSON_BYTES,
-    MAX_UPLOAD_BYTES,
     ALLOWED_EXTENSIONS,
     UPSCALE_VIDEO_EXTENSIONS,
     ApiError,
@@ -121,7 +104,6 @@ from webui.base.core import (
     read_json,
     write_json_atomic,
     strip_ansi,
-    json_dumps,
     JOB_WORKFLOW_LABELS,
     JOB_ORIGIN_STUDIO,
     JOB_ORIGIN_DRAMA,
@@ -137,7 +119,6 @@ from webui.workspaces.ai_prompts import (
     fetch_ai_models,
     scan_ai_models,
     clean_ai_prompt,
-    ai_prompt_section_names,
     requested_ai_segment_count,
     ai_generate_allows_segments,
     ai_prompt_validation_issues,
@@ -191,15 +172,10 @@ from webui.engine.commands import (
     BATCH_SEED_MODES,
     expand_batch_seeds,
     _color_match_source,
-    _effective_ram_budget,
-    resolve_ram_budget,
     _upscale_output_extension,
     build_upscale_command,
-    build_render_command,
     compile_render_plan,
     compile_upscale_plan,
-    precheck_render_payload,
-    precheck_upscale_payload,
     preview_render_command,
     _upscale_payload_from_params,
 )
@@ -207,7 +183,6 @@ from webui.base.field_meta import BATCH_COUNT_MAX, BATCH_COUNT_MIN, payload_meta
 from webui.base.payload_schema import normalize_payload, payload_kind
 from webui.engine import memory_guard
 from webui.engine.deep_clean import deep_clean
-from webui.engine import vram_guard
 
 
 
@@ -1600,7 +1575,7 @@ class JobManager:
             return
         source = Path(str(upstream.get("output_path") or ""))
         if not source.is_file() or source.stat().st_size <= 0:
-            self._append_log(job, f"[chain] 上一镜成片缺失，本镜改为独立生成。")
+            self._append_log(job, "[chain] 上一镜成片缺失，本镜改为独立生成。")
             return
         # 与 adopt_job_frame 共用同一个尾帧文件，避免重复抽帧。
         target = source.parent / f"asset-{dep_id}-last.png"
@@ -2798,47 +2773,7 @@ class App:
         return set(ids)
 
     def sanitize_drama_assets(self, payload: Any) -> Any:
-        """Drop character/scene reference images whose source job or file is gone.
-
-        Deleting a work from 作品库 already detaches its refs (``delete_job_with_links``),
-        but a browser tab that still holds the pre-delete project state writes the old
-        ``ref_path`` back on its next save/autosave (and re-syncs the shared series),
-        which made 角色库/场景库 show 「已就绪」 for a deleted image. Re-validate refs on
-        every drama save and read so stale clients cannot resurrect dead references.
-        """
-        if not isinstance(payload, dict):
-            return payload
-        with self.jobs.lock:
-            known_jobs = set(self.jobs.jobs.keys())
-        result = dict(payload)
-        for key in ("characters", "scenes"):
-            assets = payload.get(key)
-            if not isinstance(assets, list):
-                continue
-            cleaned: list[Any] = []
-            changed = False
-            for raw in assets:
-                if not isinstance(raw, dict):
-                    cleaned.append(raw)
-                    continue
-                item = dict(raw)
-                job_refs = [
-                    str(item.get(field) or "").strip()
-                    for field in ("generation_job_id", "source_job_id")
-                ]
-                ref_path = str(item.get("ref_path") or "").strip()
-                dead_job = any(job_id and job_id not in known_jobs for job_id in job_refs)
-                dead_file = bool(ref_path) and not Path(ref_path).is_file()
-                if dead_job or dead_file:
-                    changed = True
-                    for field in ("ref_path", "ref_url", "generation_job_id", "source_job_id"):
-                        if field in item:
-                            item[field] = ""
-                    item["status"] = "draft"
-                cleaned.append(item)
-            if changed:
-                result[key] = cleaned
-        return result
+        return self.drama_service.sanitize_drama_assets(payload)
 
     def _job_origin_for_output(self, job: dict[str, Any]) -> str:
         """Origin lookup that also works on minimal App stand-ins used in tests."""

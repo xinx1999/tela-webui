@@ -7,7 +7,10 @@ import subprocess
 import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from webui.base.settings import SettingsStore
 
 from webui.base.core import (
     APP_ROOT,

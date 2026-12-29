@@ -6,12 +6,10 @@ import os
 import re
 import shlex
 import subprocess
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from webui.base.core import (
-    ALLOWED_EXTENSIONS,
     APP_ROOT,
     ApiError,
     EXTRA_ARGS_FORBIDDEN_FLAGS,
@@ -24,13 +22,9 @@ from webui.base.core import (
     H3_VIDEO_SECONDS_PER_FRAME_MP_STEP,
     H3_DEFAULT_WINDOW_OVERLAP,
     LATENT_UPSCALER_DIRECTORIES,
-    MODEL_DIRECTORIES,
-    MODEL_FILE_EXTENSIONS,
     PREVIEW_MODES,
     PROMPT_PLACEHOLDER_RE,
-    RENDER_FLAG_SPECS,
-    RENDER_REPEATED_FLAG_SPECS,
-    RENDER_TAIL_FLAG_SPECS,
+    RenderFlagSpec,
     UPSCALER_ALIASES,
     UPSCALER_DIRECTORIES,
     UPSCALER_MODIFIER_KEYS,
