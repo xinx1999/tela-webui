@@ -20,9 +20,9 @@ from webui.server import (
 )
 
 try:
-    from webui.support import MemorySettings
+    from webui.support import MemorySettings, write_fake_tela
 except ImportError:
-    from support import MemorySettings
+    from support import MemorySettings, write_fake_tela
 
 
 class UpscalePipelineTests(unittest.TestCase):
@@ -261,23 +261,41 @@ class UpscalePipelineTests(unittest.TestCase):
         self.assertEqual(args[args.index("-i") + 1], "a.mp4")
 
     def test_chunk_stage_planning_and_worker_pipeline(self) -> None:
-        fake_tela = self.root / "fake-tela.cmd"
-        fake_tela.write_text(
-            "@echo off\r\n"
-            "setlocal enabledelayedexpansion\r\n"
-            "set \"out=\"\r\n"
-            "set \"args=%*\"\r\n"
-            ":parse\r\n"
-            "if \"%~1\"==\"\" goto parsed\r\n"
-            "if /I \"%~1\"==\"-o\" set \"out=%~2\"\r\n"
-            "shift\r\n"
-            "goto parse\r\n"
-            ":parsed\r\n"
-            "echo [tela:perf] step 1/2\r\n"
-            "echo [tela:perf] step 2/2 100%%\r\n"
-            "echo FAKE_RENDER_OK>\"%out%\"\r\n"
-            "exit /b 0\r\n",
-            encoding="ascii",
+        fake_tela = write_fake_tela(
+            self.root,
+            "fake-tela",
+            cmd=(
+                "@echo off\r\n"
+                "setlocal enabledelayedexpansion\r\n"
+                "set \"out=\"\r\n"
+                "set \"args=%*\"\r\n"
+                ":parse\r\n"
+                "if \"%~1\"==\"\" goto parsed\r\n"
+                "if /I \"%~1\"==\"-o\" set \"out=%~2\"\r\n"
+                "shift\r\n"
+                "goto parse\r\n"
+                ":parsed\r\n"
+                "echo [tela:perf] step 1/2\r\n"
+                "echo [tela:perf] step 2/2 100%%\r\n"
+                "echo FAKE_RENDER_OK>\"%out%\"\r\n"
+                "exit /b 0\r\n"
+            ),
+            sh=(
+                '#!/bin/sh\n'
+                'out=""\n'
+                'upscale=0\n'
+                'while [ $# -gt 0 ]; do\n'
+                '  case "$1" in\n'
+                '    -o) out="$2"; shift 2 ;;\n'
+                '    *) shift ;;\n'
+                '  esac\n'
+                'done\n'
+                'echo "[tela:perf] step 1/2"\n'
+                'sleep 0.05\n'
+                'echo "[tela:perf] step 2/2 100%"\n'
+                'echo FAKE_RENDER_OK > "$out"\n'
+                'exit 0\n'
+            ),
         )
         self.settings["tela_path"] = str(fake_tela)
         settings_store = MemorySettings(self.settings)
@@ -342,20 +360,35 @@ class UpscalePipelineTests(unittest.TestCase):
             manager.shutdown()
 
     def test_concat_stage_cancel_marks_job_canceled(self) -> None:
-        fake_tela = self.root / "fake-tela.cmd"
-        fake_tela.write_text(
-            "@echo off\r\n"
-            "setlocal\r\n"
-            "set \"out=\"\r\n"
-            ":parse\r\n"
-            "if \"%~1\"==\"\" goto parsed\r\n"
-            "if /I \"%~1\"==\"-o\" set \"out=%~2\"\r\n"
-            "shift\r\n"
-            "goto parse\r\n"
-            ":parsed\r\n"
-            "echo FAKE_CHUNK_OK>\"%out%\"\r\n"
-            "exit /b 0\r\n",
-            encoding="ascii",
+        fake_tela = write_fake_tela(
+            self.root,
+            "fake-tela",
+            cmd=(
+                "@echo off\r\n"
+                "setlocal\r\n"
+                "set \"out=\"\r\n"
+                ":parse\r\n"
+                "if \"%~1\"==\"\" goto parsed\r\n"
+                "if /I \"%~1\"==\"-o\" set \"out=%~2\"\r\n"
+                "shift\r\n"
+                "goto parse\r\n"
+                ":parsed\r\n"
+                "echo FAKE_CHUNK_OK>\"%out%\"\r\n"
+                "exit /b 0\r\n"
+            ),
+            sh=(
+                '#!/bin/sh\n'
+                'out=""\n'
+                'upscale=0\n'
+                'while [ $# -gt 0 ]; do\n'
+                '  case "$1" in\n'
+                '    -o) out="$2"; shift 2 ;;\n'
+                '    *) shift ;;\n'
+                '  esac\n'
+                'done\n'
+                'echo FAKE_CHUNK_OK > "$out"\n'
+                'exit 0\n'
+            ),
         )
         self.settings["tela_path"] = str(fake_tela)
         manager = JobManager(MemorySettings(self.settings), jobs_file=self.root / "jobs.json")
@@ -434,28 +467,49 @@ class UpscalePipelineTests(unittest.TestCase):
             manager.shutdown()
 
     def test_two_stage_job_completes_and_cleans_stage1(self) -> None:
-        fake_tela = self.root / "fake-tela.cmd"
-        fake_tela.write_text(
-            "@echo off\r\n"
-            "setlocal\r\n"
-            "set \"out=\"\r\n"
-            "set \"upscale=0\"\r\n"
-            "set \"args=%*\"\r\n"
-            ":parse\r\n"
-            "if \"%~1\"==\"\" goto parsed\r\n"
-            "if /I \"%~1\"==\"-o\" set \"out=%~2\"\r\n"
-            "if /I \"%~1\"==\"--upscaler\" set \"upscale=1\"\r\n"
-            "shift\r\n"
-            "goto parse\r\n"
-            ":parsed\r\n"
-            "echo [tela:perf] step 1/1 100%%\r\n"
-            "if \"%upscale%\"==\"1\" (\r\n"
-            "  echo FAKE_UPSCALE_OK>\"%out%\"\r\n"
-            ") else (\r\n"
-            "  echo FAKE_STAGE1_OK>\"%out%\"\r\n"
-            ")\r\n"
-            "exit /b 0\r\n",
-            encoding="ascii",
+        fake_tela = write_fake_tela(
+            self.root,
+            "fake-tela",
+            cmd=(
+                "@echo off\r\n"
+                "setlocal\r\n"
+                "set \"out=\"\r\n"
+                "set \"upscale=0\"\r\n"
+                "set \"args=%*\"\r\n"
+                ":parse\r\n"
+                "if \"%~1\"==\"\" goto parsed\r\n"
+                "if /I \"%~1\"==\"-o\" set \"out=%~2\"\r\n"
+                "if /I \"%~1\"==\"--upscaler\" set \"upscale=1\"\r\n"
+                "shift\r\n"
+                "goto parse\r\n"
+                ":parsed\r\n"
+                "echo [tela:perf] step 1/1 100%%\r\n"
+                "if \"%upscale%\"==\"1\" (\r\n"
+                "  echo FAKE_UPSCALE_OK>\"%out%\"\r\n"
+                ") else (\r\n"
+                "  echo FAKE_STAGE1_OK>\"%out%\"\r\n"
+                ")\r\n"
+                "exit /b 0\r\n"
+            ),
+            sh=(
+                '#!/bin/sh\n'
+                'out=""\n'
+                'upscale=0\n'
+                'while [ $# -gt 0 ]; do\n'
+                '  case "$1" in\n'
+                '    -o) out="$2"; shift 2 ;;\n'
+                '    --upscaler) upscale=1; shift ;;\n'
+                '    *) shift ;;\n'
+                '  esac\n'
+                'done\n'
+                'echo "[tela:perf] step 1/1 100%"\n'
+                'if [ "$upscale" = "1" ]; then\n'
+                '  echo FAKE_UPSCALE_OK > "$out"\n'
+                'else\n'
+                '  echo FAKE_STAGE1_OK > "$out"\n'
+                'fi\n'
+                'exit 0\n'
+            ),
         )
         self.settings["tela_path"] = str(fake_tela)
         manager = JobManager(MemorySettings(self.settings), jobs_file=self.root / "jobs.json")
@@ -563,24 +617,41 @@ class UpscalePipelineTests(unittest.TestCase):
             manager.shutdown()
 
     def test_two_stage_failure_preserves_stage1_saved(self) -> None:
-        fake_tela = self.root / "fake-tela.cmd"
-        fake_tela.write_text(
-            "@echo off\r\n"
-            "setlocal\r\n"
-            "set \"out=\"\r\n"
-            "set \"upscale=0\"\r\n"
-            "set \"args=%*\"\r\n"
-            ":parse\r\n"
-            "if \"%~1\"==\"\" goto parsed\r\n"
-            "if /I \"%~1\"==\"-o\" set \"out=%~2\"\r\n"
-            "if /I \"%~1\"==\"--upscaler\" set \"upscale=1\"\r\n"
-            "shift\r\n"
-            "goto parse\r\n"
-            ":parsed\r\n"
-            "if \"%upscale%\"==\"1\" exit /b 3\r\n"
-            "echo FAKE_STAGE1_OK>\"%out%\"\r\n"
-            "exit /b 0\r\n",
-            encoding="ascii",
+        fake_tela = write_fake_tela(
+            self.root,
+            "fake-tela",
+            cmd=(
+                "@echo off\r\n"
+                "setlocal\r\n"
+                "set \"out=\"\r\n"
+                "set \"upscale=0\"\r\n"
+                "set \"args=%*\"\r\n"
+                ":parse\r\n"
+                "if \"%~1\"==\"\" goto parsed\r\n"
+                "if /I \"%~1\"==\"-o\" set \"out=%~2\"\r\n"
+                "if /I \"%~1\"==\"--upscaler\" set \"upscale=1\"\r\n"
+                "shift\r\n"
+                "goto parse\r\n"
+                ":parsed\r\n"
+                "if \"%upscale%\"==\"1\" exit /b 3\r\n"
+                "echo FAKE_STAGE1_OK>\"%out%\"\r\n"
+                "exit /b 0\r\n"
+            ),
+            sh=(
+                '#!/bin/sh\n'
+                'out=""\n'
+                'upscale=0\n'
+                'while [ $# -gt 0 ]; do\n'
+                '  case "$1" in\n'
+                '    -o) out="$2"; shift 2 ;;\n'
+                '    --upscaler) upscale=1; shift ;;\n'
+                '    *) shift ;;\n'
+                '  esac\n'
+                'done\n'
+                'if [ "$upscale" = "1" ]; then exit 3; fi\n'
+                'echo FAKE_STAGE1_OK > "$out"\n'
+                'exit 0\n'
+            ),
         )
         self.settings["tela_path"] = str(fake_tela)
         manager = JobManager(MemorySettings(self.settings), jobs_file=self.root / "jobs.json")
@@ -611,28 +682,49 @@ class UpscalePipelineTests(unittest.TestCase):
     def test_retry_stage2_only_reuses_saved_stage1(self) -> None:
         fail_marker = self.root / "fail_stage2"
         fail_marker.write_text("1", encoding="ascii")
-        fake_tela = self.root / "fake-tela-retry.cmd"
-        fake_tela.write_text(
-            "@echo off\r\n"
-            "setlocal\r\n"
-            "set \"out=\"\r\n"
-            "set \"upscale=0\"\r\n"
-            "set \"args=%*\"\r\n"
-            ":parse\r\n"
-            "if \"%~1\"==\"\" goto parsed\r\n"
-            "if /I \"%~1\"==\"-o\" set \"out=%~2\"\r\n"
-            "if /I \"%~1\"==\"--upscaler\" set \"upscale=1\"\r\n"
-            "shift\r\n"
-            "goto parse\r\n"
-            ":parsed\r\n"
-            "if \"%upscale%\"==\"1\" (\r\n"
-            f"  if exist \"{fail_marker}\" exit /b 3\r\n"
-            "  echo FAKE_UPSCALE_OK>\"%out%\"\r\n"
-            ") else (\r\n"
-            "  echo FAKE_STAGE1_OK>\"%out%\"\r\n"
-            ")\r\n"
-            "exit /b 0\r\n",
-            encoding="ascii",
+        fake_tela = write_fake_tela(
+            self.root,
+            "fake-tela-retry",
+            cmd=(
+                "@echo off\r\n"
+                "setlocal\r\n"
+                "set \"out=\"\r\n"
+                "set \"upscale=0\"\r\n"
+                "set \"args=%*\"\r\n"
+                ":parse\r\n"
+                "if \"%~1\"==\"\" goto parsed\r\n"
+                "if /I \"%~1\"==\"-o\" set \"out=%~2\"\r\n"
+                "if /I \"%~1\"==\"--upscaler\" set \"upscale=1\"\r\n"
+                "shift\r\n"
+                "goto parse\r\n"
+                ":parsed\r\n"
+                "if \"%upscale%\"==\"1\" (\r\n"
+                f"  if exist \"{fail_marker}\" exit /b 3\r\n"
+                "  echo FAKE_UPSCALE_OK>\"%out%\"\r\n"
+                ") else (\r\n"
+                "  echo FAKE_STAGE1_OK>\"%out%\"\r\n"
+                ")\r\n"
+                "exit /b 0\r\n"
+            ),
+            sh=(
+                '#!/bin/sh\n'
+                'out=""\n'
+                'upscale=0\n'
+                'while [ $# -gt 0 ]; do\n'
+                '  case "$1" in\n'
+                '    -o) out="$2"; shift 2 ;;\n'
+                '    --upscaler) upscale=1; shift ;;\n'
+                '    *) shift ;;\n'
+                '  esac\n'
+                'done\n'
+                'if [ "$upscale" = "1" ]; then\n'
+                f'  if [ -f "{fail_marker}" ]; then exit 3; fi\n'
+                '  echo FAKE_UPSCALE_OK > "$out"\n'
+                'else\n'
+                '  echo FAKE_STAGE1_OK > "$out"\n'
+                'fi\n'
+                'exit 0\n'
+            ),
         )
         self.settings["tela_path"] = str(fake_tela)
         manager = JobManager(MemorySettings(self.settings), jobs_file=self.root / "jobs.json")

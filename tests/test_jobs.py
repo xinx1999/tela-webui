@@ -20,9 +20,9 @@ from webui.server import (
 )
 
 try:
-    from webui.support import FFMPEG, MemorySettings
+    from webui.support import FFMPEG, MemorySettings, write_fake_tela
 except ImportError:
-    from support import FFMPEG, MemorySettings
+    from support import FFMPEG, MemorySettings, write_fake_tela
 
 
 class JobPipelineTests(unittest.TestCase):
@@ -33,23 +33,40 @@ class JobPipelineTests(unittest.TestCase):
         self.models_dir.mkdir()
         self.output_dir = self.root / "outputs" / "studio"
         self.output_dir.mkdir(parents=True)
-        self.fake_tela = self.root / "fake-tela.cmd"
-        self.fake_tela.write_text(
-            "@echo off\r\n"
-            "setlocal\r\n"
-            "set \"out=\"\r\n"
-            ":parse\r\n"
-            "if \"%~1\"==\"\" goto parsed\r\n"
-            "if /I \"%~1\"==\"-o\" set \"out=%~2\"\r\n"
-            "shift\r\n"
-            "goto parse\r\n"
-            ":parsed\r\n"
-            "echo [tela:perf] step 1/2\r\n"
-            "call ping -n 1 -w 30 127.0.0.1 >nul\r\n"
-            "echo [tela:perf] step 2/2 100%%\r\n"
-            "echo FAKE_RENDER_OK>\"%out%\"\r\n"
-            "exit /b 0\r\n",
-            encoding="ascii",
+        self.fake_tela = write_fake_tela(
+            self.root,
+            "fake-tela",
+            cmd=(
+                "@echo off\r\n"
+                "setlocal\r\n"
+                "set \"out=\"\r\n"
+                ":parse\r\n"
+                "if \"%~1\"==\"\" goto parsed\r\n"
+                "if /I \"%~1\"==\"-o\" set \"out=%~2\"\r\n"
+                "shift\r\n"
+                "goto parse\r\n"
+                ":parsed\r\n"
+                "echo [tela:perf] step 1/2\r\n"
+                "call ping -n 1 -w 30 127.0.0.1 >nul\r\n"
+                "echo [tela:perf] step 2/2 100%%\r\n"
+                "echo FAKE_RENDER_OK>\"%out%\"\r\n"
+                "exit /b 0\r\n"
+            ),
+            sh=(
+                "#!/bin/sh\n"
+                "out=\"\"\n"
+                "while [ $# -gt 0 ]; do\n"
+                "  case \"$1\" in\n"
+                "    -o) out=\"$2\"; shift 2 ;;\n"
+                "    *) shift ;;\n"
+                "  esac\n"
+                "done\n"
+                "echo \"[tela:perf] step 1/2\"\n"
+                "sleep 0.05\n"
+                "echo \"[tela:perf] step 2/2 100%\"\n"
+                "echo FAKE_RENDER_OK > \"$out\"\n"
+                "exit 0\n"
+            ),
         )
         self.settings = MemorySettings(
             {
