@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import re
+import sys
 from typing import Any
 
-import webui.server as _server
 from webui.base.core import ApiError
 from webui.workspaces.ai_prompts import (
     ai_generate_allows_segments,
@@ -32,6 +32,11 @@ from webui.workspaces.prompt_skills import (
     REGISTRY,
     PromptContext,
 )
+
+
+def _server_module():
+    """延迟获取 server 模块，避免子模块先于 webui.server 加载时循环导入。"""
+    return sys.modules.get("webui.server") or sys.modules.get("__main__")
 
 
 class AiService:
@@ -137,7 +142,7 @@ class AiService:
             )
             return candidate, issues
 
-        content, usage, finish_reason = _server.call_ai_chat(
+        content, usage, finish_reason = _server_module().call_ai_chat(
             settings,
             messages,
             temperature=0.55,
@@ -153,7 +158,7 @@ class AiService:
                 {"role": "assistant", "content": content},
                 {"role": "user", "content": retry_content},
             ]
-            content, usage, finish_reason = _server.call_ai_chat(
+            content, usage, finish_reason = _server_module().call_ai_chat(
                 settings,
                 retry_messages,
                 temperature=0.35,
@@ -231,7 +236,7 @@ class AiService:
             }
         )
         settings = self.settings.snapshot()
-        plan_content, plan_usage, plan_finish_reason = _server.call_ai_chat(
+        plan_content, plan_usage, plan_finish_reason = _server_module().call_ai_chat(
             settings,
             plan_messages,
             temperature=0.55,
@@ -259,7 +264,7 @@ class AiService:
                 "episode_seconds": episode_seconds,
             }
         )
-        episode_content, episode_usage, episode_finish_reason = _server.call_ai_chat(
+        episode_content, episode_usage, episode_finish_reason = _server_module().call_ai_chat(
             settings,
             episode_messages,
             temperature=0.55,
@@ -335,7 +340,7 @@ class AiService:
             }
         )
         settings = self.settings.snapshot()
-        content, usage, finish_reason = _server.call_ai_chat(
+        content, usage, finish_reason = _server_module().call_ai_chat(
             settings,
             messages,
             temperature=0.55,
@@ -414,7 +419,7 @@ class AiService:
             PromptContext.from_payload(split_payload), skill_ids, exclusive=exclusive
         )
         settings = self.settings.snapshot()
-        content, usage, finish_reason = _server.call_ai_chat(
+        content, usage, finish_reason = _server_module().call_ai_chat(
             settings, messages, temperature=0.4, max_tokens=6000, timeout=240,
         )
         if finish_reason == "length":

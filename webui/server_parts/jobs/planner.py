@@ -4,12 +4,12 @@ import json
 import os
 import secrets
 import shutil
+import sys
 import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-import webui.server as _server
 from webui.base.core import (
     JOB_ORIGIN_DRAMA,
     JOB_ORIGIN_STUDIO,
@@ -53,6 +53,11 @@ from webui.workspaces.jobs_data import (
 )
 
 
+def _server_module():
+    """延迟获取 server 模块，避免子模块先于 webui.server 加载时循环导入。"""
+    return sys.modules.get("webui.server") or sys.modules.get("__main__")
+
+
 class JobPlannerMixin:
     """任务创建、重试、阶段规划与清理。"""
 
@@ -83,7 +88,7 @@ class JobPlannerMixin:
             active = {
                 str(job.get("id"))
                 for job in self.jobs.values()
-                if job.get("status") == "running" and _server._pid_alive(job.get("pid"))
+                if job.get("status") == "running" and _server_module()._pid_alive(job.get("pid"))
             }
         for parent in [output_dir, *all_origin_output_dirs(output_dir)]:
             if not parent.is_dir():
@@ -111,7 +116,7 @@ class JobPlannerMixin:
                 output_ready = output_path.is_file() and output_path.stat().st_size > 0
                 if status == "running":
                     if job.get("pid"):
-                        if _server._pid_alive(job["pid"]):
+                        if _server_module()._pid_alive(job["pid"]):
                             continue
                     else:
                         started_epoch = job.get("started_epoch")
@@ -653,7 +658,7 @@ class JobPlannerMixin:
             return None, None
         threshold = float(options.get("threshold") or 45.0)
         seconds = float(options.get("seconds") or 30.0)
-        duration = _server.probe_media_duration(source, settings)
+        duration = _server_module().probe_media_duration(source, settings)
         if duration is None or duration <= threshold:
             return None, None
         chunk_dir = Path(job["output_path"]).with_name(f"{job['id']}_chunks")
@@ -668,14 +673,14 @@ class JobPlannerMixin:
                 chunking["applied"] = True
                 chunking["source_duration_s"] = round(duration, 2)
             self._emit_progress(job, force=True)
-        chunks = _server.split_video_chunks(
+        chunks = _server_module().split_video_chunks(
             source,
             chunk_dir,
             seconds,
             settings,
             should_cancel=lambda: bool(job.get("cancel_requested")),
         )
-        durations = [_server.probe_media_duration(chunk, settings) for chunk in chunks]
+        durations = [_server_module().probe_media_duration(chunk, settings) for chunk in chunks]
         with self.lock:
             if chunking is not None:
                 chunking["segments"] = len(chunks)
@@ -793,7 +798,7 @@ class JobPlannerMixin:
         target = source.parent / f"asset-{dep_id}-last.png"
         try:
             if not target.is_file() or target.stat().st_size <= 0:
-                _server.extract_video_frame(source, target, "last", settings)
+                _server_module().extract_video_frame(source, target, "last", settings)
             if not target.is_file() or target.stat().st_size <= 0:
                 raise ApiError("尾帧抽取未生成图片。")
             params = job.get("params") or {}
@@ -803,7 +808,7 @@ class JobPlannerMixin:
                 if raw_path
                 else Path(job["output_path"]).with_suffix(".storyboard.json")
             )
-            data = _server.read_json(board_path, None)
+            data = _server_module().read_json(board_path, None)
             shots = data.get("shots") if isinstance(data, dict) else None
             if not isinstance(shots, list) or not shots or not isinstance(shots[0], dict):
                 raise ApiError("找不到本镜的 storyboard.json。")

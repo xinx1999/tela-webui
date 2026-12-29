@@ -6,13 +6,13 @@ import queue
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-import webui.server as _server
 from webui.base.core import (
     APP_ROOT,
     ApiError,
@@ -39,6 +39,11 @@ from webui.workspaces.jobs_data import (
     _query_gpu_memory_used_mb,
     public_job,
 )
+
+
+def _server_module():
+    """延迟获取 server 模块，避免子模块先于 webui.server 加载时循环导入。"""
+    return sys.modules.get("webui.server") or sys.modules.get("__main__")
 
 
 class JobRunnerMixin:
@@ -199,7 +204,7 @@ class JobRunnerMixin:
                     < required + memory_guard.CLEAN_TRIGGER_MARGIN_BYTES
                 ):
                     before_clean = snapshot
-                    notes = _server.auto_cleanup_for_memory(
+                    notes = _server_module().auto_cleanup_for_memory(
                         settings,
                         exclude_pids={int(job["pid"])} if job.get("pid") else None,
                         include_diagnostics=True,
@@ -234,7 +239,7 @@ class JobRunnerMixin:
             if not cleanup_done:
                 cleanup_done = True
                 if memory_guard.auto_cleanup_enabled(settings.get("ram_auto_clean", True)):
-                    notes = _server.auto_cleanup_for_memory(
+                    notes = _server_module().auto_cleanup_for_memory(
                         settings,
                         exclude_pids={int(job["pid"])} if job.get("pid") else None,
                         include_diagnostics=True,
@@ -348,7 +353,7 @@ class JobRunnerMixin:
                     return []
                 danger_passes += 1
             last_cleanup_at = now
-            return _server.auto_cleanup_for_memory(
+            return _server_module().auto_cleanup_for_memory(
                 settings,
                 exclude_pids={int(job["pid"])} if job.get("pid") else None,
                 include_diagnostics=True,
@@ -520,7 +525,7 @@ class JobRunnerMixin:
         sampling_done = threading.Event()
 
         def mark_sampling_done(text: str) -> None:
-            if not sampling_done.is_set() and _server._hud_marks_sampling_done(text):
+            if not sampling_done.is_set() and _server_module()._hud_marks_sampling_done(text):
                 sampling_done.set()
 
         def hud_log_key(text: str) -> str:
@@ -773,17 +778,17 @@ class JobRunnerMixin:
                                 )
                                 self._append_log(job, f"[concat] {stage.get('label')}…")
                                 self._emit_progress(job, force=True)
-                            _server.concat_video_chunks(
+                            _server_module().concat_video_chunks(
                                 stage["chunks"],
                                 stage["output"],
                                 settings,
                                 original_audio=stage.get("original"),
                                 should_cancel=lambda _job=job: bool(_job.get("cancel_requested")),
                             )
-                            source_duration = _server.probe_media_duration(
+                            source_duration = _server_module().probe_media_duration(
                                 Path(stage["original"]), settings
                             ) if stage.get("original") else None
-                            output_duration = _server.probe_media_duration(
+                            output_duration = _server_module().probe_media_duration(
                                 Path(stage["output"]), settings
                             )
                             with self.lock:
@@ -862,7 +867,7 @@ class JobRunnerMixin:
                         with self.lock:
                             job["progress"] = max(float(job.get("progress") or 0), 98.0)
                             self._append_log(job, "[watermark] 正在叠加右下角灰色水印…")
-                        watermark_applied, watermark_error = _server.apply_watermark_to_file(
+                        watermark_applied, watermark_error = _server_module().apply_watermark_to_file(
                             Path(job["output_path"]),
                             watermark,
                             settings,

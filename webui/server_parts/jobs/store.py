@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import re
+import sys
 import time
 from pathlib import Path
 from typing import Any
 
-import webui.server as _server
 from webui.base.core import (
     JOB_ORIGIN_CANVAS,
     JOB_ORIGIN_DRAMA,
@@ -28,11 +28,16 @@ from webui.workspaces.jobs_data import (
 )
 
 
+def _server_module():
+    """延迟获取 server 模块，避免子模块先于 webui.server 加载时循环导入。"""
+    return sys.modules.get("webui.server") or sys.modules.get("__main__")
+
+
 class JobStoreMixin:
     """任务持久化、分页查询、日志与进度更新。"""
 
     def _load(self) -> None:
-        loaded = _server.read_json(self.jobs_file, [])
+        loaded = _server_module().read_json(self.jobs_file, [])
         if not isinstance(loaded, list):
             return
         changed = False
@@ -44,11 +49,11 @@ class JobStoreMixin:
                 output_ready = output_path.is_file() and output_path.stat().st_size > 0
                 if (
                     job.get("status") == "running"
-                    and _server._pid_alive(job.get("pid"))
+                    and _server_module()._pid_alive(job.get("pid"))
                     and not output_ready
                 ):
                     # WebUI 重启时直接中断上次残留的渲染进程，避免孤儿进程继续占显存。
-                    _server.terminate_tela_pid(job.get("pid"))
+                    _server_module().terminate_tela_pid(job.get("pid"))
                 if output_ready:
                     job["status"] = "completed"
                     job["progress"] = 100.0
