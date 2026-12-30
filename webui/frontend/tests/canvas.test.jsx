@@ -151,7 +151,6 @@ describe("canvas payload builders", () => {
     expect(payload.first_frame).toBe("");
     expect(payload.frames).toBe(124);
     expect(payload.audio).toBe("generate");
-    expect(payload.watermark_enabled).toBe(true);
   });
 
   it("switches to fl2va when a first frame is provided", () => {
@@ -422,9 +421,20 @@ describe("canvas payload builders", () => {
 
     expect(checkpointLabel(IMAGE_INT8)).toBe("H3-Image");
     expect(checkpointLabel(IDEOGRAM)).toBe("Ideogram 4.6");
-    expect(checkpointLabel(swapInt8)).toBe("Singularity Ref2VA 换人");
+    expect(checkpointLabel(swapInt8)).toBe("Singularity v1.3 Ref2VA");
     expect(checkpointSizeLabel({ size: 11773628456 })).toBe("11 GB");
     expect(checkpointSizeLabel({ size: 0 })).toBe("");
+
+    // 两个 Singularity Ref2VA 变体必须能区分，且下拉不再出现「换人」字样
+    const singularityV3 = {
+      name: "Minimax-h3_SingularityV3_x_10ErosMaxRaw_ref2va_pruned_int8_convrot.safetensors",
+      path: "C:/models/diffusion_models/Minimax-h3_SingularityV3_x_10ErosMaxRaw_ref2va_pruned_int8_convrot.safetensors",
+      size: 21054892664,
+    };
+    expect(checkpointLabel(singularityV3)).toBe("Singularity V3 10ErosMaxRaw Ref2VA");
+    expect(checkpointLabel(singularityV3)).not.toBe(checkpointLabel(swapInt8));
+    expect(checkpointLabel(swapInt8)).not.toContain("换人");
+    expect(checkpointLabel({ name: "minimax-h3-ref2va-int4.safetensors" })).toBe("H3 Ref2VA");
 
     const groups = canvasCheckpointGroups(withSwaps.checkpoints, "video");
     expect(groups.map((group) => group.label)).toEqual(["INT4 低显存", "INT8 高画质"]);

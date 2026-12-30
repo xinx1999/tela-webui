@@ -15,6 +15,7 @@ from typing import Any
 
 from webui.base.core import (
     APP_ROOT,
+    WATERMARK_POSITION_LABELS,
     ApiError,
     all_origin_output_dirs,
     settings_output_root,
@@ -873,7 +874,10 @@ class JobRunnerMixin:
                     if watermark.get("applies"):
                         with self.lock:
                             job["progress"] = max(float(job.get("progress") or 0), 98.0)
-                            self._append_log(job, "[watermark] 正在叠加右下角灰色水印…")
+                            position_label = WATERMARK_POSITION_LABELS.get(
+                                str(watermark.get("position") or "bottom_right"), "右下角"
+                            )
+                            self._append_log(job, f"[watermark] 正在叠加{position_label}灰色水印…")
                         watermark_applied, watermark_error = _server_module().apply_watermark_to_file(
                             Path(job["output_path"]),
                             watermark,

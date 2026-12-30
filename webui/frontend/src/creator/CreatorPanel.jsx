@@ -92,9 +92,6 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
   const showLocalEdit = activeWorkflow.edit;
   const showDub = activeWorkflow.dub;
   const showUpscale = Boolean(activeWorkflow.upscale);
-  const watermarkMediaKind = showUpscale
-    ? (creative.upscaleSourceKind || "image")
-    : (creative.mode === "image" ? "image" : "video");
   const finalStep = showUpscale ? 4 : 5;
   const availablePromptTemplates = creative.storyboardEnabled
     ? []
@@ -432,7 +429,6 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
       storyboardEnabled: false, storyboard: [],
       extendClip: "", extendClipName: "", extendClipUrl: "",
       extendFrames: "", extendAt: "", extendSide: "", extendNoAudio: false, extendSoft: false,
-      watermarkEnabled: true, watermarkText: "xin", watermarkImage: true, watermarkVideo: true,
       chainedUpscale: { ...DEFAULT_CHAINED_UPSCALE },
       upscaleChunkEnabled: true, upscaleChunkSeconds: "30", upscaleChunkThreshold: "45",
       upscaleSource: "", upscaleSourceName: "", upscaleSourceKind: "", upscaleSourceUrl: "",
@@ -766,7 +762,7 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
 
         {step === 3 && (
           <CreatorStepPrompt
-            {...{ activeWorkflow, alignedFrames, applyPromptTemplate, availablePromptTemplates, changePromptLanguage, clearPrompt, creative, dubInputRef, extendInputRef, fileInputRef, firstFrame, frameTargetRef, lastFrame, onDubFile, onExtendFile, onFiles, onOpenRefModManager, onPromptLanguageChange, promptLanguage, refBadges, refSort, refmods, refs, resolution, selectedSwapModel, set, setFirstFrame, setFrameLibraryTarget, setLastFrame, setLibraryPickerOpen, setPreviewRef, setPromptAssistantOpen, setRefs, showCharacter, showDub, showExtend, showFrames, showPromptTemplates, showReferences, showStoryboard, showUpscale, watermarkMediaKind }}
+            {...{ activeWorkflow, alignedFrames, applyPromptTemplate, availablePromptTemplates, changePromptLanguage, clearPrompt, creative, dubInputRef, extendInputRef, fileInputRef, firstFrame, frameTargetRef, lastFrame, onDubFile, onExtendFile, onFiles, onOpenRefModManager, onPromptLanguageChange, promptLanguage, refBadges, refSort, refmods, refs, resolution, selectedSwapModel, set, setFirstFrame, setFrameLibraryTarget, setLastFrame, setLibraryPickerOpen, setPreviewRef, setPromptAssistantOpen, setRefs, showCharacter, showDub, showExtend, showFrames, showPromptTemplates, showReferences, showStoryboard, showUpscale }}
           />
         )}
 

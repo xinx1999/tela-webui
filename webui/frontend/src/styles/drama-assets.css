@@ -51,7 +51,6 @@
 
 .drama-tabs button.drama-tab-assets {
   flex: 0 0 auto;
-  margin-left: auto;
   border: 1px solid var(--accent-border);
   background: var(--accent-soft);
   color: var(--accent);

@@ -242,7 +242,6 @@ export function buildKeyframePayload(project, shot, models) {
     refs,
     loras: [],
     quant: String(preset.quant || "").split(/\s+/).filter(Boolean),
-    watermark_enabled: false,
   };
 }
 

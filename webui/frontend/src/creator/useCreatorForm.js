@@ -45,10 +45,6 @@ export const DEFAULTS = {
   spark: true,
   precision: "int8",
   prompt: "", negativePrompt: "",
-  watermarkEnabled: true,
-  watermarkText: "xin",
-  watermarkImage: true,
-  watermarkVideo: true,
   checkpoint: "", preset: "", textEncoder: "", imageVae: "", snapback: "", upscaler: "", latentUpscaler: "",
   latentUpscalerMode: "split", latentUpscalerS1: "", latentUpscalerS2: "", latentUpscalerSplitSigma: "",
   latentUpscalerDenoise: "", latentUpscalerScale: "", latentUpscalerSize: "", latentUpscalerSteps: "",
@@ -394,16 +390,12 @@ export function useCreatorForm({
   }, [applyWorkflow, navigate, setDramaImport, onToast, t]);
 
   // 选择新工作流后点「下一步」：把上一个工作流的提示词、参考素材、LoRA 与高级参数全部清空，
-  // 只保留输出偏好（水印/专家模式）并按新工作流套用默认模型与采样参数。
+  // 只保留专家模式并按新工作流套用默认模型与采样参数。
   const confirmWorkflowSwitch = useCallback(() => {
     const targetFlow = getWorkflow(creative.workflow || DEFAULTS.workflow);
     if (targetFlow.id === workflowDraftRef.current) return false;
     const preserved = {
       expertMode: creative.expertMode,
-      watermarkEnabled: creative.watermarkEnabled,
-      watermarkText: creative.watermarkText,
-      watermarkImage: creative.watermarkImage,
-      watermarkVideo: creative.watermarkVideo,
     };
     setCreative({
       ...DEFAULTS,
@@ -434,10 +426,6 @@ export function useCreatorForm({
     applyModeDefault,
     creative.workflow,
     creative.expertMode,
-    creative.watermarkEnabled,
-    creative.watermarkText,
-    creative.watermarkImage,
-    creative.watermarkVideo,
     models,
     onToast,
     t,
@@ -691,10 +679,6 @@ export function useCreatorForm({
         upscaleChunkEnabled: params.chunking?.enabled !== false,
         upscaleChunkSeconds: String(params.chunking?.seconds ?? "30"),
         upscaleChunkThreshold: String(params.chunking?.threshold ?? "45"),
-        watermarkEnabled: params.watermark_enabled ?? params.watermark?.enabled ?? true,
-        watermarkText: params.watermark_text ?? params.watermark?.text ?? "xin",
-        watermarkImage: params.watermark_image ?? params.watermark?.image ?? true,
-        watermarkVideo: params.watermark_video ?? params.watermark?.video ?? true,
         checkpoint: "",
         prompt: "",
         negativePrompt: "",
@@ -882,10 +866,6 @@ export function useCreatorForm({
       extendNoAudio: Boolean(params.extend_no_audio),
       extendSoft: Boolean(params.extend_soft),
       chainedUpscale: { ...DEFAULT_CHAINED_UPSCALE, ...(params.chained_upscale || {}) },
-      watermarkEnabled: params.watermark_enabled ?? params.watermark?.enabled ?? true,
-      watermarkText: params.watermark_text ?? params.watermark?.text ?? "xin",
-      watermarkImage: params.watermark_image ?? params.watermark?.image ?? true,
-      watermarkVideo: params.watermark_video ?? params.watermark?.video ?? true,
       ...(characterPatch || {}),
     }));
     setRefs(reusedRefs);

@@ -210,8 +210,14 @@ def collect_drama_job_ids(
         if not isinstance(items, list):
             return
         for asset in items:
-            if isinstance(asset, dict):
-                add(asset.get("generation_job_id"))
+            if not isinstance(asset, dict):
+                continue
+            add(asset.get("generation_job_id"))
+            views = asset.get("ref_views")
+            if isinstance(views, dict):
+                for view in views.values():
+                    if isinstance(view, dict):
+                        add(view.get("job_id"))
 
     if isinstance(projects, list):
         for project in projects:

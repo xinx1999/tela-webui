@@ -169,15 +169,18 @@ export function DramaStudio({
     assetPreview, setAssetPreview, assetLibraryTarget, setAssetLibraryTarget,
   } = dialogs;
 
-  // 角色 / 场景 / 分镜 / 续写列表分页：默认每页 20 条，切换项目自动回到第 1 页并重置为 20 条。
+  // 角色 / 场景 / 分镜 / 续写列表分页：角色与场景卡片较大，默认每页 10 条；
+  // 切换项目自动回到第 1 页并重置默认条数。
   const projectResetKey = project?.id || "";
   const characterPager = usePagination(project?.characters || EMPTY_LIST, {
     resetKey: projectResetKey,
     sizeResetKey: projectResetKey,
+    defaultSize: 10,
   });
   const scenePager = usePagination(project?.scenes || EMPTY_LIST, {
     resetKey: projectResetKey,
     sizeResetKey: projectResetKey,
+    defaultSize: 10,
   });
   const extensionPager = usePagination(project?.extensions || EMPTY_LIST, {
     resetKey: projectResetKey,

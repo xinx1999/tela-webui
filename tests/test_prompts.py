@@ -933,29 +933,45 @@ class PromptAndWatermarkTests(unittest.TestCase):
         self.assertNotIn("】", cleaned)
         self.assertEqual(cleaned, "A portrait in, lit by.")
 
-    def test_watermark_defaults_and_target_switches(self) -> None:
+    def test_watermark_follows_global_settings_only(self) -> None:
         defaults = _parse_watermark_options({}, "image")
         self.assertTrue(defaults["enabled"])
         self.assertTrue(defaults["image"])
         self.assertTrue(defaults["video"])
         self.assertTrue(defaults["applies"])
         self.assertEqual(defaults["text"], "xin")
+        self.assertEqual(defaults["position"], "bottom_right")
 
-        image_off = _parse_watermark_options({"watermark_image": False}, "image")
-        self.assertFalse(image_off["applies"])
-        self.assertTrue(image_off["video"])
+        # 水印只从全局设置解析，不接受任务载荷覆盖；开启时图片与视频统一加印。
+        enabled_settings = {
+            "watermark_enabled": True,
+            "watermark_text": "xin",
+            "watermark_position": "top_left",
+        }
+        for kind in ("image", "video"):
+            result = _parse_watermark_options(enabled_settings, kind)
+            self.assertTrue(result["enabled"])
+            self.assertTrue(result["image"])
+            self.assertTrue(result["video"])
+            self.assertTrue(result["applies"])
+            self.assertEqual(result["text"], "xin")
+            self.assertEqual(result["position"], "top_left")
+            self.assertEqual(result["media_kind"], kind)
 
-        video_off = _parse_watermark_options(
-            {"watermark_image": True, "watermark_video": False},
-            "video",
+        self.assertEqual(
+            _parse_watermark_options({"watermark_position": "invalid"}, "image")["position"],
+            "bottom_right",
         )
-        self.assertFalse(video_off["applies"])
-        self.assertTrue(video_off["image"])
 
-        disabled = _parse_watermark_options({"watermark_enabled": False}, "video")
-        self.assertFalse(disabled["applies"])
+        disabled_settings = {"watermark_enabled": False, "watermark_text": "custom"}
+        for kind in ("image", "video"):
+            result = _parse_watermark_options(disabled_settings, kind)
+            self.assertFalse(result["enabled"])
+            self.assertFalse(result["image"])
+            self.assertFalse(result["video"])
+            self.assertFalse(result["applies"])
 
-    def test_watermark_text_defaults_and_validation(self) -> None:
+    def test_watermark_text_defaults_and_truncation(self) -> None:
         self.assertEqual(
             _parse_watermark_options({"watermark_text": "  "}, "video")["text"],
             "xin",
@@ -964,18 +980,28 @@ class PromptAndWatermarkTests(unittest.TestCase):
             _parse_watermark_options({"watermark_text": "测试 xin"}, "video")["text"],
             "测试 xin",
         )
-        with self.assertRaises(ApiError):
-            _parse_watermark_options({"watermark_text": "字" * 41}, "video")
-
-    def test_watermark_filter_uses_gray_bottom_right_text(self) -> None:
-        value = build_watermark_filter(
-            Path("C:/Windows/Fonts/msyh.ttc"),
-            Path("C:/temp/watermark.txt"),
+        self.assertEqual(
+            _parse_watermark_options({"watermark_text": "字" * 41}, "video")["text"],
+            "字" * 40,
         )
-        self.assertIn("fontcolor=0x9AA0A6@0.72", value)
-        self.assertIn("x=w-tw-24", value)
-        self.assertIn("y=h-th-24", value)
-        self.assertIn("textfile=", value)
+        with self.assertRaises(ApiError):
+            SettingsStore._normalize_watermark_text("字" * 41)
+
+    def test_watermark_filter_supports_all_four_positions(self) -> None:
+        font = Path("C:/Windows/Fonts/msyh.ttc")
+        text = Path("C:/temp/watermark.txt")
+        for position, (x_expr, y_expr) in (
+            ("bottom_right", ("w-tw-24", "h-th-24")),
+            ("bottom_left", ("24", "h-th-24")),
+            ("top_right", ("w-tw-24", "24")),
+            ("top_left", ("24", "24")),
+        ):
+            value = build_watermark_filter(font, text, position)
+            self.assertIn("fontcolor=0x9AA0A6@0.72", value)
+            self.assertIn(f"x={x_expr}:y={y_expr}", value)
+            self.assertIn("textfile=", value)
+        fallback = build_watermark_filter(font, text, "invalid")
+        self.assertIn("x=w-tw-24:y=h-th-24", fallback)
 
     def test_missing_ffmpeg_returns_warning_without_failing(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

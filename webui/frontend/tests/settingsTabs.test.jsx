@@ -13,6 +13,7 @@ vi.mock("../src/shared/api.js", async (importOriginal) => {
 });
 
 import { SettingsModal } from "../src/settings/SettingsModal.jsx";
+import { postJson } from "../src/shared/api.js";
 
 const SETTINGS = {
   models_dir: "D:/models",
@@ -40,7 +41,7 @@ afterEach(() => {
 });
 
 describe("SettingsModal tabs", () => {
-  it("splits the long settings form into four focused tabs", () => {
+  it("splits the long settings form into five focused tabs", () => {
     render(
       <SettingsModal
         settings={SETTINGS}
@@ -56,6 +57,7 @@ describe("SettingsModal tabs", () => {
       "模型与路径",
       "显存与内存",
       "通知与自动化",
+      "成片水印",
       "常驻服务",
     ]);
 
@@ -72,6 +74,12 @@ describe("SettingsModal tabs", () => {
     fireEvent.click(screen.getByRole("tab", { name: "通知与自动化" }));
     expect(visiblePanel().textContent).toContain("任务完成后自动关机");
     expect(visiblePanel().textContent).toContain("离线模式");
+
+    fireEvent.click(screen.getByRole("tab", { name: "成片水印" }));
+    expect(visiblePanel().textContent).toContain("成片水印总开关");
+    expect(visiblePanel().textContent).toContain("水印文字");
+    expect(visiblePanel().textContent).toContain("水印位置");
+    expect(visiblePanel().textContent).toContain("水印效果预览");
 
     fireEvent.click(screen.getByRole("tab", { name: "常驻服务" }));
     expect(visiblePanel().textContent).toContain("常驻引擎");
@@ -94,5 +102,29 @@ describe("SettingsModal tabs", () => {
     );
     fireEvent.click(screen.getByRole("tab", { name: "常驻服务" }));
     expect(screen.getByRole("button", { name: "保存" })).toBeTruthy();
+  });
+
+  it("saves the global watermark switch, text and position", () => {
+    render(
+      <SettingsModal
+        settings={{ ...SETTINGS, watermark_enabled: false, watermark_text: "xin" }}
+        system={{ gpus: [], version: "1.0.0" }}
+        models={{ checkpoints: [], loras: [] }}
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+        onOpenModels={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("tab", { name: "成片水印" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /成片水印总开关/ }));
+    fireEvent.change(screen.getByLabelText("水印文字"), { target: { value: "studio" } });
+    fireEvent.click(screen.getByRole("radio", { name: "左上角" }));
+    expect(document.querySelector(".watermark-preview-stage").dataset.position).toBe("top_left");
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    expect(postJson).toHaveBeenCalledWith("/api/settings", expect.objectContaining({
+      watermark_enabled: true,
+      watermark_text: "studio",
+      watermark_position: "top_left",
+    }));
   });
 });

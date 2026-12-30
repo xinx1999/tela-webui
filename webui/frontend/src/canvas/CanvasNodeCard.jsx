@@ -1,5 +1,6 @@
 import React from "react";
 import { useI18n } from "../i18n/i18n.jsx";
+import { useJobProgress } from "../shared/jobStore.js";
 import { CANVAS_NODE_DEFAULTS } from "./canvasModel.js";
 import { canUpscaleAsset } from "./canvasPayload.js";
 import { sourceJobIdOf } from "./canvasNodeStatus.js";
@@ -21,6 +22,14 @@ export const CanvasNodeCard = React.memo(function CanvasNodeCard({
   actionsRef,
 }) {
   const { t } = useI18n();
+  // 画布只拿得到 jobs 列表快照；SSE progress 帧只更新 jobStore.progressMap，
+  // 不触发 App 重渲染。卡片自己订阅当前任务进度，才能与作品库同步刷新百分比。
+  const liveProgress = useJobProgress(jobLabel ? node.job_id || "" : "");
+  const livePercentValue = Number(liveProgress.progress);
+  const livePercent = jobLabel && Number.isFinite(livePercentValue) && livePercentValue > 0
+    ? String(Math.min(100, Math.round(livePercentValue)))
+    : "";
+  const displayPercent = livePercent || jobPercent;
   const act = () => actionsRef.current || {};
   const preset = CANVAS_NODE_DEFAULTS[node.type] || CANVAS_NODE_DEFAULTS.text;
   const asset = node.asset || null;
@@ -217,7 +226,7 @@ export const CanvasNodeCard = React.memo(function CanvasNodeCard({
         {running ? (
           <div className="canvas-node-status" data-state="running">
             <span className="view-loading-spinner" aria-hidden="true" />
-            <strong>{jobLabel}{jobPercent ? ` ${jobPercent}%` : ""}</strong>
+            <strong>{jobLabel}{displayPercent ? ` ${displayPercent}%` : ""}</strong>
             <button
               type="button"
               className="mini-button"

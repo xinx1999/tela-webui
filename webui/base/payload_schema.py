@@ -25,6 +25,7 @@ _COMMON_FIELDS = frozenset(
         "qkv_chunk",
         "watermark_enabled",
         "watermark_text",
+        "watermark_position",
         "watermark_image",
         "watermark_video",
     }

@@ -5,12 +5,12 @@ import { Select } from "../ui/Select.jsx";
 import { RefModPicker } from "./RefModPicker.jsx";
 import { UpscaleOptions } from "./UpscalePanel.jsx";
 import { basename } from "../shared/api.js";
-import { WatermarkControls, normalizedRefKind, storyboardSeconds } from "./creatorParts.jsx";
+import { normalizedRefKind, storyboardSeconds } from "./creatorParts.jsx";
 import { useI18n } from "../i18n/i18n.jsx";
 
 const StoryboardEditor = lazy(() => import("../storyboard/StoryboardEditor.jsx").then((module) => ({ default: module.StoryboardEditor })));
 
-export function CreatorStepPrompt({ activeWorkflow, alignedFrames, applyPromptTemplate, availablePromptTemplates, changePromptLanguage, clearPrompt, creative, dubInputRef, extendInputRef, fileInputRef, firstFrame, frameTargetRef, lastFrame, onDubFile, onExtendFile, onFiles, onOpenRefModManager, onPromptLanguageChange, promptLanguage, refBadges, refSort, refmods, refs, resolution, selectedSwapModel, set, setFirstFrame, setFrameLibraryTarget, setLastFrame, setLibraryPickerOpen, setPreviewRef, setPromptAssistantOpen, setRefs, showCharacter, showDub, showExtend, showFrames, showPromptTemplates, showReferences, showStoryboard, showUpscale, watermarkMediaKind }) {
+export function CreatorStepPrompt({ activeWorkflow, alignedFrames, applyPromptTemplate, availablePromptTemplates, changePromptLanguage, clearPrompt, creative, dubInputRef, extendInputRef, fileInputRef, firstFrame, frameTargetRef, lastFrame, onDubFile, onExtendFile, onFiles, onOpenRefModManager, onPromptLanguageChange, promptLanguage, refBadges, refSort, refmods, refs, resolution, selectedSwapModel, set, setFirstFrame, setFrameLibraryTarget, setLastFrame, setLibraryPickerOpen, setPreviewRef, setPromptAssistantOpen, setRefs, showCharacter, showDub, showExtend, showFrames, showPromptTemplates, showReferences, showStoryboard, showUpscale }) {
   const { t } = useI18n();
   const extendIsLatent = /\.safetensors$/i.test(creative.extendClip || creative.extendClipName || "");
   return (
@@ -19,12 +19,6 @@ export function CreatorStepPrompt({ activeWorkflow, alignedFrames, applyPromptTe
             {showUpscale ? (
               <>
                 <UpscaleOptions creative={creative} set={set} resolution={resolution} />
-                <WatermarkControls
-                  creative={creative}
-                  set={set}
-                  mediaKind={watermarkMediaKind}
-                  note={t("超分任务会在放大完成后叠加水印。")}
-                />
               </>
             ) : (
               <>
@@ -405,12 +399,6 @@ export function CreatorStepPrompt({ activeWorkflow, alignedFrames, applyPromptTe
                   placeholder={t("描述不希望出现的画面元素、文字或瑕疵…")} />
               </div>
             </div>
-
-            <WatermarkControls
-              creative={creative}
-              set={set}
-              mediaKind={watermarkMediaKind}
-            />
 
             {showStoryboard && (
               <div className="wizard-info-card workflow-info">

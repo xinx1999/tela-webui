@@ -1293,7 +1293,7 @@ def build_ai_drama_plan_messages(payload: dict[str, Any]) -> list[dict[str, str]
             "episodes 每集 title 不超过 12 字、synopsis 30-70 字、hook 不超过 30 字，确保多集规划能一次完整输出。",
             capacity_line,
             "所有分集共用同一套角色、场景和视觉风格；主线逐集升级，冲突和人物关系持续推进，前后设定不能矛盾。",
-            "角色 description 写身份与目标，appearance 写可稳定复用的年龄、发型、服装和体貌；场景 description 写空间、陈设与光线。",
+            "角色 description 写身份与目标，appearance 写可稳定复用的年龄、五官气质、发型发色、身材体态、服装配饰，并突出好看且易辨识的特征；场景 description 只写空间、建筑结构、陈设、材质与光线，不要写人物、人物动作、群像或剧情用途。",
             "所有字段使用简体中文，角色名和场景名保持完全一致。",
         ]
     )

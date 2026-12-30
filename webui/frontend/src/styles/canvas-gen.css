@@ -74,3 +74,43 @@
 }
 
 .canvas-gen-ai-actions { flex-wrap: wrap; }
+
+/* 拖线松手在空白处：就地选择新建图片/视频卡片并自动连线 */
+.canvas-connect-menu {
+  position: fixed;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 176px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--panel-deep);
+  box-shadow: 0 16px 42px rgba(0, 0, 0, 0.58);
+}
+
+.canvas-connect-menu-title {
+  color: var(--text-soft);
+  font-size: var(--fs-caption);
+  font-weight: 600;
+}
+
+.canvas-connect-menu-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.canvas-connect-menu-actions button {
+  flex: 1;
+  padding: 6px 10px;
+  border: 1px solid var(--accent-border);
+  border-radius: var(--r-sm);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: var(--fs-caption);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.canvas-connect-menu-actions button:hover { background: var(--accent-12); }

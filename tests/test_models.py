@@ -117,6 +117,38 @@ class ModelScanTests(unittest.TestCase):
         self.assertEqual([entry["index"] for entry in devices], [0, 1])
         self.assertEqual(probed, [1, 2])
 
+    def test_doctor_entries_with_basename_resolve_against_models_dir(self) -> None:
+        """doctor 只返回基名时不能按相对路径读取，也不能把超分权重重复归入主模型。"""
+        import struct
+        from webui.models.models import merge_doctor_models, scan_and_validate_models
+
+        header = json.dumps(
+            {"w": {"dtype": "F32", "shape": [1], "data_offsets": [0, 4]}},
+            separators=(",", ":"),
+        ).encode("utf-8")
+        weights = struct.pack("<Q", len(header)) + header + b"\0" * 4
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "diffusion_models").mkdir()
+            (root / "upscale_models").mkdir()
+            (root / "upscale_models" / "relayvsr_x2_lightx2v_int8_convrot.safetensors").write_bytes(weights)
+            doctor = {
+                "models": {
+                    "checkpoints": [
+                        {"name": "relayvsr_x2_lightx2v_int8_convrot.safetensors", "upscaler": True},
+                        {"name": "missing.safetensors"},
+                    ]
+                }
+            }
+            scanned = merge_doctor_models(scan_model_directory(root), doctor, root)
+            validated = scan_and_validate_models(root, scanned=scanned)
+            self.assertEqual(validated["invalid_models"], [])
+            self.assertEqual(
+                [item["name"] for item in validated["models"]["upscalers"]],
+                ["relayvsr_x2_lightx2v_int8_convrot.safetensors"],
+            )
+            self.assertEqual(validated["models"]["checkpoints"], [])
+
     def test_missing_encoder_blocks_readiness(self) -> None:
         models = {
             "checkpoints": [

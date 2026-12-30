@@ -59,11 +59,25 @@ def _referenced_media_names(value: Any) -> set[str]:
     return names
 
 
+def _asset_ref_views(item: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Return a shallow copy of a character's multi-view reference map."""
+    raw = item.get("ref_views")
+    if not isinstance(raw, dict):
+        return {}
+    return {key: dict(value) for key, value in raw.items() if isinstance(value, dict)}
+
+
+def _ref_view_text(view: dict[str, Any]) -> str:
+    return " ".join(str(view.get(key) or "") for key in ("path", "url", "job_id"))
+
+
 def _clear_asset_reference(item: dict[str, Any]) -> None:
     """清空角色/场景参考图的引用字段并回到草稿态（删除任务与读取校验共用）。"""
     for key in ("ref_path", "ref_url", "generation_job_id", "source_job_id"):
         if key in item:
             item[key] = ""
+    if isinstance(item.get("ref_views"), dict):
+        item["ref_views"] = {}
     item["status"] = "draft"
 
 
@@ -126,17 +140,40 @@ class DramaService:
         changed = False
         for raw in assets or []:
             item = dict(raw) if isinstance(raw, dict) else {}
-            refs = " ".join(
+            item_changed = False
+            views = _asset_ref_views(item)
+            kept_views: dict[str, dict[str, Any]] = {}
+            removed_views: set[str] = set()
+            for view_key, view in views.items():
+                if job_id == str(view.get("job_id") or "") or marker in _ref_view_text(view):
+                    removed_views.add(view_key)
+                    item_changed = True
+                else:
+                    kept_views[view_key] = view
+            if isinstance(item.get("ref_views"), dict) and removed_views:
+                item["ref_views"] = kept_views
+            main_refs = " ".join(
                 str(item.get(key) or "")
-                for key in ("ref_path", "ref_url", "generation_job_id", "source_job_id")
+                for key in ("ref_path", "ref_url")
             )
-            if (
+            main_matches = (
                 job_id == str(item.get("generation_job_id") or "")
                 or job_id == str(item.get("source_job_id") or "")
-                or marker in refs
-            ):
+                or marker in main_refs
+            )
+            if main_matches or "front" in removed_views:
+                item_changed = True
+                for key in ("ref_path", "ref_url"):
+                    if key in item:
+                        item[key] = ""
+                if job_id == str(item.get("generation_job_id") or ""):
+                    item["generation_job_id"] = ""
+                if job_id == str(item.get("source_job_id") or ""):
+                    item["source_job_id"] = ""
+            if item_changed:
+                if not item.get("ref_path") and not (kept_views.get("front") or {}).get("path"):
+                    item["status"] = "draft"
                 changed = True
-                _clear_asset_reference(item)
             cleaned.append(item)
         return cleaned, changed
 
@@ -266,6 +303,24 @@ class DramaService:
                     cleaned.append(raw)
                     continue
                 item = dict(raw)
+                item_changed = False
+                # 三视图各自对应独立任务：逐视图按任务是否存在、文件是否仍在校验，
+                # 删掉作品库里的单张定妆图后不能把坏链接留在卡片里。
+                if isinstance(item.get("ref_views"), dict):
+                    kept_views: dict[str, dict[str, Any]] = {}
+                    for view_key, view in _asset_ref_views(item).items():
+                        view_job = str(view.get("job_id") or "").strip()
+                        view_path = str(view.get("path") or "").strip()
+                        view_dead = (
+                            bool(view_job and view_job not in known_jobs)
+                            or (bool(view_path) and not Path(view_path).is_file())
+                        )
+                        if view_dead or not (view_job or view_path):
+                            item_changed = True
+                            continue
+                        kept_views[view_key] = view
+                    if item_changed:
+                        item["ref_views"] = kept_views
                 job_refs = [
                     str(item.get(field) or "").strip()
                     for field in ("generation_job_id", "source_job_id")
@@ -274,8 +329,25 @@ class DramaService:
                 dead_job = any(job_id and job_id not in known_jobs for job_id in job_refs)
                 dead_file = bool(ref_path) and not Path(ref_path).is_file()
                 if dead_job or dead_file:
+                    item_changed = True
+                    for field in (
+                        "ref_path",
+                        "ref_url",
+                        "generation_job_id",
+                        "source_job_id",
+                    ):
+                        if field in item:
+                            item[field] = ""
+                    item["status"] = "draft"
+                if item_changed:
+                    views = item.get("ref_views") if isinstance(item.get("ref_views"), dict) else {}
+                    has_view_image = any(
+                        isinstance(view, dict) and str(view.get("path") or "").strip()
+                        for view in views.values()
+                    )
+                    if not item.get("ref_path") and not has_view_image:
+                        item["status"] = "draft"
                     changed = True
-                    _clear_asset_reference(item)
                 cleaned.append(item)
             if changed:
                 result[key] = cleaned
@@ -315,8 +387,14 @@ class DramaService:
                 add(value)
         for key in ("characters", "scenes"):
             for asset in record.get(key) or []:
-                if isinstance(asset, dict):
-                    add(asset.get("generation_job_id"))
+                if not isinstance(asset, dict):
+                    continue
+                add(asset.get("generation_job_id"))
+                views = asset.get("ref_views")
+                if isinstance(views, dict):
+                    for view in views.values():
+                        if isinstance(view, dict):
+                            add(view.get("job_id"))
         for shot in record.get("shots") or []:
             if isinstance(shot, dict):
                 add(shot.get("job_id"))
@@ -350,8 +428,14 @@ class DramaService:
                     add(value)
             for key in ("characters", "scenes"):
                 for asset in record.get(key) or []:
-                    if isinstance(asset, dict):
-                        add(asset.get("source_job_id"))
+                    if not isinstance(asset, dict):
+                        continue
+                    add(asset.get("source_job_id"))
+                    views = asset.get("ref_views")
+                    if isinstance(views, dict):
+                        for view in views.values():
+                            if isinstance(view, dict):
+                                add(view.get("job_id"))
             for shot in record.get("shots") or []:
                 if isinstance(shot, dict):
                     add(shot.get("source_job_id"))

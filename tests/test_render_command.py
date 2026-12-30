@@ -341,7 +341,6 @@ class RenderCommandTests(unittest.TestCase):
             "prompt": "Still image in 【场景与背景】.",
             "width": 1024,
             "height": 1024,
-            "watermark_image": False,
         }
         command, normalized = build_render_command(
             payload, self.settings, self.output_dir / "still.png"
@@ -352,7 +351,33 @@ class RenderCommandTests(unittest.TestCase):
         self.assertNotIn("【", argument_after(command, "--prompt"))
         self.assertNotIn("】", argument_after(command, "--prompt"))
         self.assertEqual(normalized["watermark_text"], "xin")
-        self.assertFalse(normalized["watermark"]["applies"])
+        self.assertTrue(normalized["watermark"]["applies"])
+
+    def test_watermark_ignores_task_payload_and_follows_global_settings(self) -> None:
+        payload = {
+            "mode": "image",
+            "prompt": "Still image.",
+            "width": 1024,
+            "height": 1024,
+            "watermark_enabled": False,
+            "watermark_text": "payload-mark",
+            "watermark_image": False,
+        }
+        _, enabled = build_render_command(
+            dict(payload, watermark_enabled=True),
+            dict(self.settings, watermark_enabled=True, watermark_text="global-mark"),
+            self.output_dir / "still.png",
+        )
+        self.assertTrue(enabled["watermark"]["applies"])
+        self.assertEqual(enabled["watermark_text"], "global-mark")
+
+        _, disabled = build_render_command(
+            dict(payload, watermark_enabled=True, watermark_text="payload-mark"),
+            dict(self.settings, watermark_enabled=False, watermark_text="global-mark"),
+            self.output_dir / "still.png",
+        )
+        self.assertFalse(disabled["watermark"]["applies"])
+        self.assertEqual(disabled["watermark_text"], "global-mark")
 
     def test_image_default_six_steps_use_builtin_schedule(self) -> None:
         image_checkpoint = self.root / "minimax-h3-image-int4.safetensors"

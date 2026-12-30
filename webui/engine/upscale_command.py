@@ -102,7 +102,7 @@ def build_upscale_command(
         raise ApiError("请先选择要放大的图片或视频。")
     source_path = Path(source)
     source_kind = _upscale_source_kind(source_path)
-    watermark = _parse_watermark_options(payload, source_kind)
+    watermark = _parse_watermark_options(settings, source_kind)
     extension = _upscale_output_extension(source_path)
     if output_path.suffix.lower() != extension:
         raise ApiError("超分输出扩展名与源文件类型不匹配。")

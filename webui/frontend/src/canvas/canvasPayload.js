@@ -106,6 +106,36 @@ export function resolveCanvasVideoMode(genMode, imageCount = 0) {
   return Number(imageCount) >= 1 ? "fl2va" : "t2va";
 }
 
+const SINGULARITY_LABEL_NOISE = new Set([
+  "minimax",
+  "h3",
+  "singularity",
+  "ref2va",
+  "pruned",
+  "int8",
+  "int4",
+  "fp8",
+  "bf16",
+  "convrot",
+  "x",
+]);
+
+/** Singularity 系列可能有多个 Ref2VA 变体，用版本号/代号区分，避免下拉出现同名选项。 */
+function singularityCheckpointLabel(raw) {
+  const qualifiers = [];
+  for (const token of raw.split(/[_\-\s]+/).filter(Boolean)) {
+    const low = token.toLowerCase();
+    if (!low || SINGULARITY_LABEL_NOISE.has(low)) continue;
+    if (low.startsWith("singularity")) {
+      const tail = token.slice("singularity".length);
+      if (tail) qualifiers.push(tail);
+      continue;
+    }
+    qualifiers.push(token);
+  }
+  return ["Singularity", ...qualifiers, "Ref2VA"].join(" ");
+}
+
 /** 把 checkpoint 文件名转成可读的语义短名，去掉常见噪声后缀。 */
 export function checkpointLabel(item, t = (value) => value) {
   const raw = String(item?.name || item?.path || "").replace(/\.(safetensors|pth|pt|gguf)$/i, "");
@@ -114,9 +144,9 @@ export function checkpointLabel(item, t = (value) => value) {
   if (/anyflow2.*4step/i.test(raw)) return t("AnyFlow2 4 步");
   if (/turbo_8step/i.test(raw)) return t("LightX2V 8 步");
   if (/pika_h3_flex_ref2va/i.test(raw)) return "Pika Flex Ref2VA";
-  if (/singularity.*ref2va/i.test(raw)) return t("Singularity Ref2VA 换人");
+  if (/singularity.*ref2va/i.test(raw)) return singularityCheckpointLabel(raw);
   if (/h3[-_]?image|minimax_h3_image/i.test(raw)) return "H3-Image";
-  if (/ref2va/i.test(raw)) return t("H3 Ref2VA 换人");
+  if (/ref2va/i.test(raw)) return t("H3 Ref2VA");
   if (/fl2va|fl2v/i.test(raw)) return "H3 FL2VA";
   if (/t2va|t2v/i.test(raw)) return "H3 T2VA";
   return raw.length > 28 ? `${raw.slice(0, 27)}…` : raw;
@@ -425,7 +455,6 @@ export function buildCanvasImagePayload({
     refs: cleanRefs(refs),
     loras: [],
     quant: String(preset.quant || "").split(/\s+/).filter(Boolean),
-    watermark_enabled: false,
   };
 }
 
@@ -497,10 +526,6 @@ export function buildCanvasVideoPayload({
     extend_side: "",
     extend_no_audio: false,
     extend_soft: false,
-    watermark_enabled: true,
-    watermark_text: "xin",
-    watermark_image: true,
-    watermark_video: true,
   };
 }
 
@@ -520,10 +545,6 @@ export function buildCanvasUpscalePayload({ source, sourceName = "", sourceUrl =
     upscaler_seed: "123",
     upscaler_detail: "1",
     upscaler_interval: "15",
-    watermark_enabled: true,
-    watermark_text: "xin",
-    watermark_image: true,
-    watermark_video: true,
     chunk_enabled: true,
     chunk_seconds: "30",
     chunk_threshold: "45",

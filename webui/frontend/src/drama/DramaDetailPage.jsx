@@ -148,21 +148,33 @@ export function DramaDetailPage({ activeSeries, activeTab, onOpenAssets, addShot
       />
 
       <nav className="drama-tabs" aria-label={t("短剧创作步骤")}>
-        {DRAMA_TABS.map(([id, label]) => (
-          <button
-            type="button"
-            key={id}
-            className={activeTab === id ? "active" : ""}
-            onClick={() => setActiveTab(id)}
-          >
-            {t(label)}
-            <span>{id === "script" ? (project.script ? project.script.length : 0) : id === "shots" || id === "timeline" ? project.shots.length : project.extensions.length}</span>
-          </button>
-        ))}
-        <button type="button" className="drama-tab-assets" onClick={onOpenAssets}>
-          {t("系列资产")}
-          <span>{project.characters.length + project.scenes.length}</span>
-        </button>
+        {DRAMA_TABS.flatMap(([id, label]) => {
+          const items = [
+            <button
+              type="button"
+              key={id}
+              className={activeTab === id ? "active" : ""}
+              onClick={() => setActiveTab(id)}
+            >
+              {t(label)}
+              <span>{id === "script" ? (project.script ? project.script.length : 0) : id === "shots" || id === "timeline" ? project.shots.length : project.extensions.length}</span>
+            </button>,
+          ];
+          if (id === "script") {
+            items.push(
+              <button
+                type="button"
+                key="series-assets"
+                className="drama-tab-assets"
+                onClick={onOpenAssets}
+              >
+                {t("系列资产")}
+                <span>{project.characters.length + project.scenes.length}</span>
+              </button>,
+            );
+          }
+          return items;
+        })}
       </nav>
 
       <main className="drama-workspace">

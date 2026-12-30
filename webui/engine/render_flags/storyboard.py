@@ -7,7 +7,13 @@ import re
 from pathlib import Path
 from typing import Any
 
-from webui.base.core import H3_FPS, PROMPT_PLACEHOLDER_RE, ApiError, write_json_atomic
+from webui.base.core import (
+    H3_FPS,
+    PROMPT_PLACEHOLDER_RE,
+    WATERMARK_POSITIONS,
+    ApiError,
+    write_json_atomic,
+)
 
 from .specs import _normalize_refmod_specs, _payload_bool, _resolve_file_payload
 from .windows import align_frames_up
@@ -149,22 +155,24 @@ def strip_prompt_placeholder_labels(text: str) -> tuple[str, int]:
     cleaned = re.sub(r"\s+([,.;:!?，。；：])", r"\1", cleaned)
     return cleaned.strip(), count
 
-def _parse_watermark_options(payload: dict[str, Any], media_kind: str) -> dict[str, Any]:
+def _parse_watermark_options(settings: dict[str, Any], media_kind: str) -> dict[str, Any]:
+    """Resolve the watermark policy from global settings only.
+
+    Task payloads never override the watermark: when enabled globally, every
+    image and video output gets the same watermark, and when disabled none do.
+    """
     kind = "image" if media_kind == "image" else "video"
-    enabled = _payload_bool(payload.get("watermark_enabled"), default=True)
-    image_enabled = _payload_bool(payload.get("watermark_image"), default=True)
-    video_enabled = _payload_bool(payload.get("watermark_video"), default=True)
-    text = str(payload.get("watermark_text") or "xin").replace("\r", " ").replace("\n", " ").strip()
-    if len(text) > 40:
-        raise ApiError("水印文字过长，请控制在 40 字以内。")
-    if not text:
-        text = "xin"
-    applies = enabled and (image_enabled if kind == "image" else video_enabled)
+    enabled = _payload_bool(settings.get("watermark_enabled"), default=True)
+    text = str(settings.get("watermark_text") or "xin").replace("\r", " ").replace("\n", " ").strip()[:40] or "xin"
+    position = str(settings.get("watermark_position") or "bottom_right").strip().lower()
+    if position not in WATERMARK_POSITIONS:
+        position = "bottom_right"
     return {
         "enabled": enabled,
         "text": text,
-        "image": image_enabled,
-        "video": video_enabled,
+        "position": position,
+        "image": enabled,
+        "video": enabled,
         "media_kind": kind,
-        "applies": applies,
+        "applies": enabled,
     }

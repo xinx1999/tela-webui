@@ -5,6 +5,7 @@ import { resolveQuickPreset } from "../shared/modelPresets.js";
 import { dramaModelText, isDramaImageModel, pickDramaImageModel } from "./dramaModelUtils.js";
 
 import {
+  DRAMA_CHARACTER_BEAUTY,
   DRAMA_REF_NEUTRAL_LIGHTING,
   DRAMA_REF_NEUTRAL_LIGHTING_NEGATIVE,
   characterSafeText,
@@ -80,6 +81,10 @@ export function buildAssetImagePayload(project, asset, kind, models, view = "fro
     asset.style ? `造型风格：${compact(stripLightClause(asset.style, 600), 600)}` : "",
     asset.wardrobe ? `当前造型：${compact(stripLightClause(asset.wardrobe, 300), 300)}` : "",
     asset.lock_fields ? `固定禁改项（各视图必须完全一致）：${compact(asset.lock_fields, 800)}` : "",
+    ...([asset.appearance, asset.description, asset.style, asset.wardrobe].some((value) => String(value || "").trim())
+      ? []
+      : ["默认形象：气质干净的短剧主角，五官精致耐看、妆发自然、服装剪裁合体，按角色名自然发挥。"]),
+    DRAMA_CHARACTER_BEAUTY,
     viewSpec.pose,
     ...(viewSpec.id !== "front"
       ? ["与正面定妆参考为同一人物，保持相同身高体型、年龄感、发型发色、服装与随身配饰。"]
@@ -100,12 +105,12 @@ export function buildAssetImagePayload(project, asset, kind, models, view = "fro
     sceneStyle ? `统一美术风格：${sceneStyle}` : "",
     `电影场景设定图，空镜，场景「${asset.name}」。`,
     asset.description ? `空间与陈设：${sceneRefText(asset.description, 1400)}` : "",
-    "纯环境空镜：空无一人，画面只表现建筑空间、家具陈设、材质与道具。",
-    "广角全景，空间布局、建筑结构、家具陈设与材质明确，不出现文字与水印。",
+    "纯环境空镜：空无一人，画面主体是建筑空间、家具陈设、材质与道具；画面中不出现人物、人影、人群、剪影、面孔或任何生物，镜面与画框里也不出现人像。",
+    "专业建筑与室内空间摄影，广角全景，透视准确，空间布局、建筑结构、家具陈设与材质细节清晰，画面通透干净，不出现文字与水印。",
     DRAMA_REF_NEUTRAL_LIGHTING,
   ];
-  const characterNegative = `杂乱背景，场景，环境，家具，建筑，风景，场景道具，其他人物，地面投影，半身，胸像，头像，近景，特写，裁切，截断，出画，腿部缺失，脚部缺失，不完整身体，肢体遮挡，${DRAMA_REF_NEUTRAL_LIGHTING_NEGATIVE}，低清晰度，畸形，多余肢体，错误手指，文字，字幕，标志，水印，模糊`;
-  const sceneNegative = `人物，人像，人影，人群，群像，肖像，面孔，身体，肢体，手，角色，${DRAMA_REF_NEUTRAL_LIGHTING_NEGATIVE}，低清晰度，文字，字幕，标志，水印，模糊`;
+  const characterNegative = `杂乱背景，场景，环境，家具，建筑，风景，场景道具，其他人物，地面投影，半身，胸像，头像，近景，特写，裁切，截断，出画，腿部缺失，脚部缺失，不完整身体，肢体遮挡，丑陋，路人感，五官拥挤，面部不对称，脸型崎岖，皮肤粗糙，油腻，僵硬表情，眼神呆滞，身材走样，比例失调，含胸驼背，廉价服装，${DRAMA_REF_NEUTRAL_LIGHTING_NEGATIVE}，低清晰度，畸形，多余肢体，错误手指，文字，字幕，标志，水印，模糊`;
+  const sceneNegative = `人物，人，男人，女人，男子，女子，男孩，女孩，儿童，路人，行人，游客，观众，人群，群像，多人，人像，肖像，面孔，脸部，眼睛，人影，剪影，背影，侧影，身体，肢体，手，手臂，腿，脚，角色，模特，雕像，人体模型，玩偶，镜子中的人，画中的人像，海报人像，${DRAMA_REF_NEUTRAL_LIGHTING_NEGATIVE}，低清晰度，畸变，文字，字幕，标志，水印，模糊`;
   // 作品库直接显示「剧名 · 角色名/场景名」，与分镜任务的命名方式保持一致。
   const baseLabel = `${dramaJobLabel(project).series} · ${String(asset.name || "").trim() || (kind === "scene" ? "场景" : "角色")}`;
   const dramaLabel = kind === "character" ? `${baseLabel} · ${viewSpec.label}` : baseLabel;
@@ -137,7 +142,6 @@ export function buildAssetImagePayload(project, asset, kind, models, view = "fro
     refs: refPath ? [{ path: refPath, name: basename(refPath), kind: "image" }] : [],
     loras: [],
     quant: String(preset.quant || "").split(/\s+/).filter(Boolean),
-    watermark_enabled: false,
   };
 }
 

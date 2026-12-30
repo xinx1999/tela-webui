@@ -72,6 +72,76 @@ class ServiceUnitsTests(unittest.TestCase):
             self.assertEqual(detached[1]["ref_path"], "")
             self.assertEqual(detached[0]["status"], "ready")
 
+    def test_sanitize_and_detach_clean_deleted_character_ref_views(self) -> None:
+        """作品库删除三视图任务后，角色卡不能继续保留坏图 ref_views。"""
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            front = root / "asset-job-front.png"
+            back = root / "asset-job-back.png"
+            front.write_bytes(b"png")
+            back.write_bytes(b"png")
+            jobs = _FakeJobs({"job-front", "job-back"})
+            svc = DramaService(
+                drama=None,
+                drama_series=None,
+                canvas=None,
+                jobs=jobs,  # type: ignore[arg-type]
+                settings=None,
+            )
+            # 作品库已清空三视图：主引用已清空，但 ref_views 仍留着失效链接
+            stale = {
+                "id": "c1",
+                "name": "沈青梧",
+                "status": "draft",
+                "ref_path": "",
+                "ref_url": "",
+                "ref_views": {
+                    "front": {"path": str(root / "gone-front.png"), "url": "/api/output/drama/gone-front.png", "job_id": "job-gone-front"},
+                    "three_quarter": {"path": str(root / "gone-side.png"), "url": "/api/output/drama/gone-side.png", "job_id": "job-gone-side"},
+                    "back": {"path": str(root / "gone-back.png"), "url": "/api/output/drama/gone-back.png", "job_id": "job-gone-back"},
+                },
+            }
+            # 只删了侧面图，正面与背面仍有效
+            partial = {
+                "id": "c2",
+                "name": "苏晚",
+                "status": "ready",
+                "ref_path": str(front),
+                "ref_url": "/api/output/drama/asset-job-front.png",
+                "generation_job_id": "job-front",
+                "ref_views": {
+                    "front": {"path": str(front), "url": "/api/output/drama/asset-job-front.png", "job_id": "job-front"},
+                    "three_quarter": {"path": str(root / "gone-side.png"), "url": "/api/output/drama/gone-side.png", "job_id": "job-gone-side"},
+                    "back": {"path": str(back), "url": "/api/output/drama/asset-job-back.png", "job_id": "job-back"},
+                },
+            }
+            cleaned = svc.sanitize_drama_assets({"characters": [stale, partial]})
+            c1, c2 = cleaned["characters"]
+            self.assertEqual(c1["ref_views"], {})
+            self.assertEqual(c1["status"], "draft")
+            self.assertEqual(set(c2["ref_views"]), {"front", "back"})
+            self.assertEqual(c2["ref_path"], str(front))
+            self.assertEqual(c2["status"], "ready")
+            # 原对象不被改写
+            self.assertEqual(len(partial["ref_views"]), 3)
+
+            detached, changed = DramaService.detach_asset_refs(
+                [c2], "job-back", "asset-job-back"
+            )
+            self.assertTrue(changed)
+            self.assertEqual(set(detached[0]["ref_views"]), {"front"})
+            self.assertEqual(detached[0]["ref_path"], str(front))
+            self.assertEqual(detached[0]["status"], "ready")
+
+            detached_front, changed = DramaService.detach_asset_refs(
+                [c2], "job-front", "asset-job-front"
+            )
+            self.assertTrue(changed)
+            self.assertEqual(set(detached_front[0]["ref_views"]), {"back"})
+            self.assertEqual(detached_front[0]["ref_path"], "")
+            self.assertEqual(detached_front[0]["generation_job_id"], "")
+            self.assertEqual(detached_front[0]["status"], "draft")
+
 
 if __name__ == "__main__":
     unittest.main()

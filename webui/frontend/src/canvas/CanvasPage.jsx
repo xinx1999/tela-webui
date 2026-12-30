@@ -1,6 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../i18n/i18n.jsx";
-import { shortName } from "../shared/api.js";
+import { shortName, toast } from "../shared/api.js";
 import { CanvasNodeCard } from "./CanvasNodeCard.jsx";
 import { FINAL_JOB_STATUSES, JOB_STATUS_LABELS } from "./canvasNodeStatus.js";
 import { readLastOptions, readMinimapPref } from "./canvasStorage.js";
@@ -37,6 +37,7 @@ import {
   minimapLayout,
   orderedUpstreamImageNodes,
   patchCanvasNode,
+  screenToWorld,
   upstreamNodeIds,
   upstreamPrompt,
   viewportWorldRect,
@@ -88,6 +89,7 @@ export function CanvasPage({
   const [confirmDeleteListId, setConfirmDeleteListId] = useState("");
   const [marquee, setMarquee] = useState(null);
   const [connecting, setConnecting] = useState(null);
+  const [connectMenu, setConnectMenu] = useState(null);
   const [isPanning, setIsPanning] = useState(false);
   const [showMinimap, setShowMinimap] = useState(() => readMinimapPref());
   const [stageSize, setStageSize] = useState({ width: 0, height: 0 });
@@ -116,6 +118,7 @@ export function CanvasPage({
   const selectedEdgeIdRef = useRef("");
   const nodeActionsRef = useRef({});
   const genPanelRef = useRef(null);
+  const connectMenuRef = useRef(null);
   const skipRenameCommitRef = useRef(false);
   const renameDraftRef = useRef("");
   const listRenameDraftRef = useRef("");
@@ -137,6 +140,31 @@ export function CanvasPage({
 
   const jobById = useCanvasJobsSync({ jobs, projectRef, mutateProject });
 
+  const handleConnectDropEmpty = useCallback(({ fromId, clientX, clientY }) => {
+    const current = projectRef.current;
+    const el = canvasRef.current;
+    if (!current || !el) return;
+    const fromNode = current.nodes?.find((node) => node.id === fromId);
+    if (!fromNode) return;
+    if (fromNode.type !== "text" && fromNode.type !== "image" && !isGroupNode(fromNode)) {
+      toast(t("视频卡片暂不支持作为上游输入，请从文本、图片或分组连出。"), "warning", 4200);
+      return;
+    }
+    const world = screenToWorld(
+      clientX,
+      clientY,
+      el.getBoundingClientRect(),
+      current.viewport || EMPTY_VIEWPORT,
+    );
+    setConnectMenu({
+      fromId,
+      clientX,
+      clientY,
+      worldX: world.x,
+      worldY: world.y,
+    });
+  }, [t]);
+
   const pointer = useCanvasPointer({
     projectRef, canvasRef, minimapRef, genPanelRef,
     mutateProject, pushHistorySnapshot,
@@ -145,6 +173,7 @@ export function CanvasPage({
     setIsPanning, setMarquee, setConnecting,
     setStageSize, setGenPanelHeight, setShowMinimap,
     hasViewport: Boolean(projectId), genNodeId,
+    onConnectDropEmpty: handleConnectDropEmpty,
   });
   const {
     onCanvasPointerDown, onNodePointerDown, onResizePointerDown,
@@ -247,6 +276,7 @@ export function CanvasPage({
     commitRename,
     defaultNodeOptions,
     addBlankNode,
+    addConnectedNode,
     openPicker,
     handleAdopted,
     handleFilesPicked,
@@ -461,6 +491,31 @@ export function CanvasPage({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [active, helpOpen, picker, confirmDelete, lightbox, promptPreview, undo, redo, duplicateSelection, copySelection, pasteClipboard, deleteSelection, groupSelection, dissolveSelection]);
+
+  // 拖线松手在空白处后，自动弹出的「新建并连接」菜单：点外部或 Esc 关闭。
+  useEffect(() => {
+    if (!connectMenu) return undefined;
+    const onPointerDown = (event) => {
+      if (connectMenuRef.current?.contains(event.target)) return;
+      setConnectMenu(null);
+    };
+    const onKeyDown = (event) => {
+      if (event.key === "Escape") setConnectMenu(null);
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [connectMenu]);
+
+  const finishConnectMenu = (type) => {
+    const menu = connectMenu;
+    setConnectMenu(null);
+    if (!menu) return;
+    addConnectedNode(menu.fromId, type, menu.worldX, menu.worldY);
+  };
 
   // ---------- 派生数据 ----------
   const viewport = project?.viewport || EMPTY_VIEWPORT;
@@ -1221,6 +1276,28 @@ export function CanvasPage({
         readOnly
         onClose={() => setPromptPreview("")}
       />
+
+      {connectMenu ? (
+        <div
+          className="canvas-connect-menu"
+          ref={connectMenuRef}
+          data-canvas-no-zoom
+          role="menu"
+          aria-label={t("新建并连接")}
+          style={{ left: connectMenu.clientX, top: connectMenu.clientY }}
+          onPointerDown={(event) => event.stopPropagation()}
+        >
+          <span className="canvas-connect-menu-title">{t("新建并连接")}</span>
+          <div className="canvas-connect-menu-actions">
+            <button type="button" role="menuitem" onClick={() => finishConnectMenu("image")}>
+              {t("图片卡片")}
+            </button>
+            <button type="button" role="menuitem" onClick={() => finishConnectMenu("video")}>
+              {t("视频卡片")}
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       <LibraryAssetPicker
         open={Boolean(picker)}

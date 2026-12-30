@@ -133,10 +133,6 @@ export function buildRenderPayload({ creative, resolution, effectiveFrames, refs
         chunk_enabled: creative.upscaleChunkEnabled !== false,
         chunk_seconds: String(creative.upscaleChunkSeconds || "30").trim(),
         chunk_threshold: String(creative.upscaleChunkThreshold || "45").trim(),
-        watermark_enabled: creative.watermarkEnabled !== false,
-        watermark_text: String(creative.watermarkText || "xin").trim() || "xin",
-        watermark_image: creative.watermarkImage !== false,
-        watermark_video: creative.watermarkVideo !== false,
         ...(family === "relayvsr" ? {
           upscaler_detail: creative.upscaleDetail,
           upscaler_interval: creative.upscaleInterval,
@@ -309,10 +305,6 @@ export function buildRenderPayload({ creative, resolution, effectiveFrames, refs
       extend_no_audio: creative.extendNoAudio,
       extend_soft: creative.extendSoft,
       chained_upscale: buildChainedUpscalePayload(creative.chainedUpscale),
-      watermark_enabled: creative.watermarkEnabled !== false,
-      watermark_text: String(creative.watermarkText || "xin").trim() || "xin",
-      watermark_image: creative.watermarkImage !== false,
-      watermark_video: creative.watermarkVideo !== false,
     };
     if (mode === "ref2va" || mode === "image") {
       payload.refs = refs.map((r) => ({

@@ -386,7 +386,7 @@ class CanvasPayloadPrecheckContractTests(unittest.TestCase):
     """画布前端 canvasPayload.js 产出的载荷形状，必须能通过后端 precheck。
 
     本机不一定有真实模型，这里用临时假文件覆盖图片 / 文生视频 / 首尾帧 / 超分四条路径，
-    防止前后端字段约定漂移（例如后端要求 text_encoder、loras 或 watermark 字段）。
+    防止前后端字段约定漂移（例如后端要求 text_encoder、loras 等字段）。
     """
 
     def setUp(self) -> None:
@@ -444,7 +444,6 @@ class CanvasPayloadPrecheckContractTests(unittest.TestCase):
             "refs": [{"path": str(self.first_frame), "name": "first.png", "kind": "image"}],
             "loras": [],
             "quant": ["dit=int8", "text=int8"],
-            "watermark_enabled": False,
         }
 
     def _video_payload(self, **overrides: object) -> dict:
@@ -480,10 +479,6 @@ class CanvasPayloadPrecheckContractTests(unittest.TestCase):
             "extend_at": None,
             "extend_no_audio": False,
             "extend_soft": False,
-            "watermark_enabled": True,
-            "watermark_text": "xin",
-            "watermark_image": True,
-            "watermark_video": True,
         }
         payload.update(overrides)
         return payload
@@ -501,10 +496,6 @@ class CanvasPayloadPrecheckContractTests(unittest.TestCase):
             "upscaler_seed": "123",
             "upscaler_detail": "1",
             "upscaler_interval": "15",
-            "watermark_enabled": True,
-            "watermark_text": "xin",
-            "watermark_image": True,
-            "watermark_video": True,
             "chunk_enabled": True,
             "chunk_seconds": "30",
             "chunk_threshold": "45",

@@ -1,5 +1,5 @@
 import React from "react";
-import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../src/shared/api.js", async (importOriginal) => {
@@ -9,6 +9,7 @@ vi.mock("../src/shared/api.js", async (importOriginal) => {
 
 import { alignedResolution, api, postJson, toast } from "../src/shared/api.js";
 import { CanvasPage } from "../src/canvas/CanvasPage.jsx";
+import { jobStore } from "../src/shared/jobStore.js";
 import { createCanvasNode, createCanvasProject, genPanelPosition } from "../src/canvas/canvasModel.js";
 
 const MODELS = {
@@ -1326,4 +1327,80 @@ describe("canvas drag performance (A2)", () => {
     expect(parseFloat(node.style.left)).toBe(initialLeft + 60);
     expect(parseFloat(node.style.top)).toBe(Number(PROJECT_A.nodes[0].y) + 20);
   });
+
+describe("canvas live job progress", () => {
+  it("画布卡片百分比跟随实时进度帧刷新，不再停留在旧的快照值", async () => {
+    const jobId = "job-canvas-live-progress";
+    const project = {
+      ...PROJECT_A,
+      id: "canvas-live-progress",
+      nodes: [
+        createCanvasNode("image", 100, 120, {
+          id: "live-img",
+          prompt: "雨夜街道",
+          job_id: jobId,
+          job_status: "running",
+        }),
+      ],
+      edges: [],
+    };
+    api.mockImplementation(async (url) => {
+      if (url === "/api/canvas/projects") return { projects: [project] };
+      return {};
+    });
+    localStorage.setItem("tela.canvas.lastVisit", project.id);
+    const view = render(<CanvasPage models={MODELS} jobs={[]} active onReuseJob={() => {}} />);
+    await waitFor(() => {
+      expect(view.container.querySelector(".canvas-node-image .canvas-node-status strong")).toBeTruthy();
+    });
+    expect(view.container.querySelector(".canvas-node-status strong").textContent).toContain("生成中");
+
+    act(() => {
+      jobStore.patchProgress({ id: jobId, status: "running", progress: 47.6 });
+    });
+    await waitFor(() => {
+      expect(view.container.querySelector(".canvas-node-status strong").textContent).toContain("48%");
+    });
+
+    act(() => {
+      jobStore.patchProgress({ id: jobId, status: "running", progress: 99 });
+    });
+    await waitFor(() => {
+      expect(view.container.querySelector(".canvas-node-status strong").textContent).toContain("99%");
+    });
+  });
+});
+
+
+
+describe("canvas drag-to-empty connect", () => {
+  it("从文本卡片拖线到空白处，可就地选择新建图片卡片并自动连线", async () => {
+    const originalElementFromPoint = document.elementFromPoint;
+    document.elementFromPoint = () => null;
+    try {
+      const { container } = await renderCanvasDetail();
+      const handle = container.querySelector(".canvas-node-text .canvas-handle-out");
+      expect(handle).toBeTruthy();
+      fireEvent.pointerDown(handle, { button: 0, clientX: 340, clientY: 160 });
+      fireEvent.pointerUp(window, { clientX: 720, clientY: 420 });
+
+      const menu = await waitFor(() => {
+        const el = container.querySelector(".canvas-connect-menu");
+        expect(el).toBeTruthy();
+        return el;
+      });
+      fireEvent.click(menu.querySelector("button"));
+      await waitFor(() => {
+        expect(container.querySelectorAll(".canvas-node-image").length).toBe(2);
+        expect(container.querySelectorAll(".canvas-edge-line").length).toBe(1);
+      });
+      expect(container.querySelector(".canvas-connect-menu")).toBeNull();
+      // 新卡片直接进入生成面板，不用再点底部「＋ 图片」再连线
+      expect(container.querySelector(".canvas-gen-panel")).toBeTruthy();
+    } finally {
+      if (originalElementFromPoint) document.elementFromPoint = originalElementFromPoint;
+      else delete document.elementFromPoint;
+    }
+  });
+});
 });

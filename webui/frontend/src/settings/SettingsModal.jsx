@@ -6,10 +6,18 @@ import { useI18n } from "../i18n/i18n.jsx";
 
 const BUDGET_STEPS = [4, 6, 8, 12, 16, 24, 32];
 
+const WATERMARK_POSITIONS = [
+  { id: "top_left", label: "左上角" },
+  { id: "top_right", label: "右上角" },
+  { id: "bottom_left", label: "左下角" },
+  { id: "bottom_right", label: "右下角" },
+];
+
 const TABS = [
   { id: "paths", label: "模型与路径" },
   { id: "memory", label: "显存与内存" },
   { id: "automation", label: "通知与自动化" },
+  { id: "watermark", label: "成片水印" },
   { id: "serve", label: "常驻服务" },
 ];
 
@@ -333,6 +341,7 @@ export function SettingsModal({ settings, system, models, onClose, onSaved, onOp
   const killId = useId();
   const shutdownId = useId();
   const delayId = useId();
+  const watermarkTextId = useId();
   const [draft, setDraft] = useState({
     models_dir: settings?.models_dir || "",
     tela_path: settings?.tela_path || "",
@@ -359,6 +368,9 @@ export function SettingsModal({ settings, system, models, onClose, onSaved, onOp
     serve_use_local_models: settings?.serve_use_local_models !== false,
     serve_api_key: "",
     latent_chain_export: Boolean(settings?.latent_chain_export),
+    watermark_enabled: settings?.watermark_enabled !== false,
+    watermark_text: settings?.watermark_text || "xin",
+    watermark_position: settings?.watermark_position || "bottom_right",
   });
   const baselineRef = useRef(JSON.stringify(draft));
   const [saving, setSaving] = useState(false);
@@ -472,6 +484,8 @@ export function SettingsModal({ settings, system, models, onClose, onSaved, onOp
       : notifyPermission === "default"
         ? t("未询问")
         : t("当前浏览器不支持通知");
+  const watermarkPreviewText = String(draft.watermark_text || "xin").trim() || "xin";
+  const watermarkPosition = WATERMARK_POSITIONS.find((item) => item.id === draft.watermark_position) || WATERMARK_POSITIONS[3];
 
   return (
     <>
@@ -735,6 +749,72 @@ export function SettingsModal({ settings, system, models, onClose, onSaved, onOp
                 <span className="switch-track" />
               </label>
             </div>
+          </div>
+
+          <div className="settings-tab-panel" role="tabpanel" hidden={tab !== "watermark"}>
+            <div className="modal-switch-group">
+              <label className="switch-row modal-switch">
+                <span>
+                  <strong>{t("成片水印总开关")}</strong>
+                  <small>{t("全局生效：创作向导、画布、短剧、超分与素材重跑等所有图片和视频输出统一叠加水印；关闭则全部不加。")}</small>
+                </span>
+                <input
+                  type="checkbox"
+                  checked={draft.watermark_enabled}
+                  onChange={(e) => setDraft({ ...draft, watermark_enabled: e.target.checked })}
+                />
+                <span className="switch-track" />
+              </label>
+            </div>
+            <div className={`settings-field split-field watermark-settings-row${draft.watermark_enabled ? "" : " is-disabled"}`}>
+              <div>
+                <label htmlFor={watermarkTextId}>{t("水印文字")}</label>
+                <input
+                  id={watermarkTextId}
+                  type="text"
+                  maxLength="40"
+                  placeholder="xin"
+                  disabled={!draft.watermark_enabled}
+                  value={draft.watermark_text}
+                  onChange={(e) => setDraft({ ...draft, watermark_text: e.target.value })}
+                />
+                <small>{t("默认 `xin`，支持中文；留空时使用 `xin`，最多 40 字。")}</small>
+              </div>
+              <div>
+                <label>{t("水印位置")}</label>
+                <div className="watermark-position-grid" role="radiogroup" aria-label={t("水印位置")}>
+                  {WATERMARK_POSITIONS.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={draft.watermark_position === item.id}
+                      disabled={!draft.watermark_enabled}
+                      className={`watermark-position-option${draft.watermark_position === item.id ? " active" : ""}`}
+                      onClick={() => setDraft({ ...draft, watermark_position: item.id })}
+                    >
+                      <span className="watermark-position-mini" data-position={item.id} aria-hidden="true"><i /></span>
+                      {t(item.label)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+            {draft.watermark_enabled ? (
+              <div className="settings-field watermark-preview-field">
+                <label>{t("水印效果预览")}</label>
+                <div
+                  className="watermark-preview-stage"
+                  data-position={draft.watermark_position}
+                  role="img"
+                  aria-label={t("水印效果预览：{text}，灰色，{position}", { text: watermarkPreviewText, position: t(watermarkPosition.label) })}
+                >
+                  <div className="watermark-preview-frame" aria-hidden="true" />
+                  <em aria-hidden="true">{watermarkPreviewText}</em>
+                </div>
+                <small>{t("灰色半透明 · {position} · 由 ffmpeg 在生成完成后叠加，不改写提示词。", { position: t(watermarkPosition.label) })}</small>
+              </div>
+            ) : null}
           </div>
 
           <div className="settings-tab-panel" role="tabpanel" hidden={tab !== "serve"}>

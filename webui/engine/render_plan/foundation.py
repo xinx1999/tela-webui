@@ -245,7 +245,7 @@ def plan_render_foundation(
     if len(negative_prompt) > 10000:
         raise ApiError("负向提示词过长。")
     watermark = _parse_watermark_options(
-        payload,
+        settings,
         "image" if mode == "image" else "video",
     )
     chained_upscale = _parse_chained_upscale(payload.get("chained_upscale"), settings)

@@ -2,6 +2,7 @@ import { toast } from "../shared/api.js";
 import { useI18n } from "../i18n/i18n.jsx";
 import {
   CANVAS_NODE_DEFAULTS,
+  addEdge,
   createCanvasNode,
   patchCanvasNode,
   screenToWorld,
@@ -178,6 +179,29 @@ export function useCanvasNodes({
     }
   };
 
+  // 拖线松手在空白处：直接在落点创建兼容的图片/视频卡片并连上。
+  const addConnectedNode = (fromId, type, worldX, worldY) => {
+    const media = type === "video" ? "video" : "image";
+    const preset = CANVAS_NODE_DEFAULTS[media];
+    const node = createCanvasNode(
+      media,
+      Math.round(worldX),
+      Math.round(worldY - preset.height / 2),
+      { options: defaultNodeOptions(media) }
+    );
+    const current = projectRef.current;
+    if (!current) return null;
+    const nextEdges = addEdge(current.edges, fromId, node.id);
+    if (!nextEdges) return null;
+    mutateProject({ ...current, nodes: [...current.nodes, node], edges: nextEdges });
+    setSelectedIds([node.id]);
+    selectedIdsRef.current = [node.id];
+    setSelectedEdgeId("");
+    selectedEdgeIdRef.current = "";
+    setGenNodeId(node.id);
+    return node;
+  };
+
   const openPicker = (kind, targetId = "") => {
     setPicker({
       kinds: [kind],
@@ -308,6 +332,7 @@ export function useCanvasNodes({
     spawnNodes,
     defaultNodeOptions,
     addBlankNode,
+    addConnectedNode,
     openPicker,
     handleAdopted,
     handleFilesPicked,

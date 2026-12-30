@@ -135,6 +135,7 @@ def build_normalized_payload(
         "watermark": watermark,
         "watermark_enabled": watermark["enabled"],
         "watermark_text": watermark["text"],
+        "watermark_position": watermark["position"],
         "watermark_image": watermark["image"],
         "watermark_video": watermark["video"],
         "extra_args": pipeline.extra_args,

@@ -277,11 +277,11 @@ class _PrecheckState:
         self.audio = str(self.payload.get("audio") or "generate").strip().lower()
         try:
             self.watermark = _parse_watermark_options(
-                self.payload,
+                self.settings,
                 "image" if self.mode == "image" else "video",
             )
         except ApiError as error:
-            self.add("error", "watermark_invalid", error.message, "关闭水印", {"watermark_enabled": False})
+            self.add("error", "watermark_invalid", error.message, "前往全局设置检查水印", None)
             self.watermark = {"applies": False, "enabled": False, "text": "", "image": "", "video": ""}
         try:
             self.chained_upscale = _parse_chained_upscale(self.payload.get("chained_upscale"), self.settings)
@@ -762,9 +762,9 @@ def _check_reproducibility_sampling(state: _PrecheckState) -> None:
             "清除续跑步数", {"resume_step": ""})
     if state.decode_raw == "off" and (state.watermark["applies"] or bool(state.chained_upscale)):
         state.add("error", "decode_off_postprocess",
-            "--decode off 输出原始潜变量 .safetensors，无法叠加水印或执行第二阶段超分。",
-            "关闭水印与两阶段超分",
-            {"chained_upscale": {"enabled": False}, "watermark": {"enabled": False}})
+            "--decode off 输出原始潜变量 .safetensors，无法叠加水印或执行第二阶段超分；请恢复解码，或在全局设置中关闭水印。",
+            "恢复解码并关闭两阶段超分",
+            {"chained_upscale": {"enabled": False}, "decode": "on"})
     if prefix_aug_pre and (state.dub or state.canvas or state.mask or state.facefix):
         state.add("error", "prefix_aug_conflict",
             "--prefix-noise-aug 不支持配音、画布、遮罩或人脸修复。",

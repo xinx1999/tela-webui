@@ -26,8 +26,8 @@ Use the **`中` / `EN`** buttons on the right side of the top bar to switch the 
 - Your choice is saved in browser `localStorage` under the key **`tela.ui.language`** (`"zh-CN"` or `"en"`) and restored on the next visit. The page `<html lang>` attribute updates to match.
 - **Coverage in English mode:**
   - Top bar, language switch, hardware dock (memory / VRAM), environment status badge, **active-job capsule** (title / progress / ETA), "Free VRAM" button, and the grouped settings menu (Environment & Engine / Models / AI & Prompts / Storage);
-  - Studio five-step **left-rail wizard** (workflow & model selection, prompt & reference assets, output specs, review & preflight) with sticky footer and step gating, **Advanced Options** cards including the "Expert debug parameters" switch, HUD sampling preview canvas, stage preview / recent tasks / live log panels, standalone upscale options, and watermark controls;
-  - Settings dialog (Models & Paths, VRAM & Memory, Notifications & Automation, Serve), Model Management dialog, Engine Upgrade dialog, AI configuration with model scanning, and prompt skills dialog;
+  - Studio five-step **left-rail wizard** (workflow & model selection, prompt & reference assets, output specs, review & preflight) with sticky footer and step gating, **Advanced Options** cards including the "Expert debug parameters" switch, HUD sampling preview canvas, stage preview / recent tasks / live log panels, and standalone upscale options;
+  - Settings dialog (Models & Paths, VRAM & Memory, Notifications & Automation, Output Watermark, Serve), Model Management dialog, Engine Upgrade dialog, AI configuration with model scanning, and prompt skills dialog;
   - Library page (filters, cards, detail actions) and the "pick from Library" asset picker;
   - Shared dropdowns (`Select`), `ComboField` popups, pagination, confirmation dialogs, and loading indicators;
   - Pre-render checks (**precheck conflicts + one-click fix button labels** and `memory_guard` red/yellow/green memory summaries). Translation happens purely on the frontend, so deduplication still matches the original Chinese messages.

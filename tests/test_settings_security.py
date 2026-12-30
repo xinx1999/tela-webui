@@ -54,6 +54,39 @@ class ApiKeySecurityTests(unittest.TestCase):
         restarted = SettingsStore()
         self.assertEqual(restarted.snapshot()["ai_api_key"], "sk-secret-test")
 
+    def test_watermark_settings_persist_and_validate(self) -> None:
+        tela = self.root / "tela.exe"
+        tela.write_bytes(b"fake")
+        models = self.root / "models"
+        models.mkdir()
+        output = self.root / "output"
+        output.mkdir()
+        self.assertTrue(self.store.snapshot()["watermark_enabled"])
+        self.assertEqual(self.store.snapshot()["watermark_text"], "xin")
+        self.assertEqual(self.store.snapshot()["watermark_position"], "bottom_right")
+
+        self.store.update({
+            "tela_path": str(tela),
+            "models_dir": str(models),
+            "output_dir": str(output),
+            "watermark_enabled": False,
+            "watermark_text": " studio mark ",
+            "watermark_position": "top_left",
+        })
+        restarted = SettingsStore()
+        self.assertFalse(restarted.snapshot()["watermark_enabled"])
+        self.assertEqual(restarted.snapshot()["watermark_text"], "studio mark")
+        self.assertEqual(restarted.snapshot()["watermark_position"], "top_left")
+
+        with self.assertRaises(ApiError):
+            self.store.update({"watermark_text": "字" * 41})
+        with self.assertRaises(ApiError):
+            self.store.update({"watermark_position": "center"})
+        self.store.update({"watermark_enabled": True, "watermark_text": "   ", "watermark_position": "bottom_left"})
+        self.assertTrue(self.store.snapshot()["watermark_enabled"])
+        self.assertEqual(self.store.snapshot()["watermark_text"], "xin")
+        self.assertEqual(self.store.snapshot()["watermark_position"], "bottom_left")
+
     def test_empty_key_keeps_existing_and_clear_flag_removes_it(self) -> None:
         self.store.update_ai({"ai_api_key": "sk-keep"})
         self.store.update_ai({"ai_api_key": ""})

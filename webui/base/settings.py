@@ -18,6 +18,7 @@ from webui.base.core import (
     DEFAULT_AI_BASE_URL,
     DEFAULT_AI_MODEL,
     SETTINGS_FILE,
+    WATERMARK_POSITIONS,
     ApiError,
     read_json,
     shutil_which,
@@ -352,6 +353,10 @@ class SettingsStore:
             "serve_job_ttl_s": os.environ.get("TELA_SERVE_JOB_TTL", "3600"),
             "serve_max_queue": os.environ.get("TELA_SERVE_MAX_QUEUE", "64"),
             "serve_log_format": os.environ.get("TELA_SERVE_LOG_FORMAT", "text"),
+            # 全局成片水印：开启后所有入口、图片与视频输出统一叠加，不接受单任务覆盖。
+            "watermark_enabled": True,
+            "watermark_text": "xin",
+            "watermark_position": "bottom_right",
         }
 
     def snapshot(self) -> dict[str, Any]:
@@ -476,6 +481,16 @@ class SettingsStore:
                 if log_format not in {"text", "json"}:
                     raise ApiError("日志格式只能是 text 或 json。")
                 candidate["serve_log_format"] = log_format
+            if "watermark_enabled" in incoming:
+                candidate["watermark_enabled"] = bool(incoming["watermark_enabled"])
+            if "watermark_text" in incoming:
+                candidate["watermark_text"] = self._normalize_watermark_text(
+                    incoming["watermark_text"]
+                )
+            if "watermark_position" in incoming:
+                candidate["watermark_position"] = self._normalize_watermark_position(
+                    incoming["watermark_position"]
+                )
             if incoming.get("serve_api_key_clear"):
                 candidate["serve_api_key"] = ""
             elif "serve_api_key" in incoming:
@@ -563,6 +578,20 @@ class SettingsStore:
         if len(text) > 200:
             raise ApiError("AI 模型名称过长（最多 200 字）。")
         return text
+
+    @staticmethod
+    def _normalize_watermark_text(value: Any) -> str:
+        text = str(value or "").replace("\r", " ").replace("\n", " ").strip()
+        if len(text) > 40:
+            raise ApiError("水印文字过长，请控制在 40 字以内。")
+        return text or "xin"
+
+    @staticmethod
+    def _normalize_watermark_position(value: Any) -> str:
+        position = str(value or "").strip().lower()
+        if position not in WATERMARK_POSITIONS:
+            raise ApiError("水印位置无效，请选择左上角、右上角、左下角或右下角。")
+        return position
 
     def update_ai(self, incoming: dict[str, Any]) -> dict[str, Any]:
         with self.lock:

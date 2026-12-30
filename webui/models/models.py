@@ -140,11 +140,62 @@ def scan_and_validate_models(
         "model_readiness": compute_model_readiness(valid_models),
     }
 
+def _resolve_doctor_model_path(
+    raw_path: str,
+    name: str,
+    models_dir: Path | None,
+    target: str,
+) -> Path | None:
+    """Resolve a doctor-reported model entry to an existing file on disk.
+
+    `tela doctor --json` reports model entries with only a basename and no
+    directory, so the raw name must never be used as a relative path.
+    """
+    candidates: list[Path] = []
+    raw = raw_path.strip() if raw_path else ""
+    if raw:
+        raw_candidate = Path(raw)
+        if raw_candidate.is_absolute():
+            candidates.append(raw_candidate)
+        elif models_dir is not None:
+            candidates.append(models_dir / raw_candidate)
+    if models_dir is not None:
+        for directory_name in MODEL_DIRECTORIES.get(target, ()):
+            candidates.append(models_dir / directory_name / name)
+        if target == "checkpoints":
+            for directory_name in ("upscale_models", "video_upscale_models", "upscalers"):
+                candidates.append(models_dir / directory_name / name)
+    for candidate in candidates:
+        try:
+            if candidate.is_file():
+                return candidate
+        except OSError:
+            continue
+    return None
+
+
 def merge_doctor_models(
     scanned: dict[str, list[dict[str, Any]]],
     doctor: dict[str, Any],
+    models_dir: Path | None = None,
 ) -> dict[str, list[dict[str, Any]]]:
     models = doctor.get("models") if isinstance(doctor.get("models"), dict) else {}
+    root = models_dir
+    if root is None:
+        raw_dir = models.get("dir")
+        if isinstance(raw_dir, str) and raw_dir.strip():
+            root = Path(raw_dir)
+    # Doctor supplements what the local scan missed. Track names already seen
+    # in every category so doctor entries are not duplicated or misfiled (for
+    # example RelayVSR weights doctor lists under checkpoints but scan finds
+    # under upscalers).
+    known = {
+        str(item.get("name") or "").lower()
+        for items in scanned.values()
+        if isinstance(items, list)
+        for item in items
+        if isinstance(item, dict)
+    }
     mapping = {
         "checkpoints": "checkpoints",
         "loras": "loras",
@@ -153,8 +204,6 @@ def merge_doctor_models(
     }
     for target, source in mapping.items():
         existing = scanned.setdefault(target, [])
-        keys = {item["name"].lower() for item in existing}
-        keys.update(Path(item["path"]).name.lower() for item in existing)
         for raw in models.get(source, []) or []:
             if isinstance(raw, str):
                 name = Path(raw).name
@@ -162,22 +211,29 @@ def merge_doctor_models(
                 size = 0
             elif isinstance(raw, dict):
                 name = str(raw.get("name") or raw.get("file") or raw.get("id") or "")
-                path = str(raw.get("path") or raw.get("file") or name)
+                path = str(raw.get("path") or raw.get("file") or raw.get("name") or "")
                 size = int(raw.get("size") or raw.get("bytes") or 0)
                 name = Path(name).name
             else:
                 continue
-            if not name or name.lower() in keys:
+            if not name or name.lower() in known:
                 continue
+            resolved = _resolve_doctor_model_path(path, name, root, target)
+            if resolved is None:
+                continue
+            try:
+                relative = resolved.relative_to(root).as_posix() if root is not None else name
+            except ValueError:
+                relative = name
             existing.append(
                 {
                     "name": name,
-                    "path": path,
-                    "relative": name,
+                    "path": str(resolved),
+                    "relative": relative,
                     "size": size,
                 }
             )
-            keys.add(name.lower())
+            known.add(name.lower())
         existing.sort(key=lambda item: item["name"].lower())
     return scanned
 
@@ -234,7 +290,8 @@ class ModelInspector:
             ):
                 return self.cache_value
 
-            models = scan_model_directory(Path(settings["models_dir"]))
+            models_dir = Path(settings["models_dir"])
+            models = scan_model_directory(models_dir)
             system: dict[str, Any] = {
                 "ok": False,
                 "gpu": {},
@@ -265,7 +322,7 @@ class ModelInspector:
                     parsed = run_doctor_json(tela, settings)
                     if parsed:
                         system.update(parsed)
-                        models = merge_doctor_models(models, parsed)
+                        models = merge_doctor_models(models, parsed, models_dir)
                     if not system.get("version"):
                         system["error"] = "Tela doctor 未返回有效结果。"
                 except (OSError, subprocess.SubprocessError, ValueError) as error:
@@ -282,7 +339,7 @@ class ModelInspector:
                 )
 
             validated = scan_and_validate_models(
-                Path(settings["models_dir"]),
+                models_dir,
                 scanned=models,
             )
 

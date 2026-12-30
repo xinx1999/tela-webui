@@ -345,7 +345,6 @@ class IdeogramSupportTests(unittest.TestCase):
             "height": 1024,
             "cfg": 1.0,
             "sampler": "euler",
-            "watermark_image": False,
         }
 
     def tearDown(self) -> None:
@@ -539,27 +538,23 @@ class PrecheckDecodeOffTests(unittest.TestCase):
         return [item["code"] for item in result["conflicts"]]
 
     def test_decode_off_without_postprocess_is_allowed(self) -> None:
-        codes = self._codes(
-            {"mode": "t2va", "prompt": "hi", "decode": "off", "watermark_enabled": False}
+        settings = dict(self.settings, watermark_enabled=False)
+        result = precheck_render_payload(
+            {"mode": "t2va", "prompt": "hi", "decode": "off"},
+            settings,
         )
-        self.assertNotIn("decode_off_postprocess", codes)
+        self.assertNotIn("decode_off_postprocess", [item["code"] for item in result["conflicts"]])
 
     def test_decode_off_with_watermark_is_flagged(self) -> None:
         result = precheck_render_payload(
-            {
-                "mode": "t2va",
-                "prompt": "hi",
-                "decode": "off",
-                "watermark_enabled": True,
-                "watermark_text": "x",
-            },
-            self.settings,
+            {"mode": "t2va", "prompt": "hi", "decode": "off"},
+            dict(self.settings, watermark_enabled=True, watermark_text="x"),
         )
         conflict = next(
             item for item in result["conflicts"] if item["code"] == "decode_off_postprocess"
         )
         self.assertFalse(conflict["fix_patch"]["chained_upscale"]["enabled"])
-        self.assertFalse(conflict["fix_patch"]["watermark"]["enabled"])
+        self.assertEqual(conflict["fix_patch"]["decode"], "on")
 
     def test_decode_off_with_chained_upscale_is_flagged(self) -> None:
         codes = self._codes(

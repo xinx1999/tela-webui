@@ -11,6 +11,13 @@ from typing import Any
 
 from webui.base.core import WATERMARK_FONT_CANDIDATES, ApiError
 
+WATERMARK_POSITION_COORDS = {
+    "bottom_right": ("w-tw-24", "h-th-24"),
+    "bottom_left": ("24", "h-th-24"),
+    "top_right": ("w-tw-24", "24"),
+    "top_left": ("24", "24"),
+}
+
 
 def _find_ffmpeg(settings: dict[str, Any]) -> str:
     configured = shutil.which("ffmpeg")
@@ -254,13 +261,21 @@ def _find_watermark_font() -> Path | None:
 def _escape_ffmpeg_filter_path(path: Path) -> str:
     return str(path.resolve()).replace("\\", "/").replace(":", r"\:").replace("'", r"\'")
 
-def build_watermark_filter(font_path: Path, text_path: Path) -> str:
+def build_watermark_filter(
+    font_path: Path,
+    text_path: Path,
+    position: str = "bottom_right",
+) -> str:
     font = _escape_ffmpeg_filter_path(font_path)
     text = _escape_ffmpeg_filter_path(text_path)
+    x_expr, y_expr = WATERMARK_POSITION_COORDS.get(
+        str(position or "").strip().lower(),
+        WATERMARK_POSITION_COORDS["bottom_right"],
+    )
     return (
         f"drawtext=fontfile='{font}':textfile='{text}':"
         "fontcolor=0x9AA0A6@0.72:fontsize=32:"
-        "x=w-tw-24:y=h-th-24:"
+        f"x={x_expr}:y={y_expr}:"
         "shadowcolor=black@0.40:shadowx=1:shadowy=1"
     )
 
@@ -287,7 +302,7 @@ def apply_watermark_to_file(
     temporary = output_path.with_name(f"{output_path.stem}.watermark-{token}{output_path.suffix}")
     try:
         text_path.write_text(str(watermark.get("text") or "xin"), encoding="utf-8")
-        filter_value = build_watermark_filter(font, text_path)
+        filter_value = build_watermark_filter(font, text_path, watermark.get("position"))
         media_kind = str(watermark.get("media_kind") or "video")
         if media_kind == "image":
             command = [

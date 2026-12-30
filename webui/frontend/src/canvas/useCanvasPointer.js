@@ -69,6 +69,7 @@ export function useCanvasPointer({
   setShowMinimap,
   hasViewport,
   genNodeId,
+  onConnectDropEmpty,
 }) {
   const { t } = useI18n();
   const dragRef = useRef(null);
@@ -278,11 +279,20 @@ export function useCanvasPointer({
       }
     } else if (drag.kind === "connect") {
       setConnecting(null);
+      if (event.type !== "pointerup") return;
       const hit = document.elementFromPoint(event.clientX, event.clientY);
       const targetId = hit instanceof Element
         ? hit.closest("[data-node-id]")?.getAttribute("data-node-id") || ""
         : "";
-      if (!targetId || targetId === drag.fromId || event.type !== "pointerup") return;
+      if (!targetId) {
+        onConnectDropEmpty?.({
+          fromId: drag.fromId,
+          clientX: event.clientX,
+          clientY: event.clientY,
+        });
+        return;
+      }
+      if (targetId === drag.fromId) return;
       const current = projectRef.current;
       if (!current) return;
       const fromNode = current.nodes.find((node) => node.id === drag.fromId);
@@ -304,9 +314,9 @@ export function useCanvasPointer({
       }
     }
   }, [
-    applyDragMove, canvasRef, clearDragStyles, mutateProject, projectRef,
-    pushHistorySnapshot, selectedEdgeIdRef, selectedIdsRef, setConnecting,
-    setMarquee, setSelectedEdgeId, setSelectedIds, setIsPanning, t,
+    applyDragMove, canvasRef, clearDragStyles, mutateProject, onConnectDropEmpty,
+    projectRef, pushHistorySnapshot, selectedEdgeIdRef, selectedIdsRef,
+    setConnecting, setMarquee, setSelectedEdgeId, setSelectedIds, setIsPanning, t,
   ]);
 
   useEffect(() => {

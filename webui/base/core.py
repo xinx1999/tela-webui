@@ -49,6 +49,14 @@ WATERMARK_FONT_CANDIDATES = (
     Path("/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc"),
 )
 
+WATERMARK_POSITIONS = ("bottom_right", "bottom_left", "top_right", "top_left")
+WATERMARK_POSITION_LABELS = {
+    "bottom_right": "右下角",
+    "bottom_left": "左下角",
+    "top_right": "右上角",
+    "top_left": "左上角",
+}
+
 PROMPT_PLACEHOLDER_RE = re.compile(r"【[^】\n]{1,160}】")
 
 ALLOWED_EXTENSIONS = {

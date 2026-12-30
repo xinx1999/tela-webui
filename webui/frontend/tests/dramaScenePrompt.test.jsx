@@ -62,9 +62,39 @@ describe("scene reference image stays an empty set", () => {
     expect(payload.prompt).toContain("空无一人");
     expect(payload.prompt).toContain("老洋房客厅与长餐桌");
     expect(payload.prompt).toContain("柔焦浅景深");
+    expect(payload.prompt).toContain("不出现人物");
     for (const cue of ["肤质", "神态", "暧昧", "裙", "笑容", "多人", "群像", "同框", "适合"]) {
       expect(payload.prompt).not.toContain(cue);
     }
+  });
+
+  it("场景描述里的人物、动作与群像分句会被过滤", () => {
+    expect(sceneSafeText(
+      "老洋房木质走廊与窄楼梯，壁灯昏黄，栏杆雕花；两个穿西装的男子站在尽头交谈；穿长裙的女人走过，她回头微笑；桌上摆着茶具。"
+    )).toBe("老洋房木质走廊与窄楼梯，壁灯昏黄，栏杆雕花，桌上摆着茶具");
+  });
+
+  it("角色定妆提示词包含高审美选角与五官质感要求", () => {
+    const character = {
+      id: "char-suwan",
+      name: "苏晚",
+      description: "白夜公馆女主人",
+      appearance: "32 岁银白色长发女性，白色薄纱睡裙",
+      ref_path: "",
+    };
+    const payload = buildAssetImagePayload(project, character, "character", models);
+    expect(payload.prompt).toContain("高审美选角");
+    expect(payload.prompt).toContain("五官精致立体");
+    expect(payload.prompt).toContain("皮肤干净通透");
+    expect(payload.negative_prompt).toContain("面部不对称");
+    expect(payload.negative_prompt).toContain("路人感");
+  });
+
+  it("角色没有任何外观描述时也补默认形象，避免随机生成", () => {
+    const character = { id: "char-blank", name: "林小凡", description: "", appearance: "", ref_path: "" };
+    const payload = buildAssetImagePayload(project, character, "character", models);
+    expect(payload.prompt).toContain("默认形象");
+    expect(payload.prompt).toContain("高审美选角");
   });
 
   it("场景负面提示词包含人物与人影类词", () => {

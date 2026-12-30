@@ -29,10 +29,6 @@ const CREATIVE = {
   audio: "generate",
   spark: true,
   precision: "int4",
-  watermarkEnabled: true,
-  watermarkText: "xin",
-  watermarkImage: true,
-  watermarkVideo: true,
   prompt: "A calm tracking shot.",
   negativePrompt: "",
   checkpoint: "model.safetensors",
@@ -484,6 +480,10 @@ describe("DramaStudio", () => {
     fireEvent.click(await screen.findByRole("button", { name: /打开短剧 系列A/ }));
     fireEvent.click(await screen.findByRole("button", { name: /进入 第一集/ }));
     await waitFor(() => expect(screen.getByRole("button", { name: /^剧本/ }).classList.contains("active")).toBe(true));
+    const tabLabels = Array.from(document.querySelector(".drama-tabs").querySelectorAll("button")).map((button) => button.textContent);
+    expect(tabLabels[0]).toMatch(/^剧本/);
+    expect(tabLabels[1]).toMatch(/^系列资产/);
+    expect(tabLabels[2]).toMatch(/^分镜/);
 
     fireEvent.click(screen.getByRole("button", { name: /系列资产/ }));
     expect(await screen.findByDisplayValue("服务端最新角色名")).toBeTruthy();
@@ -1190,7 +1190,6 @@ describe("appPayload", () => {
     });
     expect(payload.mode).toBe("t2va");
     expect(payload.frames).toBe(209);
-    expect(payload.watermark_enabled).toBe(true);
     const featurePayload = buildRenderPayload({
       creative: {
         ...CREATIVE,
