@@ -66,6 +66,7 @@ from webui.engine.commands import (  # noqa: F401
 from webui.engine.deep_clean import deep_clean
 from webui.engine.engine_upgrade import (
     check_latest,  # noqa: F401
+    cleanup_stale_backups,
     compare,  # noqa: F401
     start_upgrade,  # noqa: F401
 )
@@ -632,6 +633,12 @@ def main() -> int:
             print(f"已结束上次会话残留的 tela serve（PID {cleanup['pid']}）。")
     except Exception as error:
         print(f"清理残留 tela serve 失败（不影响 WebUI 启动）：{error}")
+    try:
+        removed_backups = cleanup_stale_backups(str(app.settings.snapshot().get("tela_path") or ""))
+        if removed_backups:
+            print(f"已清理旧版引擎备份：{', '.join(removed_backups)}")
+    except Exception as error:
+        print(f"清理旧版引擎备份失败（不影响 WebUI 启动）：{error}")
     try:
         removed_spill = cleanup_orphan_spill_dirs(app.settings.snapshot())
         for name in removed_spill:

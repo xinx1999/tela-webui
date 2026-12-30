@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -272,7 +273,66 @@ def _download(url: str, destination: Path, total: int) -> None:
     _set(sha256=actual, downloaded=destination.stat().st_size)
 
 
-def _install(archive: Path, install_dir: Path, tela_path: Path) -> str:
+def _unique_sibling(path: Path, suffix: str) -> Path:
+    """Return a not-yet-existing sibling named ``<name><suffix>[.N]``."""
+    candidate = path.with_name(path.name + suffix)
+    counter = 1
+    while candidate.exists():
+        candidate = path.with_name(f"{path.name}{suffix}.{counter}")
+        counter += 1
+    return candidate
+
+
+def _swap_in(
+    source: Path,
+    destination: Path,
+    retired: list[tuple[Path, Path]],
+    backup_suffix: str,
+) -> None:
+    """Put ``source`` at ``destination`` without writing into the old file.
+
+    Windows refuses to overwrite a running executable (WinError 32/5) but
+    allows renaming it.  The new file is copied to a sibling first, the old
+    file is renamed aside, then the new file is renamed into place.  The old
+    file is recorded in ``retired`` so it can be restored on failure or
+    deleted after the new engine has been verified.
+    """
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    incoming = _unique_sibling(destination, ".new")
+    shutil.copy2(source, incoming)
+    previous: Path | None = None
+    try:
+        if destination.exists():
+            previous = _unique_sibling(destination, backup_suffix)
+            os.replace(destination, previous)
+        os.replace(incoming, destination)
+    except BaseException:
+        if previous is not None and previous.exists():
+            try:
+                os.replace(previous, destination)
+            except OSError:
+                pass
+        try:
+            incoming.unlink()
+        except OSError:
+            pass
+        raise
+    if previous is not None:
+        retired.append((previous, destination))
+
+
+def _rollback(retired: list[tuple[Path, Path]]) -> None:
+    """Best-effort restore of the files moved aside by ``_install``."""
+    for previous, destination in reversed(retired):
+        try:
+            if destination.exists():
+                destination.unlink()
+            os.replace(previous, destination)
+        except OSError:
+            pass
+
+
+def _install(archive: Path, install_dir: Path, tela_path: Path) -> list[tuple[Path, Path]]:
     staging = (archive.parent / "unpacked").resolve()
     staging.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(archive) as bundle:
@@ -287,36 +347,112 @@ def _install(archive: Path, install_dir: Path, tela_path: Path) -> str:
     if not new_exe.is_file():
         raise RuntimeError("安装包中缺少 bin/tela.exe。")
 
-    backup = tela_path.with_suffix(".exe.bak")
-    shutil.copy2(tela_path, backup)
-    for source in staging.rglob("*"):
-        relative = source.relative_to(staging)
-        if relative.parts and relative.parts[0].lower() == "models":
-            continue
-        destination = install_dir / relative
-        if source.is_dir():
-            destination.mkdir(parents=True, exist_ok=True)
-        else:
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, destination)
-    return str(backup)
-
-
-def _remove_backup(backup: str) -> str:
-    """Delete the old executable after a verified upgrade; return a warning if blocked."""
-    path = Path(backup)
+    retired: list[tuple[Path, Path]] = []
     try:
-        if path.exists():
-            path.unlink()
-    except OSError as error:
-        return f"旧版备份删除失败：{error}"
+        # 旧 exe 可能正在运行（例如常驻的 tela serve）：不能原地覆盖，先改名备份。
+        try:
+            _swap_in(new_exe, tela_path, retired, ".bak")
+        except OSError as error:
+            raise RuntimeError(
+                f"无法替换 {tela_path.name}：{error}。"
+                "请关闭正在使用它的程序（如 tela serve 或其它终端里的 Tela）后重试。"
+            ) from error
+        for source in sorted(staging.rglob("*")):
+            relative = source.relative_to(staging)
+            if relative.parts and relative.parts[0].lower() == "models":
+                continue
+            destination = install_dir / relative
+            if destination.absolute() == tela_path.absolute():
+                continue
+            if source.is_dir():
+                destination.mkdir(parents=True, exist_ok=True)
+            else:
+                try:
+                    _swap_in(source, destination, retired, ".old")
+                except OSError as error:
+                    raise RuntimeError(f"写入 {destination} 失败：{error}") from error
+    except BaseException:
+        _rollback(retired)
+        raise
+    return retired
+
+
+def _remove_retired(retired: list[tuple[Path, Path]]) -> str:
+    """Delete old files after a verified upgrade; keep locked ones for next cleanup."""
+    blocked = False
+    for previous, _destination in retired:
+        try:
+            previous.unlink()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            blocked = True
+    if blocked:
+        return "旧版文件仍被占用，将在下次启动时自动清理"
     return "旧版已清理"
 
 
-def start_upgrade(payload: dict[str, Any], tela_path: str) -> dict[str, Any]:
+def cleanup_stale_backups(tela_path: str) -> list[str]:
+    """Clean old engine copies left behind by an earlier upgrade.
+
+    Backups are only deleted when the installed executable exists.  If it is
+    missing (a crash between the two renames), the newest backup is restored.
+    """
+    raw = str(tela_path or "").strip()
+    if not raw:
+        return []
+    executable = Path(raw)
+    directory = executable.parent
+    if not directory.is_dir():
+        return []
+    backup_re = re.compile(r"^" + re.escape(executable.name) + r"\.bak(?:\.(\d+))?$", re.IGNORECASE)
+    incoming_re = re.compile(r"^" + re.escape(executable.name) + r"\.new(?:\.\d+)?$", re.IGNORECASE)
+    backups: list[tuple[int, Path]] = []
+    incoming: list[Path] = []
+    try:
+        for candidate in directory.iterdir():
+            if not candidate.is_file():
+                continue
+            match = backup_re.match(candidate.name)
+            if match:
+                backups.append((int(match.group(1) or 0), candidate))
+            elif incoming_re.match(candidate.name):
+                incoming.append(candidate)
+    except OSError:
+        return []
+    removed: list[str] = []
+    if backups and not executable.is_file():
+        backups.sort(key=lambda item: item[0], reverse=True)
+        _number, newest = backups.pop(0)
+        try:
+            os.replace(newest, executable)
+        except OSError:
+            return removed
+        removed.append(f"已恢复 {newest.name}")
+    for _number, candidate in backups:
+        try:
+            candidate.unlink()
+        except OSError:
+            continue
+        removed.append(candidate.name)
+    for candidate in incoming:
+        try:
+            candidate.unlink()
+        except OSError:
+            continue
+        removed.append(candidate.name)
+    return removed
+
+
+def start_upgrade(
+    payload: dict[str, Any],
+    tela_path: str,
+    *,
+    on_finish: Any = None,
+) -> dict[str, Any]:
     """Start a background upgrade; refuses concurrent runs and unsafe URLs."""
     with _lock:
-        if _state.get("status") in {"downloading", "installing"}:
+        if _state.get("status") in {"queued", "downloading", "verifying", "installing"}:
             raise RuntimeError("已有升级任务正在进行。")
 
     url = str(payload.get("url") or "")
@@ -334,7 +470,7 @@ def start_upgrade(payload: dict[str, Any], tela_path: str) -> dict[str, Any]:
     _set(status="queued", percent=0, downloaded=0, total=0, message="准备升级…", error="")
     thread = threading.Thread(
         target=_run,
-        args=(url, expected, int(payload.get("size") or 0), install_dir, executable),
+        args=(url, expected, int(payload.get("size") or 0), install_dir, executable, on_finish),
         name="tela-upgrade",
         daemon=True,
     )
@@ -342,7 +478,14 @@ def start_upgrade(payload: dict[str, Any], tela_path: str) -> dict[str, Any]:
     return status()
 
 
-def _run(url: str, expected: str, size: int, install_dir: Path, executable: Path) -> None:
+def _run(
+    url: str,
+    expected: str,
+    size: int,
+    install_dir: Path,
+    executable: Path,
+    on_finish: Any = None,
+) -> None:
     temporary = Path(tempfile.mkdtemp(prefix="tela-webui-upgrade-"))
     try:
         archive = temporary / ASSET_NAME
@@ -352,10 +495,17 @@ def _run(url: str, expected: str, size: int, install_dir: Path, executable: Path
         if actual != expected:
             raise RuntimeError(f"SHA-256 校验失败：{actual[:16]}… 与官方值不一致。")
         _set(status="installing", percent=100, message="正在写入引擎文件…")
-        backup = _install(archive, install_dir, executable)
-        capabilities = probe_tela_capabilities(str(executable), timeout=15)
-        version = str(capabilities.get("version") or "").lstrip("v")
-        cleanup_detail = _remove_backup(backup)
+        cleanup_stale_backups(str(executable))
+        retired = _install(archive, install_dir, executable)
+        try:
+            capabilities = probe_tela_capabilities(str(executable), timeout=15)
+            if capabilities.get("error"):
+                raise RuntimeError(f"新版本引擎校验失败：{capabilities['error']}")
+            version = str(capabilities.get("version") or "").lstrip("v")
+        except BaseException:
+            _rollback(retired)
+            raise
+        cleanup_detail = _remove_retired(retired)
         _set(
             status="done",
             percent=100,
@@ -367,3 +517,8 @@ def _run(url: str, expected: str, size: int, install_dir: Path, executable: Path
         _set(status="error", message="升级失败。", error=str(error))
     finally:
         shutil.rmtree(temporary, ignore_errors=True)
+        if on_finish is not None:
+            try:
+                on_finish(status())
+            except Exception:
+                pass

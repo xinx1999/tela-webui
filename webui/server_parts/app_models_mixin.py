@@ -107,10 +107,39 @@ class AppModelsMixin:
             process_running = bool(self.jobs.current_process and self.jobs.current_process.poll() is None)
         if active or process_running:
             raise ApiError("请先停止正在生成或排队中的任务，再升级引擎。", 409)
+
+        # 常驻的 tela serve 会一直占用旧 exe；升级前先停掉，结束后再拉起。
+        # 即使停不掉（例如外部手动启动的进程），升级器也会先改名旧 exe 再换新。
+        serve = getattr(self, "serve", None)
+        restart_serve = False
+        if serve is not None:
+            try:
+                if serve.status(probe=False).get("running"):
+                    serve.stop()
+                    restart_serve = True
+            except Exception as error:  # noqa: BLE001 - 停不掉也继续升级
+                print(f"[serve] 升级前停止 tela serve 失败（继续升级）：{error}")
+
+        def restart_after_upgrade(_result: dict[str, Any]) -> None:
+            try:
+                serve.start()
+            except Exception as error:  # noqa: BLE001
+                print(f"[serve] 升级后重启 tela serve 失败：{error}")
+
         try:
-            return start_upgrade(payload, str(self.settings.snapshot()["tela_path"]))
+            return start_upgrade(
+                payload,
+                str(self.settings.snapshot()["tela_path"]),
+                on_finish=restart_after_upgrade if restart_serve else None,
+            )
         except RuntimeError as error:
+            if restart_serve:
+                restart_after_upgrade({})
             raise ApiError(str(error), 409) from error
+        except Exception:
+            if restart_serve:
+                restart_after_upgrade({})
+            raise
 
     def tela_pull_info(self) -> dict[str, Any]:
         settings = self.settings.snapshot()

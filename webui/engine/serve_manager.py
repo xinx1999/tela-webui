@@ -308,6 +308,13 @@ class ServeManager:
                     os.kill(pid, signal.SIGTERM)
                 except OSError as error:
                     raise ApiError(f"结束 tela serve 进程失败：{error}", 409) from error
+                listen = self._listen
+                api_key = str(self._snapshot().get("serve_api_key") or "").strip()
+                deadline = time.monotonic() + 8.0
+                while time.monotonic() < deadline:
+                    if self._probe_tela_health(listen, api_key) is None:
+                        break
+                    time.sleep(0.1)
                 self._adopted = False
                 self._listen = ""
                 return self.status()
