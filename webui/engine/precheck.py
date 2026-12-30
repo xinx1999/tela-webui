@@ -230,20 +230,63 @@ def _precheck_clean(value: Any) -> str:
     text = str(value or "").strip()
     return "" if text.lower() in {"off", "none"} else text
 
-def precheck_render_payload(
-    payload: dict[str, Any],
-    settings: dict[str, Any],
-    capabilities: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    """Collect render conflicts without building the command.
 
-    Returns `{ok, errors, warnings, conflicts}`; each conflict may carry a
-    `fix_label` + `fix_patch` (payload-shaped fields) for one-click repair.
-    """
-    errors: list[dict[str, Any]] = []
-    warnings: list[dict[str, Any]] = []
+class _PrecheckState:
+    """Shared parsed payload fields and conflict collectors for render prechecks."""
+
+    def __init__(
+        self,
+        payload: dict[str, Any],
+        settings: dict[str, Any],
+        capabilities: dict[str, Any] | None = None,
+    ) -> None:
+        self.payload = payload
+        self.settings = settings
+        self.capabilities = capabilities
+        self.errors: list[dict[str, Any]] = []
+        self.warnings: list[dict[str, Any]] = []
+
+        self.mode = str(self.payload.get("mode") or "").strip().lower()
+
+        self.workflow = str(self.payload.get("workflow") or "").strip().lower()
+        self.video_swap = self.workflow == "character"
+        self.raw_storyboard = self.payload.get("storyboard") or self.payload.get("shots")
+        self.storyboard_active = isinstance(self.raw_storyboard, list) and len(self.raw_storyboard) > 0
+        self.prompt = str(self.payload.get("prompt") or "").strip()
+        self.negative_prompt = str(self.payload.get("negative_prompt") or "").strip()
+        self.refs = self.payload.get("refs") if isinstance(self.payload.get("refs"), list) else []
+        self.refmods = self.payload.get("refmods") if isinstance(self.payload.get("refmods"), list) else []
+        self.checkpoint = str(self.payload.get("checkpoint") or "").strip()
+        self.preset = str(self.payload.get("preset") or "").strip()
+        self.canvas = str(self.payload.get("canvas") or "").strip()
+        self.mask = str(self.payload.get("mask") or "").strip()
+        self.dub = str(self.payload.get("dub") or "").strip()
+        self.extend_clip = str(self.payload.get("extend_clip") or "").strip()
+        self.extend_soft = bool(self.payload.get("extend_soft"))
+        self.facefix = bool(self.payload.get("facefix"))
+        self.latent_upscaler_raw = str(self.payload.get("latent_upscaler") or "").strip()
+        self.upscaler_raw = str(self.payload.get("upscaler") or "").strip()
+        self.spectral = str(self.payload.get("spectral") or "").strip()
+        self.controlnet = str(self.payload.get("controlnet") or "").strip()
+        self.dwd_adapter = str(self.payload.get("dwd_adapter") or "").strip()
+        self.audio = str(self.payload.get("audio") or "generate").strip().lower()
+        try:
+            self.watermark = _parse_watermark_options(
+                self.payload,
+                "image" if self.mode == "image" else "video",
+            )
+        except ApiError as error:
+            self.add("error", "watermark_invalid", error.message, "关闭水印", {"watermark_enabled": False})
+            self.watermark = {"applies": False, "enabled": False, "text": "", "image": "", "video": ""}
+        try:
+            self.chained_upscale = _parse_chained_upscale(self.payload.get("chained_upscale"), self.settings)
+        except ApiError:
+            # 下方 chained 段会重新解析并给出带修复按钮的 chained_upscale_invalid。
+            self.chained_upscale = None
+        self.decode_raw = str(self.payload.get("decode") or "").strip().lower()
 
     def add(
+        self,
         severity: str,
         code: str,
         message: str,
@@ -251,170 +294,140 @@ def precheck_render_payload(
         fix_patch: dict[str, Any] | None = None,
     ) -> None:
         item = _precheck_conflict(code, severity, message, fix_label, fix_patch)
-        (errors if severity == "error" else warnings).append(item)
+        (self.errors if severity == "error" else self.warnings).append(item)
 
-    mode = str(payload.get("mode") or "").strip().lower()
-    if mode not in {"ref2va", "fl2va", "t2va", "image"}:
-        add("error", "mode_invalid", "未知生成模式。")
-        return {"ok": False, "errors": errors, "warnings": warnings, "conflicts": list(errors)}
+    def result(self) -> dict[str, Any]:
+        conflicts = [*self.errors, *self.warnings]
+        return {"ok": not self.errors, "errors": self.errors, "warnings": self.warnings, "conflicts": conflicts}
 
-    workflow = str(payload.get("workflow") or "").strip().lower()
-    video_swap = workflow == "character"
-    raw_storyboard = payload.get("storyboard") or payload.get("shots")
-    storyboard_active = isinstance(raw_storyboard, list) and len(raw_storyboard) > 0
-    prompt = str(payload.get("prompt") or "").strip()
-    negative_prompt = str(payload.get("negative_prompt") or "").strip()
-    refs = payload.get("refs") if isinstance(payload.get("refs"), list) else []
-    refmods = payload.get("refmods") if isinstance(payload.get("refmods"), list) else []
-    checkpoint = str(payload.get("checkpoint") or "").strip()
-    preset = str(payload.get("preset") or "").strip()
-    canvas = str(payload.get("canvas") or "").strip()
-    mask = str(payload.get("mask") or "").strip()
-    dub = str(payload.get("dub") or "").strip()
-    extend_clip = str(payload.get("extend_clip") or "").strip()
-    extend_soft = bool(payload.get("extend_soft"))
-    facefix = bool(payload.get("facefix"))
-    latent_upscaler_raw = str(payload.get("latent_upscaler") or "").strip()
-    upscaler_raw = str(payload.get("upscaler") or "").strip()
-    spectral = str(payload.get("spectral") or "").strip()
-    controlnet = str(payload.get("controlnet") or "").strip()
-    dwd_adapter = str(payload.get("dwd_adapter") or "").strip()
-    audio = str(payload.get("audio") or "generate").strip().lower()
-    try:
-        watermark = _parse_watermark_options(
-            payload,
-            "image" if mode == "image" else "video",
-        )
-    except ApiError as error:
-        add("error", "watermark_invalid", error.message, "关闭水印", {"watermark_enabled": False})
-        watermark = {"applies": False, "enabled": False, "text": "", "image": "", "video": ""}
-    try:
-        chained_upscale = _parse_chained_upscale(payload.get("chained_upscale"), settings)
-    except ApiError:
-        # 下方 chained 段会重新解析并给出带修复按钮的 chained_upscale_invalid。
-        chained_upscale = None
-    decode_raw = str(payload.get("decode") or "").strip().lower()
 
-    # --- Mode / media dependencies ---
-    if storyboard_active and mode == "image":
-        add("error", "storyboard_image", "H3-Image 模式不支持故事板分镜。",
+def _check_mode_media_dependencies(state: _PrecheckState) -> None:
+    # Mode / media dependencies ---
+    if state.storyboard_active and state.mode == "image":
+        state.add("error", "storyboard_image", "H3-Image 模式不支持故事板分镜。",
             "关闭故事板", {"storyboard": []})
-    if storyboard_active and video_swap:
-        add("error", "storyboard_swap", "视频换人暂不支持故事板分镜。",
+    if state.storyboard_active and state.video_swap:
+        state.add("error", "storyboard_swap", "视频换人暂不支持故事板分镜。",
             "关闭故事板", {"storyboard": []})
-    if not storyboard_active and not prompt:
-        add("error", "prompt_missing", "请填写正向提示词。")
-    if mode == "ref2va" and not refs and not refmods:
-        add("error", "ref2va_refs_missing",
+    if not state.storyboard_active and not state.prompt:
+        state.add("error", "prompt_missing", "请填写正向提示词。")
+    if state.mode == "ref2va" and not state.refs and not state.refmods:
+        state.add("error", "ref2va_refs_missing",
             "Ref2VA 至少需要一张参考图、一个视频、一段音频，或一个已烘焙的 RefMod。",
             "切换为文生视频", {"mode": "t2va", "workflow": "text"})
     if (
-        mode == "fl2va"
-        and not str(payload.get("first_frame") or "").strip()
-        and not str(payload.get("last_frame") or "").strip()
+        state.mode == "fl2va"
+        and not str(state.payload.get("first_frame") or "").strip()
+        and not str(state.payload.get("last_frame") or "").strip()
     ):
-        add("error", "fl2va_frames_missing", "FL2VA 模式至少需要首帧或尾帧图片。",
+        state.add("error", "fl2va_frames_missing", "FL2VA 模式至少需要首帧或尾帧图片。",
             "切换为文生视频", {"mode": "t2va", "workflow": "text"})
-    if mode == "image" and any(
-        isinstance(item, dict) and str(item.get("kind") or "") != "image" for item in refs
+    if state.mode == "image" and any(
+        isinstance(item, dict) and str(item.get("kind") or "") != "image" for item in state.refs
     ):
-        add("error", "image_refs_invalid", "H3-Image 模式仅接受图片参考素材。")
-    if not checkpoint:
+        state.add("error", "image_refs_invalid", "H3-Image 模式仅接受图片参考素材。")
+    if not state.checkpoint:
         # The compiler itself allows an empty checkpoint (engine defaults /
         # internal retry jobs rely on it); keep it as a prominent warning so
         # precheck and build agree while the UI still blocks via validateCreative.
-        add("warning", "checkpoint_missing", "还没有可用的主模型，请先选择主模型。")
-    elif video_swap and not _is_character_swap_checkpoint(checkpoint):
-        add("error", "swap_model_invalid",
+        state.add("warning", "checkpoint_missing", "还没有可用的主模型，请先选择主模型。")
+    elif state.video_swap and not _is_character_swap_checkpoint(state.checkpoint):
+        state.add("error", "swap_model_invalid",
             "视频换人需要使用 H3 Ref2VA（推荐 Singularity）主模型。",
             "清空主模型", {"checkpoint": ""})
-    if video_swap:
+    if state.video_swap:
         video_refs = [
-            item for item in refs if isinstance(item, dict) and item.get("kind") == "video"
+            item for item in state.refs if isinstance(item, dict) and item.get("kind") == "video"
         ]
         image_refs = [
-            item for item in refs if isinstance(item, dict) and item.get("kind") == "image"
+            item for item in state.refs if isinstance(item, dict) and item.get("kind") == "image"
         ]
         if not video_refs:
-            add("error", "swap_video_missing", "视频换人需要上传一段带表演的参考视频。")
+            state.add("error", "swap_video_missing", "视频换人需要上传一段带表演的参考视频。")
         elif len(video_refs) > 1:
-            add("error", "swap_video_multiple", "视频换人一次只能使用一段表演参考视频。")
-        if not image_refs and not refmods:
-            add("error", "swap_image_missing", "视频换人需要人物参考图或角色 RefMod。")
-    if str(payload.get("remake") or "").strip().lower() == "on" and not video_swap:
-        add("error", "remake_requires_swap",
+            state.add("error", "swap_video_multiple", "视频换人一次只能使用一段表演参考视频。")
+        if not image_refs and not state.refmods:
+            state.add("error", "swap_image_missing", "视频换人需要人物参考图或角色 RefMod。")
+    if str(state.payload.get("remake") or "").strip().lower() == "on" and not state.video_swap:
+        state.add("error", "remake_requires_swap",
             "Viggle Remake（--remake on）仅支持「视频换人」工作流。",
             "关闭 Remake", {"remake": ""})
 
-    # --- Ideogram 4.6 (CFG-free Euler image model) ---
-    is_ideogram = is_ideogram_checkpoint(checkpoint)
-    if is_ideogram and mode != "image":
-        add("error", "ideogram_mode_invalid",
+
+
+def _check_ideogram_image_model(state: _PrecheckState) -> None:
+    # Ideogram 4.6 (CFG-free Euler image model) ---
+    state.is_ideogram = is_ideogram_checkpoint(state.checkpoint)
+    if state.is_ideogram and state.mode != "image":
+        state.add("error", "ideogram_mode_invalid",
             "Ideogram 4.6 仅支持「图片创作」模式。",
             "切换为图片创作", {"mode": "image", "workflow": "image"})
-    if is_ideogram:
-        if preset and engine_preset_family(preset) != "ideogram4":
-            add("error", "ideogram_preset_unsupported",
+    if state.is_ideogram:
+        if state.preset and engine_preset_family(state.preset) != "ideogram4":
+            state.add("error", "ideogram_preset_unsupported",
                 "Ideogram 4.6 只支持引擎自带的 ideogram4.6 预设，H3 预设不适用。",
                 "清除预设", {"preset": ""})
-        if negative_prompt:
-            add("error", "ideogram_negative_prompt",
+        if state.negative_prompt:
+            state.add("error", "ideogram_negative_prompt",
                 "Ideogram 4.6 是 CFG-free 模型，不支持负向提示词，请清空。",
                 "清空负向提示词", {"negative_prompt": ""})
-        cfg_pre = _precheck_float(payload.get("cfg"), 1.0)
+        cfg_pre = _precheck_float(state.payload.get("cfg"), 1.0)
         if cfg_pre is not None and cfg_pre > 1.0:
-            add("error", "ideogram_cfg_gt1",
+            state.add("error", "ideogram_cfg_gt1",
                 "Ideogram 4.6 是 CFG-free 模型，CFG 必须为 1.0。",
                 "将 CFG 设为 1.0", {"cfg": 1.0, "guidance": "", "slg": ""})
-        sampler_pre = str(payload.get("sampler") or "").strip().lower()
+        sampler_pre = str(state.payload.get("sampler") or "").strip().lower()
         if sampler_pre and sampler_pre != "euler":
-            add("warning", "ideogram_sampler_euler",
+            state.add("warning", "ideogram_sampler_euler",
                 "Ideogram 4.6 仅支持 euler 采样器，将自动改为 euler。",
                 "切换为 euler", {"sampler": "euler"})
-        quant_pre = payload.get("quant") or []
+        quant_pre = state.payload.get("quant") or []
         if isinstance(quant_pre, (list, tuple)):
             _kept_quants, removed_quants = _ideogram_quant_filter([str(item) for item in quant_pre])
             if removed_quants:
-                add("warning", "ideogram_dit_quant",
+                state.add("warning", "ideogram_dit_quant",
                     "Ideogram 4.6 的 dit 量化仅支持 int8 或 bf16，不兼容项将被移除。",
                     "清空量化参数", {"quant": []})
 
-    # --- Numeric ranges ---
-    steps_raw = payload.get("steps")
+
+
+def _check_numeric_ranges(state: _PrecheckState) -> None:
+    # Numeric ranges ---
+    steps_raw = state.payload.get("steps")
     try:
-        steps_value = (
+        state.steps_value = (
             int(steps_raw) if steps_raw not in (None, "")
-            else _default_render_steps(mode, is_ideogram)
+            else _default_render_steps(state.mode, state.is_ideogram)
         )
     except (TypeError, ValueError):
-        steps_value = 1
-    cfg = _precheck_float(payload.get("cfg"), 1.0)
-    if cfg is None:
-        cfg = 1.0
-    if steps_value < 1 or steps_value > 200:
-        add("error", "steps_range", "采样步数应在 1 到 200 之间。")
-    if cfg < 0 or cfg > 20:
-        add("error", "cfg_range", "CFG 应在 0 到 20 之间。")
-    if cfg > 1.0 and not storyboard_active and not negative_prompt:
-        add("error", "cfg_requires_negative",
+        state.steps_value = 1
+    state.cfg = _precheck_float(state.payload.get("cfg"), 1.0)
+    if state.cfg is None:
+        state.cfg = 1.0
+    if state.steps_value < 1 or state.steps_value > 200:
+        state.add("error", "steps_range", "采样步数应在 1 到 200 之间。")
+    if state.cfg < 0 or state.cfg > 20:
+        state.add("error", "cfg_range", "CFG 应在 0 到 20 之间。")
+    if state.cfg > 1.0 and not state.storyboard_active and not state.negative_prompt:
+        state.add("error", "cfg_requires_negative",
             "CFG 大于 1.0 时必须填写负向提示词（Tela 要求）。",
             "将 CFG 设为 1.0", {"cfg": 1.0, "guidance": "", "slg": ""})
-    if storyboard_active:
+    if state.storyboard_active:
         # --shots 模式下顶层负向提示词不会传给 Tela，必须逐镜检查 cfg / prompt_neg。
-        storyboard_key = "storyboard" if isinstance(payload.get("storyboard"), list) else "shots"
-        for index, shot in enumerate(raw_storyboard, 1):
+        storyboard_key = "storyboard" if isinstance(state.payload.get("storyboard"), list) else "shots"
+        for index, shot in enumerate(state.raw_storyboard, 1):
             if not isinstance(shot, dict):
                 continue
-            shot_cfg = _precheck_float(shot.get("cfg"), cfg)
+            shot_cfg = _precheck_float(shot.get("cfg"), state.cfg)
             if shot_cfg is None:
-                shot_cfg = cfg
+                shot_cfg = state.cfg
             if shot_cfg > 1.0 and not _precheck_clean(shot.get("prompt_neg")):
                 patched = [
                     dict(item) if isinstance(item, dict) else item
-                    for item in raw_storyboard
+                    for item in state.raw_storyboard
                 ]
                 patched[index - 1] = {**patched[index - 1], "cfg": 1.0}
-                add(
+                state.add(
                     "error",
                     "storyboard_shot_cfg_requires_negative",
                     f"第 {index} 镜 CFG 大于 1.0 时必须填写该镜负向提示词（Tela 要求）。",
@@ -422,33 +435,36 @@ def precheck_render_payload(
                     {storyboard_key: patched},
                 )
 
-    # --- Long video windowing ---
+
+
+def _check_long_video_windowing(state: _PrecheckState) -> None:
+    # Long video windowing ---
     try:
-        frames_value = int(payload.get("frames") or 1)
+        state.frames_value = int(state.payload.get("frames") or 1)
     except (TypeError, ValueError):
-        frames_value = 1
-    if mode == "image":
-        frames_value = 1
-    long_video = (
-        mode != "image"
-        and not storyboard_active
-        and frames_value > H3_MAX_SINGLE_PASS_FRAMES
+        state.frames_value = 1
+    if state.mode == "image":
+        state.frames_value = 1
+    state.long_video = (
+        state.mode != "image"
+        and not state.storyboard_active
+        and state.frames_value > H3_MAX_SINGLE_PASS_FRAMES
     )
-    if long_video:
-        beat_count = count_prompt_window_beats(prompt)
+    if state.long_video:
+        beat_count = count_prompt_window_beats(state.prompt)
         if beat_count < 2:
-            add("error", "long_video_beats_missing",
-                f"视频约 {frames_value / H3_FPS:.1f} 秒，超过约 22 秒单次稳定上限；"
-                f"请在正向提示词中用 || 拆成至少 2 段（建议约 {recommend_long_video_beats(frames_value)} 段）。")
-        if cfg > 1:
-            add("error", "long_video_cfg_gt1", "长视频分窗模式不支持 CFG > 1.0。",
+            state.add("error", "long_video_beats_missing",
+                f"视频约 {state.frames_value / H3_FPS:.1f} 秒，超过约 22 秒单次稳定上限；"
+                f"请在正向提示词中用 || 拆成至少 2 段（建议约 {recommend_long_video_beats(state.frames_value)} 段）。")
+        if state.cfg > 1:
+            state.add("error", "long_video_cfg_gt1", "长视频分窗模式不支持 CFG > 1.0。",
                 "将 CFG 设为 1.0", {"cfg": 1})
-        raw_frames = str(payload.get("window_frames") or "").strip()
-        raw_overlap = str(payload.get("window_overlap") or "").strip()
+        raw_frames = str(state.payload.get("window_frames") or "").strip()
+        raw_overlap = str(state.payload.get("window_overlap") or "").strip()
         frames_auto = raw_frames in {"", "0"}
         overlap_auto = raw_overlap in {"", "0"}
         if frames_auto != overlap_auto:
-            add("error", "window_half_filled",
+            state.add("error", "window_half_filled",
                 "长视频自动分窗需要将窗口帧数与窗口重叠同时留空，或同时填写手动值。",
                 "清空窗口参数（自动）", {"window_frames": "", "window_overlap": ""})
         else:
@@ -458,29 +474,29 @@ def precheck_render_payload(
             except ValueError:
                 window_frames_value, window_overlap_value = 0, 0
             if window_frames_value and window_overlap_value >= window_frames_value:
-                add("error", "window_overlap_too_big", "窗口重叠必须小于窗口帧数。",
+                state.add("error", "window_overlap_too_big", "窗口重叠必须小于窗口帧数。",
                     "清空窗口参数（自动）", {"window_frames": "", "window_overlap": ""})
             elif window_frames_value > H3_MAX_SINGLE_PASS_FRAMES:
-                add("error", "window_frames_too_big",
+                state.add("error", "window_frames_too_big",
                     f"单个窗口不能超过约 22 秒（{H3_MAX_SINGLE_PASS_FRAMES} 帧）。",
                     "清空窗口参数（自动）", {"window_frames": "", "window_overlap": ""})
-    elif mode != "image" and not storyboard_active:
+    elif state.mode != "image" and not state.storyboard_active:
         # Short clips with `||` beats: Tela drops trailing beats whenever the
         # actual/auto context windows are fewer than the number of segments.
-        beat_count = count_prompt_window_beats(prompt)
+        beat_count = count_prompt_window_beats(state.prompt)
         if beat_count >= 2:
-            sug_frames, sug_overlap = compute_window_for_beats(frames_value, beat_count)
+            sug_frames, sug_overlap = compute_window_for_beats(state.frames_value, beat_count)
             sug_patch = {"window_frames": str(sug_frames), "window_overlap": str(sug_overlap)}
-            raw_frames = str(payload.get("window_frames") or "").strip()
-            raw_overlap = str(payload.get("window_overlap") or "").strip()
+            raw_frames = str(state.payload.get("window_frames") or "").strip()
+            raw_overlap = str(state.payload.get("window_overlap") or "").strip()
             frames_auto = raw_frames in {"", "0"}
             overlap_auto = raw_overlap in {"", "0"}
             if frames_auto != overlap_auto:
-                add("error", "window_half_filled",
+                state.add("error", "window_half_filled",
                     "分窗需要将窗口帧数与窗口重叠同时留空，或同时填写手动值。",
                     "清空窗口参数（自动）", {"window_frames": "", "window_overlap": ""})
             elif frames_auto:
-                add("warning", "short_video_beats_auto_window",
+                state.add("warning", "short_video_beats_auto_window",
                     f"提示词含 {beat_count} 段 ||，但窗口帧数留空：Tela 会按显存预算自动决定窗口数，"
                     "若自动窗口数少于段数，末尾几段提示词/台词会被丢弃。"
                     f"想逐段对应可设窗口 {sug_frames} 帧 / 重叠 {sug_overlap} 帧；"
@@ -493,34 +509,37 @@ def precheck_render_payload(
                 except ValueError:
                     wf_value, wo_value = 0, 0
                 if wf_value and wo_value >= wf_value:
-                    add("error", "window_overlap_too_big", "窗口重叠必须小于窗口帧数。",
+                    state.add("error", "window_overlap_too_big", "窗口重叠必须小于窗口帧数。",
                         "清空窗口参数（自动）", {"window_frames": "", "window_overlap": ""})
                 elif wf_value > 0 and wo_value > 0:
-                    actual_windows = count_h3_windows(frames_value, wf_value, wo_value)
+                    actual_windows = count_h3_windows(state.frames_value, wf_value, wo_value)
                     if actual_windows != beat_count:
                         drop_note = (
                             f"Tela 会直接丢弃后 {beat_count - actual_windows} 段提示词/台词。"
                             if actual_windows < beat_count
                             else "超出的窗口会重复使用最后一段提示词。"
                         )
-                        add("error", "window_beats_mismatch",
+                        state.add("error", "window_beats_mismatch",
                             f"提示词有 {beat_count} 段 ||，但当前手动分窗会生成 {actual_windows} 个窗口：{drop_note}",
                             f"窗口设为 {sug_frames}/{sug_overlap}", sug_patch)
 
-    # --- Composable guidance / SLG engine constraints (tela 0.5.26) ---
-    guidance_raw = str(payload.get("guidance") or "").strip().lower()
-    slg_raw = str(payload.get("slg") or "").strip().lower()
+
+
+def _check_guidance_slg_constraints(state: _PrecheckState) -> None:
+    # Composable guidance / SLG engine constraints (tela 0.5.26) ---
+    guidance_raw = str(state.payload.get("guidance") or "").strip().lower()
+    slg_raw = str(state.payload.get("slg") or "").strip().lower()
     # needs_cfg() is true for zero-star / apg / tcfg / norm stages, not off / linear.
     guidance_needs_cfg = any(
         stage.strip().split(":")[0] not in {"", "off", "linear"}
         for stage in guidance_raw.split(",")
     )
-    if guidance_needs_cfg and cfg <= 1.0:
-        add("error", "guidance_requires_cfg_gt1",
-            f"--guidance 的引导阶段（zero-star / apg / tcfg / norm）要求 CFG > 1.0（当前 CFG={cfg:g}）。",
+    if guidance_needs_cfg and state.cfg <= 1.0:
+        state.add("error", "guidance_requires_cfg_gt1",
+            f"--guidance 的引导阶段（zero-star / apg / tcfg / norm）要求 CFG > 1.0（当前 CFG={state.cfg:g}）。",
             "关闭组合引导", {"guidance": ""})
-    manual_window = str(payload.get("window_frames") or "").strip() not in {"", "0"}
-    windowed_mode = not storyboard_active and mode != "image" and (long_video or manual_window)
+    manual_window = str(state.payload.get("window_frames") or "").strip() not in {"", "0"}
+    windowed_mode = not state.storyboard_active and state.mode != "image" and (state.long_video or manual_window)
     guidance_nonlinear = guidance_raw not in {"", "off", "linear"}
     slg_active_pre = slg_raw not in {"", "off"}
     if windowed_mode and (guidance_nonlinear or slg_active_pre):
@@ -532,15 +551,15 @@ def precheck_render_payload(
         if slg_active_pre:
             patch["slg"] = ""
             names.append("SLG")
-        add("error", "guidance_window_mutex",
+        state.add("error", "guidance_window_mutex",
             "分窗（长视频分窗 / --window-frames）模式不支持组合引导与 SLG（引擎会直接拒绝）。",
             "关闭分窗不支持的" + "、".join(names), patch)
-    if windowed_mode and dwd_adapter:
-        add("error", "dwd_window_mutex",
+    if windowed_mode and state.dwd_adapter:
+        state.add("error", "dwd_window_mutex",
             "长视频分窗（--window-frames）不支持 pi-H3 DWD 适配器，引擎会拒绝执行；请关闭分窗或关闭 DWD。",
             "关闭 DWD 适配器", {"dwd_adapter": ""})
 
-    spectral_raw_pre = str(payload.get("spectral") or "").strip().lower()
+    spectral_raw_pre = str(state.payload.get("spectral") or "").strip().lower()
     spectral_active_pre = spectral_raw_pre not in {"", "off", "auto"}
     if spectral_active_pre and (guidance_needs_cfg or slg_active_pre):
         patch = {}
@@ -551,43 +570,52 @@ def precheck_render_payload(
         if slg_active_pre:
             patch["slg"] = ""
             names.append("SLG")
-        add("error", "spectral_guidance_mutex",
+        state.add("error", "spectral_guidance_mutex",
             "Spectral 与组合引导 / SLG 互斥（引擎会直接拒绝 --spectral 与 --guidance / --slg 同用）。",
             "关闭" + "、".join(names), patch)
 
-    # --- Local edit / facefix ---
-    denoise = _precheck_float(payload.get("denoise"), None)
-    if denoise is not None and denoise < 1 and not canvas:
-        add("error", "denoise_needs_canvas", "局部重绘需要在画布上进行，请先提供画布素材。",
+
+
+def _check_local_edit_facefix(state: _PrecheckState) -> None:
+    # Local edit / facefix ---
+    state.denoise = _precheck_float(state.payload.get("denoise"), None)
+    if state.denoise is not None and state.denoise < 1 and not state.canvas:
+        state.add("error", "denoise_needs_canvas", "局部重绘需要在画布上进行，请先提供画布素材。",
             "清除重绘强度", {"denoise": ""})
-    if facefix and not (canvas and mask):
-        add("error", "facefix_needs_canvas_mask", "人脸修复需要同时提供画布与遮罩。",
+    if state.facefix and not (state.canvas and state.mask):
+        state.add("error", "facefix_needs_canvas_mask", "人脸修复需要同时提供画布与遮罩。",
             "关闭人脸修复", {"facefix": False})
 
-    # --- Extend / dub ---
-    if extend_clip and storyboard_active:
-        add("error", "extend_storyboard", "故事板分镜与视频续写暂不支持同时使用，请二选一。",
+
+
+def _check_extend_dub(state: _PrecheckState) -> None:
+    # Extend / dub ---
+    if state.extend_clip and state.storyboard_active:
+        state.add("error", "extend_storyboard", "故事板分镜与视频续写暂不支持同时使用，请二选一。",
             "清除续写视频", {"extend_clip": ""})
-    if extend_clip and dub:
-        add("error", "extend_dub", "视频续写与配音视频不能同时使用。",
+    if state.extend_clip and state.dub:
+        state.add("error", "extend_dub", "视频续写与配音视频不能同时使用。",
             "清除续写视频", {"extend_clip": ""})
-    if extend_clip and canvas and not extend_soft:
-        add("error", "extend_canvas_soft",
+    if state.extend_clip and state.canvas and not state.extend_soft:
+        state.add("error", "extend_canvas_soft",
             "视频续写与画布重绘同时使用时，需要开启续写软引导（:soft）。",
             "开启续写软引导", {"extend_soft": True})
-    if not extend_clip and (
-        str(payload.get("extend_frames") or "").strip()
-        or payload.get("extend_at") not in (None, "")
-        or payload.get("extend_no_audio")
-        or extend_soft
+    if not state.extend_clip and (
+        str(state.payload.get("extend_frames") or "").strip()
+        or state.payload.get("extend_at") not in (None, "")
+        or state.payload.get("extend_no_audio")
+        or state.extend_soft
     ):
-        add("error", "extend_options_without_clip", "已填写续写选项，但还没有选择前续视频。",
+        state.add("error", "extend_options_without_clip", "已填写续写选项，但还没有选择前续视频。",
             "清空续写选项",
             {"extend_frames": "", "extend_at": None, "extend_no_audio": False, "extend_soft": False})
-    if workflow == "dub" and not dub:
-        add("error", "dub_missing", "配音重制需要先上传源视频。")
+    if state.workflow == "dub" and not state.dub:
+        state.add("error", "dub_missing", "配音重制需要先上传源视频。")
 
-    # --- Format checks ---
+
+
+def _check_format_checks(state: _PrecheckState) -> None:
+    # Format checks ---
     for field, parser, label in (
         ("pins", _parse_pins, "关键帧固定"),
         ("knots", _parse_knots, "关键帧间隔"),
@@ -601,61 +629,64 @@ def precheck_render_payload(
         ("color_match", _parse_color_match, "色彩匹配"),
         ("audio_file", lambda value: _parse_audio_file(value, check_files=False), "自定义音频"),
     ):
-        raw = payload.get(field)
+        raw = state.payload.get(field)
         if raw in (None, ""):
             continue
         try:
             parser(raw)
         except ApiError as error:
-            add("error", f"{field}_invalid", error.message, f"清除{label}", {field: ""})
+            state.add("error", f"{field}_invalid", error.message, f"清除{label}", {field: ""})
 
-    # --- P1 structured options / batch output ---
-    if str(payload.get("mask") or "").strip():
+
+
+def _check_p1_options_batch_output(state: _PrecheckState) -> None:
+    # P1 structured options / batch output ---
+    if str(state.payload.get("mask") or "").strip():
         try:
-            build_mask_spec(payload, check_files=False)
+            build_mask_spec(state.payload, check_files=False)
         except ApiError as error:
-            add("error", "mask_invalid", error.message,
+            state.add("error", "mask_invalid", error.message,
                 "清除遮罩修饰符", {"mask_invert": False, "mask_grow": "", "mask_feather": ""})
-    if controlnet:
+    if state.controlnet:
         try:
-            build_controlnet_spec(payload, Path(settings["models_dir"]), check_files=False)
+            build_controlnet_spec(state.payload, Path(state.settings["models_dir"]), check_files=False)
         except ApiError as error:
-            add("error", "controlnet_invalid", error.message,
+            state.add("error", "controlnet_invalid", error.message,
                 "关闭 ControlNet",
                 {"controlnet": "", "controlnet_strength": "", "controlnet_start": "", "controlnet_end": ""})
-    if str(payload.get("audio_file") or "").strip() and audio == "none":
-        add("error", "audio_file_mode_conflict",
+    if str(state.payload.get("audio_file") or "").strip() and state.audio == "none":
+        state.add("error", "audio_file_mode_conflict",
             "音频模式为 none 时不能同时指定自定义音频文件。",
             "清除自定义音频", {"audio_file": ""})
-    color_match_pre = _precheck_clean(payload.get("color_match")).lower()
-    if color_match_pre in {"reinhard", "mean"} and mode != "image":
-        add("error", "color_match_image_only",
+    color_match_pre = _precheck_clean(state.payload.get("color_match")).lower()
+    if color_match_pre in {"reinhard", "mean"} and state.mode != "image":
+        state.add("error", "color_match_image_only",
             "色彩匹配仅支持图片创作（image）模式。",
             "关闭色彩匹配", {"color_match": ""})
-    batch_count_raw = payload.get("batch_count")
+    batch_count_raw = state.payload.get("batch_count")
     if batch_count_raw not in (None, ""):
         try:
             batch_count_num = int(str(batch_count_raw).strip())
         except (TypeError, ValueError):
             batch_count_num = 0
         if batch_count_num < BATCH_COUNT_MIN or batch_count_num > BATCH_COUNT_MAX:
-            add("error", "batch_count_invalid",
+            state.add("error", "batch_count_invalid",
                 f"批量出片数量应在 {BATCH_COUNT_MIN} 到 {BATCH_COUNT_MAX} 之间。",
                 "设为 1 张", {"batch_count": BATCH_COUNT_MIN})
-    batch_mode_pre = str(payload.get("batch_seed_mode") or "random").strip().lower()
+    batch_mode_pre = str(state.payload.get("batch_seed_mode") or "random").strip().lower()
     if batch_mode_pre not in BATCH_SEED_MODES:
-        add("error", "batch_seed_mode_invalid",
+        state.add("error", "batch_seed_mode_invalid",
             "批量种子模式仅支持 random、increment 或 same。",
             "恢复随机种子", {"batch_seed_mode": "random"})
     elif batch_mode_pre == "increment":
         try:
             batch_base_seed = int(
-                payload.get("seed") if payload.get("seed") is not None else -1
+                state.payload.get("seed") if state.payload.get("seed") is not None else -1
             )
         except (TypeError, ValueError):
             batch_base_seed = -1
         try:
-            batch_count_pre = int(str(payload.get("batch_count") or 1).strip())
+            batch_count_pre = int(str(state.payload.get("batch_count") or 1).strip())
         except (TypeError, ValueError):
             batch_count_pre = 1
         if (
@@ -663,79 +694,82 @@ def precheck_render_payload(
             and batch_count_pre > 1
             and batch_base_seed + batch_count_pre - 1 > 4294967295
         ):
-            add("error", "batch_seed_overflow",
+            state.add("error", "batch_seed_overflow",
                 "批量递增种子超出上限（最大 4294967295），请降低起始种子或批量数量。",
                 "恢复随机种子", {"batch_seed_mode": "random"})
     try:
-        lora_mode_pre = _parse_lora_mode(payload.get("lora_mode"))
+        lora_mode_pre = _parse_lora_mode(state.payload.get("lora_mode"))
     except ApiError as error:
-        add("error", "lora_mode_invalid", error.message,
+        state.add("error", "lora_mode_invalid", error.message,
             "恢复自动", {"lora_mode": ""})
         lora_mode_pre = ""
     try:
-        _extra_lora_entries(payload, lora_mode_pre)
+        _extra_lora_entries(state.payload, lora_mode_pre)
     except ApiError as error:
-        add("error", "extra_loras_invalid", error.message,
+        state.add("error", "extra_loras_invalid", error.message,
             "清空附加 LoRA", {"lora2": "", "lora2_strength": "", "extra_loras": []})
 
-    # --- Reproducibility / latent handoff / fine sampling guards ---
-    from_pre = _precheck_clean(payload.get("from_path"))
-    request_pre = _precheck_clean(payload.get("request_path"))
-    save_request_pre = _precheck_clean(payload.get("save_request"))
-    stop_after_pre = _precheck_clean(payload.get("stop_after_step"))
-    stop_preview_pre = _precheck_clean(payload.get("stop_preview"))
-    resume_pre = _precheck_clean(payload.get("resume_step"))
-    reuse_pre = _precheck_clean(payload.get("reuse"))
-    reuse_blocks_pre = _precheck_clean(payload.get("reuse_blocks"))
-    reuse_schedule_pre = _precheck_clean(payload.get("reuse_schedule"))
-    prefix_aug_pre = _precheck_clean(payload.get("prefix_noise_aug"))
-    guides_pre = _precheck_clean(payload.get("guides"))
-    if from_pre and request_pre:
-        add("error", "replay_mutex", "--from 与 --request 不能同时使用，请二选一。",
+
+
+def _check_reproducibility_sampling(state: _PrecheckState) -> None:
+    # Reproducibility / latent handoff / fine sampling guards ---
+    state.from_pre = _precheck_clean(state.payload.get("from_path"))
+    state.request_pre = _precheck_clean(state.payload.get("request_path"))
+    state.save_request_pre = _precheck_clean(state.payload.get("save_request"))
+    state.stop_after_pre = _precheck_clean(state.payload.get("stop_after_step"))
+    state.stop_preview_pre = _precheck_clean(state.payload.get("stop_preview"))
+    state.resume_pre = _precheck_clean(state.payload.get("resume_step"))
+    reuse_pre = _precheck_clean(state.payload.get("reuse"))
+    reuse_blocks_pre = _precheck_clean(state.payload.get("reuse_blocks"))
+    reuse_schedule_pre = _precheck_clean(state.payload.get("reuse_schedule"))
+    prefix_aug_pre = _precheck_clean(state.payload.get("prefix_noise_aug"))
+    guides_pre = _precheck_clean(state.payload.get("guides"))
+    if state.from_pre and state.request_pre:
+        state.add("error", "replay_mutex", "--from 与 --request 不能同时使用，请二选一。",
             "清除编码请求", {"request_path": ""})
-    if request_pre and save_request_pre:
-        add("error", "request_save_mutex", "--request 与 --save-request 互斥，请二选一。",
+    if state.request_pre and state.save_request_pre:
+        state.add("error", "request_save_mutex", "--request 与 --save-request 互斥，请二选一。",
             "清除保存请求", {"save_request": ""})
-    if (request_pre or save_request_pre) and (
-        storyboard_active or str(payload.get("window_frames") or "").strip() not in {"", "0"}
+    if (state.request_pre or state.save_request_pre) and (
+        state.storyboard_active or str(state.payload.get("window_frames") or "").strip() not in {"", "0"}
     ):
-        add("error", "request_window_or_shots",
+        state.add("error", "request_window_or_shots",
             "编码请求重放/保存不支持分镜或分窗渲染，请关闭相关选项。")
-    if stop_preview_pre and not stop_after_pre:
-        add("error", "stop_preview_needs_step",
+    if state.stop_preview_pre and not state.stop_after_pre:
+        state.add("error", "stop_preview_needs_step",
             "--stop-preview 需要同时指定 --stop-after-step。",
             "清除预览路径", {"stop_preview": ""})
     try:
-        stop_after_num = int(stop_after_pre) if stop_after_pre else 0
+        stop_after_num = int(state.stop_after_pre) if state.stop_after_pre else 0
     except ValueError:
         stop_after_num = 0
-    if stop_after_num and stop_after_num >= steps_value:
-        add("error", "stop_after_step_range", "早停步数必须小于总步数。",
+    if stop_after_num and stop_after_num >= state.steps_value:
+        state.add("error", "stop_after_step_range", "早停步数必须小于总步数。",
             "清除早停步数", {"stop_after_step": "", "stop_preview": ""})
-    if resume_pre and not canvas:
-        add("error", "resume_step_needs_canvas",
+    if state.resume_pre and not state.canvas:
+        state.add("error", "resume_step_needs_canvas",
             "--resume-step 需要潜变量 .safetensors 画布（--stop-after-step 产物）。",
             "清除续跑步数", {"resume_step": ""})
-    if resume_pre and latent_upscaler_raw.lower() not in {"", "off", "none"}:
-        add("error", "resume_step_latent_upscaler",
+    if state.resume_pre and state.latent_upscaler_raw.lower() not in {"", "off", "none"}:
+        state.add("error", "resume_step_latent_upscaler",
             "--resume-step 不支持潜空间超分。",
             "清除续跑步数", {"resume_step": ""})
-    if decode_raw == "off" and (watermark["applies"] or bool(chained_upscale)):
-        add("error", "decode_off_postprocess",
+    if state.decode_raw == "off" and (state.watermark["applies"] or bool(state.chained_upscale)):
+        state.add("error", "decode_off_postprocess",
             "--decode off 输出原始潜变量 .safetensors，无法叠加水印或执行第二阶段超分。",
             "关闭水印与两阶段超分",
             {"chained_upscale": {"enabled": False}, "watermark": {"enabled": False}})
-    if prefix_aug_pre and (dub or canvas or mask or facefix):
-        add("error", "prefix_aug_conflict",
+    if prefix_aug_pre and (state.dub or state.canvas or state.mask or state.facefix):
+        state.add("error", "prefix_aug_conflict",
             "--prefix-noise-aug 不支持配音、画布、遮罩或人脸修复。",
             "清除前缀噪声增强", {"prefix_noise_aug": ""})
-    if (reuse_pre == "on" or reuse_blocks_pre or reuse_schedule_pre) and controlnet:
-        add("error", "reuse_controlnet_conflict",
+    if (reuse_pre == "on" or reuse_blocks_pre or reuse_schedule_pre) and state.controlnet:
+        state.add("error", "reuse_controlnet_conflict",
             "KV 块复用与 ControlNet 冲突，请关闭其一。",
             "清除 KV 复用",
             {"reuse": "", "reuse_blocks": "", "reuse_anchor": "", "reuse_schedule": ""})
-    if guides_pre and (storyboard_active or stop_preview_pre):
-        add("error", "guides_conflict",
+    if guides_pre and (state.storyboard_active or state.stop_preview_pre):
+        state.add("error", "guides_conflict",
             "批量提示词列表（--guides）不支持分镜或早停预览。",
             "清除提示词列表", {"guides": ""})
     for field, parser, label in (
@@ -748,154 +782,169 @@ def precheck_render_payload(
         ("prefix_noise_aug", lambda v: _parse_float_in_range(v, "前缀噪声增强", 0.0, 0.5), "前缀噪声增强"),
         ("reuse_schedule", _parse_reuse_schedule, "KV 复用调度"),
     ):
-        raw = payload.get(field)
+        raw = state.payload.get(field)
         if raw in (None, ""):
             continue
         try:
             parser(raw)
         except ApiError as error:
-            add("error", f"{field}_invalid", error.message, f"清除{label}", {field: ""})
+            state.add("error", f"{field}_invalid", error.message, f"清除{label}", {field: ""})
 
-    # --- Latent upscaler (structured wrapper + legacy spec) ---
-    latent_spec = ""
-    if latent_upscaler_raw.lower() not in {"", "off"}:
+
+
+def _check_latent_upscaler(state: _PrecheckState) -> None:
+    # Latent upscaler (structured wrapper + legacy spec) ---
+    state.latent_spec = ""
+    if state.latent_upscaler_raw.lower() not in {"", "off"}:
         try:
-            latent_spec, _latent_meta = build_latent_upscaler_spec(
-                payload,
-                Path(settings["models_dir"]),
-                steps=steps_value,
-                knots=str(payload.get("knots") or ""),
+            state.latent_spec, _latent_meta = build_latent_upscaler_spec(
+                state.payload,
+                Path(state.settings["models_dir"]),
+                steps=state.steps_value,
+                knots=str(state.payload.get("knots") or ""),
             )
         except ApiError as error:
-            add("error", "latent_upscaler_invalid", error.message,
+            state.add("error", "latent_upscaler_invalid", error.message,
                 "关闭潜空间超分", {"latent_upscaler": ""})
-        if latent_spec:
+        if state.latent_spec:
             try:
                 _validate_latent_upscaler(
-                    latent_spec,
-                    mode=mode,
-                    upscaler=_precheck_clean(upscaler_raw),
-                    facefix=facefix,
-                    spectral=_precheck_clean(spectral),
-                    dub=dub,
-                    extend_clip=extend_clip,
-                    extend_soft=extend_soft,
-                    window_frames=str(payload.get("window_frames") or ""),
-                    controlnet=_precheck_clean(controlnet),
-                    denoise=denoise,
-                    dwd_adapter=dwd_adapter,
-                    steps=steps_value,
-                    knots=str(payload.get("knots") or ""),
+                    state.latent_spec,
+                    mode=state.mode,
+                    upscaler=_precheck_clean(state.upscaler_raw),
+                    facefix=state.facefix,
+                    spectral=_precheck_clean(state.spectral),
+                    dub=state.dub,
+                    extend_clip=state.extend_clip,
+                    extend_soft=state.extend_soft,
+                    window_frames=str(state.payload.get("window_frames") or ""),
+                    controlnet=_precheck_clean(state.controlnet),
+                    denoise=state.denoise,
+                    dwd_adapter=state.dwd_adapter,
+                    steps=state.steps_value,
+                    knots=str(state.payload.get("knots") or ""),
                 )
             except ApiError as error:
-                split_pair = _latent_upscaler_split(latent_spec)
+                split_pair = _latent_upscaler_split(state.latent_spec)
                 if (
                     split_pair
                     and "请把步数设为" in error.message
-                    and not str(payload.get("knots") or "").strip()
+                    and not str(state.payload.get("knots") or "").strip()
                 ):
                     total_split = split_pair[0] + split_pair[1]
-                    add("error", "latent_upscaler_conflict", error.message,
+                    state.add("error", "latent_upscaler_conflict", error.message,
                         f"步数设为 {total_split}", {"steps": total_split})
                 else:
-                    add("error", "latent_upscaler_conflict", error.message,
+                    state.add("error", "latent_upscaler_conflict", error.message,
                         "关闭潜空间超分", {"latent_upscaler": ""})
 
-    # --- Same-resolution dual-pass handoff (structured wrapper) ---
-    remake_pre = str(payload.get("remake") or "").strip().lower()
+
+
+def _check_dual_pass_handoff(state: _PrecheckState) -> None:
+    # Same-resolution dual-pass handoff (structured wrapper) ---
+    remake_pre = str(state.payload.get("remake") or "").strip().lower()
     _dual_info, dual_conflicts = _resolve_dual_pass(
-        payload,
-        mode=mode,
-        storyboard_active=storyboard_active,
-        frames=frames_value,
-        canvas=canvas,
-        mask=mask,
-        denoise=denoise,
-        facefix=facefix,
-        dub=dub,
+        state.payload,
+        mode=state.mode,
+        storyboard_active=state.storyboard_active,
+        frames=state.frames_value,
+        canvas=state.canvas,
+        mask=state.mask,
+        denoise=state.denoise,
+        facefix=state.facefix,
+        dub=state.dub,
         remake=remake_pre,
-        dwd_adapter=dwd_adapter,
-        latent_upscaler=latent_spec,
-        spectral=_precheck_clean(spectral),
-        steps=steps_value,
-        knots=str(payload.get("knots") or ""),
-        window_frames=str(payload.get("window_frames") or ""),
-        window_overlap=str(payload.get("window_overlap") or ""),
-        decode=decode_raw,
-        stop_after_step=stop_after_pre,
-        stop_preview=stop_preview_pre,
-        resume_step=resume_pre,
-        from_path=from_pre,
-        request_path=request_pre,
-        save_request=save_request_pre,
-        capabilities=capabilities,
+        dwd_adapter=state.dwd_adapter,
+        latent_upscaler=state.latent_spec,
+        spectral=_precheck_clean(state.spectral),
+        steps=state.steps_value,
+        knots=str(state.payload.get("knots") or ""),
+        window_frames=str(state.payload.get("window_frames") or ""),
+        window_overlap=str(state.payload.get("window_overlap") or ""),
+        decode=state.decode_raw,
+        stop_after_step=state.stop_after_pre,
+        stop_preview=state.stop_preview_pre,
+        resume_step=state.resume_pre,
+        from_path=state.from_pre,
+        request_path=state.request_pre,
+        save_request=state.save_request_pre,
+        capabilities=state.capabilities,
     )
     for item in dual_conflicts:
-        (errors if item.get("severity") == "error" else warnings).append(item)
+        (state.errors if item.get("severity") == "error" else state.warnings).append(item)
 
-    # --- Pre-quantized checkpoint vs preset LoRA ---
+
+
+def _check_prequantized_preset_lora(state: _PrecheckState) -> None:
+    # Pre-quantized checkpoint vs preset LoRA ---
     if (
-        checkpoint
-        and _is_prequantized_checkpoint(checkpoint)
-        and _preset_has_fold_lora(preset, settings)
+        state.checkpoint
+        and _is_prequantized_checkpoint(state.checkpoint)
+        and _preset_has_fold_lora(state.preset, state.settings)
     ):
-        add("error", "prequant_preset_fold",
+        state.add("error", "prequant_preset_fold",
             "当前是预量化 INT4/NVFP4 主模型，所选预设内置 :fold LoRA，Tela 会拒绝执行。",
             "清除预设", {"preset": ""})
 
-    # --- Chained stage-2 upscale ---
-    raw_chained = payload.get("chained_upscale")
+
+
+def _check_chained_stage2_upscale(state: _PrecheckState) -> None:
+    # Chained stage-2 upscale ---
+    raw_chained = state.payload.get("chained_upscale")
     if isinstance(raw_chained, dict) and _payload_bool(raw_chained.get("enabled"), default=False):
         disable_fix = ("关闭两阶段超分", {"chained_upscale": {"enabled": False}})
         chained_upscaler_raw = str(raw_chained.get("upscaler") or "").strip()
         if not chained_upscaler_raw:
-            add("error", "chained_upscale_missing_model",
+            state.add("error", "chained_upscale_missing_model",
                 "已开启两阶段超分，但还没有选择第二阶段超分模型。", *disable_fix)
         else:
-            if chained_upscale is None:
+            if state.chained_upscale is None:
                 try:
-                    _parse_chained_upscale(raw_chained, settings)
+                    _parse_chained_upscale(raw_chained, state.settings)
                 except ApiError as error:
-                    add("error", "chained_upscale_invalid", error.message, *disable_fix)
+                    state.add("error", "chained_upscale_invalid", error.message, *disable_fix)
                 chained_config = None
             else:
-                chained_config = chained_upscale
+                chained_config = state.chained_upscale
             for code, message, fix_patch, fix_label in _upscaler_issues(
                 chained_upscaler_raw,
                 raw_chained.get("scale"),
-                Path(settings["models_dir"]),
+                Path(state.settings["models_dir"]),
                 wrap_chained=raw_chained,
             ):
-                add("error", f"chained_{code}", message, fix_label, fix_patch)
-            if chained_config and isinstance(capabilities, dict) and capabilities.get("probed") and not supports_flag(capabilities, "--upscaler"):
-                add("error", "chained_upscale_unsupported",
+                state.add("error", f"chained_{code}", message, fix_label, fix_patch)
+            if chained_config and isinstance(state.capabilities, dict) and state.capabilities.get("probed") and not supports_flag(state.capabilities, "--upscaler"):
+                state.add("error", "chained_upscale_unsupported",
                     "当前 Tela 不支持 --upscaler，无法执行第二阶段超分；请升级 Tela 或关闭两阶段超分。",
                     *disable_fix)
-            if chained_config and mode != "image":
+            if chained_config and state.mode != "image":
                 chained_chunk = chained_config.get("chunking") or {}
-                seconds = frames_value / H3_FPS
+                seconds = state.frames_value / H3_FPS
                 is_relay = "relayvsr" in chained_config["upscaler"].lower()
                 if is_relay and seconds > float(chained_chunk.get("threshold", CHUNK_DEFAULT_THRESHOLD)):
                     if chained_chunk.get("enabled", True):
-                        add("warning", "chained_upscale_chunked",
+                        state.add("warning", "chained_upscale_chunked",
                             f"成片约 {seconds:.1f} 秒，RelayVSR 会自动按 {float(chained_chunk.get('seconds', CHUNK_DEFAULT_SECONDS)):g} 秒分块超分后无损拼接，并保留原音轨。")
                     else:
-                        add("warning", "chained_upscale_long_no_chunk",
+                        state.add("warning", "chained_upscale_long_no_chunk",
                             f"成片约 {seconds:.1f} 秒且已关闭自动分块；长视频直接超分可能显存不足。",
                             "开启自动分块", {"chained_upscale": {"enabled": True, "chunk_enabled": True}})
     elif isinstance(raw_chained, dict):
         # Keep the rest of the chained config when enabling from a warning fix.
         pass
 
-    # --- Image VAE family match / duplicate LoRA / low-step no-LoRA guards ---
-    image_vae_raw = str(payload.get("image_vae") or "").strip()
+
+
+def _check_vae_lora_guards(state: _PrecheckState) -> None:
+    # Image VAE family match / duplicate LoRA / low-step no-LoRA guards ---
+    image_vae_raw = str(state.payload.get("image_vae") or "").strip()
     if (
-        mode == "image"
-        and not is_ideogram
+        state.mode == "image"
+        and not state.is_ideogram
         and image_vae_raw
         and re.search(r"flux2[-_]vae|flux_2[-_]vae", Path(image_vae_raw).name, re.I)
     ):
-        add(
+        state.add(
             "error", "h3_image_wrong_vae",
             "H3-Image 主模型不能使用 Flux.2 VAE（属于 Ideogram 专用），否则会在最后解码 PNG 时失败。",
             "改为自动匹配 H3 图像 VAE", {"image_vae": ""},
@@ -903,17 +952,17 @@ def precheck_render_payload(
 
     primary_lora_names = {
         Path(str(item.get("path") or "")).name.lower()
-        for item in (payload.get("loras") or [])
+        for item in (state.payload.get("loras") or [])
         if isinstance(item, dict) and item.get("path")
     }
-    lora2_raw = str(payload.get("lora2") or "").strip()
+    lora2_raw = str(state.payload.get("lora2") or "").strip()
     if lora2_raw and Path(lora2_raw).name.lower() in primary_lora_names:
-        add(
+        state.add(
             "warning", "duplicate_lora2",
             f"附加 LoRA 2（{Path(lora2_raw).name}）与上方已勾选的 LoRA 重复，提交时会被去重忽略（填写的附加强度也不会生效）。",
             "清空附加 LoRA 2", {"lora2": "", "lora2_strength": ""},
         )
-    raw_extra = payload.get("extra_loras")
+    raw_extra = state.payload.get("extra_loras")
     if isinstance(raw_extra, list) and raw_extra and primary_lora_names:
         kept_extra = []
         dropped_names = []
@@ -924,40 +973,79 @@ def precheck_render_payload(
             else:
                 kept_extra.append(entry)
         if dropped_names:
-            add(
+            state.add(
                 "warning", "duplicate_extra_loras",
                 f"额外 LoRA 与主 LoRA 重复将被忽略：{'、'.join(dropped_names)}。",
                 "移除重复项", {"extra_loras": kept_extra},
             )
 
-    # --- Fixable warnings ---
+
+
+def _check_fixable_warnings(state: _PrecheckState) -> None:
+    # Fixable warnings ---
     if (
-        mode == "ref2va"
-        and audio == "generate"
-        and any(isinstance(item, dict) and item.get("kind") == "video" for item in refs)
+        state.mode == "ref2va"
+        and state.audio == "generate"
+        and any(isinstance(item, dict) and item.get("kind") == "video" for item in state.refs)
     ):
-        add("warning", "ref_video_audio_generate",
+        state.add("warning", "ref_video_audio_generate",
             "当前包含参考视频且音频模式为“自动生成”。如需沿用参考视频的声音，请改为“沿用参考音频”。",
             "沿用参考音频", {"audio": "forced"})
 
-    # --- Engine capability gating (critical flags only) ---
-    if isinstance(capabilities, dict) and capabilities.get("probed"):
+
+
+def _check_capability_gating(state: _PrecheckState) -> None:
+    # Engine capability gating (critical flags only) ---
+    if isinstance(state.capabilities, dict) and state.capabilities.get("probed"):
         for field, flag, fix_value, label in PRECHECK_CRITICAL_CAPABILITY_FIELDS:
-            raw = payload.get(field)
-            if is_ideogram and field == "image_vae":
+            raw = state.payload.get(field)
+            if state.is_ideogram and field == "image_vae":
                 flag = "--vae"
-            elif field == "image_vae" and mode != "image":
+            elif field == "image_vae" and state.mode != "image":
                 continue
             if not raw:
                 continue
-            if supports_flag(capabilities, flag):
+            if supports_flag(state.capabilities, flag):
                 continue
-            add("error", f"unsupported_{field}",
+            state.add("error", f"unsupported_{field}",
                 f"当前 Tela 不支持 {flag}，无法应用所选功能；请升级 Tela 或关闭该选项。",
                 label, {field: fix_value})
 
-    conflicts = [*errors, *warnings]
-    return {"ok": not errors, "errors": errors, "warnings": warnings, "conflicts": conflicts}
+
+def precheck_render_payload(
+    payload: dict[str, Any],
+    settings: dict[str, Any],
+    capabilities: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Collect render conflicts without building the command.
+
+    Returns `{ok, errors, warnings, conflicts}`; each conflict may carry a
+    `fix_label` + `fix_patch` (payload-shaped fields) for one-click repair.
+    """
+    state = _PrecheckState(payload, settings, capabilities)
+    if state.mode not in {"ref2va", "fl2va", "t2va", "image"}:
+        state.add("error", "mode_invalid", "未知生成模式。")
+        return state.result()
+    _check_mode_media_dependencies(state)
+    _check_ideogram_image_model(state)
+    _check_numeric_ranges(state)
+    _check_long_video_windowing(state)
+    _check_guidance_slg_constraints(state)
+    _check_local_edit_facefix(state)
+    _check_extend_dub(state)
+    _check_format_checks(state)
+    _check_p1_options_batch_output(state)
+    _check_reproducibility_sampling(state)
+    _check_latent_upscaler(state)
+    _check_dual_pass_handoff(state)
+    _check_prequantized_preset_lora(state)
+    _check_chained_stage2_upscale(state)
+    _check_vae_lora_guards(state)
+    _check_fixable_warnings(state)
+    _check_capability_gating(state)
+    return state.result()
+
+
 
 def precheck_upscale_payload(
     payload: dict[str, Any],

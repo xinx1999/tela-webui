@@ -219,7 +219,7 @@ tela-webui/
    ├─ engine/                  # 渲染编译、参数规则与 Tela 运行时
    │  ├─ commands.py           # 渲染 / 超分命令构建、共享规则与预检兼容导出
    │  ├─ precheck.py           # 渲染 / 超分提交前冲突预检
-   │  ├─ render_flags.py       # 声明式 CLI 参数表、超分/续写/步数等归一化
+   │  ├─ render_flags/         # 声明式 CLI 参数表与归一化（10 个无环模块，__init__.py 统一导出）
    │  ├─ render_features.py    # 高级渲染特性参数组装
    │  ├─ memory_guard.py / vram_guard.py / llm_vram.py  # 内存/显存护栏与本地 LLM 显存卸载
    │  ├─ deep_clean.py         # 低内存实时守护与管理员内核级工作集整理
