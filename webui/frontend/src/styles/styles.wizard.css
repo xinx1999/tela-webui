@@ -1,0 +1,172 @@
+/* Phase 3 creator wizard split layout and container queries */
+/* ==========================================================================
+   Phase 3 · Creator wizard split layout (persistent left rail + right pane)
+   Fallback (<600px container width): compact horizontal step capsules + single
+   column. @container (min-width: 600px): 200px sunk rail + minmax(0, 1fr) main.
+   Single scrollport: only .creator-panel scrolls; rail stays sticky.
+   ========================================================================== */
+.sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+}
+.creator-panel { container-type: inline-size; }
+
+.wizard-layout {
+  display: flex; flex-direction: column; gap: 10px;
+  flex: 1 0 auto; min-height: 0; overflow: visible; position: relative;
+}
+.wizard-rail {
+  display: flex; flex-direction: column; gap: 8px;
+  min-width: 0; overflow: visible;
+}
+.wizard-rail-head { display: flex; flex-direction: column; gap: 4px; }
+.wizard-rail-title-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.wizard-rail-title-row h1 {
+  margin: 0; min-width: 0; color: var(--text-primary);
+  font-size: var(--fs-h2); font-weight: 600; line-height: var(--lh-tight);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.wizard-rail-title-row .creator-more-button { flex: none; }
+.wizard-rail-subtitle {
+  color: var(--text-muted); font-size: var(--fs-caption); line-height: var(--lh-tight);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.wizard-rail-nav { min-width: 0; }
+.wizard-rail .wizard-steps {
+  display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
+  gap: 4px; margin: 0; padding: 0; list-style: none;
+}
+.wizard-rail .wizard-step-item { min-width: 0; }
+.wizard-rail .wizard-step {
+  width: 100%; min-height: 34px; padding: 6px; gap: 4px;
+  justify-content: flex-start;
+  border: 1px solid var(--border); border-radius: var(--r-sm);
+  background: var(--bg-soft);
+}
+.wizard-rail .wizard-step.active {
+  border-color: var(--accent-border); background: var(--accent-soft);
+}
+.wizard-rail .wizard-step.attention {
+  border-color: var(--warn-45); box-shadow: 0 0 0 1px var(--warn-45);
+}
+.wizard-rail .wizard-step-index { width: 20px; height: 20px; }
+.wizard-rail .wizard-step-copy { flex: 1; min-width: 0; gap: 0; }
+.wizard-rail .wizard-step-copy strong {
+  color: var(--text-primary); font-size: var(--fs-caption); font-weight: 600;
+}
+.wizard-rail .wizard-step.active .wizard-step-copy strong { color: var(--accent); }
+.wizard-step-blocked {
+  flex: none; margin-left: auto; min-width: 18px; height: 18px; padding: 0 4px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid var(--error-45); border-radius: 999px;
+  background: var(--error-12); color: var(--error);
+  font-family: var(--mono); font-size: var(--fs-caption); line-height: 1;
+}
+.wizard-main {
+  display: flex; flex-direction: column; min-width: 0;
+  flex: 0 0 auto; overflow: visible;
+}
+.wizard-main > .reset-undo-banner { flex: none; margin-bottom: 8px; }
+.wizard-main > .upload-progress { flex: none; }
+
+/* 工作流卡片：高特异性 (.wizard-layout .workflow-grid) 覆盖全局
+   @media(min-width:1750px) .workflow-grid 三列规则，列数只由容器宽度决定。 */
+.wizard-layout .workflow-grid {
+  grid-template-columns: 1fr;
+  gap: var(--sp-4);
+  margin-bottom: var(--sp-5);
+}
+.wizard-layout .workflow-grid > .workflow-card {
+  min-height: 148px; padding: var(--sp-5); gap: var(--sp-4);
+}
+.wizard-layout .workflow-grid .workflow-icon { width: 28px; height: 28px; }
+.wizard-layout .workflow-grid .workflow-copy { gap: var(--sp-2); padding-right: 0; }
+.wizard-layout .workflow-grid .workflow-copy strong {
+  font-size: var(--fs-title); font-weight: var(--fw-semibold); line-height: var(--lh-tight);
+}
+.wizard-layout .workflow-grid .workflow-copy small {
+  font-size: var(--fs-body); line-height: var(--lh-body);
+}
+.wizard-layout .workflow-heading-row { margin-bottom: var(--sp-4); }
+
+@container (min-width: 600px) {
+  .wizard-layout {
+    display: grid; grid-template-columns: 200px minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr); gap: 14px;
+    flex: 1 0 auto; overflow: visible; position: relative;
+  }
+  /* 全高深色带由 ::before 承担：rail 若同时 stretch + sticky 会令吸附行程归零。
+     216px = 200px 左栏 + 16px 面板左内边距，贴齐面板左缘与右边界分隔线。 */
+  .wizard-layout::before {
+    content: ""; position: absolute; inset: -16px auto -16px -16px;
+    width: 216px; background: var(--surface-sunk);
+    border-right: 1px solid var(--border); pointer-events: none;
+  }
+  /* 负 margin-top(-16px) 配 sticky top:-16px，使吸附时步骤导航与面板顶边齐平。 */
+  .wizard-rail {
+    position: sticky; top: -16px; align-self: flex-start; z-index: 1;
+    margin: -16px 0 -16px -16px;
+    padding: var(--sp-6) 14px;
+    background: transparent;
+    gap: var(--sp-4);
+  }
+  .wizard-rail-nav { flex: none; }
+  .wizard-rail .wizard-steps { display: flex; flex-direction: column; gap: var(--sp-2); }
+  .wizard-rail .wizard-step {
+    min-height: 40px; padding: 10px var(--sp-4); gap: var(--sp-2);
+    border-color: transparent; background: transparent;
+  }
+  .wizard-rail .wizard-step:hover { border-color: var(--border); background: var(--bg-soft); }
+  .wizard-rail .wizard-step.active { border-color: var(--accent-border); background: var(--accent-soft); }
+  .wizard-rail .wizard-step.attention { border-color: var(--warn-45); box-shadow: 0 0 0 1px var(--warn-45); }
+  .wizard-rail .wizard-step-copy strong {
+    font-size: var(--fs-title); font-weight: var(--fw-semibold); line-height: var(--lh-tight);
+  }
+  /* 菜单宽 = 200px 左栏 - 1px 右边框 - 2*14px 内边距，避免被面板裁切。 */
+  .wizard-rail .creator-more-menu { width: calc(200px - 1px - 28px); min-width: 0; }
+  .wizard-main { min-width: 0; flex: 0 0 auto; overflow: visible; }
+  .wizard-layout .workflow-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@container (min-width: 1100px) {
+  .wizard-layout .workflow-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+/* Fallback for legacy engines without CSS container queries: viewport proxy
+   that still covers 1440/1600 wide mode while narrow containers use capsules. */
+@supports not (container-type: inline-size) {
+  @media (min-width: 1360px) {
+    .wizard-layout {
+      display: grid; grid-template-columns: 200px minmax(0, 1fr);
+      grid-template-rows: minmax(0, 1fr); gap: 14px;
+      flex: 1 0 auto; overflow: visible; position: relative;
+    }
+    .wizard-layout::before {
+      content: ""; position: absolute; inset: -16px auto -16px -16px;
+      width: 216px; background: var(--surface-sunk);
+      border-right: 1px solid var(--border); pointer-events: none;
+    }
+    .wizard-rail {
+      position: sticky; top: -16px; align-self: flex-start; z-index: 1;
+      margin: -16px 0 -16px -16px;
+      padding: var(--sp-6) 14px;
+      background: transparent;
+      gap: var(--sp-4);
+    }
+    .wizard-rail .wizard-steps { display: flex; flex-direction: column; gap: var(--sp-2); }
+    .wizard-rail .wizard-step {
+      min-height: 40px; padding: 10px var(--sp-4); gap: var(--sp-2);
+      border-color: transparent; background: transparent;
+    }
+    .wizard-rail .wizard-step.active { border-color: var(--accent-border); background: var(--accent-soft); }
+    .wizard-rail .wizard-step-copy strong {
+      font-size: var(--fs-title); font-weight: var(--fw-semibold); line-height: var(--lh-tight);
+    }
+    .wizard-rail .creator-more-menu { width: calc(200px - 1px - 28px); min-width: 0; }
+    .wizard-main { flex: 0 0 auto; overflow: visible; }
+    .wizard-layout .workflow-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (min-width: 1750px) {
+    .wizard-layout .workflow-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
+}

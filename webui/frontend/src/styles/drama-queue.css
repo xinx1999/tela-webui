@@ -1,0 +1,387 @@
+/* Status filters, render queue, skeleton and responsive overrides */
+/* 短剧：状态筛选、分镜进度/批量、骨架屏与响应式 */
+.drama-filter-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; }
+
+
+.drama-filter-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 6px 12px; border: 1px solid var(--border); border-radius: var(--r-lg);
+  background: var(--bg-soft); color: var(--text-soft); font-size: var(--fs-caption);
+  transition: border-color .15s ease, color .15s ease, background .15s ease;
+}
+
+
+.drama-filter-chip span { color: var(--text-muted); font-family: var(--mono); font-size: var(--fs-caption); }
+
+
+.drama-filter-chip:hover { border-color: var(--accent-border); color: var(--text); }
+
+
+.drama-filter-chip.active { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent); }
+
+
+.drama-filter-chip.active span { color: var(--accent); }
+
+
+.drama-updated-at, .drama-episode-updated { color: var(--text-muted); font-family: var(--mono); font-size: var(--fs-caption); }
+
+
+.drama-shot-overview {
+  display: flex; flex-direction: column; gap: 6px; margin-top: 12px;
+  padding: 12px 12px; border: 1px solid var(--border-soft); border-radius: var(--r-md); background: var(--bg-soft);
+}
+
+
+.drama-shot-progress { height: 6px; border-radius: var(--r-lg); background: var(--panel-deep); overflow: hidden; }
+
+
+.drama-shot-progress span {
+  display: block; height: 100%; border-radius: inherit;
+  background: linear-gradient(90deg, var(--accent), var(--accent-bright));
+  transition: width .15s ease;
+}
+
+
+.drama-shot-progress-meta {
+  display: flex; flex-wrap: wrap; gap: 6px 12px;
+  color: var(--text-muted); font-size: var(--fs-caption); font-family: var(--mono);
+}.drama-review-progress {
+  margin: 10px 0;
+  padding: 8px 12px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-md);
+  background: var(--bg-soft);
+}
+.drama-review-progress-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.drama-review-progress-head strong { color: var(--text); font-size: var(--fs-caption); }
+.drama-review-progress-head span { color: var(--text-muted); font-size: var(--fs-caption); }
+.drama-review-progress-bar { display: flex; height: 8px; margin-top: 6px; border-radius: var(--r-pill); overflow: hidden; background: var(--bg); }
+.drama-review-progress-bar .approved { background: var(--accent-45); height: 100%; }
+.drama-review-progress-bar .needs-fix { background: var(--error-45); height: 100%; }
+
+
+
+.drama-shot-progress-meta .ok { color: var(--accent); }
+
+
+.drama-shot-progress-meta .busy { color: var(--warn); }
+
+
+.drama-shot-progress-meta .error { color: var(--error); }
+
+
+/* Ordered shot queue for a whole-episode render (all jobs are submitted at once). */
+.drama-render-queue {
+  display: flex; flex-direction: column; gap: 8px; margin-top: 12px;
+  padding: 12px 12px; border: 1px solid var(--border-soft); border-radius: var(--r-md); background: var(--bg);
+}
+
+
+.drama-render-queue-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+
+
+.drama-render-queue-head strong { color: var(--text); font-size: var(--fs-caption); }
+
+
+.drama-render-queue-head span { color: var(--text-muted); font-size: var(--fs-caption); }
+
+
+.drama-render-queue-list {
+  display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none;
+  max-height: 230px; overflow-y: auto;
+}
+
+
+.drama-render-queue-row {
+  display: grid; grid-template-columns: 26px minmax(0, 1.5fr) auto minmax(0, 1.1fr) auto;
+  align-items: center; gap: 8px; padding: 6px 8px;
+  border: 1px solid var(--border-soft); border-radius: var(--r-sm); background: var(--bg-soft);
+}
+
+
+.drama-render-queue-index { color: var(--accent); font-family: var(--mono); font-size: var(--fs-caption); }
+
+
+.drama-render-queue-name { min-width: 0; color: var(--text-soft); font-size: var(--fs-caption); overflow-wrap: anywhere; }
+
+
+.drama-render-queue-name small { color: var(--text-muted); font-size: var(--fs-caption); }
+
+
+.drama-render-queue-job {
+  min-width: 0; color: var(--text-muted); font-family: var(--mono); font-size: var(--fs-caption);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+
+.drama-render-queue-row .mini-button { padding: 4px 8px; font-size: var(--fs-caption); }
+
+
+@media (max-width: 900px) {
+  .drama-render-queue-row { grid-template-columns: 26px minmax(0, 1fr) auto; }
+  .drama-render-queue-job, .drama-render-queue-row .mini-button { display: none; }
+}
+
+
+
+.drama-shot-toolbar {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  flex-wrap: wrap; margin-top: 14px;
+}
+
+
+.drama-shot-toolbar .drama-filter-chips { margin-top: 0; }
+
+
+.drama-shot-toolbar-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+
+.drama-shot-jump { display: inline-flex; align-items: center; gap: 6px; }
+
+
+.drama-shot-jump input,
+.drama-batch-seconds input {
+  width: 68px; height: 28px; padding: 0 8px;
+  border: 1px solid var(--border); border-radius: var(--r-sm);
+  background: var(--panel-deep); color: var(--text); font-family: var(--mono); font-size: var(--fs-caption);
+}
+
+
+.drama-shot-jump input:focus,
+.drama-batch-seconds input:focus { outline: none; border-color: var(--accent-border); }
+
+
+.drama-shot-batch {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  margin-top: 10px; padding: 8px 12px;
+  border: 1px solid var(--accent-border); border-radius: var(--r-md); background: var(--accent-soft);
+}
+
+
+.drama-batch-count { color: var(--accent); font-size: var(--fs-caption); font-family: var(--mono); }
+
+
+.drama-batch-seconds { display: inline-flex; align-items: center; gap: 6px; color: var(--text-soft); font-size: var(--fs-caption); }
+
+
+.drama-batch-seconds input { width: 64px; }
+
+
+.drama-batch-seconds em { color: var(--text-muted); font-style: normal; font-size: var(--fs-caption); }
+
+.drama-batch-more {
+  width: 100%;
+  margin-top: 6px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-sm);
+  background: var(--bg-soft);
+}
+
+.drama-batch-more > summary {
+  cursor: pointer;
+  padding: 6px 12px;
+  color: var(--text-soft);
+  font-size: var(--fs-caption);
+  list-style: none;
+}
+.drama-batch-more > summary::-webkit-details-marker { display: none; }
+.drama-batch-more > summary::before { content: "\25B8  "; color: var(--text-muted); }
+.drama-batch-more[open] > summary::before { content: "\25BE  "; }
+
+.drama-batch-more-body {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  padding: 4px 12px 12px;
+}
+
+.drama-batch-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.drama-batch-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.drama-batch-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-pill);
+  color: var(--text-soft);
+  font-size: var(--fs-caption);
+  cursor: pointer;
+}
+.drama-batch-chip.active {
+  border-color: var(--accent-border);
+  background: var(--accent-04);
+  color: var(--accent);
+}
+
+.drama-batch-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+
+.drama-shot-select { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 24px; height: 24px; cursor: pointer; }
+
+
+.drama-shot-select input { width: 15px; height: 15px; accent-color: var(--accent); cursor: pointer; }
+
+
+.drama-shot-card.selected { border-color: var(--accent-border); box-shadow: 0 0 0 1px var(--accent-border); }
+
+
+.drama-skeleton-head {
+  display: flex; flex-direction: column; gap: 12px; padding: 20px;
+  border: 1px solid var(--border-soft); border-radius: var(--r-lg); background: var(--bg-soft);
+}
+
+
+.drama-skeleton-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; margin-top: 16px; }
+
+
+.drama-skeleton-card { border: 1px solid var(--border-soft); border-radius: var(--r-lg); background: var(--bg-soft); overflow: hidden; }
+
+
+.drama-skeleton-cover { aspect-ratio: 16 / 9; width: 100%; }
+
+
+.drama-skeleton-body { display: flex; flex-direction: column; gap: 8px; padding: 12px 0; }
+
+
+.drama-skeleton-line { height: 11px; border-radius: var(--r-xs); }
+
+
+.drama-skeleton-line.tall { height: 20px; }
+
+
+.drama-skeleton-line.w-20 { width: 20%; }
+
+
+.drama-skeleton-line.w-35 { width: 35%; }
+
+
+.drama-skeleton-line.w-45 { width: 45%; }
+
+
+.drama-skeleton-line.w-70 { width: 70%; }
+
+
+
+@media (max-width: 720px) {
+  .library-pager { align-items: flex-start; flex-direction: column; gap: 8px; padding: 12px 12px; }
+  .library-pager-controls { flex-wrap: wrap; }
+  .library-pager-pages { flex-wrap: wrap; }
+  .library-toolbar { padding: 12px 12px; }
+  .library-search { flex: 1 1 100%; max-width: none; min-width: 0; }
+  .library-sort { flex: 1 1 auto; }
+  .library-sort .ui-select { flex: 1; min-width: 0; }
+  .library-type { flex: 1 1 auto; }
+  .library-type .ui-select { flex: 1; min-width: 0; }
+  .library-batch-actions { margin-left: 0; width: 100%; }
+  .drama-list-head { flex-direction: column; align-items: flex-start; gap: 12px; }
+  .drama-list-actions { width: 100%; flex-wrap: wrap; }
+  .drama-list-actions .button { flex: 1 1 auto; justify-content: center; }
+  .drama-head-actions { flex-wrap: wrap; }
+  .drama-head-actions .drama-head-select { max-width: 100%; }
+  .drama-tabs { overflow-x: auto; flex-wrap: nowrap; }
+  .drama-tabs button { flex: none; white-space: nowrap; }
+  .drama-filter-chips { overflow-x: auto; flex-wrap: nowrap; padding-bottom: 2px; }
+  .drama-filter-chip { flex: none; }
+  .drama-shot-toolbar { align-items: flex-start; flex-direction: column; }
+  .drama-shot-toolbar-right { width: 100%; }
+  .drama-shot-batch { align-items: flex-start; }
+  .drama-skeleton-grid { grid-template-columns: 1fr; }
+  .drama-settings > summary { flex-wrap: wrap; gap: 4px; }
+  .drama-settings > summary em { text-align: left; }
+  .drama-ai-draft-options,
+  .drama-ai-draft-episode-list,
+  .drama-ai-draft-assets { grid-template-columns: 1fr; }
+  .drama-ai-draft-genre-field,
+  .drama-ai-draft-custom-style { grid-column: auto; }
+  .drama-ai-draft-summary { align-items: flex-start; flex-direction: column; }
+  .drama-ai-draft-stats { justify-content: flex-start; }
+  .drama-ai-draft-section-head { align-items: flex-start; flex-direction: column; }
+  .drama-ai-draft-section-head > span { text-align: left; }
+}
+
+
+@media (max-width: 720px) {
+  .prompt-skills-grid { grid-template-columns: 1fr; }
+  .prompt-skills-row { grid-template-columns: 1fr; }
+  .prompt-skills-head { flex-direction: column; }
+}
+
+
+.canvas-gen-ai-suggestion,
+.drama-shot-ai-preview {
+  margin: 8px 0;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel-deep);
+}
+
+
+.canvas-gen-ai-head,
+.drama-shot-ai-head { font-size: var(--fs-caption); color: var(--text-muted); margin-bottom: 6px; }
+
+
+.canvas-gen-ai-suggestion pre,
+.drama-shot-ai-preview pre {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: var(--fs-caption);
+  line-height: var(--lh-body);
+  font-family: var(--mono, monospace);
+  max-height: 190px;
+  overflow: auto;
+}
+
+
+.canvas-gen-ai-actions,
+.drama-shot-ai-actions { display: flex; gap: 6px; margin-top: 8px; }
+
+
+.drama-shot-ai-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+
+
+.drama-shot-ai-row .mini-button { font-size: var(--fs-caption); }
+
+
+.drama-shot-ai-error { color: var(--error); font-size: var(--fs-caption); }
+
+/* B8 · Episode card thumbnail / progress / status dot (T5 contract) */
+.drama-episode-thumb {
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--border-soft);
+  border-radius: var(--r-sm) var(--r-sm) 0 0;
+}
+.drama-episode-progress {
+  display: flex; align-items: center; gap: 6px;
+  color: var(--text-secondary); font-family: var(--mono); font-size: var(--fs-caption);
+  font-variant-numeric: tabular-nums;
+}
+.drama-status-dot {
+  width: 6px; height: 6px; flex: none; border-radius: var(--r-pill);
+  background: var(--text-muted);
+}
+.drama-status-dot[data-state="done"],
+.drama-status-dot[data-state="ready"] { background: var(--accent); }
+.drama-status-dot[data-state="running"],
+.drama-status-dot[data-state="generating"] { background: var(--warn); }
+.drama-status-dot[data-state="error"],
+.drama-status-dot[data-state="failed"] { background: var(--error); }

@@ -1,0 +1,281 @@
+/* C4/P0/T2/A1 overlay, density and visual-system overrides */
+/* ==========================================================================
+   C4 · Unified overlay base & modal width tiers
+   ========================================================================== */
+:root {
+  --modal-sm: 560px;
+  --modal-md: 700px;
+  --modal-lg: 1000px;
+  --modal-xl: 1180px;
+}
+.modal-backdrop,
+.examples-modal-backdrop,
+.ref-preview-modal-backdrop,
+.compare-backdrop,
+.asset-picker-backdrop,
+.library-modal-backdrop,
+.prompt-viewer-backdrop,
+.picker-backdrop,
+.confirm-backdrop,
+.prompt-ai-backdrop,
+.drama-asset-preview-backdrop,
+.drama-prompt-backdrop,
+.modal-loading,
+.combo-modal-backdrop {
+  background: var(--overlay);
+  backdrop-filter: var(--overlay-blur);
+  border-radius: var(--r-lg);
+}
+.modal-card,
+.examples-modal,
+.ref-preview-modal,
+.compare-modal,
+.asset-picker,
+.prompt-viewer-card,
+.picker-card,
+.confirm-card {
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-modal);
+}
+.modal-card { width: min(var(--modal-sm), 92vw); }
+.modal-card.settings-modal { width: min(var(--modal-md), 92vw); }
+.modal-card.modal-lg, .asset-picker { width: min(var(--modal-lg), 94vw); }
+.modal-card.modal-xl, .compare-modal, .refmod-manager-card { width: min(var(--modal-xl), 96vw); }
+
+/* z-index 8 tiers — overlay declarations win over earlier same-specificity rules */
+.modal-backdrop,
+.examples-modal-backdrop,
+.library-modal-backdrop,
+.prompt-ai-backdrop,
+.drama-prompt-backdrop { z-index: var(--z-modal); }
+.picker-backdrop,
+.confirm-backdrop,
+.modal-backdrop.canvas-image-lightbox-backdrop,
+.modal-backdrop.canvas-help-backdrop { z-index: var(--z-modal-stack); }
+.prompt-viewer-backdrop,
+.ref-preview-modal-backdrop,
+.modal-loading { z-index: var(--z-modal-top); }
+.asset-picker-backdrop,
+.compare-backdrop,
+.drama-asset-preview-backdrop { z-index: var(--z-modal-max); }
+.combo-modal-backdrop { z-index: var(--z-modal-topmost); }
+.combo-menu,
+.ui-select-menu,
+.prompt-ai-skills-menu { z-index: var(--z-popover); }
+.shutdown-banner { z-index: var(--z-modal-stack); }
+
+/* ==========================================================================
+   P0-5 · workflow grid 3 tiers (base 2 / >=1750 3 / <=760 1)
+   ========================================================================== */
+@media (min-width: 1750px) {
+  .workflow-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 760px) {
+  .workflow-grid { grid-template-columns: 1fr; }
+}
+
+/* ==========================================================================
+   P0-7 · Creator step 1 density, collapsible guide, sticky footer
+   ========================================================================== */
+.workflow-heading-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  margin-bottom: 8px;
+}
+.workflow-heading-row h2 { margin: 0; font-size: var(--fs-body); font-weight: 600; color: var(--text-primary); }
+.workflow-guide-toggle {
+  flex: none; padding: 6px 12px; border: 1px solid var(--border);
+  border-radius: var(--r-sm); background: var(--bg-soft); color: var(--text-secondary);
+  font-size: var(--fs-caption); font-weight: 600;
+}
+.workflow-guide-toggle:hover { border-color: var(--accent-border); color: var(--text-primary); }
+.workflow-guide[hidden] { display: none; }
+.workflow-guide.is-drawer {
+  position: absolute; top: 56px; right: 16px; z-index: var(--z-popover);
+  width: min(560px, calc(100vw - 32px)); max-height: 70vh; overflow-y: auto;
+  border: 1px solid var(--border); border-radius: var(--r-md);
+  background: var(--panel); box-shadow: var(--shadow-modal);
+}
+/* 面板底部内边距为 0，操作栏左右用负 margin 撑满面板宽度；sticky bottom:0 使吸附时
+   下缘与面板底边齐平，滚到底回到文档流原位，既不遮挡最后一块内容也不残留底部缝隙。 */
+.wizard-footer {
+  position: sticky; bottom: 0; z-index: 2; flex: none;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  margin: auto -16px 0; padding: 12px 16px;
+  border-top: 1px solid var(--border); background: var(--panel);
+}
+.wizard-footer-status {
+  display: inline-flex; align-items: center; gap: 6px;
+  color: var(--text-secondary); font-size: var(--fs-caption);
+}
+.wizard-footer-status.ok { color: var(--accent); }
+.wizard-footer-status.blocked { color: var(--error); }
+.wizard-step-blocked { border-color: var(--error-45); color: var(--error); }
+.hidden-workflows {
+  margin-top: 12px; border: 1px solid var(--border-soft);
+  border-radius: var(--r-md); background: var(--bg-soft);
+}
+.hidden-workflows > summary {
+  cursor: pointer; padding: 8px 12px; color: var(--text-secondary);
+  font-size: var(--fs-caption); font-weight: 600;
+}
+.hidden-workflows-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 0 12px 12px;
+}
+.creator-more-menu {
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: var(--z-popover);
+  min-width: 200px; padding: 6px; border: 1px solid var(--border);
+  border-radius: var(--r-md); background: var(--panel); box-shadow: var(--shadow-modal);
+}
+.reset-undo-banner,
+.stage-stopped-banner {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 8px 12px; border: 1px solid var(--warn-45);
+  border-radius: var(--r-sm); background: var(--warn-12);
+  color: var(--text-primary); font-size: var(--fs-caption);
+}
+.stage-eta {
+  color: var(--text-secondary); font-family: var(--mono); font-size: var(--fs-caption);
+  font-variant-numeric: tabular-nums;
+}
+.sse-badge {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 2px 8px; border: 1px solid var(--border);
+  border-radius: var(--r-pill); background: var(--bg-soft);
+  color: var(--text-secondary); font-size: var(--fs-caption);
+}
+.sse-badge[data-state="live"] { border-color: var(--accent-border); color: var(--accent); }
+.sse-badge[data-state="offline"] { border-color: var(--warn-45); color: var(--warn); }
+
+/* ==========================================================================
+   C7 · Shared empty / skeleton / loader base aliases
+   ========================================================================== */
+.stage-empty,
+.stage-empty-enhanced,
+.drama-empty-state,
+.canvas-empty-state,
+.examples-empty,
+.library-empty,
+.prompt-skills-empty,
+.drama-render-wait,
+.refmod-picker-empty,
+.recipe-empty,
+.recent-tasks-empty,
+.download-empty {
+  min-height: 160px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: var(--sp-2); text-align: center; color: var(--text-secondary);
+}
+.stage-empty strong,
+.drama-empty-state strong,
+.canvas-empty-state strong,
+.examples-empty strong { font-size: var(--fs-body); font-weight: var(--fw-semibold); color: var(--text-primary); }
+.stage-empty p,
+.drama-empty-state span,
+.canvas-empty-state p { font-size: var(--fs-caption); line-height: var(--lh-body); color: var(--text-secondary); }
+.stage-empty.compact,
+.ui-empty.compact,
+.library-placeholder.compact { min-height: 96px; padding: var(--sp-3); }
+.library-skeleton-line,
+.drama-skeleton-line {
+  height: 12px; border-radius: var(--r-sm);
+  background: linear-gradient(90deg, var(--bg-soft) 0%, var(--surface-raised) 50%, var(--bg-soft) 100%);
+  background-size: 200% 100%;
+  animation: ui-skeleton-shimmer 1.4s linear infinite;
+}
+.view-loading-spinner,
+.drama-spinner {
+  border: 2px solid var(--border-strong);
+  border-top-color: var(--accent);
+  animation: ui-loader-spin .8s linear infinite;
+}
+
+/* P0-6 · 字段标签与标题一律 primary；accent 文字仅保留当前步骤 / 链接 / 关键数值语义 */
+.settings-field label,
+.modal-card label,
+.field-label,
+.panel-head h2,
+.panel-title,
+.creator-heading h1 {
+  color: var(--text-primary);
+}
+
+/* T4 / T5 integration classes — visual system coverage */
+.creator-more-menu-wrap { position: relative; }
+.creator-more-button { padding: 0 8px; }
+.creator-more-item {
+  display: block; width: 100%; padding: 8px 10px; border: 0; border-radius: var(--r-sm);
+  background: transparent; color: var(--text-primary); font-size: var(--fs-caption); text-align: left;
+}
+.creator-more-item:hover { background: var(--bg-soft); }
+.creator-more-item.danger-text { color: var(--error); }
+.wizard-pane-workflow { display: flex; flex-direction: column; gap: 0; }
+.workflow-guide-button { flex: none; }
+.frame-length-control-label { color: var(--text-primary); font-size: var(--fs-caption); font-weight: 600; }
+.sampling-card, .local-edit-card { display: flex; flex-direction: column; gap: 8px; }
+.field-error { display: block; margin-top: 4px; color: var(--error); font-size: var(--fs-caption); }
+.status-link { padding: 0; border: 0; background: transparent; color: var(--accent); font-size: var(--fs-caption); font-weight: 600; text-decoration: underline; }
+.status-warnings { color: var(--warn); font-size: var(--fs-caption); }
+.blocked-hint { color: var(--error); font-size: var(--fs-caption); }
+.library-origin-filters { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.library-pager-main { display: flex; align-items: center; justify-content: center; gap: 8px; }
+
+/* A1 · ErrorBoundary fallback */
+.error-boundary {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 12px; min-height: 240px; margin: 16px; padding: 24px;
+  border: 1px solid var(--error-45); border-radius: var(--r-lg);
+  background: var(--panel); box-shadow: var(--shadow-modal); text-align: center;
+}
+.error-boundary strong { font-size: var(--fs-body); font-weight: 600; color: var(--text-primary); }
+.error-boundary span {
+  max-width: 520px; font-size: var(--fs-caption); line-height: var(--lh-body);
+  color: var(--text-secondary); overflow-wrap: anywhere;
+}
+.error-boundary .button.model-path-button { margin-top: 4px; }
+
+/* T2 · modal width tiers, topbar job capsule, grouped menu, settings helpers */
+.modal-card.modal-sm { width: min(var(--modal-sm), 92vw); }
+.modal-card.modal-md { width: min(var(--modal-md), 92vw); }
+
+.topbar-job-progress {
+  display: inline-flex; align-items: center; gap: 6px;
+  flex: 0 1 auto; min-width: 0; max-width: min(360px, 32vw); white-space: nowrap;
+  padding: 4px 12px; border: 1px solid var(--accent-border);
+  border-radius: var(--r-pill); background: var(--accent-08);
+  color: var(--text-primary); font-size: var(--fs-caption); font-weight: 600;
+}
+.topbar-job-progress:hover { background: var(--accent-12); }
+.topbar-job-dot {
+  width: 6px; height: 6px; flex: none; border-radius: var(--r-pill);
+  background: var(--accent); animation: pulse 1.2s infinite;
+}
+.topbar-job-tag { flex: none; color: var(--accent); }
+.topbar-job-text {
+  flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.topbar-job-meta { flex: none; font-family: var(--mono); font-variant-numeric: tabular-nums; color: var(--accent); }
+@media (max-width: 1280px) {
+  .topbar-job-progress { max-width: min(240px, 24vw); }
+  .topbar-job-tag { display: none; }
+}
+
+.menu-group + .menu-group { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--border-soft); }
+.menu-group-title {
+  padding: 2px 10px 6px; color: var(--text-muted);
+  font-size: var(--fs-caption); font-weight: 600; letter-spacing: .04em;
+}
+.menu-item { width: 100%; }
+.menu-danger strong { color: var(--error); }
+.menu-danger:hover { background: var(--error-12); border-color: var(--error-45); }
+
+.notify-permission {
+  display: block; margin-top: 4px; color: var(--text-muted); font-size: var(--fs-caption); line-height: var(--lh-body);
+}
+.notify-permission[data-state="granted"] { color: var(--accent); }
+.notify-permission[data-state="denied"] { color: var(--warn); }
+
+.field-label {
+  display: block; margin-bottom: 6px;
+  color: var(--text-primary); font-size: var(--fs-caption); font-weight: 600;
+}
+.settings-dirty-copy { padding: 0 20px; }

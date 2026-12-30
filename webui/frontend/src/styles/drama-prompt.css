@@ -1,0 +1,247 @@
+/* State carry, split view and prompt fields */
+.drama-state-carry { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border); }
+
+
+.drama-state-carry .drama-wide-field > span { color: var(--text-soft); font-size: var(--fs-caption); font-weight: 600; }
+
+
+.drama-state-carry-input {
+  width: 100%;
+  margin-top: 8px;
+  padding: 12px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--bg-soft);
+  color: var(--text);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-body);
+  resize: vertical;
+}
+
+
+.drama-state-carry-input:focus { border-color: var(--accent-border); outline: none; }
+
+
+.drama-state-carry-input::placeholder { color: var(--text-muted); }
+
+
+.drama-split-count {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 31px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--bg-soft);
+  cursor: text;
+  transition: border-color .15s ease, box-shadow .15s ease;
+}
+
+.drama-split-count:hover { border-color: var(--border-strong); }
+
+.drama-split-count:focus-within {
+  border-color: var(--accent-border);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.drama-split-count-label,
+.drama-split-count-unit {
+  color: var(--text-muted);
+  font-size: var(--fs-caption);
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.drama-split-count input {
+  box-sizing: border-box;
+  width: 26px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--fs-caption);
+  font-weight: 600;
+  line-height: 1;
+  text-align: center;
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+
+.drama-split-count input::-webkit-outer-spin-button,
+.drama-split-count input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.drama-split-count input:focus {
+  outline: none;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.drama-split-count.is-disabled {
+  opacity: .5;
+  cursor: default;
+}
+
+.drama-split-count.is-disabled input { cursor: default; }
+
+
+
+.drama-shot-actions { display: flex; align-items: center; gap: 6px; margin-top: 9px; flex-wrap: wrap; }
+
+
+.drama-shot-output { margin-top: 9px; border: 1px solid var(--border-soft); border-radius: var(--r-sm); overflow: hidden; background: var(--bg); }.drama-shot-review { display: flex; gap: 6px; margin-top: 8px; }
+.drama-timeline-review { padding: 1px 7px; border: 1px solid var(--border-soft); border-radius: var(--r-pill); font-size: var(--fs-caption); }
+.drama-timeline-review.approved { border-color: var(--accent-border); color: var(--accent); }
+.drama-timeline-review.needs-fix { border-color: var(--error-12); color: var(--error-ink, var(--text-muted)); }
+
+
+
+.drama-shot-output video { width: 100%; max-height: 200px; display: block; }
+
+
+.drama-shot-output small { display: block; padding: 4px 6px; color: var(--text-muted); font-family: var(--mono); font-size: var(--fs-caption); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+
+.drama-shot-prompt-preview {
+  margin: 7px 0 0;
+  padding: 8px 12px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-sm);
+  background: var(--bg);
+  color: var(--text-soft);
+  font-family: var(--mono);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-body);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+
+
+.drama-prompt-backdrop { z-index: var(--z-modal); animation: confirm-fade .16s ease; }
+
+
+.drama-prompt-card {
+  width: min(440px, 92vw);
+  background: linear-gradient(180deg, var(--panel) 0%, var(--panel-deep) 100%);
+  box-shadow: 0 24px 70px rgba(0,0,0,.6);
+  animation: confirm-pop .18s ease;
+}
+
+
+.drama-prompt-card .modal-header h2 { margin: 4px 0 0; font-size: var(--fs-title); }
+
+
+.drama-prompt-card .modal-header p { margin: 5px 0 0; color: var(--text-muted); font-size: var(--fs-caption); line-height: var(--lh-body); }
+
+
+.drama-prompt-body { padding: 16px 20px 6px; display: flex; flex-direction: column; gap: 8px; }
+
+
+.drama-prompt-lead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  margin-bottom: 2px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-sm);
+  background: var(--bg-soft);
+  color: var(--text-soft);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-body);
+}
+
+
+.drama-prompt-mark {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--r-sm);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: var(--fs-caption);
+}
+
+
+.drama-prompt-field { margin-bottom: 0; }
+
+
+.drama-prompt-field > span { color: var(--text-soft); font-size: var(--fs-caption); font-weight: 600; }
+
+
+.drama-prompt-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+
+.drama-prompt-input-icon {
+  position: absolute;
+  left: 12px;
+  color: var(--text-muted);
+  font-size: var(--fs-caption);
+  pointer-events: none;
+}
+
+
+.drama-prompt-field input {
+  width: 100%;
+  padding: 12px 12px 12px 34px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-soft);
+  color: var(--text);
+  font-size: var(--fs-body);
+  font-weight: 400;
+  transition: border-color .15s ease, box-shadow .15s ease;
+}
+
+
+.drama-prompt-field input::placeholder { color: var(--text-muted); font-weight: 400; }
+
+
+.drama-prompt-field input:focus {
+  outline: none;
+  border-color: var(--accent-border);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+
+.drama-prompt-field input[aria-invalid="true"] {
+  border-color: var(--error-45);
+}
+
+
+.drama-prompt-field input[aria-invalid="true"]:focus {
+  border-color: var(--error);
+  box-shadow: 0 0 0 3px var(--error-12);
+}
+
+
+.drama-prompt-error { color: var(--error); font-size: var(--fs-caption); }
+
+
+.drama-prompt-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 2px;
+}
+
+
+.drama-prompt-count { color: var(--text-muted); font-family: var(--mono); font-size: var(--fs-caption); }
+
+
+.drama-prompt-hint { color: var(--text-muted); font-size: var(--fs-caption); text-align: right; }

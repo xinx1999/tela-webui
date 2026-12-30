@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { readCssBundle } from "./cssSource.js";
 
 vi.mock("../src/shared/api.js", async (importOriginal) => {
   const actual = await importOriginal();
@@ -367,7 +368,7 @@ describe("CreatorPanel split wizard rail (Phase 3)", () => {
   });
 
   it("uses one scrollport on .creator-panel, left-aligns the panel and drives grid columns by container width", () => {
-    const css = readFileSync(resolve(process.cwd(), "src/styles/styles.css"), "utf8");
+    const css = readCssBundle();
     const block = (selector, allowIndent = false) => {
       const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       const matches = [...css.matchAll(new RegExp(`(?:^|\\n)${allowIndent ? "\\s*" : ""}${escaped}\\s*\\{([^}]*)\\}`, "g"))];

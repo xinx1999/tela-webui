@@ -1,8 +1,7 @@
 import React from "react";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { readCssBundle } from "./cssSource.js";
 
 vi.mock("../src/shared/api.js", async (importOriginal) => {
   const actual = await importOriginal();
@@ -58,7 +57,7 @@ describe("Topbar running job capsule", () => {
   });
 
   it("capsule CSS shrinks and ellipsizes instead of using flex:none", () => {
-    const css = readFileSync(resolve(__dirname, "../src/styles/styles.css"), "utf8");
+    const css = readCssBundle();
     const block = css.match(/\.topbar-job-progress\s*\{[^}]*\}/)?.[0] || "";
     expect(block).toContain("min-width: 0");
     expect(block).not.toContain("flex: none");

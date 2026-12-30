@@ -1,0 +1,88 @@
+/* Canvas project list (list mode) */
+/* ---------- 画布项目列表（列表模式） ---------- */
+.canvas-project-list {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 20px;
+  padding: 34px 40px 60px;
+  height: 100%;
+  overflow-y: auto;
+  box-sizing: border-box;
+  background-color: var(--surface-panel);
+  background-image: radial-gradient(circle, rgba(148, 163, 184, 0.1) 1px, transparent 1.3px);
+  background-size: 22px 22px;
+}
+.canvas-project-list-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.canvas-project-list-head strong {
+  font-size: var(--fs-h1);
+  color: var(--text);
+}
+.canvas-project-list-head p {
+  margin: 0;
+  font-size: var(--fs-caption);
+  color: var(--text-muted);
+}
+.canvas-project-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+}
+.canvas-project-item {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 12px 12px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border);
+  background: var(--panel);
+  cursor: pointer;
+  user-select: none;
+  transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease;
+}
+.canvas-project-item:hover,
+.canvas-project-item:focus-visible {
+  border-color: var(--accent-border);
+  box-shadow: 0 0 0 3px var(--accent-08);
+  transform: translateY(-1px);
+  outline: none;
+}
+.canvas-project-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.canvas-project-item-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-title);
+  font-weight: 600;
+  color: var(--text);
+}
+.canvas-project-item-title-input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 6px;
+  border: 1px solid var(--accent-border);
+  border-radius: var(--r-xs);
+  background: var(--bg);
+  color: var(--text);
+  font-size: var(--fs-title);
+  outline: none;
+}
+.canvas-project-item-actions { display: flex; gap: 6px; flex-shrink: 0; }
+.canvas-project-item-meta {
+  font-size: var(--fs-caption);
+  color: var(--text-muted);
+}

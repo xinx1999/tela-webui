@@ -1,0 +1,357 @@
+/* Timeline ruler, bars and drama list cards */
+.drama-timeline-ruler {
+  margin: 12px 0 6px;
+}
+
+.drama-timeline-total {
+  color: var(--text-muted);
+  font-size: var(--fs-caption);
+  margin-bottom: 6px;
+}
+
+.drama-timeline-bar {
+  display: flex;
+  height: 12px;
+  border-radius: var(--r-pill);
+  overflow: hidden;
+  background: var(--bg-soft);
+  border: 1px solid var(--border-soft);
+}
+
+.drama-timeline-seg {
+  height: 100%;
+  min-width: 2px;
+}
+
+.drama-status-ok { background: var(--accent-45); }
+.drama-status-busy { background: var(--warn-45, var(--warn-12)); }
+.drama-status-error { background: var(--error-45, var(--error-12)); }
+.drama-status-draft { background: var(--border-soft); }
+
+.drama-timeline-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.drama-timeline-row {
+  display: grid;
+  grid-template-columns: 110px 120px minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+  padding: 10px 12px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-md);
+  background: var(--bg-soft);
+}
+
+.drama-timeline-index {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.drama-timeline-index-num {
+  color: var(--accent);
+  font-family: var(--mono);
+  font-size: var(--fs-body);
+}
+
+.drama-timeline-time {
+  color: var(--text-muted);
+  font-family: var(--mono);
+  font-size: var(--fs-caption);
+}
+
+.drama-timeline-bar-cell {
+  width: 100%;
+  height: 10px;
+  border-radius: var(--r-pill);
+  background: var(--bg);
+  border: 1px solid var(--border-soft);
+  overflow: hidden;
+}
+
+.drama-timeline-bar-fill {
+  height: 100%;
+  min-width: 2px;
+}
+
+.drama-timeline-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.drama-timeline-info-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.drama-timeline-chain,
+.drama-timeline-keyframe,
+.drama-timeline-rerun,
+.drama-timeline-queued,
+.drama-timeline-job {
+  padding: 1px 7px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-pill);
+  color: var(--text-muted);
+  font-size: var(--fs-caption);
+}
+
+.drama-timeline-rerun {
+  border-color: var(--warn-45);
+  color: var(--warn-gold);
+}
+
+.drama-timeline-prompt {
+  margin: 0;
+  color: var(--text-soft);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-body);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.drama-timeline-thumbs { display: flex; gap: 6px; margin-bottom: 4px; }
+
+.drama-timeline-thumb {
+  padding: 0;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-sm);
+  background: var(--bg);
+  overflow: hidden;
+  cursor: pointer;
+  line-height: 0;
+}
+
+.drama-timeline-thumb img { width: 56px; height: 32px; object-fit: cover; display: block; }
+
+.drama-timeline-thumb-video {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 32px;
+  color: var(--text-muted);
+  font-size: var(--fs-caption);
+}
+
+.drama-timeline-seconds {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-muted);
+  font-size: var(--fs-caption);
+}
+
+.drama-timeline-seconds input {
+  width: 56px;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-sm);
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: var(--fs-caption);
+}
+
+.drama-timeline-seconds input:focus { border-color: var(--accent-border); outline: none; }
+
+.drama-timeline-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-muted);
+  font-size: var(--fs-caption);
+}
+
+.drama-timeline-meta span {
+  padding: 1px 6px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-pill);
+}
+
+@media (max-width: 760px) {
+  .drama-timeline-row {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+  .drama-timeline-bar-cell {
+    max-width: 220px;
+  }
+}
+
+
+
+
+.drama-inherit-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-top: 14px;
+  padding: 12px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--bg-soft);
+  cursor: pointer;
+}
+
+
+.drama-inherit-row input { margin-top: 2px; accent-color: var(--accent); flex: none; }
+
+
+.drama-inherit-row > span { display: flex; flex-direction: column; gap: 4px; }
+
+
+.drama-inherit-row strong { color: var(--text); font-size: var(--fs-caption); font-weight: 600; }
+
+
+.drama-inherit-row small { color: var(--text-soft); font-size: var(--fs-caption); line-height: var(--lh-body); }
+
+
+
+.drama-list-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 16px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: linear-gradient(180deg, var(--panel), var(--panel-deep));
+}
+
+
+.drama-list-head h1 { margin: 4px 0 4px; font-size: var(--fs-h1); letter-spacing: -.01em; }
+
+
+.drama-list-head p { margin: 0; color: var(--text-muted); font-size: var(--fs-caption); }
+
+
+.drama-list-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+
+.drama-list-card-preview {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  background: var(--bg);
+  overflow: hidden;
+}
+
+
+.drama-list-card-preview video { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+
+.drama-list-card-placeholder {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 16px;
+  text-align: center;
+  background: linear-gradient(135deg, var(--accent-04), transparent 55%), var(--bg);
+}
+
+
+.drama-list-card-placeholder span {
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  color: var(--accent);
+  font-family: var(--mono);
+  font-size: var(--fs-caption);
+  letter-spacing: .12em;
+}
+
+
+.drama-list-card-placeholder strong {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-soft);
+  font-size: var(--fs-caption);
+}
+
+
+.drama-list-card-badges {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+
+.drama-list-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+}
+
+
+.drama-list-card-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+
+.drama-list-card-title h3 {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-size: var(--fs-body);
+}
+
+
+.drama-list-card-enter {
+  flex: none;
+  color: var(--accent);
+  font-size: var(--fs-caption);
+}
+
+
+.drama-list-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  color: var(--text-muted);
+  font-size: var(--fs-caption);
+}
+
+
+.drama-list-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-soft);
+}
+
+
+.drama-list-card-foot small { color: var(--text-muted); font-family: var(--mono); font-size: var(--fs-caption); }
+
+
+.drama-list-empty { margin-top: 16px; }
