@@ -1,0 +1,372 @@
+// Storyboard shot card
+
+import { useId, useState } from "react";
+
+import { Select } from "../ui/Select.jsx";
+
+import { composeShotPrompt, dramaShotSeconds } from "./dramaHelpers.js";
+
+import { ThumbImage } from "../ui/ThumbImage.jsx";
+
+import { effectiveShotStatus } from "./dramaUtils.js";
+
+export function ShotCard({
+  index, total, shot, characters, scenes, onChange, onOptimize, onMove, onDelete, onRender, onClearOutput, busy,
+  selectable = false, checked = false, onToggleSelect, locked = false,
+}) {
+  const shotStatus = effectiveShotStatus(shot);
+  const selectId = useId();
+  const secondsId = useId();
+  const chainId = useId();
+  const keyframeFirstId = useId();
+  const chipIdBase = useId();
+  const [expanded, setExpanded] = useState(() => !String(shot.prompt || "").trim());
+  const [aiState, setAiState] = useState({ busy: false, draft: "", error: "" });
+  const runAi = async (mode) => {
+    if (!onOptimize || aiState.busy) return;
+    setAiState({ busy: true, draft: "", error: "" });
+    try {
+      const result = await onOptimize(shot.id, mode);
+      setAiState({ busy: false, draft: String(result || "").trim(), error: "" });
+    } catch (error) {
+      setAiState({ busy: false, draft: "", error: error?.message || "AI 优化失败" });
+    }
+  };
+  const selectedAssets = [
+    ...characters.filter((item) => (shot.character_ids || []).includes(item.id)),
+    ...scenes.filter((item) => item.id === shot.scene_id),
+  ];
+  const promptLine = String(shot.prompt || "").trim().split(/\r?\n/)[0] || "";
+  const preview = composeShotPrompt({
+    style: "",
+    characters,
+    scenes,
+  }, shot);
+  return (
+    <article
+      id={`drama-shot-${shot.id}`}
+      className={`drama-shot-card${expanded ? " expanded" : ""}${checked ? " selected" : ""}`}
+    >
+      <header className="drama-shot-head">
+        {selectable ? (
+          <label className="drama-shot-select" title={`选择镜头 ${index + 1}`} htmlFor={selectId}>
+            <input
+              type="checkbox"
+              checked={checked}
+              disabled={locked}
+              onChange={() => onToggleSelect?.()}
+              aria-label={`选择镜头 ${index + 1}`}
+              id={selectId} />
+          </label>
+        ) : null}
+        <button
+          type="button"
+          className="drama-shot-toggle"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((value) => !value)}
+        >
+          <span className="drama-shot-caret" aria-hidden="true">{expanded ? "▾" : "▸"}</span>
+          {shot.output_url ? (
+            shot.job_id ? (
+              <ThumbImage
+                className="drama-shot-thumb"
+                jobId={shot.job_id}
+                fallbackUrl={shot.output_url}
+                videoFallback
+                width={160}
+                alt=""
+              />
+            ) : (
+              <video className="drama-shot-thumb" src={shot.output_url} muted playsInline preload="metadata" />
+            )
+          ) : shot.keyframe_url ? (
+            <img className="drama-shot-thumb" src={shot.keyframe_url} alt="关键帧预览" />
+          ) : shot.keyframe_status === "generating" ? (
+            <span className="drama-shot-thumb drama-keyframe-loading">试拍中…</span>
+          ) : null}
+          <strong>镜头 {index + 1}</strong>
+          <span className="drama-shot-seconds">{Number(shot.seconds || 5).toFixed(1)} 秒</span>
+          {shotStatus.text !== "草稿" ? (
+            <span className={`drama-status ${shotStatus.tone}`}>{shotStatus.text}</span>
+          ) : null}
+          {!expanded ? (
+            <span className="drama-shot-summary" title={shot.prompt || ""}>
+              {promptLine || "未填写提示词"}
+            </span>
+          ) : null}
+        </button>
+        <div className="drama-shot-head-actions">
+          <button type="button" className="icon-button" disabled={locked || index === 0} onClick={() => onMove(-1)} title="上移">↑</button>
+          <button type="button" className="icon-button" disabled={locked || index === total - 1} onClick={() => onMove(1)} title="下移">↓</button>
+          <button type="button" className="icon-button danger-text" onClick={onDelete} disabled={locked} title="删除镜头">✕</button>
+        </div>
+      </header>
+
+      {!expanded && selectedAssets.length ? (
+        <div className="drama-shot-cast-row">
+          {selectedAssets.map((item) => (
+            <span key={item.id} className="drama-shot-cast-chip">
+              {item.ref_url ? <img src={item.ref_url} alt="" /> : <i aria-hidden="true">◉</i>}
+              {item.name}
+            </span>
+          ))}
+        </div>
+      ) : null}
+
+      {expanded ? (
+      <div className="drama-shot-body">
+      <textarea
+        rows="4"
+        value={shot.prompt || ""}
+        disabled={locked}
+        placeholder={`镜头 ${index + 1}：主体动作、景别、机位、光线、环境与同步声音…`}
+        onChange={(event) => onChange({ prompt: event.target.value })}
+      />
+
+      {onOptimize ? (
+        <div className="drama-shot-ai-row">
+          <button
+            type="button"
+            className="mini-button"
+            disabled={locked || aiState.busy || !String(shot.prompt || "").trim()}
+            onClick={() => runAi("optimize")}
+            title="结合角色、场景与前后镜优化本镜手写描述"
+          >
+            {aiState.busy ? "AI 处理中…" : "AI 优化本镜"}
+          </button>
+          <button
+            type="button"
+            className="mini-button"
+            disabled={locked || aiState.busy || !String(shot.prompt || "").trim()}
+            onClick={() => runAi("generate")}
+            title="把本镜的一句话扩写成标准单镜描述"
+          >
+            AI 一句话生成
+          </button>
+          {aiState.error ? <span className="drama-shot-ai-error">{aiState.error}</span> : null}
+        </div>
+      ) : null}
+
+      {aiState.draft ? (
+        <div className="drama-shot-ai-preview">
+          <div className="drama-shot-ai-head">AI 建议（仅替换本镜描述，角色/场景/风格仍自动拼装）</div>
+          <pre>{aiState.draft}</pre>
+          <div className="drama-shot-ai-actions">
+            <button
+              type="button"
+              className="mini-button accent-button"
+              disabled={locked}
+              onClick={() => {
+                onChange({ prompt: aiState.draft });
+                setAiState({ busy: false, draft: "", error: "" });
+              }}
+            >
+              应用建议
+            </button>
+            <button
+              type="button"
+              className="mini-button"
+              onClick={() => setAiState({ busy: false, draft: "", error: "" })}
+            >
+              放弃
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      <details className="drama-shot-advanced">
+        <summary>本镜提示词预览</summary>
+        <pre className="drama-shot-prompt-preview">{preview}</pre>
+      </details>
+
+      <div className="drama-shot-actions">
+        <button
+          type="button"
+          className="mini-button accent-outline"
+          disabled={locked || busy || !shot.prompt}
+          onClick={onRender}
+        >
+          {busy ? "试拍中…" : "试拍本镜"}
+        </button>
+        {shot.output_url ? (
+          <>
+            <a className="mini-button" href={shot.output_url} download target="_blank" rel="noreferrer">
+              下载本镜
+            </a>
+            <button
+              type="button"
+              className="mini-button danger-text"
+              disabled={locked || busy}
+              onClick={onClearOutput}
+              title="只清除本镜在项目里的成片引用（磁盘文件保留），下次生成短剧成片会重新生成这一镜"
+            >
+              移除本镜成片
+            </button>
+          </>
+        ) : null}
+        <button
+          type="button"
+          className="mini-button drama-shot-collapse"
+          onClick={() => setExpanded(false)}
+        >
+          收起本镜 ▴
+        </button>
+      </div>
+
+      {shot.output_url ? (
+        <div className="drama-shot-output">
+          <video src={shot.output_url} controls preload="metadata" />
+          {shot.output_name ? <small>{shot.output_name}</small> : null}
+          <div className="drama-shot-review">
+            <button
+              type="button"
+              className={`mini-button${shot.review === "approved" ? " accent-outline" : ""}`}
+              disabled={locked}
+              onClick={() => onChange({ review: shot.review === "approved" ? "" : "approved" })}
+            >
+              通过
+            </button>
+            <button
+              type="button"
+              className={`mini-button${shot.review === "needs_fix" ? " danger-outline" : ""}`}
+              disabled={locked}
+              onClick={() => onChange({ review: shot.review === "needs_fix" ? "" : "needs_fix" })}
+            >
+              需修改
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      <div className="drama-shot-meta">
+        <label htmlFor={secondsId}>
+          <span>时长</span>
+          <input
+            type="number"
+            min="0.2"
+            max="120"
+            step="0.5"
+            value={shot.seconds}
+            disabled={locked}
+            onChange={(event) => onChange({ seconds: Number(event.target.value) || 0.2 })}
+            onBlur={() => {
+              const seconds = dramaShotSeconds(shot);
+              if (Number(shot.seconds) !== seconds) onChange({ seconds });
+            }}
+            id={secondsId} />
+          <em>秒</em>
+        </label>
+        <label className="drama-check" htmlFor={chainId}>
+          <input
+            type="checkbox"
+            checked={index > 0 && Boolean(shot.chain)}
+            disabled={locked || index === 0}
+            onChange={(event) => onChange({ chain: event.target.checked })}
+            id={chainId} />
+          <span>{index === 0 ? "首镜独立起拍" : "承接上一镜尾帧"}</span>
+        </label>
+        {shot.keyframe_url ? (
+          <label className="drama-check" htmlFor={keyframeFirstId}>
+            <input
+              type="checkbox"
+              checked={Boolean(shot.keyframe_first)}
+              disabled={locked}
+              onChange={(event) => onChange({ keyframe_first: event.target.checked })}
+              id={keyframeFirstId} />
+            <span>用本镜关键帧作首帧</span>
+          </label>
+        ) : null}
+      </div>
+
+      <div className="drama-shot-casting">
+        <div>
+          <span className="drama-mini-label">出场角色</span>
+          <div className="drama-chip-grid">
+            {characters.length ? characters.map((character) => {
+              const checked = (shot.character_ids || []).includes(character.id);
+              return (
+                <label key={character.id} className={`drama-select-chip${checked ? " active" : ""}`} htmlFor={`${chipIdBase}-${character.id}`}>
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    disabled={locked}
+                    onChange={(event) => {
+                      const current = shot.character_ids || [];
+                      onChange({
+                        character_ids: event.target.checked
+                          ? [...current, character.id]
+                          : current.filter((id) => id !== character.id),
+                      });
+                    }}
+                    id={`${chipIdBase}-${character.id}`} />
+                  {character.ref_url ? <img src={character.ref_url} alt="" /> : <span>◉</span>}
+                  {character.name}
+                </label>
+              );
+            }) : <small>先到「角色」页添加角色。</small>}
+          </div>
+        </div>
+        <label>
+          <span className="drama-mini-label">所在场景</span>
+          <Select size="sm" value={shot.scene_id || ""} disabled={locked} onChange={(event) => onChange({ scene_id: event.target.value })}>
+            <option value="">不指定场景</option>
+            {scenes.map((scene) => <option key={scene.id} value={scene.id}>{scene.name}</option>)}
+          </Select>
+        </label>
+      </div>
+
+      {selectedAssets.some((item) => item.ref_url) ? (
+        <div className="drama-shot-refs">
+          {selectedAssets.filter((item) => item.ref_url).map((item) => (
+            <figure key={item.id}>
+              <img src={item.ref_url} alt={item.name} />
+              <figcaption>{item.name}</figcaption>
+            </figure>
+          ))}
+        </div>
+      ) : null}
+
+      <details className="drama-shot-advanced">
+        <summary>本镜高级设置</summary>
+        <div>
+          <input
+            type="number"
+            placeholder="seed"
+            value={shot.seed ?? ""}
+            disabled={locked}
+            onChange={(event) => onChange({ seed: event.target.value === "" ? null : Number(event.target.value) })}
+          />
+          <input
+            type="number"
+            min="1"
+            max="200"
+            placeholder="steps"
+            value={shot.steps ?? ""}
+            disabled={locked}
+            onChange={(event) => onChange({ steps: event.target.value === "" ? null : Number(event.target.value) })}
+          />
+          <input
+            type="number"
+            min="0"
+            max="20"
+            step="0.1"
+            placeholder="cfg"
+            value={shot.cfg ?? ""}
+            disabled={locked}
+            onChange={(event) => onChange({ cfg: event.target.value === "" ? null : Number(event.target.value) })}
+          />
+        </div>
+        <textarea
+          rows="2"
+          value={shot.negative_prompt || ""}
+          disabled={locked}
+          placeholder="本镜负向提示词（可选）"
+          onChange={(event) => onChange({ negative_prompt: event.target.value })}
+        />
+        <small title={preview}>提交时会自动拼接统一风格、角色外观与场景设定。</small>
+      </details>
+      </div>
+      ) : null}
+    </article>
+  );
+}

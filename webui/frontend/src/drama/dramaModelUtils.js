@@ -1,0 +1,129 @@
+import { basename } from "../shared/api.js";
+
+import { resolveQuickPreset } from "../shared/modelPresets.js";
+
+// Checkpoint quantization and drama model selection
+
+export function text(value, limit = 6000) {
+  return String(value || "").trim().slice(0, limit);
+}
+
+export function numberText(value, fallback) {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? String(parsed) : String(fallback);
+}
+
+export function quantForCheckpoint(checkpoint) {
+  // 对齐 H3-Studio 默认：text 走引擎 auto，不显式发 text=（引擎按文本编码器文件自动判断）。
+  const checkpointName = basename(checkpoint || "").toLowerCase();
+  if (/nvfp4/.test(checkpointName)) return "dit=nvfp4";
+  if (/int4|w4a4/.test(checkpointName)) return "dit=w4a8";
+  return "dit=int8";
+}
+
+export function dramaModelText(item) {
+  return String(typeof item === "string" ? item : (item?.name || item?.path || ""));
+}
+
+/** 图片类主模型（H3-Image / Ideogram），用于把图片资产和视频分镜的模型区分开。 */
+export function isDramaImageModel(item) {
+  if (!item) return false;
+  const role = String(item.role || "").toLowerCase();
+  const name = dramaModelText(item);
+  if (role === "image" || role === "ideogram") return true;
+  if (/ideogram/i.test(name)) return true;
+  return /h3[-_]image/i.test(name) || /(^|[-_])image([-_]|$)/i.test(name);
+}
+
+/** 可供分镜/续写使用的视频主模型（排除图片与 Ideogram 模型）。 */
+export function isDramaVideoModel(item) {
+  if (!item || isDramaImageModel(item)) return false;
+  const role = String(item.role || "").toLowerCase();
+  if (["ref2va", "fl2va", "t2va", "hybrid"].includes(role)) return true;
+  const modes = Array.isArray(item.compatible_modes) ? item.compatible_modes : [];
+  if (modes.length) {
+    return modes.some((mode) => ["t2va", "fl2va", "ref2va"].includes(mode));
+  }
+  if (role && role !== "unknown") return false;
+  return true;
+}
+
+/** 角色/场景/关键帧统一自动选用 H3-Image 图片模型（优先 INT8）。 */
+export function pickDramaImageModel(models) {
+  const candidates = (models?.checkpoints || []).filter((item) => (
+    isDramaImageModel(item) && !/ideogram/i.test(dramaModelText(item))
+    && String(item.role || "").toLowerCase() !== "ideogram"
+  ));
+  const h3 = candidates.filter((item) => /h3[-_]image|minimax.*image/i.test(dramaModelText(item)));
+  const pool = h3.length ? h3 : candidates;
+  return pool.find((item) => (
+    String(item.precision || "").toLowerCase() === "int8"
+    || /int8/i.test(dramaModelText(item))
+  )) || pool[0] || null;
+}
+
+/** 分镜/续写统一自动选用视频主模型（优先 INT8 Singularity Ref2VA，排除图片模型）。 */
+export function pickDramaVideoModel(models, precision = "int8") {
+  const wanted = precision === "int4" ? "int4" : "int8";
+  const candidates = (models?.checkpoints || []).filter(isDramaVideoModel);
+  const matching = candidates.filter((item) => {
+    const name = dramaModelText(item);
+    const declared = String(item.precision || "").toLowerCase();
+    if (declared === "int4" || declared === "nvfp4") return wanted === "int4";
+    if (declared === "int8") return wanted === "int8";
+    return wanted === "int4" ? /int4|w4a4|nvfp4/i.test(name) : /int8/i.test(name);
+  });
+  const pool = matching.length ? matching : candidates;
+  return pool.find((item) => /singularity.*ref2va/i.test(dramaModelText(item)))
+    || pool.find((item) => /ref2va/i.test(dramaModelText(item)) || String(item.role || "").toLowerCase() === "ref2va")
+    || pool[0]
+    || null;
+}
+
+export function alignDramaModelForCheckpoint(model, checkpoint) {
+  const current = model || {};
+  const prequant = /int4|w4a4|nvfp4/i.test(basename(checkpoint || ""));
+  const modifier = prequant ? "branch" : "fold";
+  return {
+    ...current,
+    checkpoint,
+    quant: quantForCheckpoint(checkpoint, current.text_encoder || ""),
+    loras: (Array.isArray(current.loras) ? current.loras : []).map((item) => (
+      item && typeof item === "object"
+        ? { ...item, modifier: item.modifier === "ref" ? "ref" : modifier }
+        : item
+    )),
+  };
+}
+
+export function quickVideoModel(models, precision = "int8", steps = 6) {
+  const preset = resolveQuickPreset("t2va", steps, models, precision);
+  const presetBase = preset.base && isDramaVideoModel(preset.base) ? preset.base : null;
+  const base = presetBase || pickDramaVideoModel(models, precision);
+  const baseName = dramaModelText(base);
+  const baseHasPrecision = /int4|w4a4|w4a8|nvfp4|int8/i.test(baseName);
+  const effectivePrecision = baseHasPrecision
+    ? (/int4|w4a4|w4a8|nvfp4/i.test(baseName) ? "int4" : "int8")
+    : preset.precision;
+  return {
+    checkpoint: base?.path || "",
+    text_encoder: preset.textEncoder?.path || "",
+    sampler: preset.recipe?.sampler || "lcm",
+    steps: String(preset.steps || steps),
+    cfg: String(preset.recipe?.cfg ?? 1),
+    preset: "",
+    knots: preset.recipe?.knots || "",
+    shift: preset.recipe?.shift || "",
+    quant: effectivePrecision === preset.precision
+      ? preset.quant
+      : (effectivePrecision === "int4" ? "dit=w4a8" : "dit=int8"),
+    spark: true,
+    loras: preset.lora ? [{
+      path: preset.lora.path,
+      strength: 1,
+      // modifier 必须跟随实际选用的精度：4 步 AnyFlow2 会强制切到 INT8
+      // checkpoint，此时应用 fold 而非 branch，避免出现 INT8 + branch 的非标准搭配。
+      modifier: effectivePrecision === "int4" ? "branch" : "fold",
+    }] : [],
+  };
+}
