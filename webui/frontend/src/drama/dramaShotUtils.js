@@ -161,22 +161,79 @@ export function batchSetShotChain(shots = [], selectedIds = [], enabled = false)
   )));
 }
 
-/** 统计分镜的审片进度（已通过 / 需修改 / 未审）。 */
+/** 结构化 QC 失败原因码，用于审片归因与重抽闭环。 */
+export const DRAMA_QC_REASONS = [
+  { id: "identity_drift", label: "人物身份漂移" },
+  { id: "costume_change", label: "服装/道具不一致" },
+  { id: "hand_artifact", label: "手部畸形" },
+  { id: "extra_subject", label: "多余人物/主体" },
+  { id: "lighting_mismatch", label: "光线/色温跳变" },
+  { id: "motion_blur", label: "动作模糊/失真" },
+  { id: "continuity_break", label: "动作/轴线不接" },
+  { id: "text_watermark", label: "文字/水印" },
+  { id: "other", label: "其他" },
+];
+
+export const DRAMA_HIGH_RISK_FLAGS = ["多人同框", "手部特写", "大幅运动", "换装"];
+
+/** 统计分镜的审片进度（已通过 / 需修改 / 未审）与重抽归因。 */
 export function dramaReviewStats(shots = []) {
   return (shots || []).reduce((acc, shot) => {
     acc.total += 1;
     if (shot.review === "approved") acc.approved += 1;
     if (shot.review === "needs_fix") acc.needsFix += 1;
     if (!shot.review) acc.unreviewed += 1;
+    const reruns = Number(shot.rerun_count) || 0;
+    acc.reruns += reruns;
+    if (shot.qc_code) {
+      acc.reasonCounts[shot.qc_code] = (acc.reasonCounts[shot.qc_code] || 0) + 1;
+    }
     return acc;
-  }, { total: 0, approved: 0, needsFix: 0, unreviewed: 0 });
+  }, { total: 0, approved: 0, needsFix: 0, unreviewed: 0, reruns: 0, reasonCounts: {} });
+}
+
+/** 镜头需要关键帧核验的判定（高风险镜或严格模式下全部镜头）。 */
+export function shotRequiresKeyframe(shot, requireKeyframeAll = false) {
+  if (!shot) return false;
+  if (requireKeyframeAll) return true;
+  return (shot.risk_flags || []).some((flag) => DRAMA_HIGH_RISK_FLAGS.includes(flag));
+}
+
+/** 关键帧关卡与审片关卡：返回尚未通过的分镜序号与说明。 */
+export function dramaQcGate(project) {
+  const shots = Array.isArray(project?.shots) ? project.shots : [];
+  const gate = project?.qc_gate !== false;
+  const strict = Boolean(project?.require_keyframe_all);
+  const needsFix = [];
+  const keyframePending = [];
+  shots.forEach((shot, index) => {
+    if (shot.review === "needs_fix" && shot.output_url) needsFix.push(index + 1);
+    if (gate && shotRequiresKeyframe(shot, strict)
+      && (!shot.keyframe_path || shot.review !== "approved")) {
+      keyframePending.push(index + 1);
+    }
+  });
+  const errors = [];
+  if (needsFix.length) {
+    errors.push(`第 ${needsFix.join("、")} 镜标记为「需修改」尚未修复，请先重跑并通过审片。`);
+  }
+  if (keyframePending.length) {
+    errors.push(`第 ${keyframePending.join("、")} 镜需先通过关键帧核验（试拍关键帧并点「通过」）才能生成整集。`);
+  }
+  return { ok: errors.length === 0, errors, needsFix, keyframePending, gate, strict };
 }
 
 /** 批量设置选中镜头的审片状态（approved / needs_fix / 空=未审）。 */
 export function batchSetShotReview(shots = [], selectedIds = [], review = "") {
   const selectedSet = new Set(selectedIds);
   return (shots || []).map((shot) => (
-    selectedSet.has(shot.id) ? { ...shot, review: review || "" } : shot
+    selectedSet.has(shot.id)
+      ? {
+          ...shot,
+          review: review || "",
+          ...(review === "needs_fix" ? { qc_code: shot.qc_code || "other" } : {}),
+        }
+      : shot
   ));
 }
 
@@ -190,27 +247,67 @@ export function removeShotsById(shots = [], selectedIds = []) {
   return recomputeShotChain((shots || []).filter((shot) => !selectedSet.has(shot.id)));
 }
 
+/** 连续尾帧链最多 4 镜，第 5 镜强制回锚定妆参考，避免身份与色温逐镜漂移。 */
+export const DRAMA_ANCHOR_INTERVAL = 4;
+const MAX_SHOT_REFS = 8;
+
+/**
+ * A stable continuity signature for automatic chaining. Shots are chained by
+ * default only when they share the same scene, cast and wardrobe; scene, cast
+ * or costume changes are natural cut boundaries that re-anchor the shot.
+ */
 export function dramaShotContinuityKey(shot) {
   const scene = String(shot?.scene_id || "").trim();
   const characters = [...(shot?.character_ids || [])]
     .map((id) => String(id).trim())
     .filter(Boolean)
     .sort();
-  return `${scene}|${characters.join(",")}`;
+  const wardrobe = String(shot?.wardrobe || "").trim();
+  return `${scene}|${characters.join(",")}|${wardrobe}`;
+}
+
+/** 按镜头姿态与锚点状态挑选参考图：锚镜带正面 + 对应视角，普通链镜只带正面。 */
+export function dramaShotRefPaths(project, shot) {
+  const characters = (shot?.character_ids || [])
+    .map((id) => (project?.characters || []).find((item) => item.id === id))
+    .filter(Boolean);
+  const scene = (project?.scenes || []).find((item) => item.id === shot?.scene_id);
+  const anchor = shot?.anchor === true || shot?.chain === false;
+  const prompt = String(shot?.prompt || "");
+  const poseViews = /背对|背面|回头|后脑|背影/.test(prompt)
+    ? ["front", "back"]
+    : ["front", "three_quarter"];
+  const paths = [];
+  for (const character of characters) {
+    const views = anchor ? poseViews : ["front"];
+    for (const view of views) {
+      const path = view === "front"
+        ? (character.ref_path || character.ref_views?.front?.path || "")
+        : (character.ref_views?.[view]?.path || "");
+      if (path && !paths.includes(path)) paths.push(path);
+    }
+  }
+  const scenePath = scene?.ref_path || "";
+  if (scenePath && !paths.includes(scenePath)) paths.push(scenePath);
+  return paths.slice(0, MAX_SHOT_REFS);
 }
 
 export function recomputeShotChain(shots) {
   const list = Array.isArray(shots) ? shots : [];
   let previousKey = "";
+  let chainRun = 0;
   return list.map((shot, index) => {
     const key = dramaShotContinuityKey(shot);
     const explicitChain = shot?.chain === true || shot?.chain === false;
-    const chain = index === 0
+    let chain = index === 0
       ? false
       : explicitChain
         ? Boolean(shot.chain)
         : previousKey !== "" && previousKey === key;
+    // 连续尾帧链达到上限后强制断链回锚，下一镜由定妆图或新关键帧重新起锚。
+    if (chain && chainRun >= DRAMA_ANCHOR_INTERVAL) chain = false;
+    chainRun = chain ? chainRun + 1 : 0;
     previousKey = key;
-    return { ...shot, chain };
+    return { ...shot, chain, anchor: !chain };
   });
 }

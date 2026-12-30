@@ -468,3 +468,116 @@ class KeyframeFieldTests(unittest.TestCase):
         }, 0)
         self.assertFalse(independent["chain"])
         self.assertFalse(independent["keyframe_first"])
+
+
+class ShotBlueprintAndConsistencyTests(unittest.TestCase):
+    def test_character_asset_and_shot_keep_consistency_fields(self) -> None:
+        from webui.workspaces.drama import _drama_asset, _drama_shot
+
+        character = _drama_asset({
+            "name": "苏晚",
+            "lock_fields": "左耳银耳钉；右膝绷带",
+            "flex_fields": "表情、发丝",
+            "wardrobe": "浅灰风衣",
+            "ref_views": {
+                "front": {"path": "a.png", "url": "/api/a.png", "job_id": "j1"},
+                "three_quarter": {"path": "b.png", "url": "/api/b.png", "job_id": "j2"},
+                "invalid": {"path": "c.png"},
+            },
+        }, "character")
+        self.assertEqual(character["lock_fields"], "左耳银耳钉；右膝绷带")
+        self.assertEqual(character["flex_fields"], "表情、发丝")
+        self.assertEqual(character["wardrobe"], "浅灰风衣")
+        self.assertEqual(set(character["ref_views"]), {"front", "three_quarter"})
+        self.assertEqual(character["ref_views"]["front"]["job_id"], "j1")
+
+        shot = _drama_shot({
+            "prompt": "她推门",
+            "anchor": True,
+            "wardrobe": "黑色雨衣",
+            "entry_state": "站在门外",
+            "exit_state": "走进客厅",
+            "transition": "动作接续",
+            "risk_flags": ["多人同框", "手部特写"],
+        }, 0)
+        self.assertTrue(shot["anchor"])
+        self.assertEqual(shot["wardrobe"], "黑色雨衣")
+        self.assertEqual(shot["entry_state"], "站在门外")
+        self.assertEqual(shot["exit_state"], "走进客厅")
+        self.assertEqual(shot["transition"], "动作接续")
+        self.assertEqual(shot["risk_flags"], ["多人同框", "手部特写"])
+
+    def test_ai_storyboard_normalization_keeps_blueprint_fields(self) -> None:
+        from webui.workspaces.drama import _normalize_ai_storyboard
+
+        shots = _normalize_ai_storyboard([{
+            "prompt": "她转身",
+            "entry_state": "背对镜头",
+            "exit_state": "面向镜头",
+            "transition": "尾帧延续",
+            "risk_flags": ["侧脸或背面", "换装"],
+            "wardrobe": "黑色雨衣",
+        }], [], [])
+        self.assertEqual(len(shots), 1)
+        self.assertEqual(shots[0]["entry_state"], "背对镜头")
+        self.assertEqual(shots[0]["exit_state"], "面向镜头")
+        self.assertEqual(shots[0]["transition"], "尾帧延续")
+        self.assertEqual(shots[0]["risk_flags"], ["侧脸或背面", "换装"])
+        self.assertEqual(shots[0]["wardrobe"], "黑色雨衣")
+
+    def test_preflight_blocks_unverified_keyframes_and_long_chain(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            store = DramaProjectStore(Path(temporary))
+            saved = store.create({
+                "title": "长链测试",
+                "model": {"checkpoint": "m.safetensors"},
+                "shots": [{
+                    "prompt": f"第 {i} 镜",
+                    "chain": i > 1,
+                    "risk_flags": ["多人同框"] if i == 1 else [],
+                    "entry_state": "起点",
+                    "exit_state": "终点",
+                } for i in range(1, 7)],
+            })
+            result = store.preflight(saved["id"])
+            self.assertFalse(result["ok"])
+            self.assertTrue(any("关键帧核验" in error for error in result["errors"]), result["errors"])
+            self.assertTrue(any("尾帧链" in warning for warning in result["warnings"]), result["warnings"])
+            self.assertEqual(result["qc"]["keyframe_pending"], 1)
+
+            verified = dict(saved)
+            verified["shots"] = [{
+                **shot,
+                "keyframe_path": "C:/uploads/kf.png" if i == 1 else "",
+                "review": "approved" if i == 1 else "",
+            } for i, shot in enumerate(saved["shots"], 1)]
+            passed = store.preflight(saved["id"], verified)
+            self.assertTrue(passed["ok"], passed["errors"])
+            self.assertEqual(passed["qc"]["approved"], 1)
+            self.assertEqual(passed["qc"]["keyframe_pending"], 0)
+
+            disabled = dict(verified)
+            disabled["qc_gate"] = False
+            self.assertTrue(store.preflight(saved["id"], disabled)["ok"])
+
+    def test_preflight_blocks_needs_fix_and_reports_rerun_stats(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            store = DramaProjectStore(Path(temporary))
+            saved = store.create({
+                "title": "审片关卡",
+                "model": {"checkpoint": "m.safetensors"},
+                "shots": [{
+                    "prompt": "第一镜",
+                    "output_url": "/api/output/clip.mp4",
+                    "review": "needs_fix",
+                    "qc_code": "hand_artifact",
+                    "qc_note": "右手多指",
+                    "rerun_count": 2,
+                }],
+            })
+            result = store.preflight(saved["id"])
+            self.assertFalse(result["ok"])
+            self.assertTrue(any("需修改" in error for error in result["errors"]), result["errors"])
+            self.assertEqual(result["qc"]["needs_fix"], 1)
+            self.assertEqual(result["qc"]["reruns"], 2)
+            self.assertEqual(result["qc"]["reason_counts"], {"hand_artifact": 1})

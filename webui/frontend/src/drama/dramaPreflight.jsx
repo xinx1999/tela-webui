@@ -1,3 +1,4 @@
+import { DRAMA_QC_REASONS } from "./dramaShotUtils.js";
 import { PREFLIGHT_STATUS_TEXT, PREFLIGHT_STATUS_TONE } from "./dramaUtils.js";
 import { IssueList } from "./dramaCommon.jsx";
 import { useI18n } from "../i18n/i18n.jsx";
@@ -5,7 +6,10 @@ import { useI18n } from "../i18n/i18n.jsx";
 export function PreflightPanel({ preflight, renderCheck = null, rerunImpact = null, onRefresh }) {
   const { t } = useI18n();
   if (!preflight) return null;
-  const { status, errors = [], warnings = [], counts = {} } = preflight;
+  const { status, errors = [], warnings = [], counts = {}, qc = null } = preflight;
+  const qcReasonLabel = (code) => (
+    DRAMA_QC_REASONS.find((item) => item.id === code)?.label || code
+  );
   const renderIssues = Array.isArray(renderCheck?.issues) ? renderCheck.issues : [];
   const renderErrors = renderIssues.filter((item) => item.severity === "error");
   const issueCount = errors.length + warnings.length + renderIssues.length;
@@ -29,6 +33,24 @@ export function PreflightPanel({ preflight, renderCheck = null, rerunImpact = nu
             <span>{t("{n} 续写", { n: counts.extensions || 0 })}</span>
             <button type="button" className="mini-button" onClick={onRefresh}>{t("重新检查")}</button>
           </div>
+          {qc ? (
+            <div className="drama-qc-summary">
+              <strong>{t("QC 关卡 · {mode}", {
+                mode: qc.gate ? (qc.strict ? t("全镜关键帧必检") : t("高风险关键帧必检")) : t("已关闭"),
+              })}</strong>
+              <span>{t("已通过 {n}", { n: qc.approved })}</span>
+              <span>{t("待关键帧核验 {n}", { n: qc.keyframe_pending })}</span>
+              <span>{t("需修改 {n}", { n: qc.needs_fix })}</span>
+              <span>{t("累计重抽 {n}", { n: qc.reruns })}</span>
+              {qc.reason_counts && Object.keys(qc.reason_counts).length ? (
+                <span>{t("原因分布：{detail}", {
+                  detail: Object.entries(qc.reason_counts)
+                    .map(([code, count]) => t("{reason} {count}", { reason: qcReasonLabel(code), count }))
+                    .join("、"),
+                })}</span>
+              ) : null}
+            </div>
+          ) : null}
           <IssueList title={t("必须修复")} items={errors} tone="error" />
           <IssueList title={t("建议确认")} items={warnings} tone="warning" />
           {rerunImpact ? (

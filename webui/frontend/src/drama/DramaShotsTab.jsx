@@ -507,6 +507,8 @@ export function DramaShotsTab({
                       selectable={shotSelectMode}
                       checked={selectedShotIds.includes(shot.id)}
                       onToggleSelect={() => toggleSelectShot(shot.id)}
+                      requireKeyframeAll={Boolean(project.require_keyframe_all)}
+                      qcGate={project.qc_gate !== false}
                     />
                   );
                 })}

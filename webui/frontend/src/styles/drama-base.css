@@ -374,6 +374,36 @@
 }
 
 
+.drama-qc-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-sm);
+  background: var(--bg-soft);
+}
+
+.drama-qc-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-sm);
+  color: var(--text-soft);
+  font-size: var(--fs-caption);
+}
+
+.drama-qc-summary strong { color: var(--text); }
+
+.drama-shot-qc {
+  display: grid;
+  grid-template-columns: minmax(140px, 1fr) minmax(0, 1.4fr);
+  gap: 6px;
+  margin-top: 6px;
+}
+
 .drama-settings-body label.drama-upscale-toggle {
   flex-direction: row;
   align-items: center;

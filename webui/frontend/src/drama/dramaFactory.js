@@ -4,7 +4,7 @@ import { DEFAULT_VIDEO_MEGAPIXELS, basename, normalizeMegapixels } from "../shar
 
 import { numberText, quickVideoModel, text } from "./dramaModelUtils.js";
 
-import { dramaId, recomputeShotChain } from "./dramaShotUtils.js";
+import { dramaId, dramaShotSeconds, recomputeShotChain } from "./dramaShotUtils.js";
 
 // Project, episode, character, scene, shot and example factories
 
@@ -25,6 +25,8 @@ export function createDramaProject({
     audio: "generate",
     model: quickVideoModel(models, precision),
     chained_upscale: { ...DEFAULT_CHAINED_UPSCALE },
+    qc_gate: true,
+    require_keyframe_all: false,
     characters: [],
     scenes: [],
     shots: [],
@@ -122,6 +124,10 @@ export function createCharacter(name = "新角色") {
     appearance: "",
     voice: "",
     style: "",
+    lock_fields: "",
+    flex_fields: "",
+    wardrobe: "",
+    ref_views: {},
     ref_path: "",
     ref_url: "",
     refmod: "",
@@ -152,9 +158,15 @@ export function createShot(previous = null) {
     prompt: "",
     seconds: Number(previous?.seconds) || 5,
     chain: previous ? null : false,
+    anchor: !previous,
     keyframe_first: false,
     character_ids: [],
     scene_id: "",
+    wardrobe: "",
+    entry_state: "",
+    exit_state: "",
+    transition: "",
+    risk_flags: [],
     negative_prompt: "",
     seed: null,
     steps: null,
@@ -170,6 +182,9 @@ export function createShot(previous = null) {
     keyframe_job_id: "",
     keyframe_status: "",
     review: "",
+    qc_code: "",
+    qc_note: "",
+    rerun_count: 0,
   };
 }
 
@@ -182,6 +197,27 @@ export function createShot(previous = null) {
 export function stripAiPreviewShotFields(shot) {
   const { character_names: _characterNames, scene_name: _sceneName, ...rest } = shot;
   return rest;
+}
+
+/** Build an editable shot from AI storyboard output, preserving blueprint fields. */
+export function shotFromAiBlueprint(raw, index = 0) {
+  const risks = Array.isArray(raw?.risk_flags)
+    ? raw.risk_flags
+    : String(raw?.risk_flags || "").split(/[、,，/]/);
+  return {
+    ...createShot(index > 0 ? { seconds: raw?.seconds } : null),
+    prompt: String(raw?.prompt || "").slice(0, 4000),
+    seconds: dramaShotSeconds({ seconds: raw?.seconds }),
+    character_ids: Array.isArray(raw?.character_ids) ? raw.character_ids : [],
+    scene_id: String(raw?.scene_id || ""),
+    character_names: Array.isArray(raw?.character_names) ? raw.character_names : [],
+    scene_name: String(raw?.scene_name || ""),
+    entry_state: String(raw?.entry_state || "").slice(0, 600),
+    exit_state: String(raw?.exit_state || "").slice(0, 600),
+    transition: String(raw?.transition || "").slice(0, 300),
+    wardrobe: String(raw?.wardrobe || "").slice(0, 300),
+    risk_flags: risks.map((item) => String(item || "").trim()).filter(Boolean).slice(0, 8),
+  };
 }
 
 export function createExtension(source = null) {

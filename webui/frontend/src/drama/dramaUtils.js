@@ -1,4 +1,6 @@
 import { normalizeMegapixels } from "../shared/api.js";
+
+import { DRAMA_REF_VIEWS } from "./dramaPayloads.js";
 import { readSession, writeSession } from "../shared/storage.js";
 import { recomputeShotChain } from "./dramaHelpers.js";
 
@@ -262,29 +264,36 @@ export function mergeWatchers(...groups) {
 export function projectWatchers(project) {
   if (!project) return [];
   const result = [];
+  const assetActive = (asset) => ["generating", "queued", "running", "submitting"].includes(asset.status);
   for (const asset of project.characters || []) {
-    if (asset.generation_job_id && ["generating", "queued", "running", "submitting"].includes(asset.status)) {
+    if (!assetActive(asset)) continue;
+    const views = asset.ref_views || {};
+    for (const { id: view } of DRAMA_REF_VIEWS) {
+      const jobId = views[view]?.job_id
+        || (view === "front" && !Object.keys(views).length ? asset.generation_job_id : "");
+      if (!jobId) continue;
       result.push({
-        key: `${asset.generation_job_id}:asset:${asset.id}`,
-        jobId: asset.generation_job_id,
+        key: `${jobId}:asset:${asset.id}:${view}`,
+        jobId,
         projectId: project.id,
         type: "asset",
         assetKind: "character",
+        assetView: view,
         targetId: asset.id,
       });
     }
   }
   for (const asset of project.scenes || []) {
-    if (asset.generation_job_id && ["generating", "queued", "running", "submitting"].includes(asset.status)) {
-      result.push({
-        key: `${asset.generation_job_id}:asset:${asset.id}`,
-        jobId: asset.generation_job_id,
-        projectId: project.id,
-        type: "asset",
-        assetKind: "scene",
-        targetId: asset.id,
-      });
-    }
+    if (!assetActive(asset) || !asset.generation_job_id) continue;
+    result.push({
+      key: `${asset.generation_job_id}:asset:${asset.id}:front`,
+      jobId: asset.generation_job_id,
+      projectId: project.id,
+      type: "asset",
+      assetKind: "scene",
+      assetView: "front",
+      targetId: asset.id,
+    });
   }
   for (const extension of project.extensions || []) {
     if (extension.job_id && ["generating", "queued", "running", "submitting"].includes(extension.status)) {

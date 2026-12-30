@@ -307,6 +307,17 @@ export function DramaStudio({
     setSplitCount(plannedShots);
   }, [project?.id, seriesLibrary, setAiEpisodePreview, setAiSplitPreview]);
 
+  // 每次进入短剧页重新拉项目与系列数据，并统一回到「剧本」页签；
+  // 作品库任务由 SSE jobs 直接提供。
+  useEffect(() => {
+    setActiveTab("script");
+  }, [loadProjects, refreshKey]);
+
+  // 无论从列表、分集页、任务胶囊还是切换分集进入剧集，都先落在「剧本」页签。
+  useEffect(() => {
+    if (view === "detail") setActiveTab("script");
+  }, [view]);
+
   const updateScript = useCallback((script) => {
     const current = projectRef.current;
     if (!current || dramaStoryboardBusy(current)) return;
@@ -588,7 +599,7 @@ export function DramaStudio({
         projectRef.current = saved;
         setProject(saved);
         setDirty(false);
-        setActiveTab(imported.tab);
+        setActiveTab("script");
         setView("detail");
         setWatchers((previous) => mergeWatchers(previous, projectWatchers(saved)));
         toast(t("已导入短剧项目，可继续补充角色、场景与分镜。"), "success", 5600);
@@ -732,6 +743,8 @@ export function DramaStudio({
     const token = String(initialTarget?.token || projectId);
     if (processedTargetRef.current === token) return;
     processedTargetRef.current = token;
+    setActiveTab("script");
+    setView("detail");
     switchProject(projectId);
   }, [initialTarget, switchProject]);
 
@@ -806,7 +819,23 @@ export function DramaStudio({
     const key = kind === "scene" ? "scenes" : "characters";
     const next = {
       ...current,
-      [key]: current[key].map((item) => (item.id === id ? { ...item, ...patch } : item)),
+      [key]: current[key].map((item) => {
+        if (item.id !== id) return item;
+        const merged = kind === "character" && Object.prototype.hasOwnProperty.call(patch, "ref_path")
+          ? {
+              ...patch,
+              ref_views: {
+                ...(item.ref_views || {}),
+                front: {
+                  path: patch.ref_path || "",
+                  url: patch.ref_url || "",
+                  job_id: "",
+                },
+              },
+            }
+          : patch;
+        return { ...item, ...merged };
+      }),
     };
     setCurrentProject(next);
   }, [setCurrentProject]);
@@ -855,15 +884,19 @@ export function DramaStudio({
       const key = kind === "scene" ? "scenes" : "characters";
       const asset = current[key].find((item) => item.id === id);
       if (!asset) throw new Error(t("没有找到要生成的素材。"));
-      const payload = buildAssetImagePayload(current, asset, kind, models);
+      // 角色一次补齐三视角定妆：正面全身 + 45° 侧面 + 背面；场景仍是单张空镜。
+      const views = kind === "character" ? ["front", "three_quarter", "back"] : ["front"];
       const progressKey = assetProgressKey(current.id, id);
       setAssetProgress((previous) => ({
         ...previous,
         [progressKey]: { progress: 0, status: "submitting" },
       }));
-      let job;
+      const jobs = [];
       try {
-        job = await postJson("/api/jobs", payload);
+        for (const view of views) {
+          const payload = buildAssetImagePayload(current, asset, kind, models, view);
+          jobs.push({ view, job: await postJson("/api/jobs", payload) });
+        }
       } catch (error) {
         setAssetProgress((previous) => {
           const next = { ...previous };
@@ -873,32 +906,50 @@ export function DramaStudio({
         throw error;
       }
       const latest = projectRef.current;
+      const existing = latest[key].find((item) => item.id === id);
+      const refViews = { ...(existing?.ref_views || {}) };
+      for (const { view, job } of jobs) {
+        refViews[view] = {
+          path: refViews[view]?.path || "",
+          url: refViews[view]?.url || "",
+          job_id: job.id,
+        };
+      }
+      const frontJob = jobs.find((item) => item.view === "front")?.job;
       setAssetProgress((previous) => ({
         ...previous,
         [progressKey]: {
           progress: 0,
-          status: job.status || "queued",
+          status: jobs.at(-1)?.job.status || "queued",
         },
       }));
       const next = {
         ...latest,
         [key]: latest[key].map((item) => (
           item.id === id
-            ? { ...item, status: "generating", generation_job_id: job.id }
+            ? {
+                ...item,
+                status: "generating",
+                generation_job_id: frontJob?.id || item.generation_job_id,
+                ...(kind === "character" ? { ref_views: refViews } : {}),
+              }
             : item
         )),
       };
       setCurrentProject(next);
-      addWatchers([{
-        key: `${job.id}:asset:${id}`,
+      addWatchers(jobs.map(({ view, job }) => ({
+        key: `${job.id}:asset:${id}:${view}`,
         jobId: job.id,
         projectId: latest.id,
         type: "asset",
         assetKind: kind,
+        assetView: view,
         targetId: id,
-      }]);
+      })));
       await persistNow(next, { quiet: true });
-      toast(t("{kind}图已加入生成队列。", { kind: t(assetName(kind)) }), "success", 4200);
+      toast(kind === "character"
+        ? t("角色三视图定妆已加入生成队列（正面 + 45° 侧面 + 背面）。")
+        : t("{kind}图已加入生成队列。", { kind: t(assetName(kind)) }), "success", 4200);
     });
   }, [addWatchers, models, persistNow, runBusy, setAssetProgress, setCurrentProject, t]);
 
@@ -946,26 +997,29 @@ export function DramaStudio({
   const updateShot = useCallback((id, patch) => {
     const current = projectRef.current;
     if (!current || dramaStoryboardBusy(current)) return;
-    const clearKeyframe = ["prompt", "character_ids", "scene_id", "seed"].some((key) => (
+    const clearKeyframe = ["prompt", "character_ids", "scene_id", "seed", "wardrobe"].some((key) => (
       Object.prototype.hasOwnProperty.call(patch, key)
+    ));
+    const shots = current.shots.map((shot) => (
+      shot.id === id
+        ? {
+            ...shot,
+            ...patch,
+            status: "draft",
+            ...(clearKeyframe ? {
+              keyframe_url: "",
+              keyframe_path: "",
+              keyframe_job_id: "",
+              keyframe_status: "",
+            } : {}),
+          }
+        : shot
     ));
     setCurrentProject(invalidateDramaFilm({
       ...current,
-      shots: current.shots.map((shot) => (
-        shot.id === id
-          ? {
-              ...shot,
-              ...patch,
-              status: "draft",
-              ...(clearKeyframe ? {
-                keyframe_url: "",
-                keyframe_path: "",
-                keyframe_job_id: "",
-                keyframe_status: "",
-              } : {}),
-            }
-          : shot
-      )),
+      shots: Object.prototype.hasOwnProperty.call(patch, "wardrobe")
+        ? recomputeShotChain(shots)
+        : shots,
     }));
   }, [setCurrentProject]);
 

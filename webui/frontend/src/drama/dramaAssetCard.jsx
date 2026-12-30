@@ -6,6 +6,8 @@ import { useI18n } from "../i18n/i18n.jsx";
 
 import { Select } from "../ui/Select.jsx";
 
+import { DRAMA_REF_VIEWS } from "./dramaPayloads.js";
+
 import { assetName, statusText, statusTone } from "./dramaUtils.js";
 
 export function AssetCard({
@@ -46,7 +48,7 @@ export function AssetCard({
   const currentRefmod = String(asset.refmod || "").trim();
   const refmodKnown = !currentRefmod || validRefmods.some((item) => item.name === currentRefmod);
   return (
-    <article className="drama-asset-card">
+    <article className={`drama-asset-card${isCharacter ? " is-character" : ""}`}>
       <div className="drama-asset-preview">
         {asset.ref_url ? (
           <button
@@ -71,6 +73,19 @@ export function AssetCard({
           {asset.ref_path ? <span className="drama-status ok">{t("已就绪")}</span> : <span className="drama-status">{t("缺参考")}</span>}
         </div>
       </div>
+
+      {isCharacter ? (
+        <div className="drama-asset-views" aria-label={t("角色三视图参考")}>
+          {DRAMA_REF_VIEWS.map((view) => {
+            const item = asset.ref_views?.[view.id];
+            return (
+              <div className={`drama-asset-view${item?.url ? " ready" : ""}`} key={view.id} title={view.label}>
+                {item?.url ? <img src={item.url} alt={view.label} loading="lazy" /> : <span>{view.label}</span>}
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
 
       {progress ? (
         <div className={`drama-asset-progress ${progressTone}`}>
@@ -107,12 +122,34 @@ export function AssetCard({
           onChange={(event) => onChange({ description: event.target.value })}
         />
         {isCharacter ? (
-          <textarea
-            rows="2"
-            value={asset.appearance || ""}
-            placeholder={t("固定外观：脸型、发型、身形、服装颜色与材质…")}
-            onChange={(event) => onChange({ appearance: event.target.value })}
-          />
+          <>
+            <textarea
+              rows="2"
+              value={asset.appearance || ""}
+              placeholder={t("固定外观：脸型、发型、身形、服装颜色与材质…")}
+              onChange={(event) => onChange({ appearance: event.target.value })}
+            />
+            <input
+              value={asset.wardrobe || ""}
+              aria-label={t("当前造型")}
+              placeholder={t("当前造型（如：浅灰风衣；改动即视作换装重起锚）")}
+              onChange={(event) => onChange({ wardrobe: event.target.value })}
+            />
+            <textarea
+              rows="2"
+              value={asset.lock_fields || ""}
+              aria-label={t("禁改项")}
+              placeholder={t("禁改项（每镜必须完全一致）：如左耳银耳钉、右膝绷带、黑色长直发…")}
+              onChange={(event) => onChange({ lock_fields: event.target.value })}
+            />
+            <textarea
+              rows="2"
+              value={asset.flex_fields || ""}
+              aria-label={t("可变项")}
+              placeholder={t("可变项（允许随剧情变化）：如表情、手势、发丝散落程度…")}
+              onChange={(event) => onChange({ flex_fields: event.target.value })}
+            />
+          </>
         ) : null}
         <input
           value={asset.style || ""}
@@ -164,7 +201,7 @@ export function AssetCard({
           >
             {asset.status === "generating"
               ? t("生成中{progress}", { progress: progress ? ` ${progressPercent}%` : "…" })
-              : t("生成{label}图", { label })}
+              : (isCharacter ? t("生成三视图定妆") : t("生成场景图"))}
           </button>
         </div>
       </div>

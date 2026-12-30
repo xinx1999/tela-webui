@@ -371,6 +371,8 @@ export function useDramaRenderQueue({
             output_name: "",
             output_fingerprint: "",
             source_job_id: "",
+            review: "",
+            rerun_count: (Number(shot.rerun_count) || 0) + 1,
           } : shot
         )),
       };
@@ -521,7 +523,14 @@ export function useDramaRenderQueue({
           [shotId]: expectedFingerprint,
         },
         shots: latest.shots.map((item, itemIndex) => {
-          if (item.id === shotId) return { ...item, status: "queued", job_id: job.id };
+          if (item.id === shotId) return {
+            ...item,
+            status: "queued",
+            job_id: job.id,
+            ...(item.review === "needs_fix"
+              ? { review: "", rerun_count: (Number(item.rerun_count) || 0) + 1 }
+              : {}),
+          };
           if (itemIndex > index && item.chain !== false && item.output_url) {
             downstream += 1;
             return { ...item, status: "draft", output_fingerprint: "" };

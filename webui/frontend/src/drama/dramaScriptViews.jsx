@@ -959,7 +959,7 @@ export function AiDramaDraftDialog({
               <button type="button" className="button model-path-button" onClick={createDraft} disabled={working || Boolean(titleError)}>
                 {creating
                   ? t("正在创建…")
-                  : (episodes.length > 1 ? t("创建 {n} 集短剧", { n: episodes.length }) : t("创建并查看分镜"))}
+                  : (episodes.length > 1 ? t("创建 {n} 集短剧", { n: episodes.length }) : t("创建并查看剧本"))}
               </button>
             </>
           )}

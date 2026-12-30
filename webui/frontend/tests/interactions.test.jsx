@@ -555,6 +555,36 @@ describe("DramaStudio", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: /^剧本/ }).classList.contains("active")).toBe(true));
   });
 
+  it("从其他视图切回短剧页时回到剧本页，不保留上次停留的页签", async () => {
+    mockDramaApi();
+    const view = render(<DramaStudio settings={{}} refreshKey={0} />);
+    fireEvent.click(await screen.findByRole("button", { name: /打开短剧 系列A/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /进入 第一集/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^分镜/ }));
+    expect(screen.getByRole("button", { name: /^分镜/ }).classList.contains("active")).toBe(true);
+
+    view.rerender(<DramaStudio settings={{}} refreshKey={1} />);
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /^剧本/ }).classList.contains("active")).toBe(true);
+    });
+  });
+
+  it("从任务入口进入当前已打开的剧集时同样回到剧本页", async () => {
+    mockDramaApi();
+    const view = render(<DramaStudio settings={{}} initialTarget={null} />);
+    fireEvent.click(await screen.findByRole("button", { name: /打开短剧 系列A/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /进入 第一集/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^分镜/ }));
+    expect(screen.getByRole("button", { name: /^分镜/ }).classList.contains("active")).toBe(true);
+
+    view.rerender(
+      <DramaStudio settings={{}} initialTarget={{ projectId: PROJECT.id, token: "job-1:1" }} />
+    );
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /^剧本/ }).classList.contains("active")).toBe(true);
+    });
+  });
+
   it("reloads projects and series on refreshKey change without local /api/jobs polling", async () => {
     mockDramaApi();
     const view = render(<DramaStudio settings={{}} refreshKey={0} />);
@@ -575,7 +605,7 @@ describe("DramaStudio", () => {
     expect(api.mock.calls.filter(([path]) => path === "/api/jobs").length).toBe(initialJobs);
   });
 
-  it("AI 起稿确认后创建短剧、首集和分镜并直接进入工作台", async () => {
+  it("AI 起稿确认后创建短剧、首集和分镜并直接进入剧本页", async () => {
     const draft = {
       title: "雨夜来电",
       logline: "刑警接到自己的预告电话",
@@ -626,7 +656,7 @@ describe("DramaStudio", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "生成短剧草稿" }));
     expect((await screen.findAllByText("刑警接到自己的预告电话")).length).toBeGreaterThan(0);
-    fireEvent.click(screen.getByRole("button", { name: "创建并查看分镜" }));
+    fireEvent.click(screen.getByRole("button", { name: "创建并查看剧本" }));
 
     await waitFor(() => {
       expect(postJson).toHaveBeenCalledWith("/api/drama/projects", expect.objectContaining({
@@ -641,7 +671,9 @@ describe("DramaStudio", () => {
       scenes: draft.scenes,
       episode_seconds: 0,
     }));
-    expect(await screen.findByText("镜头 1")).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /^剧本/ }).classList.contains("active")).toBe(true);
+    });
   });
 
   it("AI 多集起稿确认后一次创建全部分集，首集带分镜，后续分集保留剧情规划", async () => {
@@ -737,7 +769,9 @@ describe("DramaStudio", () => {
       shots: [],
     }));
     expect(projectPosts[2].script).toContain("剧情梗概：线索指向宫中权臣。");
-    expect(await screen.findByText("镜头 1")).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /^剧本/ }).classList.contains("active")).toBe(true);
+    });
   });
 
   it("AI 扩写本集读取系列规划与承接状态，确认预览后才写入当前集", async () => {

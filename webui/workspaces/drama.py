@@ -30,6 +30,30 @@ def _drama_id(value: Any, prefix: str) -> str:
         return text
     return f"{prefix}-{secrets.token_hex(6)}"
 
+DRAMA_REF_VIEWS = ("front", "three_quarter", "back")
+DRAMA_ANCHOR_INTERVAL = 4
+DRAMA_HIGH_RISK_FLAGS = frozenset({"多人同框", "手部特写", "大幅运动", "换装"})
+DRAMA_QC_REASONS = (
+    "identity_drift", "costume_change", "hand_artifact", "extra_subject",
+    "lighting_mismatch", "motion_blur", "continuity_break", "text_watermark", "other",
+)
+
+def _drama_ref_views(raw: Any) -> dict[str, dict[str, str]]:
+    """Normalize the multi-view character reference sheet (front / 45° / back)."""
+    views: dict[str, dict[str, str]] = {}
+    if not isinstance(raw, dict):
+        return views
+    for view in DRAMA_REF_VIEWS:
+        item = raw.get(view)
+        if not isinstance(item, dict):
+            continue
+        path = _drama_text(item.get("path"), 2000)
+        url = _drama_text(item.get("url"), 2000)
+        job_id = _drama_text(item.get("job_id"), 120)
+        if path or url or job_id:
+            views[view] = {"path": path, "url": url, "job_id": job_id}
+    return views
+
 def _drama_asset(raw: Any, kind: str) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
@@ -49,7 +73,21 @@ def _drama_asset(raw: Any, kind: str) -> dict[str, Any] | None:
     if kind == "character":
         asset["appearance"] = _drama_text(raw.get("appearance"), 3000)
         asset["voice"] = _drama_text(raw.get("voice"), 1000)
+        asset["lock_fields"] = _drama_text(raw.get("lock_fields"), 1500)
+        asset["flex_fields"] = _drama_text(raw.get("flex_fields"), 1500)
+        asset["wardrobe"] = _drama_text(raw.get("wardrobe"), 300)
+        asset["ref_views"] = _drama_ref_views(raw.get("ref_views"))
     return asset
+
+def _drama_risk_flags(raw: Any) -> list[str]:
+    if isinstance(raw, str):
+        raw = [part for part in re.split(r"[、,，/]", raw) if part.strip()]
+    flags: list[str] = []
+    for item in raw if isinstance(raw, list) else []:
+        value = _drama_text(item, 60)
+        if value and value not in flags and len(flags) < 8:
+            flags.append(value)
+    return flags
 
 def _drama_shot(raw: Any, index: int) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
@@ -75,14 +113,27 @@ def _drama_shot(raw: Any, index: int) -> dict[str, Any] | None:
     if index == 0:
         chain = False
     raw_keyframe_first = raw.get("keyframe_first")
+    qc_code = _drama_text(raw.get("qc_code"), 40)
+    if qc_code and qc_code not in DRAMA_QC_REASONS:
+        qc_code = "other"
+    try:
+        rerun_count = max(0, min(99, int(raw.get("rerun_count") or 0)))
+    except (TypeError, ValueError):
+        rerun_count = 0
     return {
         "id": _drama_id(raw.get("id"), f"shot-{index + 1}"),
         "prompt": prompt,
         "seconds": round(seconds, 2),
         "chain": chain,
+        "anchor": bool(raw.get("anchor")),
         "keyframe_first": bool(raw_keyframe_first),
         "character_ids": cleaned_ids,
         "scene_id": _drama_text(raw.get("scene_id"), 80),
+        "wardrobe": _drama_text(raw.get("wardrobe"), 300),
+        "entry_state": _drama_text(raw.get("entry_state"), 600),
+        "exit_state": _drama_text(raw.get("exit_state"), 600),
+        "transition": _drama_text(raw.get("transition"), 300),
+        "risk_flags": _drama_risk_flags(raw.get("risk_flags")),
         "negative_prompt": _drama_text(raw.get("negative_prompt"), 4000),
         "seed": raw.get("seed") if raw.get("seed") not in (None, "") else None,
         "steps": raw.get("steps") if raw.get("steps") not in (None, "") else None,
@@ -99,6 +150,9 @@ def _drama_shot(raw: Any, index: int) -> dict[str, Any] | None:
         "keyframe_job_id": _drama_text(raw.get("keyframe_job_id"), 120),
         "keyframe_status": _drama_text(raw.get("keyframe_status"), 40),
         "review": _drama_text(raw.get("review"), 40),
+        "qc_code": qc_code,
+        "qc_note": _drama_text(raw.get("qc_note"), 500),
+        "rerun_count": rerun_count,
     }
 
 def _drama_extension(raw: Any, index: int) -> dict[str, Any] | None:
@@ -277,6 +331,8 @@ def _normalize_drama_project(payload: dict[str, Any], project_id: str = "") -> d
         "audio": _drama_text(payload.get("audio"), 40) or "generate",
         "model": _normalize_drama_model(model),
         "chained_upscale": _normalize_drama_chained_upscale(payload.get("chained_upscale")),
+        "qc_gate": bool(payload.get("qc_gate", True)),
+        "require_keyframe_all": bool(payload.get("require_keyframe_all", False)),
         "characters": [
             item
             for item in (
@@ -347,6 +403,10 @@ def _normalize_drama_project(payload: dict[str, Any], project_id: str = "") -> d
 def validate_drama_project(project: dict[str, Any]) -> dict[str, Any]:
     errors: list[str] = []
     warnings: list[str] = []
+    keyframe_pending: list[int] = []
+    needs_fix_shots: list[int] = []
+    qc_gate = project.get("qc_gate", True) is not False
+    require_keyframe_all = bool(project.get("require_keyframe_all"))
     model = project.get("model") if isinstance(project.get("model"), dict) else {}
     checkpoint = project.get("checkpoint") or model.get("checkpoint")
     if not checkpoint:
@@ -371,6 +431,9 @@ def validate_drama_project(project: dict[str, Any]) -> dict[str, Any]:
         missing_characters: list[str] = []
         missing_scenes: list[str] = []
         promptless_shots: list[int] = []
+        state_missing_shots: list[int] = []
+        chain_run = 0
+        chain_overrun = False
         for index, shot in enumerate(shots, 1):
             if not shot.get("prompt"):
                 promptless_shots.append(index)
@@ -392,6 +455,23 @@ def validate_drama_project(project: dict[str, Any]) -> dict[str, Any]:
                     name = scene.get("name") or "未命名场景"
                     if name not in missing_scenes:
                         missing_scenes.append(name)
+            if not shot.get("entry_state") or not shot.get("exit_state"):
+                state_missing_shots.append(index)
+            if shot.get("review") == "needs_fix" and shot.get("output_url"):
+                needs_fix_shots.append(index)
+            requires_keyframe = require_keyframe_all or bool(
+                set(shot.get("risk_flags") or []) & DRAMA_HIGH_RISK_FLAGS
+            )
+            if qc_gate and requires_keyframe and (
+                not shot.get("keyframe_path") or shot.get("review") != "approved"
+            ):
+                keyframe_pending.append(index)
+            if index > 1 and shot.get("chain") is True:
+                chain_run += 1
+                if chain_run >= DRAMA_ANCHOR_INTERVAL:
+                    chain_overrun = True
+            else:
+                chain_run = 0
         if promptless_shots:
             preview = "、".join(f"第 {i} 镜" for i in promptless_shots[:6])
             more = f" 等 {len(promptless_shots)} 镜" if len(promptless_shots) > 6 else ""
@@ -406,6 +486,22 @@ def validate_drama_project(project: dict[str, Any]) -> dict[str, Any]:
             warnings.append("尚未创建场景，空间与光线连续性会依赖提示词描述。")
         if all(not item.get("refmod") for item in characters):
             warnings.append("角色尚未绑定 RefMod，跨镜头人物一致性可能不够稳定。")
+        if state_missing_shots and any(
+            shot.get("entry_state") or shot.get("exit_state") for shot in shots
+        ):
+            preview = "、".join(f"第 {i} 镜" for i in state_missing_shots[:6])
+            more = f" 等 {len(state_missing_shots)} 镜" if len(state_missing_shots) > 6 else ""
+            warnings.append(f"{preview}{more}缺少进入/结束状态，建议补齐施工图字段以保证跨镜承接。")
+        if needs_fix_shots:
+            preview = "、".join(f"第 {i} 镜" for i in needs_fix_shots[:6])
+            more = f" 等 {len(needs_fix_shots)} 镜" if len(needs_fix_shots) > 6 else ""
+            errors.append(f"{preview}{more}标记为「需修改」尚未修复，请先重跑并通过审片。")
+        if keyframe_pending:
+            preview = "、".join(f"第 {i} 镜" for i in keyframe_pending[:6])
+            more = f" 等 {len(keyframe_pending)} 镜" if len(keyframe_pending) > 6 else ""
+            errors.append(f"{preview}{more}未通过关键帧核验（需先试拍关键帧并点「通过」）才能生成整集。")
+        if chain_overrun:
+            warnings.append(f"存在连续超过 {DRAMA_ANCHOR_INTERVAL} 镜的尾帧链，建议在第 {DRAMA_ANCHOR_INTERVAL + 1} 镜断链回锚定妆图，避免身份与色温漂移。")
 
     for index, extension in enumerate(extensions, 1):
         if not extension.get("source_path"):
@@ -413,6 +509,16 @@ def validate_drama_project(project: dict[str, Any]) -> dict[str, Any]:
         if not extension.get("prompt"):
             errors.append(f"第 {index} 个续写段缺少提示词。")
 
+    reason_counts: dict[str, int] = {}
+    reruns = 0
+    for shot in shots:
+        try:
+            reruns += max(0, int(shot.get("rerun_count") or 0))
+        except (TypeError, ValueError):
+            pass
+        code = str(shot.get("qc_code") or "")
+        if code:
+            reason_counts[code] = reason_counts.get(code, 0) + 1
     status = "blocked" if errors else ("ready" if not warnings else "attention")
     return {
         "ok": not errors,
@@ -424,6 +530,15 @@ def validate_drama_project(project: dict[str, Any]) -> dict[str, Any]:
             "scenes": len(scenes),
             "shots": len(shots),
             "extensions": len(extensions),
+        },
+        "qc": {
+            "gate": qc_gate,
+            "strict": require_keyframe_all,
+            "approved": sum(1 for item in shots if item.get("review") == "approved"),
+            "needs_fix": len(needs_fix_shots),
+            "keyframe_pending": len(keyframe_pending),
+            "reruns": reruns,
+            "reason_counts": reason_counts,
         },
     }
 
@@ -495,7 +610,8 @@ def _normalize_ai_storyboard(
             continue
         dialogue = _drama_text(raw.get("dialogue") or raw.get("台词"), 1200)
         if dialogue and dialogue not in prompt:
-            prompt = f"{prompt}\n台词：{dialogue}"
+            # 已是 H3 对白标记（(S1) + <d>[Chinese]…</d>）时原样追加，避免再套一层「台词：」。
+            prompt = f"{prompt}\n{dialogue}" if "<d>" in dialogue.lower() else f"{prompt}\n台词：{dialogue}"
         raw_chars = raw.get("characters") or raw.get("角色") or []
         if isinstance(raw_chars, str):
             raw_chars = [part for part in re.split(r"[、,，/]", raw_chars) if part.strip()]
@@ -524,6 +640,11 @@ def _normalize_ai_storyboard(
             "character_names": raw_chars if isinstance(raw_chars, list) else [],
             "scene_id": scene_id,
             "scene_name": scene_name,
+            "entry_state": _drama_text(raw.get("entry_state") or raw.get("进入状态"), 600),
+            "exit_state": _drama_text(raw.get("exit_state") or raw.get("结束状态"), 600),
+            "transition": _drama_text(raw.get("transition") or raw.get("衔接方式"), 300),
+            "risk_flags": _drama_risk_flags(raw.get("risk_flags") or raw.get("风险标注")),
+            "wardrobe": _drama_text(raw.get("wardrobe") or raw.get("换装"), 300),
         })
     return result
 

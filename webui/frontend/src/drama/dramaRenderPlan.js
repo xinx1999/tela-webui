@@ -8,7 +8,7 @@ import { buildSingleShotPayload, dramaJobLabel } from "./dramaPayloads.js";
 
 import { composeExtensionPrompt, composeShotPrompt, videoBasePayload } from "./dramaPromptUtils.js";
 
-import { ACTIVE_DRAMA_STATUSES, dramaChainedUpscale, dramaShotSeconds } from "./dramaShotUtils.js";
+import { ACTIVE_DRAMA_STATUSES, dramaChainedUpscale, dramaShotRefPaths, dramaShotSeconds } from "./dramaShotUtils.js";
 
 // Render planning, fingerprints, staleness and job watch updates
 
@@ -88,11 +88,7 @@ export function dramaShotFingerprint(project, shot, upstreamFingerprint = "", is
   const characters = (shot.character_ids || [])
     .map((id) => (project?.characters || []).find((item) => item.id === id))
     .filter(Boolean);
-  const scene = (project?.scenes || []).find((item) => item.id === shot.scene_id);
-  const refs = [...characters, scene]
-    .map((item) => item?.ref_path || "")
-    .filter(Boolean)
-    .filter((path, index, list) => list.indexOf(path) === index);
+  const refs = dramaShotRefPaths(project, shot);
   const refmods = characters
     .map((item) => String(item.refmod || "").trim())
     .filter(Boolean);
@@ -221,15 +217,7 @@ export function buildKeyframePayload(project, shot, models) {
     throw new Error("没有找到可用的 H3-Image 主模型，无法试拍关键帧。");
   }
   const { width, height } = alignedResolution(project.aspect, project.megapixels);
-  const characters = (shot.character_ids || [])
-    .map((id) => project.characters.find((item) => item.id === id))
-    .filter(Boolean);
-  const scene = project.scenes.find((item) => item.id === shot.scene_id);
-  const refs = [...characters, scene]
-    .filter((item) => item?.ref_path)
-    .map((item) => item.ref_path)
-    .filter((path, index, list) => list.indexOf(path) === index)
-    .slice(0, 8)
+  const refs = dramaShotRefPaths({ ...project, shots: [shot] }, { ...shot, anchor: true })
     .map((path) => ({ path, name: basename(path), kind: "image" }));
   return {
     mode: "image",
@@ -323,6 +311,7 @@ export function patchDramaProjectForJob(project, watch, job, adopted = null) {
                 output_path: adopted.path,
                 output_name: adopted.name,
                 source_job_id: job.id,
+                review: "",
                 ...(fingerprint ? { output_fingerprint: fingerprint } : {}),
               } : {}),
             }
@@ -343,6 +332,7 @@ export function patchDramaProjectForJob(project, watch, job, adopted = null) {
               ...(adopted ? {
                 keyframe_url: adopted.url,
                 keyframe_path: adopted.path,
+                review: "",
               } : {}),
             }
           : item
@@ -352,22 +342,34 @@ export function patchDramaProjectForJob(project, watch, job, adopted = null) {
   }
   if (watch.type === "asset") {
     const key = watch.assetKind === "scene" ? "scenes" : "characters";
+    const view = watch.assetKind === "character" ? (watch.assetView || "front") : "";
+    const isFront = !view || view === "front";
     return {
       ...project,
-      [key]: project[key].map((item) => (
-        item.id === watch.targetId
-          ? {
-              ...item,
-              status: status === "ready" ? "ready" : status,
-              generation_job_id: job.id,
-              ...(adopted ? {
-                ref_path: adopted.path,
-                ref_url: adopted.url,
-                source_job_id: job.id,
-              } : {}),
-            }
-          : item
-      )),
+      [key]: project[key].map((item) => {
+        if (item.id !== watch.targetId) return item;
+        const next = {
+          ...item,
+          status: status === "ready" ? "ready" : status,
+          generation_job_id: isFront ? job.id : item.generation_job_id,
+          ...(adopted && isFront ? {
+            ref_path: adopted.path,
+            ref_url: adopted.url,
+            source_job_id: job.id,
+          } : {}),
+        };
+        if (view) {
+          next.ref_views = {
+            ...(item.ref_views || {}),
+            [view]: {
+              path: adopted?.path || item.ref_views?.[view]?.path || "",
+              url: adopted?.url || item.ref_views?.[view]?.url || "",
+              job_id: job.id,
+            },
+          };
+        }
+        return next;
+      }),
       updated_at: new Date().toISOString(),
     };
   }

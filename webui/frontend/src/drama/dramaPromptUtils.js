@@ -62,6 +62,9 @@ function characterLine(character) {
   return [
     character.appearance,
     character.description,
+    character.wardrobe ? `当前造型：${character.wardrobe}` : "",
+    character.lock_fields ? `禁改项（必须保持一致）：${character.lock_fields}` : "",
+    character.flex_fields ? `可变项（允许随剧情变化）：${character.flex_fields}` : "",
     character.voice ? `声音：${character.voice}` : "",
   ].filter(Boolean).join("；");
 }
@@ -84,8 +87,115 @@ export function sceneSafeText(value, limit = 1400) {
   return kept.join("，").slice(0, limit);
 }
 
+// 角色定妆图只保留画风与材质质感，剔除画幅、景别、布光、氛围、剧情用途与背景词，
+// 避免项目统一风格里的镜头/氛围描述污染纯色定妆参考。
+const CHARACTER_STYLE_NOISE_CUE = /(画幅|竖屏|横屏|\d+\s*[:：]\s*\d+|分辨率|像素|宽高比|广角|全景|远景|中景|近景|特写|景别|机位|视角|构图|镜头|景深|柔焦|虚化|对焦|焦段|俯拍|仰拍|运镜|跟拍|推拉|灯光|光线|光照|布光|侧光|逆光|顺光|轮廓光|阴影|投影|曝光|色调|色温|冷暖|暖黄|冷蓝|氛围|时段|清晨|黄昏|夜色|雨夜|午后|晴天|阴天|背景|场景|环境|空间|家具|建筑|风景|街道|道具|地面|窗|桌|神态|表情|眼神|目光|姿态|动作|表演|对白|台词|语气|节奏|距离|停顿|暧昧|慵懒|妩媚|群像|多人|人群|同框|擦肩|对视|对峙|摊牌|文字|水印|字幕|标志|logo)/i;
+
+export function characterSafeText(value, limit = 1000) {
+  const kept = [];
+  for (const raw of String(value || "").split(/[；;。\n]+/)) {
+    for (const piece of raw.split(/[，,]/)) {
+      const clause = piece.trim();
+      if (!clause || SCENE_USAGE_CUE.test(clause) || CHARACTER_STYLE_NOISE_CUE.test(clause)) continue;
+      if (!kept.includes(clause)) kept.push(clause);
+    }
+  }
+  return kept.join("，").slice(0, limit);
+}
+
+// P2 参考图校色基准：角色三视图与场景空镜必须共用同一套中性布光与色温，
+// 否则不同角色/场景参考图之间会互相带偏色，后续分镜与关键帧极易出现光线/色温跳变。
+export const DRAMA_REF_NEUTRAL_LIGHTING =
+  "统一中性校色基准：均匀中性柔光，正面平光为主，5500K 中性白光，柔和低对比、无明显硬阴影；不采用侧光、逆光、顶光、彩色氛围光或冷暖色偏，肤色与服装/材质色彩真实还原，所有角色与场景参考图保持一致的色温与曝光。";
+export const DRAMA_REF_NEUTRAL_LIGHTING_NEGATIVE =
+  "冷暖色偏，偏黄，偏蓝，暖黄光，冷蓝光，彩色氛围光，霓虹光，强侧光，强逆光，硬阴影，高对比光比，过曝，欠曝";
+const REF_NEUTRAL_LIGHT_CUE = /(灯光|光线|光照|布光|侧光|逆光|顺光|顶光|轮廓光|底光|硬光|柔光|光斑|光比|阴影|投影|曝光|色调|色温|冷暖|暖色|暖黄|冷蓝|冷色|金黄|橘红|霓虹|彩色|氛围|时段|清晨|黄昏|傍晚|夜色|雨夜|午后|晴天|阴天|月光|烛光|阳光|日光|昏黄|暗调|高对比)/i;
+
+/** 按分句剔除戏剧光效与时段氛围词，只留身份、造型、空间与陈设信息。 */
+export function stripLightClause(value, limit = 1000) {
+  const kept = [];
+  for (const raw of String(value || "").split(/[；;。\n]+/)) {
+    for (const piece of raw.split(/[，,]/)) {
+      const clause = piece.trim();
+      if (!clause || REF_NEUTRAL_LIGHT_CUE.test(clause)) continue;
+      if (!kept.includes(clause)) kept.push(clause);
+    }
+  }
+  return kept.join("，").slice(0, limit);
+}
+
+export function sceneRefText(value, limit = 1400) {
+  return stripLightClause(sceneSafeText(value), limit);
+}
+
 function sceneLine(scene) {
   return [sceneSafeText(scene.description), sceneSafeText(scene.style)].filter(Boolean).join("；");
+}
+
+const DIALOGUE_LINE_RE = /^\s*(?:台词|对白|旁白)\s*[:：]\s*(.+)$/;
+const CJK_TEXT_RE = /[\u3400-\u9fff]/;
+
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function parseDialogueSegments(content, names) {
+  const text = String(content || "").trim();
+  if (!text) return [];
+  const known = [...new Set((names || []).map((name) => String(name || "").trim()).filter(Boolean))]
+    .sort((a, b) => b.length - a.length);
+  if (known.length) {
+    const pattern = new RegExp(`(^|[。！？!?]\\s*)(${known.map(escapeRegExp).join("|")})\\s*[:：]`, "g");
+    const matches = [...text.matchAll(pattern)];
+    if (matches.length) {
+      return matches.map((match, index) => {
+        const start = match.index + match[0].length;
+        const end = index + 1 < matches.length
+          ? matches[index + 1].index + matches[index + 1][1].length
+          : text.length;
+        return { speaker: match[2], text: text.slice(start, end).trim() };
+      }).filter((item) => item.text);
+    }
+  }
+  const generic = text.match(/^\s*([^：:\n]{1,12}?)\s*[:：]\s*([\s\S]+)$/);
+  if (generic) {
+    return [{ speaker: generic[1].trim(), text: generic[2].trim() }];
+  }
+  return [];
+}
+
+/**
+ * Convert plain ``台词：角色：内容`` lines into the H3 dialogue markup
+ * (``角色（S1）说：<d>[Chinese]内容</d>``). Prompts that already carry <d>
+ * tags are left untouched so manual markup is never doubled.
+ */
+export function normalizeDramaDialogue(prompt, characters = []) {
+  const source = String(prompt || "");
+  if (!source.trim()) return source;
+  const names = (Array.isArray(characters) ? characters : []).map((item) => (
+    typeof item === "string" ? item : item?.name
+  ));
+  const speakerIds = new Map();
+  const speakerId = (speaker) => {
+    const key = speaker || "__speaker__";
+    if (!speakerIds.has(key)) speakerIds.set(key, `S${speakerIds.size + 1}`);
+    return speakerIds.get(key);
+  };
+  return source.split(/\r?\n/).map((line) => {
+    const match = line.match(DIALOGUE_LINE_RE);
+    if (!match || /<d>/i.test(line)) return line;
+    const segments = parseDialogueSegments(match[1], names);
+    if (!segments.length) {
+      const content = match[1].trim();
+      if (!content) return line;
+      const lang = CJK_TEXT_RE.test(content) ? "Chinese" : "English";
+      return `(${speakerId("")}) 说：<d>[${lang}]${content}</d>`;
+    }
+    return segments.map(({ speaker, text }) => {
+      const lang = CJK_TEXT_RE.test(text) ? "Chinese" : "English";
+      return `${speaker} (${speakerId(speaker)}) 说：<d>[${lang}]${text}</d>`;
+    }).join("\n");
+  }).join("\n");
 }
 
 export function composeShotPrompt(project, shot) {
@@ -96,15 +206,20 @@ export function composeShotPrompt(project, shot) {
   const prefix = [
     project.style ? `统一风格：${compact(project.style, 600)}` : "",
     project.state_carry ? `剧情状态承接：${compact(project.state_carry, 400)}` : "",
-    ...characters.map((item) => (
-      `角色「${item.name}」：${compact(characterLine(item) || "保持参考图中的同一人物身份与外观", 520)}`
-    )),
+    ...characters.map((item) => {
+      const wardrobe = String(shot?.wardrobe || "").trim()
+        ? String(shot.wardrobe).trim()
+        : item.wardrobe;
+      return `角色「${item.name}」：${compact(characterLine({ ...item, wardrobe }) || "保持参考图中的同一人物身份与外观", 900)}`;
+    }),
     scene
       ? `场景「${scene.name}」：${compact(sceneLine(scene) || "保持参考图中的同一空间与光线", 520)}`
       : "",
-  ].filter(Boolean).join("\n").slice(0, 1900);
-  const shotBudget = Math.max(700, 3900 - prefix.length - 8);
-  return `${prefix ? `${prefix}\n` : ""}本镜：${compact(shot.prompt, shotBudget)}`.slice(0, 3900);
+  ].filter(Boolean).join("\n").slice(0, 2400);
+  // 预留对白标记（角色 (S1) 说：<d>[Chinese]…</d>）的长度，避免末尾 </d> 被截断。
+  const shotBudget = Math.max(700, 3900 - prefix.length - 120);
+  const shotBody = normalizeDramaDialogue(compact(shot.prompt, shotBudget), project.characters);
+  return `${prefix ? `${prefix}\n` : ""}本镜：${shotBody}`.slice(0, 3900);
 }
 
 export function composeExtensionPrompt(project, extension) {
@@ -117,9 +232,9 @@ export function composeExtensionPrompt(project, extension) {
     project.state_carry ? `剧情状态承接：${compact(project.state_carry, 600)}` : "",
     "从上一段视频的结尾继续，保持人物、服装、场景、光线和动作方向连续，不重新交代已经发生的剧情。",
     ...characters.map((item) => (
-      `角色「${item.name}」：${compact(characterLine(item) || "保持参考图中的同一人物身份与外观", 520)}`
+      `角色「${item.name}」：${compact(characterLine(item) || "保持参考图中的同一人物身份与外观", 900)}`
     )),
     scene ? `场景「${scene.name}」：${compact(sceneLine(scene) || "保持参考图中的同一空间与光线", 520)}` : "",
-    compact(extension.prompt, 2600),
+    normalizeDramaDialogue(compact(extension.prompt, 2600), project.characters),
   ].filter(Boolean).join("\n");
 }

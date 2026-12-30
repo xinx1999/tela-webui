@@ -9,10 +9,13 @@ import {
   batchSetShotSeconds,
   createShot,
   buildSingleShotPayload,
+  buildStoryboardPayload,
+  DRAMA_ANCHOR_INTERVAL,
   dramaJobLabel,
   dramaRerunImpact,
   dramaShotContinuityKey,
   dramaShotFingerprintMap,
+  dramaShotRefPaths,
   dramaStoryboardInputChanged,
   dramaStoryboardBusy,
   dramaReviewStats,
@@ -423,6 +426,58 @@ describe("drama automatic continuity boundaries", () => {
     ]);
     expect(shots.map((shot) => shot.chain)).toEqual([false, true, false]);
   });
+
+  it("换装或造型变化自动断链并标记回锚镜", () => {
+    const base = { scene_id: "scene-a", character_ids: ["c1"] };
+    expect(dramaShotContinuityKey({ ...base, wardrobe: "浅灰风衣" }))
+      .not.toBe(dramaShotContinuityKey({ ...base, wardrobe: "黑色雨衣" }));
+    const shots = recomputeShotChain([
+      { ...base, wardrobe: "浅灰风衣" },
+      { ...base, wardrobe: "浅灰风衣" },
+      { ...base, wardrobe: "黑色雨衣" },
+      { ...base, wardrobe: "黑色雨衣" },
+    ]);
+    expect(shots.map((shot) => shot.chain)).toEqual([false, true, false, true]);
+    expect(shots.map((shot) => shot.anchor)).toEqual([true, false, true, false]);
+  });
+
+  it("连续尾帧链到达上限时强制回锚，不让漂移无限累积", () => {
+    const base = { scene_id: "scene-a", character_ids: ["c1"] };
+    const shots = recomputeShotChain(Array.from({ length: DRAMA_ANCHOR_INTERVAL + 2 }, () => ({ ...base })));
+    expect(shots.map((shot) => shot.chain))
+      .toEqual([false, true, true, true, true, false]);
+    expect(shots[DRAMA_ANCHOR_INTERVAL + 1].anchor).toBe(true);
+  });
+
+  it("锚镜按姿态携带多视角参考，普通链镜只带正面参考", () => {
+    const character = {
+      id: "c1",
+      name: "苏晚",
+      ref_path: "C:/uploads/front.png",
+      ref_views: {
+        front: { path: "C:/uploads/front.png", url: "/api/front.png", job_id: "j1" },
+        three_quarter: { path: "C:/uploads/side.png", url: "/api/side.png", job_id: "j2" },
+        back: { path: "C:/uploads/back.png", url: "/api/back.png", job_id: "j3" },
+      },
+    };
+    const project = makeProject([
+      { id: "s1", prompt: "她回头看", seconds: 5, character_ids: ["c1"], scene_id: "sc1", anchor: true },
+      { id: "s2", prompt: "她继续往前走", seconds: 5, character_ids: ["c1"], scene_id: "sc1", chain: true },
+    ]);
+    project.characters = [character];
+    project.scenes = [{ id: "sc1", name: "走廊", ref_path: "C:/uploads/scene.png" }];
+    expect(dramaShotRefPaths(project, project.shots[0]))
+      .toEqual(["C:/uploads/front.png", "C:/uploads/back.png", "C:/uploads/scene.png"]);
+    expect(dramaShotRefPaths(project, project.shots[1]))
+      .toEqual(["C:/uploads/front.png", "C:/uploads/scene.png"]);
+    const payload = buildStoryboardPayload(project);
+    expect(payload.storyboard[0].ref).toEqual([
+      "C:/uploads/front.png", "C:/uploads/back.png", "C:/uploads/scene.png",
+    ]);
+    expect(payload.storyboard[1].ref).toEqual(["C:/uploads/front.png", "C:/uploads/scene.png"]);
+    expect(dramaShotFingerprintMap(project).get("s1"))
+      .not.toBe(dramaShotFingerprintMap({ ...project, shots: [{ ...project.shots[0], anchor: false }] }).get("s1"));
+  });
 });
 
 describe("drama keyframe anchoring and rerun impact", () => {
@@ -599,5 +654,7 @@ describe("drama batch shot operations", () => {
       { review: "" },
       { review: null },
     ]);
-    expect(stats).toEqual({ total: 5, approved: 2, needsFix: 1, unreviewed: 2 });
+    expect(stats).toEqual({
+      total: 5, approved: 2, needsFix: 1, unreviewed: 2, reruns: 0, reasonCounts: {},
+    });
   });});

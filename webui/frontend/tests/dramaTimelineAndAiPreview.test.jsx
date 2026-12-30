@@ -199,7 +199,7 @@ describe("分镜审片", () => {
     fireEvent.click(buttons[0]);
     expect(onChange).toHaveBeenCalledWith({ review: "approved" });
     fireEvent.click(buttons[1]);
-    expect(onChange).toHaveBeenCalledWith({ review: "needs_fix" });
+    expect(onChange).toHaveBeenCalledWith({ review: "needs_fix", qc_code: "other" });
   });
 
   it("时间线显示审片状态标记", () => {

@@ -7,11 +7,11 @@ import {
   createScene,
   createShot,
   dramaEpisodePlanScript,
-  dramaShotSeconds,
   dramaStoryboardBusy,
   invalidateDramaFilm,
   normalizeDramaDraftEpisodes,
   recomputeShotChain,
+  shotFromAiBlueprint,
   stripAiPreviewShotFields,
 } from "./dramaHelpers.js";
 import { episodeNumber, formatEpisodeNumber, parseDramaTitle } from "./dramaParts.jsx";
@@ -71,15 +71,7 @@ export function useDramaAiAssist({
         toast(t("AI 没有返回可用分镜，请重试。"), "warning", 4200);
         return;
       }
-      const nextShots = rawShots.map((raw, index) => ({
-        ...createShot(index > 0 ? { seconds: raw.seconds } : null),
-        prompt: String(raw.prompt || "").slice(0, 4000),
-        seconds: dramaShotSeconds({ seconds: raw.seconds }),
-        character_ids: Array.isArray(raw.character_ids) ? raw.character_ids : [],
-        scene_id: String(raw.scene_id || ""),
-        character_names: Array.isArray(raw.character_names) ? raw.character_names : [],
-        scene_name: String(raw.scene_name || ""),
-      }));
+      const nextShots = rawShots.map((raw, index) => shotFromAiBlueprint(raw, index));
       const latest = projectRef.current;
       if (!latest || latest.id !== current.id) return;
       if (dramaStoryboardBusy(latest)) {
@@ -246,15 +238,7 @@ export function useDramaAiAssist({
         toast(t("AI 没有返回可用的本集剧本或分镜，请重试。"), "warning", 4200);
         return;
       }
-      const nextShots = rawShots.map((raw, index) => ({
-        ...createShot(index > 0 ? { seconds: raw.seconds } : null),
-        prompt: String(raw.prompt || "").slice(0, 4000),
-        seconds: dramaShotSeconds({ seconds: raw.seconds }),
-        character_ids: Array.isArray(raw.character_ids) ? raw.character_ids : [],
-        scene_id: String(raw.scene_id || ""),
-        character_names: Array.isArray(raw.character_names) ? raw.character_names : [],
-        scene_name: String(raw.scene_name || ""),
-      }));
+      const nextShots = rawShots.map((raw, index) => shotFromAiBlueprint(raw, index));
       const latest = projectRef.current;
       if (!latest || latest.id !== current.id) return;
       if (dramaStoryboardBusy(latest)) {
@@ -414,11 +398,11 @@ export function useDramaAiAssist({
       projectRef.current = firstEpisode;
       setProject(firstEpisode);
       setDirty(false);
-      setActiveTab("shots");
+      setActiveTab("script");
       setView("detail");
       setAiDraftOpen(false);
       toast(
-        t("已创建「{series}」共 {n} 集，第一集分镜可以继续修改。", {
+        t("已创建「{series}」共 {n} 集，第一集剧本与分镜可以继续修改。", {
           series: seriesTitle,
           n: savedProjects.length,
         }),

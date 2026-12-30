@@ -4,9 +4,18 @@ import { resolveQuickPreset } from "../shared/modelPresets.js";
 
 import { dramaModelText, isDramaImageModel, pickDramaImageModel } from "./dramaModelUtils.js";
 
-import { compact, composeShotPrompt, sceneSafeText, videoBasePayload } from "./dramaPromptUtils.js";
+import {
+  DRAMA_REF_NEUTRAL_LIGHTING,
+  DRAMA_REF_NEUTRAL_LIGHTING_NEGATIVE,
+  characterSafeText,
+  compact,
+  composeShotPrompt,
+  sceneRefText,
+  stripLightClause,
+  videoBasePayload,
+} from "./dramaPromptUtils.js";
 
-import { dramaShotSeconds } from "./dramaShotUtils.js";
+import { dramaShotRefPaths, dramaShotSeconds } from "./dramaShotUtils.js";
 
 // Asset, storyboard, single-shot and job payload builders
 
@@ -29,7 +38,26 @@ export function dramaAssetReadiness(project) {
   };
 }
 
-export function buildAssetImagePayload(project, asset, kind, models) {
+/** 角色定妆多视角视图：一次补齐三张，让侧脸、回头与背面镜头有稳定锚点。 */
+export const DRAMA_REF_VIEWS = [
+  {
+    id: "front",
+    label: "正面全身",
+    pose: "单人清晰可见，正面平视视角，自然站立，双臂自然垂于身体两侧、双脚与肩同宽、不交叉不遮挡，面部、发型、年龄、全身服装与鞋履细节明确。",
+  },
+  {
+    id: "three_quarter",
+    label: "45° 侧面全身",
+    pose: "单人清晰可见，身体向右转 45° 的四分之三侧面平视视角，自然站立，双臂自然垂于身体两侧、双脚与肩同宽、不交叉不遮挡，侧脸轮廓、发型层次、服装侧面与鞋履细节明确。",
+  },
+  {
+    id: "back",
+    label: "背面全身",
+    pose: "单人清晰可见，背对镜头的背面平视视角，自然站立，双臂自然垂于身体两侧、双脚与肩同宽、不交叉不遮挡，后脑发型、背部服装结构与鞋履细节明确。",
+  },
+];
+
+export function buildAssetImagePayload(project, asset, kind, models, view = "front") {
   const preset = resolveQuickPreset("image", 6, models, project.precision || "int8");
   const presetBase = preset.base && isDramaImageModel(preset.base) && !/ideogram/i.test(dramaModelText(preset.base))
     ? preset.base
@@ -39,34 +67,52 @@ export function buildAssetImagePayload(project, asset, kind, models) {
   if (!checkpoint) {
     throw new Error("没有找到可用的 H3-Image 主模型，请先在模型路径中配置。");
   }
-  const { width, height } = alignedResolution(project.aspect, project.megapixels);
+  // 角色定妆图固定竖版 3:4，与分镜画幅解耦：全身人物占画面高度更充分，卡片预览也更完整。
+  const aspect = kind === "character" ? "3:4" : project.aspect;
+  const { width, height } = alignedResolution(aspect, project.megapixels);
+  const characterStyle = characterSafeText(project.style, 1000);
+  const viewSpec = DRAMA_REF_VIEWS.find((item) => item.id === view) || DRAMA_REF_VIEWS[0];
   const characterPrompt = [
-    project.style ? `统一风格：${compact(project.style, 1000)}` : "",
-    `电影短剧角色定妆参考图，角色名「${asset.name}」。`,
-    asset.appearance ? `外观：${compact(asset.appearance, 1200)}` : "",
-    asset.description ? `人物设定：${compact(asset.description, 1200)}` : "",
-    asset.style ? `造型风格：${compact(asset.style, 600)}` : "",
-    "单人清晰可见，正面或四分之三视角，自然站姿，面部、发型、年龄和服装细节明确。",
-    "纯色无背景：背景为均匀的纯白或浅灰色，不出现任何场景、家具、建筑、风景、道具、地面投影或其他人物。",
+    characterStyle ? `统一画风与质感：${characterStyle}` : "",
+    `电影短剧角色定妆参考图，角色名「${asset.name}」，视图：${viewSpec.label}。`,
+    asset.appearance ? `外观：${compact(stripLightClause(asset.appearance, 1200), 1200)}` : "",
+    asset.description ? `人物设定：${compact(stripLightClause(asset.description, 1200), 1200)}` : "",
+    asset.style ? `造型风格：${compact(stripLightClause(asset.style, 600), 600)}` : "",
+    asset.wardrobe ? `当前造型：${compact(stripLightClause(asset.wardrobe, 300), 300)}` : "",
+    asset.lock_fields ? `固定禁改项（各视图必须完全一致）：${compact(asset.lock_fields, 800)}` : "",
+    viewSpec.pose,
+    ...(viewSpec.id !== "front"
+      ? ["与正面定妆参考为同一人物，保持相同身高体型、年龄感、发型发色、服装与随身配饰。"]
+      : []),
+    "全身构图：从头顶到脚底完整入镜，包含头部、双手、双腿和双脚鞋子，人物占画面高度的主要部分，身体任何部位都不被裁切或出画。",
+    "纯色无背景：背景为均匀的纯白或浅灰色，不出现任何场景、家具、建筑、风景、场景道具、地面投影或其他人物；保留角色自身服装配饰与标志性随身物件。",
+    DRAMA_REF_NEUTRAL_LIGHTING,
     "不出现文字与水印。",
   ];
   // 场景图必须是空镜：项目统一风格里常带「肤质/神态/暧昧」等人物向词句，场景描述里
   // 也可能写着人物用途或群像构图，直接拼进场景提示词就会把角色画进空场景。
-  const sceneStyle = sceneSafeText(
+  // 同时剥离灯光、时段与天气氛围，让场景空镜与角色三视图共用中性校色基准。
+  const sceneStyle = sceneRefText(
     [project.style, asset.style].filter(Boolean).join("；"),
     1000
   );
   const scenePrompt = [
     sceneStyle ? `统一美术风格：${sceneStyle}` : "",
     `电影场景设定图，空镜，场景「${asset.name}」。`,
-    asset.description ? `空间与陈设：${sceneSafeText(asset.description, 1400)}` : "",
+    asset.description ? `空间与陈设：${sceneRefText(asset.description, 1400)}` : "",
     "纯环境空镜：空无一人，画面只表现建筑空间、家具陈设、材质与道具。",
-    "广角全景，空间布局、光线方向、时间与天气氛围明确，不出现文字与水印。",
+    "广角全景，空间布局、建筑结构、家具陈设与材质明确，不出现文字与水印。",
+    DRAMA_REF_NEUTRAL_LIGHTING,
   ];
-  const characterNegative = "杂乱背景，场景，环境，家具，建筑，风景，道具，其他人物，地面投影，低清晰度，畸形，多余肢体，错误手指，文字，字幕，标志，水印，模糊";
-  const sceneNegative = "人物，人像，人影，人群，群像，肖像，面孔，身体，肢体，手，角色，低清晰度，文字，字幕，标志，水印，模糊";
+  const characterNegative = `杂乱背景，场景，环境，家具，建筑，风景，场景道具，其他人物，地面投影，半身，胸像，头像，近景，特写，裁切，截断，出画，腿部缺失，脚部缺失，不完整身体，肢体遮挡，${DRAMA_REF_NEUTRAL_LIGHTING_NEGATIVE}，低清晰度，畸形，多余肢体，错误手指，文字，字幕，标志，水印，模糊`;
+  const sceneNegative = `人物，人像，人影，人群，群像，肖像，面孔，身体，肢体，手，角色，${DRAMA_REF_NEUTRAL_LIGHTING_NEGATIVE}，低清晰度，文字，字幕，标志，水印，模糊`;
   // 作品库直接显示「剧名 · 角色名/场景名」，与分镜任务的命名方式保持一致。
-  const dramaLabel = `${dramaJobLabel(project).series} · ${String(asset.name || "").trim() || (kind === "scene" ? "场景" : "角色")}`;
+  const baseLabel = `${dramaJobLabel(project).series} · ${String(asset.name || "").trim() || (kind === "scene" ? "场景" : "角色")}`;
+  const dramaLabel = kind === "character" ? `${baseLabel} · ${viewSpec.label}` : baseLabel;
+  const frontRefPath = asset.ref_views?.front?.path || asset.ref_path || "";
+  const refPath = kind === "character" && viewSpec.id !== "front"
+    ? frontRefPath
+    : (asset.ref_path || "");
   return {
     mode: "image",
     origin: "drama",
@@ -88,11 +134,7 @@ export function buildAssetImagePayload(project, asset, kind, models) {
     seed: -1,
     spark: true,
     audio: "none",
-    refs: asset.ref_path ? [{
-      path: asset.ref_path,
-      name: basename(asset.ref_path),
-      kind: "image",
-    }] : [],
+    refs: refPath ? [{ path: refPath, name: basename(refPath), kind: "image" }] : [],
     loras: [],
     quant: String(preset.quant || "").split(/\s+/).filter(Boolean),
     watermark_enabled: false,
@@ -111,11 +153,7 @@ export function buildStoryboardPayload(project) {
     const characters = (shot.character_ids || [])
       .map((id) => project.characters.find((item) => item.id === id))
       .filter(Boolean);
-    const scene = project.scenes.find((item) => item.id === shot.scene_id);
-    const refs = [...characters, scene]
-      .filter((item) => item?.ref_path)
-      .map((item) => item.ref_path)
-      .filter((path, pathIndex, list) => list.indexOf(path) === pathIndex);
+    const refs = dramaShotRefPaths(project, shot);
     const refmods = characters
       .map((item) => String(item.refmod || "").trim())
       .filter(Boolean);

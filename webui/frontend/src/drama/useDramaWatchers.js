@@ -56,8 +56,12 @@ export function useDramaWatchers({
         : await api(`/api/drama/projects/${encodeURIComponent(watch.projectId)}`);
       if (watch.type === "asset") {
         const key = watch.assetKind === "scene" ? "scenes" : "characters";
+        const view = watch.assetKind === "character" ? (watch.assetView || "front") : "";
         const trackedAsset = base[key].find((item) => item.id === watch.targetId);
-        if (!trackedAsset || trackedAsset.generation_job_id !== job.id) {
+        const trackedJobId = view
+          ? (trackedAsset?.ref_views?.[view]?.job_id || (view === "front" ? trackedAsset?.generation_job_id : ""))
+          : trackedAsset?.generation_job_id;
+        if (!trackedAsset || trackedJobId !== job.id) {
           setWatchers((previous) => previous.filter((item) => item.key !== watch.key));
           return;
         }
@@ -201,17 +205,24 @@ export function useDramaWatchers({
             ? projectRef.current
             : await api(`/api/drama/projects/${encodeURIComponent(watch.projectId)}`);
           const key = watch.assetKind === "scene" ? "scenes" : "characters";
+          const view = watch.assetKind === "character" ? (watch.assetView || "front") : "";
           const next = {
             ...base,
-            [key]: base[key].map((item) => (
-              item.id === watch.targetId
-                ? {
-                    ...item,
-                    status: item.ref_path ? "ready" : "failed",
-                    generation_job_id: "",
-                  }
-                : item
-            )),
+            [key]: base[key].map((item) => {
+              if (item.id !== watch.targetId) return item;
+              const refViews = view ? { ...(item.ref_views || {}) } : null;
+              if (refViews) {
+                refViews[view] = { ...(refViews[view] || {}), job_id: "" };
+              }
+              const hasReadyImage = item.ref_path || Object.values(refViews || {})
+                .some((entry) => entry?.path);
+              return {
+                ...item,
+                status: hasReadyImage ? "ready" : "failed",
+                generation_job_id: !view || view === "front" ? "" : item.generation_job_id,
+                ...(refViews ? { ref_views: refViews } : {}),
+              };
+            }),
             updated_at: new Date().toISOString(),
           };
           if (projectRef.current?.id === watch.projectId) {

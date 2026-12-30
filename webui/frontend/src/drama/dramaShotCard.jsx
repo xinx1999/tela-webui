@@ -5,7 +5,7 @@ import { useI18n } from "../i18n/i18n.jsx";
 
 import { Select } from "../ui/Select.jsx";
 
-import { composeShotPrompt, dramaShotSeconds } from "./dramaHelpers.js";
+import { DRAMA_QC_REASONS, composeShotPrompt, dramaShotSeconds, shotRequiresKeyframe } from "./dramaHelpers.js";
 
 import { ThumbImage } from "../ui/ThumbImage.jsx";
 
@@ -14,6 +14,7 @@ import { effectiveShotStatus } from "./dramaUtils.js";
 export function ShotCard({
   index, total, shot, characters, scenes, onChange, onOptimize, onMove, onDelete, onRender, onClearOutput, busy,
   selectable = false, checked = false, onToggleSelect, locked = false,
+  requireKeyframeAll = false, qcGate = true,
 }) {
   const { t } = useI18n();
   const shotStatus = effectiveShotStatus(shot);
@@ -88,6 +89,18 @@ export function ShotCard({
           ) : null}
           <strong>{t("镜头 {n}", { n: index + 1 })}</strong>
           <span className="drama-shot-seconds">{t("{seconds} 秒", { seconds: Number(shot.seconds || 5).toFixed(1) })}</span>
+          {shot.anchor ? <span className="drama-status ok" title={t("断链回锚：以定妆图或关键帧重新起锚")}>{t("回锚")}</span> : null}
+          {shot.wardrobe ? <span className="drama-status" title={t("本镜换装：{wardrobe}", { wardrobe: shot.wardrobe })}>{t("换装")}</span> : null}
+          {(shot.risk_flags || []).length ? (
+            <span className="drama-status busy" title={(shot.risk_flags || []).join("、")}>{t("风险 {n}", { n: (shot.risk_flags || []).length })}</span>
+          ) : null}
+          {qcGate && shotRequiresKeyframe(shot, requireKeyframeAll)
+            && (!shot.keyframe_path || shot.review !== "approved") ? (
+            <span className="drama-status busy" title={t("需先试拍关键帧并点「通过」")}>{t("待核验")}</span>
+          ) : null}
+          {Number(shot.rerun_count) > 0 ? (
+            <span className="drama-status" title={t("累计重抽次数")}>{t("重抽 {n}", { n: shot.rerun_count })}</span>
+          ) : null}
           {shotStatus.text !== "草稿" ? (
             <span className={`drama-status ${shotStatus.tone}`}>{t(shotStatus.text)}</span>
           ) : null}
@@ -124,6 +137,59 @@ export function ShotCard({
         placeholder={t("镜头 {n}：主体动作、景别、机位、光线、环境与同步声音…", { n: index + 1 })}
         onChange={(event) => onChange({ prompt: event.target.value })}
       />
+
+      <details
+        className="drama-shot-blueprint"
+        defaultOpen={Boolean(
+          shot.entry_state || shot.exit_state || shot.transition
+          || shot.wardrobe || (shot.risk_flags || []).length
+        )}
+      >
+        <summary>{t("施工图：承接状态 · 衔接 · 风险标注")}</summary>
+        <div className="drama-shot-blueprint-grid">
+          <input
+            value={shot.entry_state || ""}
+            disabled={locked}
+            aria-label={t("镜头 {n} 进入状态", { n: index + 1 })}
+            placeholder={t("进入状态：人物位置、姿态、服装与道具")}
+            onChange={(event) => onChange({ entry_state: event.target.value })}
+          />
+          <input
+            value={shot.exit_state || ""}
+            disabled={locked}
+            aria-label={t("镜头 {n} 结束状态", { n: index + 1 })}
+            placeholder={t("结束状态：将作为下一镜的进入状态")}
+            onChange={(event) => onChange({ exit_state: event.target.value })}
+          />
+          <input
+            value={shot.transition || ""}
+            disabled={locked}
+            aria-label={t("镜头 {n} 衔接方式", { n: index + 1 })}
+            placeholder={t("衔接方式：尾帧延续/动作接续/声音桥接/硬切")}
+            onChange={(event) => onChange({ transition: event.target.value })}
+          />
+          <input
+            value={shot.wardrobe || ""}
+            disabled={locked}
+            aria-label={t("镜头 {n} 本镜换装", { n: index + 1 })}
+            placeholder={t("本镜换装（改动即断链重起锚）")}
+            onChange={(event) => onChange({ wardrobe: event.target.value })}
+          />
+          <input
+            value={(shot.risk_flags || []).join("、")}
+            disabled={locked}
+            aria-label={t("镜头 {n} 风险标注", { n: index + 1 })}
+            placeholder={t("风险标注：多人同框、手部特写、大幅运动…")}
+            onChange={(event) => onChange({
+              risk_flags: event.target.value
+                .split(/[、,，/]/)
+                .map((item) => item.trim())
+                .filter(Boolean)
+                .slice(0, 8),
+            })}
+          />
+        </div>
+      </details>
 
       {onOptimize ? (
         <div className="drama-shot-ai-row">
@@ -232,11 +298,35 @@ export function ShotCard({
               type="button"
               className={`mini-button${shot.review === "needs_fix" ? " danger-outline" : ""}`}
               disabled={locked}
-              onClick={() => onChange({ review: shot.review === "needs_fix" ? "" : "needs_fix" })}
+              onClick={() => onChange(shot.review === "needs_fix"
+                ? { review: "" }
+                : { review: "needs_fix", qc_code: shot.qc_code || "other" })}
             >
               {t("需修改")}
             </button>
           </div>
+          {shot.review === "needs_fix" ? (
+            <div className="drama-shot-qc">
+              <Select
+                className="drama-shot-qc-select"
+                aria-label={t("镜头 {n} QC 原因码", { n: index + 1 })}
+                value={shot.qc_code || "other"}
+                disabled={locked}
+                onChange={(event) => onChange({ qc_code: event.target.value })}
+              >
+                {DRAMA_QC_REASONS.map((reason) => (
+                  <option key={reason.id} value={reason.id}>{reason.label}</option>
+                ))}
+              </Select>
+              <input
+                aria-label={t("镜头 {n} QC 备注", { n: index + 1 })}
+                value={shot.qc_note || ""}
+                disabled={locked}
+                placeholder={t("QC 备注（可选）")}
+                onChange={(event) => onChange({ qc_note: event.target.value })}
+              />
+            </div>
+          ) : null}
         </div>
       ) : null}
 
