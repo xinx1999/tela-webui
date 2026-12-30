@@ -18,6 +18,7 @@ from webui.base.core import (
     write_json_atomic,
 )
 from webui.engine.render_flags import diagnose_job_error
+from webui.server_parts.jobs.completion import completion_is_verified
 from webui.workspaces.jobs_data import (
     _job_basename,
     _job_is_image,
@@ -45,16 +46,15 @@ class JobStoreMixin:
             if not isinstance(job, dict) or not job.get("id"):
                 continue
             if job.get("status") in {"queued", "running"}:
-                output_path = Path(job.get("output_path") or "")
-                output_ready = output_path.is_file() and output_path.stat().st_size > 0
+                completed = completion_is_verified(job)
                 if (
                     job.get("status") == "running"
                     and _server_module()._pid_alive(job.get("pid"))
-                    and not output_ready
+                    and not completed
                 ):
                     # WebUI 重启时直接中断上次残留的渲染进程，避免孤儿进程继续占显存。
                     _server_module().terminate_tela_pid(job.get("pid"))
-                if output_ready:
+                if completed:
                     job["status"] = "completed"
                     job["progress"] = 100.0
                     job["error"] = ""

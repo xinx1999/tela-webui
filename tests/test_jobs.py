@@ -18,6 +18,11 @@ from webui.server import (
     collect_drama_job_ids,
     extract_video_frame,
 )
+from webui.server_parts.jobs.completion import (
+    completion_is_verified,
+    completion_marker_path,
+    write_completion_marker,
+)
 
 try:
     from webui.support import FFMPEG, MemorySettings, write_fake_tela
@@ -113,10 +118,18 @@ class JobPipelineTests(unittest.TestCase):
         self.assertEqual(current["output_url"], f"/api/jobs/{job['id']}/output")
         output_path = self.output_dir / f"{job['id']}.mp4"
         self.assertEqual(output_path.read_text(encoding="ascii").strip(), "FAKE_RENDER_OK")
+        self.assertTrue(
+            completion_is_verified({"id": job["id"], "output_path": str(output_path)})
+        )
         logs = self.manager.read_logs(job["id"])
         self.assertIn("step 1/2", logs["text"])
         self.assertIn("输出完成", logs["text"])
         self.assertTrue(self.jobs_file.is_file())
+        marker_path = completion_marker_path(output_path)
+        self.assertTrue(marker_path.is_file())
+        self.manager.delete_job(job["id"])
+        self.assertFalse(output_path.exists())
+        self.assertFalse(marker_path.exists())
 
     def test_retry_downscales_after_host_ram_failure(self) -> None:
         job = self.manager.create_job(
@@ -916,17 +929,17 @@ class StartupOrphanRenderTests(unittest.TestCase):
             finally:
                 manager.shutdown()
 
-    def test_startup_keeps_completed_output_without_terminating(self) -> None:
+    def test_startup_keeps_verified_completion_without_terminating(self) -> None:
         output = self.root / "out.mp4"
         output.write_bytes(b"done")
-        self._write_jobs(
-            {
-                "id": "finished-1",
-                "status": "running",
-                "pid": 6488,
-                "output_path": str(output),
-            }
-        )
+        job = {
+            "id": "finished-1",
+            "status": "running",
+            "pid": 6488,
+            "output_path": str(output),
+        }
+        write_completion_marker(job)
+        self._write_jobs(job)
         with patch("webui.server._pid_alive", return_value=True), patch(
             "webui.server.terminate_tela_pid"
         ) as terminate:
@@ -936,6 +949,57 @@ class StartupOrphanRenderTests(unittest.TestCase):
                 self.assertEqual(manager.get_job("finished-1")["status"], "completed")
             finally:
                 manager.shutdown()
+
+    def test_startup_rejects_nonempty_output_without_completion_marker(self) -> None:
+        output = self.root / "out.mp4"
+        output.write_bytes(b"partial video bytes")
+        self._write_jobs(
+            {
+                "id": "partial-1",
+                "status": "running",
+                "pid": 6488,
+                "output_path": str(output),
+            }
+        )
+        with patch("webui.server._pid_alive", return_value=True), patch(
+            "webui.server.terminate_tela_pid", return_value=True
+        ) as terminate:
+            manager = JobManager(self.settings, jobs_file=self.jobs_file)
+            try:
+                terminate.assert_called_once_with(6488)
+                job = manager.get_job("partial-1")
+                self.assertEqual(job["status"], "interrupted")
+                self.assertIn("尚未完成", job["error"])
+            finally:
+                manager.shutdown()
+
+    def test_completion_marker_is_invalidated_when_output_changes(self) -> None:
+        output = self.root / "out.mp4"
+        output.write_bytes(b"complete")
+        job = {"id": "changed-1", "output_path": str(output)}
+        write_completion_marker(job)
+        self.assertTrue(completion_is_verified(job))
+        output.write_bytes(b"truncated")
+        self.assertFalse(completion_is_verified(job))
+
+    def test_reconcile_promotes_interrupted_job_only_with_valid_marker(self) -> None:
+        output = self.root / "finished-after-restart.mp4"
+        output.write_bytes(b"verified output")
+        job = {
+            "id": "interrupted-finished-1",
+            "title": "Finished after restart",
+            "status": "interrupted",
+            "output_path": str(output),
+            "log_path": str(self.root / "interrupted-finished-1.log"),
+        }
+        write_completion_marker(job)
+        self._write_jobs(job)
+        manager = JobManager(self.settings, jobs_file=self.jobs_file)
+        try:
+            current = manager.get_job(job["id"])
+            self.assertEqual(current["status"], "completed")
+        finally:
+            manager.shutdown()
 
     def test_orphan_queued_job_is_interrupted(self) -> None:
         self._write_jobs(

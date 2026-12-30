@@ -3,31 +3,21 @@ from __future__ import annotations
 
 import json
 import os
-import re
 from pathlib import Path
 from typing import Any
 
 from webui.base.core import (
-    ALLOWED_EXTENSIONS,
-    CHARACTER_SWAP_RECOMMENDED_MEGAPIXELS,
     H3_FPS,
-    H3_IMAGE_DEFAULT_STEPS,
-    H3_MAX_SINGLE_PASS_FRAMES,
     H3_REF2VA_SWAP_GUIDE_SIZE,
     H3_REF2VA_SWAP_IMAGE_SIZE,
-    H3_REF2VA_SWAP_LORA,
-    IDEOGRAM_DEFAULT_SAMPLER,
-    IDEOGRAM_DEFAULT_STEPS,
     JOB_ORIGIN_STUDIO,
     RENDER_FLAG_SPECS,
     RENDER_REPEATED_FLAG_SPECS,
     RENDER_TAIL_FLAG_SPECS,
-    SAMPLERS,
     UPSCALE_IMAGE_EXTENSIONS,
     UPSCALE_VIDEO_EXTENSIONS,
     ApiError,
     _upscaler_family,
-    is_ideogram_checkpoint,
     origin_output_dir,
     settings_output_root,
 )
@@ -37,88 +27,34 @@ from webui.engine import memory_guard, vram_guard
 from webui.engine.render_features import (  # noqa: F401
     DUAL_PASS_LATENT_SUFFIX,
     _color_match_source,
-    _is_prequantized_checkpoint,
-    _maybe_augment_prompt,
     _parse_lora_mode,
     _precheck_conflict,
-    _resolve_dual_pass,
-    _resolve_dual_pass_loras,
-    _resolve_render_loras,
-    _resolve_repro_flags,
     expand_batch_seeds,
 )
 from webui.engine.render_flags import (
-    _align_h3_dit_quant,
-    _align_h3_text_quant,
     _append_supported_flag,
     _apply_flag_specs,
     _audit_extra_args,
-    _find_codecopsd_lora,
-    _is_character_swap_checkpoint,
-    _is_h3_ref2va_swap_checkpoint,
-    _normalize_choice,
-    _normalize_refmod_specs,
-    _normalize_storyboard,
     _normalize_upscaler_spec,
-    _parse_audio_file,
-    _parse_color_match,
-    _parse_crf,
-    _parse_cuda_graph,
-    _parse_denoise,
-    _parse_extend_clip,
-    _parse_extra_args,
-    _parse_gpu_limit,
-    _parse_guidance,
-    _parse_keyframe_until,
-    _parse_knots,
-    _parse_metadata,
-    _parse_nonnegative_int,
-    _parse_onoff,
-    _parse_pins,
-    _parse_pix_fmt,
-    _parse_preview_mode,
-    _parse_qkv_chunk,
-    _parse_quant,
-    _parse_ref_cache,
-    _parse_ref_mask,
-    _parse_ref_tokens,
-    _parse_repeatable,
-    _parse_required_path,
-    _parse_shift,
-    _parse_slg,
-    _parse_spark_min_rows,
-    _parse_spark_tau,
-    _parse_spark_topk,
-    _parse_spark_warmup,
-    _parse_spectral,
-    _parse_step_cache,
-    _parse_vae_path,
-    _parse_video_codec,
-    _parse_video_preset,
     _parse_watermark_options,
-    _parse_window_blend,
-    _parse_window_number,
-    _parse_window_rope,
-    _payload_bool,
     _resolve_file_payload,
     _split_model_spec,
     _structured_upscaler_modifiers,
-    _validate_latent_upscaler,
     _write_storyboard_file,
-    align_frames_up,
-    build_controlnet_spec,
     build_extend_spec,
-    build_latent_upscaler_spec,
-    build_mask_spec,
     command_display,
-    compute_window_for_beats,
-    count_h3_windows,
-    count_prompt_window_beats,
-    engine_preset_family,
     estimate_render_metrics,
-    parse_presets,
-    recommend_long_video_beats,
-    strip_prompt_placeholder_labels,
+)
+from webui.engine.render_plan import (
+    CHUNK_DEFAULT_SECONDS,
+    CHUNK_DEFAULT_THRESHOLD,
+    _parse_chunk_options,
+    build_normalized_payload,
+    plan_render_foundation,
+    plan_render_media,
+    plan_render_options,
+    plan_render_pipeline,
+    render_prompt_warnings,
 )
 from webui.engine.tela_caps import supports_flag
 from webui.models.model_files import checkpoint_mode_check
@@ -145,76 +81,6 @@ def _upscale_output_extension(source: Path) -> str:
         return ".png"
     # Tela's standalone video upscaler writes MP4 and preserves FPS/audio.
     return ".mp4"
-
-CHUNK_DEFAULT_SECONDS = 30.0
-CHUNK_DEFAULT_THRESHOLD = 45.0
-
-
-def _parse_chunk_number(value: Any, default: float, label: str, minimum: float, maximum: float) -> float:
-    if value in (None, ""):
-        return default
-    try:
-        number = float(value)
-    except (TypeError, ValueError) as error:
-        raise ApiError(f"{label}格式无效。") from error
-    if number < minimum or number > maximum:
-        raise ApiError(f"{label}应在 {minimum:g} 到 {maximum:g} 之间。")
-    return number
-
-
-def _parse_chunk_options(payload: dict[str, Any]) -> dict[str, Any]:
-    """Parse RelayVSR long-video auto-chunking options (default on, 30s / >45s)."""
-    nested = payload.get("chunking") if isinstance(payload.get("chunking"), dict) else {}
-    enabled_raw = payload.get("chunk_enabled")
-    if enabled_raw in (None, ""):
-        enabled_raw = nested.get("enabled")
-    enabled = True if enabled_raw in (None, "") else _payload_bool(enabled_raw, default=True)
-    seconds_raw = payload.get("chunk_seconds")
-    if seconds_raw in (None, ""):
-        seconds_raw = nested.get("seconds")
-    threshold_raw = payload.get("chunk_threshold")
-    if threshold_raw in (None, ""):
-        threshold_raw = nested.get("threshold")
-    return {
-        "enabled": enabled,
-        "seconds": _parse_chunk_number(
-            seconds_raw, CHUNK_DEFAULT_SECONDS, "分块时长", 5.0, 600.0
-        ),
-        "threshold": _parse_chunk_number(
-            threshold_raw, CHUNK_DEFAULT_THRESHOLD, "分块阈值", 10.0, 3600.0
-        ),
-    }
-
-
-def _parse_chained_upscale(raw: Any, settings: dict[str, Any]) -> dict[str, Any] | None:
-    """Normalize the optional stage-2 upscale config attached to a render job."""
-    if not isinstance(raw, dict) or not _payload_bool(raw.get("enabled"), default=False):
-        return None
-    upscaler_raw = str(raw.get("upscaler") or "").strip()
-    if not upscaler_raw:
-        raise ApiError("已开启两阶段超分，但还没有选择第二阶段超分模型。")
-    models_dir = Path(settings["models_dir"])
-    upscaler = _normalize_upscaler_spec(
-        upscaler_raw,
-        models_dir,
-        extra_modifiers=_structured_upscaler_modifiers(
-            raw,
-            _upscaler_family(upscaler_raw),
-        ),
-    )
-    scale = str(raw.get("scale") or "2").strip() or "2"
-    if scale not in {"1", "2", "4"} and not scale.isdigit():
-        raise ApiError("第二阶段超分倍数应为 1 到 8 的整数。")
-    chunking = _parse_chunk_options(raw)
-    return {
-        "enabled": True,
-        "upscaler": upscaler,
-        "upscaler_base": _split_model_spec(upscaler)[0],
-        "upscaler_modifiers": _split_model_spec(upscaler)[1],
-        "scale": scale,
-        "chunking": chunking,
-    }
-
 
 def _chained_upscale_payload(config: dict[str, Any], source: Path) -> dict[str, Any]:
     """Build an upscale payload from a normalized chained-upscale config."""
@@ -769,481 +635,6 @@ def compile_upscale_plan(
         "preview": preview,
     }
 
-def _preset_has_fold_lora(preset: str, settings: dict[str, Any]) -> bool:
-    """Whether a preset pins a :fold LoRA (incompatible with pre-quantized INT4/NVFP4)."""
-    if not preset:
-        return False
-    for item in parse_presets(settings):
-        if item.get("name") != preset:
-            continue
-        raw = str(item.get("values", {}).get("lora") or "").strip()
-        if raw.lower() in {"", "none", "off"}:
-            return False
-        # preset 里的 lora 形如 file.safetensors:1.0:fold；第三段是 modifier。
-        parts = raw.split(":")
-        modifier = parts[-1].strip().lower() if len(parts) >= 3 else ""
-        # 无显式 modifier 时 tela 默认 fold；显式 :fold 也是 fold。
-        return modifier in {"", "fold"}
-    return False
-
-
-def _resolve_render_checkpoint(
-    payload: dict[str, Any],
-    settings: dict[str, Any],
-    mode: str,
-    workflow: str,
-) -> tuple[str, str, bool, bool]:
-    """Validate checkpoint/preset and derive Ideogram / swap flags."""
-    video_swap = workflow == "character"
-    checkpoint = str(payload.get("checkpoint") or "").strip()
-    preset = str(payload.get("preset") or "").strip()
-    preset_names = {item["name"] for item in parse_presets(settings)}
-    if preset and preset not in preset_names:
-        raise ApiError("未知预设。")
-    h3_ref2va_swap = False
-    if checkpoint:
-        checkpoint_path = Path(checkpoint)
-        if not checkpoint_path.is_file():
-            raise ApiError(f"找不到模型文件：{checkpoint}")
-        checkpoint = str(checkpoint_path.resolve())
-        if video_swap:
-            h3_ref2va_swap = _is_h3_ref2va_swap_checkpoint(checkpoint)
-            if not _is_character_swap_checkpoint(checkpoint):
-                raise ApiError(
-                    "视频换人需要使用 H3 Ref2VA（推荐 Singularity）主模型，"
-                    "当前主模型无法完成换人。"
-                )
-    elif video_swap:
-        raise ApiError(
-            "视频换人缺少主模型。请选择 H3 Ref2VA（推荐 Singularity）checkpoint。"
-        )
-
-    is_ideogram = is_ideogram_checkpoint(checkpoint)
-    if is_ideogram and mode != "image":
-        raise ApiError("Ideogram 4.6 仅支持「图片创作」模式。")
-
-    # tela 明确禁止在自包含 INT4/NVFP4 checkpoint 上挂 :fold LoRA（会抛错）。
-    # preset 内置的 LoRA 无法被 WebUI 改写成 :branch，所以预量化主模型 + 含 fold 的 preset
-    # 必须拦截；提示改走该精度下的官方 8 步 / 6 步配方（用 :branch）。
-    if (
-        checkpoint
-        and _is_prequantized_checkpoint(checkpoint)
-        and _preset_has_fold_lora(preset, settings)
-    ):
-        raise ApiError(
-            "当前是预量化 INT4/NVFP4 主模型，而所选预设内置 :fold LoRA，Tela 会拒绝执行。"
-            "请改用该精度下的 8 步 / 6 步配方（LoRA 自动使用 :branch），或切换到 INT8 主模型后再用此预设。"
-        )
-    return checkpoint, preset, is_ideogram, h3_ref2va_swap
-
-
-def _resolve_render_references(
-    payload: dict[str, Any],
-    mode: str,
-    video_swap: bool,
-    is_ideogram: bool,
-) -> tuple[list[dict[str, Any]], str, list[Any]]:
-    """Validate reference media / RefMods and derive the Ideogram snapback default."""
-    references: list[dict[str, Any]] = []
-    if mode in {"ref2va", "image"}:
-        raw_references = payload.get("refs") or []
-        if not isinstance(raw_references, list):
-            raise ApiError("参考素材格式无效。")
-        for raw in raw_references[:16]:
-            if not isinstance(raw, dict):
-                continue
-            path = Path(str(raw.get("path") or ""))
-            if not path.is_file():
-                raise ApiError(f"参考素材不存在：{path}")
-            kind = str(raw.get("kind") or ALLOWED_EXTENSIONS.get(path.suffix.lower(), ""))
-            if kind not in {"image", "video", "audio"}:
-                raise ApiError(f"不支持参考素材类型：{path.suffix}")
-            if mode == "image" and kind != "image":
-                raise ApiError("H3-Image 模式仅接受图片参考素材。")
-            references.append(
-                {
-                    "path": str(path.resolve()),
-                    "name": str(raw.get("name") or path.name),
-                    "kind": kind,
-                    "url": str(raw.get("url") or ""),
-                }
-            )
-    snapback = _parse_onoff(payload.get("snapback"))
-    if is_ideogram and not snapback:
-        # Official Ideogram 4.6 default: pixel-exact background lock for single-ref
-        # local edits, disabled for multi-ref fusion / global restyles.
-        snapback = "off" if len(references) > 1 else "on"
-    refmods = _normalize_refmod_specs(payload.get("refmods"), "RefMod")
-    if mode == "ref2va" and not references and not refmods:
-        raise ApiError(
-            "Ref2VA 模式至少需要一张参考图、一个视频、一段音频，"
-            "或一个已烘焙的 RefMod。"
-        )
-    if video_swap:
-        video_refs = [item for item in references if item.get("kind") == "video"]
-        if not video_refs:
-            raise ApiError("视频换人需要上传一段带表演的参考视频。")
-        if len(video_refs) > 1:
-            raise ApiError("视频换人一次只能使用一段表演参考视频。")
-        if not any(item.get("kind") == "image" for item in references) and not refmods:
-            raise ApiError("视频换人需要人物参考图或角色 RefMod。")
-    return references, snapback, refmods
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-def _plan_long_video_windows(
-    *,
-    mode: str,
-    storyboard: list[dict[str, Any]],
-    frames: int,
-    prompt: str,
-    cfg: float,
-    window_frames: str,
-    window_overlap: str,
-    window_rope: str,
-    window_blend: str,
-    sampler: str,
-) -> tuple[str, str, str, str, list[str]]:
-    """Validate / auto-plan long-video windowing; returns updated fields + warnings."""
-    warnings: list[str] = []
-    if mode == "image" or storyboard:
-        return window_frames, window_overlap, window_rope, window_blend, warnings
-
-    beat_count = count_prompt_window_beats(prompt)
-    if frames <= H3_MAX_SINGLE_PASS_FRAMES:
-        # Short clips are usually single-pass, but Tela still auto-windows when
-        # single-pass activations exceed the effective --vram-budget.  Tela maps
-        # `||` beats to context windows and drops trailing beats when there are
-        # more beats than windows, so guard that explicitly here.
-        if beat_count >= 2:
-            suggested_frames, suggested_overlap = compute_window_for_beats(
-                frames, beat_count
-            )
-            frames_auto = window_frames in {"", "0"}
-            overlap_auto = window_overlap in {"", "0"}
-            if frames_auto != overlap_auto:
-                raise ApiError(
-                    "分窗需要将“窗口帧数”和“窗口重叠”同时留空，或同时填写手动值。"
-                )
-            if frames_auto:
-                warnings.append(
-                    f"提示词含 {beat_count} 段 ||，但窗口帧数留空：Tela 会按显存预算自动决定窗口数，"
-                    "若自动窗口数少于段数，末尾几段提示词/台词会被直接丢弃。"
-                    f"想逐段一一对应请把窗口帧数设为 {suggested_frames}、重叠设为 {suggested_overlap}；"
-                    "若想单窗口整段生成，请去掉提示词中的 ||，并把显存预算设为 7gb/8gb。"
-                )
-            else:
-                window_frames_value = int(window_frames)
-                window_overlap_value = int(window_overlap)
-                if window_overlap_value >= window_frames_value:
-                    raise ApiError("窗口重叠必须小于窗口帧数。")
-                actual_windows = count_h3_windows(
-                    frames, window_frames_value, window_overlap_value
-                )
-                if actual_windows != beat_count:
-                    detail = (
-                        f"Tela 会直接丢弃后 {beat_count - actual_windows} 段提示词/台词。"
-                        if actual_windows < beat_count
-                        else "超出的窗口会重复使用最后一段提示词。"
-                    )
-                    raise ApiError(
-                        f"提示词有 {beat_count} 段 ||，但当前手动分窗会生成 {actual_windows} 个窗口："
-                        f"{detail}建议窗口帧数设为 {suggested_frames}、重叠设为 {suggested_overlap}，"
-                        "或去掉提示词中的 || 按整段提示词渲染。"
-                    )
-        return window_frames, window_overlap, window_rope, window_blend, warnings
-
-    recommended_beats = recommend_long_video_beats(frames)
-    if beat_count < 2:
-        raise ApiError(
-            f"视频时长 {frames / H3_FPS:.1f} 秒，超过 Tela 约 22 秒的单次稳定上限。"
-            "请在正向提示词中用 || 拆成多个连续镜头段，"
-            f"当前时长建议至少 {recommended_beats} 段。"
-        )
-    if cfg > 1:
-        raise ApiError("长视频分窗模式不支持 CFG > 1.0，请将 CFG 调整为 1.0。")
-
-    frames_auto = window_frames in {"", "0"}
-    overlap_auto = window_overlap in {"", "0"}
-    if frames_auto != overlap_auto:
-        raise ApiError(
-            "长视频自动分窗需要将“窗口帧数”和“窗口重叠”同时留空，"
-            "或同时填写手动值。"
-        )
-    if frames_auto:
-        computed_frames, computed_overlap = compute_window_for_beats(
-            frames, beat_count
-        )
-        window_frames = str(computed_frames)
-        window_overlap = str(computed_overlap)
-        window_rope = window_rope or "local"
-        warnings.append(
-            f"已按提示词的 {beat_count} 段 || 自动设置长视频分窗："
-            f"{computed_frames} 帧/窗，重叠 {computed_overlap} 帧。"
-        )
-
-    window_frames_value = int(window_frames)
-    window_overlap_value = int(window_overlap)
-    if window_overlap_value >= window_frames_value:
-        raise ApiError("窗口重叠必须小于窗口帧数。")
-    if window_frames_value > H3_MAX_SINGLE_PASS_FRAMES:
-        raise ApiError(
-            f"当前 {beat_count} 段 || 会让单个窗口达到 "
-            f"{window_frames_value / H3_FPS:.1f} 秒，超过约 22 秒上限；"
-            f"建议至少拆为 {recommended_beats} 段。"
-        )
-    actual_windows = count_h3_windows(
-        frames,
-        window_frames_value,
-        window_overlap_value,
-    )
-    if actual_windows != beat_count:
-        raise ApiError(
-            f"提示词有 {beat_count} 段 ||，但当前分窗会生成 "
-            f"{actual_windows} 个窗口；请调整提示词分段或窗口参数。"
-        )
-    if beat_count < recommended_beats:
-        warnings.append(
-            f"当前 {beat_count} 段 || 偏少，建议扩展到约 "
-            f"{recommended_beats} 段（每段 8–10 秒），以减少单窗负担。"
-        )
-    if (window_frames_value - 5) % 17 or (window_overlap_value - 5) % 17:
-        warnings.append(
-            "手动窗口参数未落在 17k+5 相位网格上，Tela 可能自动校正；"
-            "建议窗口帧数使用 73/90/107…，重叠使用 22/39/56…。"
-        )
-    if sampler in {
-        "res_multistep",
-        "dpmpp_2m",
-        "dpmpp_2m_sde",
-        "er_sde",
-        "dpmpp_3m_sde",
-    }:
-        if not window_blend or window_blend == "auto":
-            window_blend = "pin"
-            warnings.append(
-                "多步采样器在分窗模式下已自动使用 pin 接缝策略。"
-            )
-        elif not window_blend.startswith("pin"):
-            raise ApiError(
-                "多步采样器在长视频分窗模式下需要使用 pin 接缝策略。"
-            )
-    return window_frames, window_overlap, window_rope, window_blend, warnings
-
-
-def _render_prompt_warnings(
-    *,
-    mode: str,
-    prompt: str,
-    refmods: list[Any],
-    references: list[dict[str, Any]],
-    video_swap: bool,
-    audio: str,
-    placeholder_removed: int,
-) -> list[str]:
-    """Warnings about prompt structure, dialogue tags and reference usage."""
-    warnings: list[str] = []
-    if placeholder_removed:
-        warnings.append(
-            f"已自动移除提示词中的 {placeholder_removed} 处【…】占位标签，"
-            "避免模板说明被画进成片。"
-        )
-    prompt_lower = prompt.lower()
-    if mode == "ref2va" and (refmods or references):
-        if len(prompt) < 80:
-            warnings.append(
-                "人物替换提示词偏短。Ref2VA 在 CFG=1.0 下容易直接复刻参考画面，"
-                "建议使用六段式模板补全主体、动作、镜头、环境与声音。"
-            )
-        if not re.search(r"<(?:picture|subject|video|audio)\s*1>", prompt, re.IGNORECASE):
-            warnings.append(
-                "提示词没有引用 <Picture 1>、<Subject 1> 或 <Video 1>，"
-                "纯 RefMod 也应至少用 <Subject 1> 明确角色身份。"
-            )
-        if video_swap and not re.search(r"<Subject\s*1>", prompt, re.IGNORECASE):
-            warnings.append(
-                "视频换人提示词没有定义 <Subject 1>；只写「所选角色 RefMod」时，"
-                "模型可能直接复刻原表演者。请重新套用「视频换人」提示词模板。"
-            )
-        has_image_reference = any(item.get("kind") == "image" for item in references)
-        if (
-            refmods
-            and not has_image_reference
-            and not video_swap
-            and re.search(r"<Picture\s*1>", prompt, re.IGNORECASE)
-        ):
-            warnings.append(
-                "当前只提供了 RefMod 和参考视频，没有人物图；"
-                "提示词请删除 <Picture 1>，改用所选角色 RefMod 或 <Subject 1>。"
-            )
-        if not re.search(
-            r"retention|preserv|identity|same person|consistent|一致|保持|同一人物",
-            prompt_lower,
-        ):
-            warnings.append(
-                "提示词没有描述身份保持范围。建议写明 fully_preserved、"
-                "attribute_transfer 与允许变化的服装/表情/背景。"
-            )
-
-    speech_requested = bool(
-        re.search(
-            r"\b(?:say|says|said|speak|speaks|speaking|talk|talks|talking|"
-            r"whisper|whispers|whispering|shout|shouts|shouting|sing|sings|"
-            r"singing|dialogue|line)\b|对白|台词|说话|说道|耳语|低语|喊|唱",
-            prompt,
-            re.IGNORECASE,
-        )
-    )
-    has_dialogue_tag = bool(
-        re.search(r"<d>\s*\[[^\]]+\].*?</d>", prompt, re.IGNORECASE | re.DOTALL)
-    )
-    has_speaker_id = bool(re.search(r"\(S\d+\)", prompt, re.IGNORECASE))
-    if speech_requested and audio != "forced" and not has_dialogue_tag:
-        warnings.append(
-            "提示词提到说话、耳语或演唱，但没有 <d>[Language] 原文</d>。"
-            "这容易出现乱码音频或口型错误；请写出逐字台词并标注语言。"
-        )
-    if has_dialogue_tag and not has_speaker_id:
-        warnings.append(
-            "提示词包含 <d> 对白，但没有稳定的 (S1)/(S2) 说话人标记。"
-            "请给每个说话角色绑定固定 ID。"
-        )
-    if audio == "forced" and (has_dialogue_tag or has_speaker_id):
-        warnings.append(
-            "当前音频模式为“沿用参考音频”（--audio forced）。"
-            "该模式不要再写 (S1) 或 <d> 标签，应描述角色对 <Audio 1> 的对白口型同步。"
-        )
-
-    if mode == "ref2va" and any(item.get("kind") == "video" for item in references) and audio == "generate":
-        warnings.append(
-            "当前包含参考视频且音频模式为“自动生成”。如需沿用参考视频的声音，"
-            "请把音频模式改为“沿用参考音频”（--audio forced）。"
-        )
-    return warnings
-
-
-def _build_structural_warnings(
-    *,
-    checkpoint: str,
-    dit_quant_aligned: str,
-    text_quant_aligned: str,
-    ideogram_sampler_forced: str,
-    ideogram_encoder_ignored: str,
-    ideogram_quant_removed: list[str],
-    is_ideogram: bool,
-    references: list[dict[str, Any]],
-    snapback: str,
-    auto_codec_lora: str,
-    ref_tokens: str,
-    preset: str,
-    loras: list[dict[str, Any]],
-    preview_mode: str,
-    video_swap: bool,
-    h3_ref2va_swap: bool,
-    auto_swap_lora: str,
-    width: int,
-    height: int,
-    storyboard: list[dict[str, Any]],
-    window_frames: str,
-    window_overlap: str,
-    window_rope: str,
-    window_blend: str,
-) -> tuple[list[str], str, str, str, str]:
-    """Warnings about automatic corrections; storyboard clears manual window fields."""
-    structural_warnings: list[str] = []
-    if dit_quant_aligned:
-        structural_warnings.append(
-            f"主模型 {Path(checkpoint).name} 的 dit 量化已自动纠正为 "
-            f"dit={dit_quant_aligned}（匹配当前主模型精度）。"
-        )
-    if text_quant_aligned:
-        structural_warnings.append(
-            "H3 主模型使用 INT8 文本编码器，已将 text=w4a8/int4/w4a4/nvfp4 "
-            "自动纠正为 text=int8。"
-        )
-    if ideogram_sampler_forced:
-        structural_warnings.append(
-            f"Ideogram 4.6 仅支持 euler 采样器，已将 {ideogram_sampler_forced} 自动改为 euler。"
-        )
-    if ideogram_encoder_ignored:
-        structural_warnings.append(
-            f"Ideogram 4.6 使用 Qwen3-VL-8B 文本编码器，已忽略 {ideogram_encoder_ignored}，"
-            "由引擎自动匹配 8B 编码器。"
-        )
-    if ideogram_quant_removed:
-        structural_warnings.append(
-            "Ideogram 4.6 的 dit 量化仅支持 int8 或 bf16，已移除不兼容参数："
-            + "、".join(ideogram_quant_removed)
-            + "。"
-        )
-    if is_ideogram and len(references) > 1:
-        structural_warnings.append(
-            "多参考 Ideogram 编辑已自动关闭 Snapback（--snapback off），"
-            "避免把首图背景贴回融合画面。"
-        )
-    elif is_ideogram and snapback == "on" and references:
-        structural_warnings.append(
-            "单图局部编辑已省略 --size，自动匹配参考图尺寸以启用像素级背景保持（--snapback on）。"
-        )
-    if auto_codec_lora:
-        structural_warnings.append(
-            f"参考编码为 codec，已自动挂载 {auto_codec_lora}（强度 1.0，修饰符 ref）。"
-        )
-    elif ref_tokens.startswith("codec") and not preset and not any(
-        "codecopsd" in Path(item["path"]).name.lower() for item in loras
-    ):
-        structural_warnings.append(
-            "参考编码为 codec，但未找到 CodecOPSD LoRA；请安装 codecopsd_*.safetensors 到 loras 目录。"
-        )
-    if preview_mode == "off":
-        structural_warnings.append(
-            "已关闭采样预览（--preview off）：实时画面与 HUD 进度将不可用。"
-        )
-    if video_swap:
-        if h3_ref2va_swap:
-            if auto_swap_lora:
-                structural_warnings.append(
-                    f"H3 Ref2VA 换人已自动挂载 {auto_swap_lora}（6 步加速）。"
-                )
-            elif not loras and preset != "anyflow2-ref2va":
-                structural_warnings.append(
-                    "H3 Ref2VA 换人没有 Pika 6 步 LoRA；建议安装 "
-                    f"{H3_REF2VA_SWAP_LORA} 并使用 6 步 Pika 参数。"
-                )
-        megapixels = width * height / 1_000_000
-        if megapixels > CHARACTER_SWAP_RECOMMENDED_MEGAPIXELS * 1.3:
-            structural_warnings.append(
-                f"当前换人输出约 {megapixels:.2f} MP，高于推荐的 "
-                f"{CHARACTER_SWAP_RECOMMENDED_MEGAPIXELS:.2f} MP；"
-                "首测建议降低到 0.57 MP 附近。"
-            )
-    if storyboard:
-        if window_frames not in {"", "0"} or window_overlap not in {"", "0"}:
-            structural_warnings.append(
-                "故事板由 Tela 按分镜逐段渲染，已忽略手动窗口帧数/重叠设置。"
-            )
-        window_frames = ""
-        window_overlap = ""
-        window_rope = ""
-        window_blend = ""
-    return structural_warnings, window_frames, window_overlap, window_rope, window_blend
-
-
 def _assemble_render_command(
     tela: Path,
     normalized: dict[str, Any],
@@ -1509,624 +900,30 @@ def build_render_command(
     *,
     write_storyboard: bool = True,
 ) -> tuple[list[str], dict[str, Any]]:
-    tela = Path(settings["tela_path"])
-    if not tela.is_file():
-        raise ApiError("找不到 Tela 可执行文件，请先在“模型路径”中配置。", 409)
-
-    mode = str(payload.get("mode") or "").lower()
-    if mode not in {"ref2va", "fl2va", "t2va", "image"}:
-        raise ApiError("未知生成模式。")
-    workflow = str(payload.get("workflow") or "").strip().lower()
-    video_swap = workflow == "character"
-
-    storyboard = _normalize_storyboard(payload.get("storyboard") or payload.get("shots"))
-    if storyboard and mode == "image":
-        raise ApiError("H3-Image 模式不支持故事板分镜。")
-    if storyboard and video_swap:
-        raise ApiError("视频换人暂不支持故事板分镜，请改用单段参考视频。")
-
-    placeholder_removed = 0
-    for shot in storyboard:
-        shot["prompt"], removed = strip_prompt_placeholder_labels(shot["prompt"])
-        placeholder_removed += removed
-
-    prompt = str(payload.get("prompt") or "").strip()
-    if not prompt and storyboard:
-        prompt = " || ".join(str(shot["prompt"]) for shot in storyboard)
-    prompt, removed = strip_prompt_placeholder_labels(prompt)
-    placeholder_removed += removed
-    if not prompt:
-        raise ApiError("请填写正向提示词，不能只保留【…】占位标签。")
-    if len(prompt) > 20000:
-        raise ApiError("提示词过长，请控制在 20000 字以内。")
-    negative_prompt = str(payload.get("negative_prompt") or "").strip()
-    negative_prompt, removed = strip_prompt_placeholder_labels(negative_prompt)
-    placeholder_removed += removed
-    if len(negative_prompt) > 10000:
-        raise ApiError("负向提示词过长。")
-    watermark = _parse_watermark_options(
-        payload,
-        "image" if mode == "image" else "video",
+    foundation = plan_render_foundation(payload, settings, capabilities)
+    media = plan_render_media(payload, settings, foundation)
+    options = plan_render_options(payload, settings, foundation, media)
+    pipeline = plan_render_pipeline(
+        payload, settings, capabilities, foundation, media, options
     )
-    chained_upscale = _parse_chained_upscale(payload.get("chained_upscale"), settings)
-    if chained_upscale and not supports_flag(capabilities, "--upscaler"):
-        raise ApiError(
-            "当前 Tela 不支持 --upscaler，无法执行第二阶段超分；请升级 Tela 或关闭两阶段超分。",
-            409,
-        )
-
-    checkpoint, preset, is_ideogram, h3_ref2va_swap = _resolve_render_checkpoint(
-        payload, settings, mode, workflow
-    )
-
-    try:
-        width = int(payload.get("width") or 0)
-        height = int(payload.get("height") or 0)
-    except (TypeError, ValueError) as error:
-        raise ApiError("输出分辨率无效。") from error
-    size_alignment = 16 if is_ideogram else 32
-    if (
-        width < 64
-        or height < 64
-        or width > 16384
-        or height > 16384
-        or width % size_alignment
-        or height % size_alignment
-    ):
-        raise ApiError(
-            f"输出宽高必须是 {size_alignment} 的倍数，且位于 64 到 16384 之间。"
-        )
-
-    try:
-        frames = int(payload.get("frames") or 1)
-        default_steps = _default_render_steps(mode, is_ideogram)
-        steps = int(payload.get("steps") or default_steps)
-        cfg = float(payload.get("cfg") if payload.get("cfg") is not None else 1.0)
-        seed = int(payload.get("seed") if payload.get("seed") is not None else -1)
-    except (TypeError, ValueError) as error:
-        raise ApiError("帧数、步数、CFG 或种子格式无效。") from error
-    if (
-        storyboard
-        and abs(cfg - 1.0) < 1e-9
-        and storyboard[0].get("cfg") is not None
-    ):
-        cfg = float(storyboard[0]["cfg"])
-    if mode == "image":
-        frames = 1
-    elif storyboard:
-        storyboard_frames = sum(int(shot["frames"]) for shot in storyboard)
-        if frames != storyboard_frames:
-            frames = storyboard_frames
-    else:
-        frames = align_frames_up(frames)
-    if frames > 5000:
-        raise ApiError("帧数过大，请控制在 5000 帧以内。")
-    if steps < 1 or steps > 200:
-        raise ApiError("采样步数应在 1 到 200 之间。")
-    if cfg < 0 or cfg > 20:
-        raise ApiError("CFG 应在 0 到 20 之间。")
-    if seed < -1 or seed > 4294967295:
-        raise ApiError("种子应为 -1 或 0 到 4294967295。")
-    # 故事板每镜自带 cfg / prompt_neg（写入 storyboard.json）；--shots 模式下
-    # 顶层负向提示词不会传给 Tela，因此必须逐镜校验，顶层校验只覆盖单次渲染。
-    if storyboard:
-        for index, shot in enumerate(storyboard, 1):
-            shot_cfg = shot.get("cfg", cfg)
-            if shot_cfg > 1.0 and not shot.get("prompt_neg"):
-                raise ApiError(
-                    f"第 {index} 镜 CFG 大于 1.0 时必须填写该镜负向提示词（Tela 要求）。"
-                )
-    elif cfg > 1.0 and not negative_prompt:
-        raise ApiError("CFG 大于 1.0 时必须填写负向提示词（Tela 要求）。")
-
-    auto_schedule_request = payload.get("auto_schedule")
-    if auto_schedule_request is None:
-        checkpoint_name = Path(checkpoint).name.lower() if checkpoint else ""
-        auto_schedule = (
-            mode == "image"
-            and not is_ideogram
-            and steps == H3_IMAGE_DEFAULT_STEPS
-            and not preset
-            and "image" in checkpoint_name
-        )
-    else:
-        auto_schedule = (
-            bool(auto_schedule_request)
-            and mode == "image"
-            and not is_ideogram
-            and steps == H3_IMAGE_DEFAULT_STEPS
-        )
-
-    sampler = str(
-        payload.get("sampler")
-        or (IDEOGRAM_DEFAULT_SAMPLER if is_ideogram else "lcm")
-    )
-    if sampler not in SAMPLERS:
-        raise ApiError("不支持该采样器。")
-    ideogram_sampler_forced = ""
-    if is_ideogram and sampler != IDEOGRAM_DEFAULT_SAMPLER:
-        ideogram_sampler_forced = sampler
-        sampler = IDEOGRAM_DEFAULT_SAMPLER
-    if is_ideogram:
-        if cfg > 1.0:
-            raise ApiError("Ideogram 4.6 是 CFG-free 模型，请将 CFG 设为 1.0。")
-        if negative_prompt:
-            raise ApiError("Ideogram 4.6 是 CFG-free 模型，不支持负向提示词，请清空。")
-        if preset and engine_preset_family(preset) != "ideogram4":
-            raise ApiError(
-                "Ideogram 4.6 只支持引擎自带的 ideogram4.6 预设，"
-                "H3 预设（default / anyflow2-* / viggle-remake）不适用，请清空或改用 ideogram4.6。"
-            )
-    spark = bool(payload.get("spark", True))
-    spark_tau = _parse_spark_tau(payload.get("spark_tau"))
-    spark_warmup = _parse_spark_warmup(payload.get("spark_warmup"))
-    spark_min_rows = _parse_spark_min_rows(payload.get("spark_min_rows"))
-    spark_topk = _parse_spark_topk(payload.get("spark_topk"))
-    color_match = _parse_color_match(payload.get("color_match"))
-    if color_match and mode != "image":
-        raise ApiError("色彩匹配仅支持图片创作（image）模式。")
-    audio_mode = str(payload.get("audio") or "generate")
-    if audio_mode not in {"generate", "forced", "none"}:
-        raise ApiError("音频模式无效。")
-    audio_file = _parse_audio_file(payload.get("audio_file"))
-    if audio_file and audio_mode == "none":
-        raise ApiError("音频模式为 none 时不能同时指定自定义音频文件。")
-    audio = audio_file or audio_mode
-
-    references, snapback, refmods = _resolve_render_references(
-        payload, mode, video_swap, is_ideogram
-    )
-    keep_raw_prompt_raw = payload.get("keep_raw_prompt")
-    keep_raw_prompt = (
-        True
-        if keep_raw_prompt_raw is None
-        else _payload_bool(keep_raw_prompt_raw, default=False)
-    )
-    prompt_augmented = False
-    if not storyboard:
-        prompt, prompt_augmented = _maybe_augment_prompt(
-            prompt,
-            mode=mode,
-            references=references,
-            keep_raw_prompt=keep_raw_prompt,
-        )
-
-    first_frame = ""
-    last_frame = ""
-    if mode == "fl2va":
-        for field in ("first_frame", "last_frame"):
-            value = str(payload.get(field) or "").strip()
-            if value:
-                path = Path(value)
-                if not path.is_file():
-                    raise ApiError(f"找不到关键帧图片：{path}")
-                if field == "first_frame":
-                    first_frame = str(path.resolve())
-                else:
-                    last_frame = str(path.resolve())
-        if not first_frame and not last_frame:
-            raise ApiError("FL2VA 模式至少需要首帧或尾帧图片。")
-
-    loras, auto_swap_lora = _resolve_render_loras(
-        payload, settings, checkpoint, h3_ref2va_swap, preset
-    )
-
-    text_encoder = str(payload.get("text_encoder") or "").strip()
-    if text_encoder:
-        encoder_path = Path(text_encoder)
-        if not encoder_path.exists():
-            raise ApiError(f"找不到文本编码器：{text_encoder}")
-        text_encoder = str(encoder_path.resolve())
-    ideogram_encoder_ignored = ""
-    if is_ideogram and text_encoder and "32b" in Path(text_encoder).name.lower():
-        ideogram_encoder_ignored = Path(text_encoder).name
-        text_encoder = ""
-
-    image_vae = str(payload.get("image_vae") or "").strip()
-    if image_vae:
-        vae_path = Path(image_vae)
-        if not vae_path.is_file():
-            raise ApiError(f"找不到图像 VAE：{image_vae}")
-        image_vae = str(vae_path.resolve())
-    video_vae = _parse_vae_path(payload.get("video_vae"), "视频 VAE")
-    video_vae_decode = _parse_vae_path(payload.get("video_vae_decode"), "视频解码 VAE")
-    audio_vae = _parse_vae_path(payload.get("audio_vae"), "音频 VAE")
-
-    pins = _parse_pins(payload.get("pins"))
-    keyframe_until = _parse_keyframe_until(payload.get("keyframe_until"))
-    knots = _parse_knots(payload.get("knots"))
-    shift = _parse_shift(payload.get("shift"))
-
-    upscaler = str(payload.get("upscaler") or "").strip()
-    if upscaler and upscaler.lower() not in {"off", "none"}:
-        upscaler = _normalize_upscaler_spec(
-            upscaler,
-            Path(settings["models_dir"]),
-            allow_off=True,
-        )
-    latent_upscaler, latent_upscaler_meta = build_latent_upscaler_spec(
-        payload,
-        Path(settings["models_dir"]),
-        steps=steps,
-        knots=knots,
-    )
-
-    canvas = _resolve_file_payload(payload.get("canvas"), "画布素材")
-    mask = build_mask_spec(payload)
-    denoise = _parse_denoise(payload.get("denoise"))
-    diff_diffusion = _normalize_choice(payload.get("diff_diffusion"), {"auto", "on", "off"})
-    facefix = bool(payload.get("facefix"))
-
-    if facefix and not (canvas and mask):
-        raise ApiError("人脸修复需要同时提供画布与遮罩。")
-    if denoise is not None and denoise < 1 and not canvas:
-        raise ApiError("局部重绘需要在画布上进行，请先提供画布素材。")
-
-    controlnet = build_controlnet_spec(payload, Path(settings["models_dir"]))
-    control = _resolve_file_payload(
-        payload.get("control") or payload.get("control_media"), "控制素材"
-    )
-
-    guidance = _parse_guidance(payload.get("guidance"))
-    slg = _parse_slg(payload.get("slg"))
-    spectral = _parse_spectral(payload.get("spectral"))
-    dials = _parse_repeatable(payload.get("dials"), "方向调节")
-
-    quants = _parse_quant(payload.get("quant"))
-    quants, dit_quant_aligned = _align_h3_dit_quant(quants, checkpoint)
-    quants, text_quant_aligned = _align_h3_text_quant(
-        quants, checkpoint, text_encoder
-    )
-    ideogram_quant_removed: list[str] = []
-    if is_ideogram and quants:
-        quants, ideogram_quant_removed = _ideogram_quant_filter(quants)
-    crf = _parse_crf(payload.get("crf"))
-    pix_fmt = _parse_pix_fmt(payload.get("pix_fmt"))
-    video_codec = _parse_video_codec(payload.get("video_codec"))
-    video_preset = _parse_video_preset(payload.get("video_preset"))
-    preview_mode = _parse_preview_mode(payload.get("preview"))
-    remake = _parse_onoff(payload.get("remake"))
-    if remake == "on" and not video_swap:
-        raise ApiError("Viggle Remake（--remake on）仅支持「视频换人」工作流。")
-    step_cache = _parse_step_cache(payload.get("step_cache"))
     metadata, metadata_warning = _resolve_metadata_mode(
-        _parse_metadata(payload.get("metadata")),
-        mode=mode,
-        prompt=prompt,
-        negative_prompt=negative_prompt,
-        storyboard=storyboard,
+        options.metadata,
+        mode=foundation.mode,
+        prompt=media.prompt,
+        negative_prompt=foundation.negative_prompt,
+        storyboard=foundation.storyboard,
         capabilities=capabilities,
     )
-    name_template = str(payload.get("name") or "").strip()
-    ref_tokens = _parse_ref_tokens(payload.get("ref_tokens"))
-    auto_codec_lora = ""
-    if ref_tokens.startswith("codec") and not preset and not is_ideogram:
-        has_codec_lora = any(
-            "codecopsd" in Path(item["path"]).name.lower() for item in loras
-        )
-        if not has_codec_lora:
-            codec_lora = _find_codecopsd_lora(Path(settings["models_dir"]))
-            if codec_lora:
-                loras.append(
-                    {"path": codec_lora, "strength": 1.0, "modifier": "ref"}
-                )
-                auto_codec_lora = Path(codec_lora).name
-    ref_mask = _parse_ref_mask(payload.get("ref_mask"))
-    ref_vlm_drop = _parse_onoff(payload.get("ref_vlm_drop"))
-    ref_cache = _parse_ref_cache(payload.get("ref_cache"))
-    window_frames = _parse_window_number(payload.get("window_frames"), "窗口帧数")
-    window_overlap = _parse_window_number(payload.get("window_overlap"), "窗口重叠")
-    window_rope = _parse_window_rope(payload.get("window_rope"))
-    window_blend = _parse_window_blend(payload.get("window_blend"))
-    cuda_graph = _parse_cuda_graph(payload.get("cuda_graph"))
-    swiglu = _parse_onoff(payload.get("swiglu_quant"))
-    spark_reblock = _parse_onoff(payload.get("spark_reblock_reuse"))
-    gpu_limit = _parse_gpu_limit(payload.get("gpu_limit"))
-    qkv_chunk = _parse_qkv_chunk(payload.get("qkv_chunk"))
-    preload_codecs = _parse_onoff(payload.get("preload_codecs"))
-    refiner_residency = str(payload.get("refiner_residency") or "").strip().lower()
-    if refiner_residency and refiner_residency not in {"auto", "host"}:
-        raise ApiError("Refiner 驻留仅支持 auto 或 host。")
-    dub = _resolve_file_payload(payload.get("dub"), "配音视频")
-    extend_clip = _parse_extend_clip(payload.get("extend_clip"))
-    extend_frames = _parse_nonnegative_int(payload.get("extend_frames"), "续写帧数")
-    extend_at_raw = payload.get("extend_at")
-    extend_at = (
-        _parse_nonnegative_int(extend_at_raw, "续写衔接帧")
-        if extend_at_raw not in (None, "")
-        else None
-    )
-    extend_no_audio = bool(payload.get("extend_no_audio"))
-    extend_soft = bool(payload.get("extend_soft"))
-    if extend_clip and mode == "image":
-        raise ApiError("H3-Image 模式不支持视频续写。")
-    if extend_clip and storyboard:
-        raise ApiError("故事板分镜与视频续写暂不支持同时使用，请二选一。")
-    if extend_clip and dub:
-        raise ApiError("视频续写与配音视频不能同时使用。")
-    if extend_clip and canvas and not extend_soft:
-        raise ApiError("视频续写与画布重绘同时使用时，需要开启续写软引导（:soft）。")
-    if not extend_clip and any(
-        (extend_frames > 0, extend_at is not None, extend_no_audio, extend_soft)
-    ):
-        raise ApiError("已填写续写选项，但还没有选择前续视频。")
-    plato_key = _parse_required_path(payload.get("plato_key"), "Plato 密钥")
-    dwd_adapter = _parse_required_path(payload.get("dwd_adapter"), "DWD 适配器")
 
-    # --- Reproducibility / latent handoff / fine sampling chain ---
-    (
-        from_path,
-        request_path,
-        save_request,
-        decode,
-        stop_after_step,
-        stop_preview,
-        resume_step,
-        save_dtype,
-        step_cache_thresh,
-        step_cache_alpha,
-        reuse,
-        reuse_blocks,
-        reuse_anchor,
-        reuse_schedule,
-        prefix_noise_aug,
-        strict_fastpath,
-        guides,
-    ) = _resolve_repro_flags(payload)
-
-    dual_info, dual_conflicts = _resolve_dual_pass(
-        payload,
-        mode=mode,
-        storyboard_active=bool(storyboard),
-        frames=frames,
-        canvas=canvas,
-        mask=mask,
-        denoise=denoise,
-        facefix=facefix,
-        dub=dub,
-        remake=remake,
-        dwd_adapter=dwd_adapter,
-        latent_upscaler=latent_upscaler,
-        spectral=spectral,
-        steps=steps,
-        knots=knots,
-        window_frames=window_frames,
-        window_overlap=window_overlap,
-        decode=decode,
-        stop_after_step=stop_after_step,
-        stop_preview=stop_preview,
-        resume_step=resume_step,
-        from_path=from_path,
-        request_path=request_path,
-        save_request=save_request,
-        capabilities=capabilities,
-    )
-    dual_errors = [item for item in dual_conflicts if item.get("severity") == "error"]
-    if dual_errors:
-        raise ApiError(str(dual_errors[0].get("message") or "双采接力参数无效。"))
-    dual_active = bool(dual_info.get("active"))
-    dual_pass_loras: list[dict[str, Any]] = []
-    if dual_active:
-        dual_pass_loras = _resolve_dual_pass_loras(dual_info, loras, settings)
-
-    # cli.md Incompatible Flags Matrix — upfront fail-fast guards.
-    if from_path and request_path:
-        raise ApiError("--from 与 --request 不能同时使用，请二选一。")
-    if request_path and save_request:
-        raise ApiError("--request 与 --save-request 互斥，请二选一。")
-    if (request_path or save_request) and (storyboard or guides):
-        raise ApiError("编码请求重放/保存不支持分镜或批量提示词列表。")
-    if (request_path or save_request) and window_frames:
-        raise ApiError("编码请求重放/保存不支持分窗渲染，请关闭窗口帧数。")
-    if stop_preview and not stop_after_step:
-        raise ApiError("--stop-preview 需要同时指定 --stop-after-step。")
-    if stop_after_step and int(stop_after_step) >= steps:
-        raise ApiError("早停步数必须小于总步数。")
-    if resume_step and not canvas:
-        raise ApiError("--resume-step 需要潜变量 .safetensors 画布（--stop-after-step 产物）。")
-    if resume_step and denoise is not None and denoise < 1.0:
-        raise ApiError("--resume-step 不支持 --denoise < 1.0。")
-    if resume_step and (latent_upscaler or spectral):
-        raise ApiError("--resume-step 不支持潜空间超分或 Spectral。")
-    if prefix_noise_aug and (dub or canvas or mask or facefix):
-        raise ApiError("--prefix-noise-aug 不支持配音、画布、遮罩或人脸修复。")
-    if (reuse == "on" or reuse_blocks or reuse_schedule) and controlnet:
-        raise ApiError("KV 块复用（--reuse）与 ControlNet 冲突，请关闭其一。")
-    if guides and (storyboard or stop_preview):
-        raise ApiError("批量提示词列表（--guides）不支持分镜或早停预览。")
-    if guides and any(item.get("kind") == "video" for item in references):
-        raise ApiError("批量提示词列表（--guides）不支持参考视频。")
-
-    if latent_upscaler:
-        _validate_latent_upscaler(
-            latent_upscaler,
-            mode=mode,
-            upscaler=upscaler,
-            facefix=facefix,
-            spectral=spectral,
-            dub=dub,
-            extend_clip=extend_clip,
-            extend_soft=extend_soft,
-            window_frames=window_frames,
-            controlnet=controlnet,
-            denoise=denoise,
-            dwd_adapter=dwd_adapter,
-            steps=steps,
-            knots=knots,
-        )
-
-    (
-        structural_warnings,
-        window_frames,
-        window_overlap,
-        window_rope,
-        window_blend,
-    ) = _build_structural_warnings(
-        checkpoint=checkpoint,
-        dit_quant_aligned=dit_quant_aligned,
-        text_quant_aligned=text_quant_aligned,
-        ideogram_sampler_forced=ideogram_sampler_forced,
-        ideogram_encoder_ignored=ideogram_encoder_ignored,
-        ideogram_quant_removed=ideogram_quant_removed,
-        is_ideogram=is_ideogram,
-        references=references,
-        snapback=snapback,
-        auto_codec_lora=auto_codec_lora,
-        ref_tokens=ref_tokens,
-        preset=preset,
-        loras=loras,
-        preview_mode=preview_mode,
-        video_swap=video_swap,
-        h3_ref2va_swap=h3_ref2va_swap,
-        auto_swap_lora=auto_swap_lora,
-        width=width,
-        height=height,
-        storyboard=storyboard,
-        window_frames=window_frames,
-        window_overlap=window_overlap,
-        window_rope=window_rope,
-        window_blend=window_blend,
+    normalized = build_normalized_payload(
+        foundation,
+        media,
+        options,
+        pipeline,
+        metadata=metadata,
     )
 
-    (
-        window_frames,
-        window_overlap,
-        window_rope,
-        window_blend,
-        long_video_warnings,
-    ) = _plan_long_video_windows(
-        mode=mode,
-        storyboard=storyboard,
-        frames=frames,
-        prompt=prompt,
-        cfg=cfg,
-        window_frames=window_frames,
-        window_overlap=window_overlap,
-        window_rope=window_rope,
-        window_blend=window_blend,
-        sampler=sampler,
-    )
-
-    extra_args = _parse_extra_args(payload.get("extra_args"))
-    normalized: dict[str, Any] = {
-        "mode": mode,
-        "workflow": workflow,
-        "swap_pipeline": "ref2va" if h3_ref2va_swap else "",
-        "prompt": prompt,
-        "negative_prompt": negative_prompt,
-        "checkpoint": checkpoint,
-        "preset": preset,
-        "width": width,
-        "height": height,
-        "frames": frames,
-        "sampler": sampler,
-        "steps": steps,
-        "cfg": cfg,
-        "seed": seed,
-        "spark": spark,
-        "audio": audio if mode != "image" else "none",
-        "audio_mode": audio_mode,
-        "audio_file": audio_file,
-        "keep_raw_prompt": keep_raw_prompt,
-        "color_match": color_match,
-        "refs": references,
-        "first_frame": first_frame,
-        "last_frame": last_frame,
-        "loras": loras,
-        "text_encoder": text_encoder,
-        "image_vae": "" if is_ideogram else (image_vae if mode == "image" else ""),
-        "vae": image_vae if is_ideogram else "",
-        "ideogram": is_ideogram,
-        "snapback": snapback if is_ideogram else "",
-        "video_vae": video_vae,
-        "video_vae_decode": video_vae_decode,
-        "audio_vae": audio_vae,
-        "pins": pins,
-        "keyframe_until": keyframe_until,
-        "knots": knots,
-        "shift": shift,
-        "upscaler": upscaler,
-        "latent_upscaler": latent_upscaler,
-        "latent_upscaler_meta": latent_upscaler_meta,
-        "dual_pass": dual_info,
-        "canvas": canvas,
-        "mask": mask,
-        "denoise": denoise,
-        "diff_diffusion": diff_diffusion,
-        "facefix": facefix,
-        "controlnet": controlnet,
-        "control": control,
-        "guidance": guidance,
-        "slg": slg,
-        "spectral": spectral,
-        "dials": dials,
-        "refmods": refmods,
-        "quant": quants,
-        "crf": crf,
-        "pix_fmt": pix_fmt,
-        "video_codec": video_codec,
-        "video_preset": video_preset,
-        "preview": preview_mode,
-        "remake": remake,
-        "step_cache": step_cache,
-        "metadata": metadata,
-        "name": name_template,
-        "ref_tokens": ref_tokens,
-        "ref_mask": ref_mask,
-        "ref_vlm_drop": ref_vlm_drop,
-        "ref_cache": ref_cache,
-        "window_frames": window_frames,
-        "window_overlap": window_overlap,
-        "window_rope": window_rope,
-        "window_blend": window_blend,
-        "cuda_graph": cuda_graph,
-        "swiglu_quant": swiglu,
-        "spark_reblock_reuse": spark_reblock,
-        "spark_tau": spark_tau,
-        "spark_warmup": spark_warmup,
-        "spark_min_rows": spark_min_rows,
-        "spark_topk": spark_topk,
-        "gpu_limit": gpu_limit,
-        "qkv_chunk": qkv_chunk,
-        "preload_codecs": preload_codecs,
-        "refiner_residency": refiner_residency,
-        "dub": dub,
-        "extend_clip": extend_clip,
-        "extend_frames": extend_frames,
-        "extend_at": extend_at,
-        "extend_no_audio": extend_no_audio,
-        "extend_soft": extend_soft,
-        "plato_key": plato_key,
-        "dwd_adapter": dwd_adapter,
-        "from_path": from_path,
-        "request_path": request_path,
-        "save_request": save_request,
-        "decode": decode,
-        "stop_after_step": stop_after_step,
-        "stop_preview": stop_preview,
-        "resume_step": resume_step,
-        "save_dtype": save_dtype,
-        "step_cache_thresh": step_cache_thresh,
-        "step_cache_alpha": step_cache_alpha,
-        "reuse": reuse,
-        "reuse_blocks": reuse_blocks,
-        "reuse_anchor": reuse_anchor,
-        "reuse_schedule": reuse_schedule,
-        "prefix_noise_aug": prefix_noise_aug,
-        "strict_fastpath": strict_fastpath,
-        "guides": guides,
-        "storyboard": storyboard,
-        "storyboard_path": "",
-        "auto_schedule": auto_schedule,
-        "chained_upscale": chained_upscale,
-        "watermark": watermark,
-        "watermark_enabled": watermark["enabled"],
-        "watermark_text": watermark["text"],
-        "watermark_image": watermark["image"],
-        "watermark_video": watermark["video"],
-        "extra_args": extra_args,
-    }
-
+    storyboard = foundation.storyboard
     if storyboard:
         if write_storyboard:
             storyboard_path = _write_storyboard_file(output_path, storyboard)
@@ -2138,26 +935,35 @@ def build_render_command(
                 output_path.with_suffix(".storyboard.json")
             )
 
-    prompt_warnings = _render_prompt_warnings(
-        mode=mode,
-        prompt=prompt,
-        refmods=refmods,
-        references=references,
-        video_swap=video_swap,
-        audio=audio,
-        placeholder_removed=placeholder_removed,
+    prompt_warnings = render_prompt_warnings(
+        mode=foundation.mode,
+        prompt=media.prompt,
+        refmods=media.refmods,
+        references=media.references,
+        video_swap=foundation.video_swap,
+        audio=media.audio,
+        placeholder_removed=foundation.placeholder_removed,
     )
 
-    warnings: list[str] = [*structural_warnings, *long_video_warnings, *prompt_warnings]
-    if prompt_augmented:
+    warnings: list[str] = [
+        *pipeline.structural_warnings,
+        *pipeline.long_video_warnings,
+        *prompt_warnings,
+    ]
+    if media.prompt_augmented:
         warnings.append(
             "提示词未包含参考标签，已自动补充 <Picture/Video/Audio n> 开头；"
             "如需保持原文请在高级选项勾选“保留原始提示词”。"
         )
-    if color_match and mode == "image" and not _color_match_source(normalized):
+    if (
+        media.color_match
+        and foundation.mode == "image"
+        and not _color_match_source(normalized)
+    ):
         warnings.append("未找到可用于色彩匹配的参考图，色彩匹配不会生效。")
     if metadata_warning:
         warnings.append(metadata_warning)
+    chained_upscale = foundation.chained_upscale
     if chained_upscale:
         warnings.append(
             "两阶段超分：生成完成后将自动执行第二阶段超分（"
@@ -2165,20 +971,23 @@ def build_render_command(
         )
         chained_chunk = chained_upscale.get("chunking") or {}
         if (
-            mode != "image"
+            foundation.mode != "image"
             and "relayvsr" in chained_upscale["upscaler"].lower()
             and chained_chunk.get("enabled", True)
-            and frames / H3_FPS > float(chained_chunk.get("threshold", CHUNK_DEFAULT_THRESHOLD))
+            and foundation.frames / H3_FPS
+            > float(chained_chunk.get("threshold", CHUNK_DEFAULT_THRESHOLD))
         ):
             warnings.append(
-                f"两阶段超分的成片约 {frames / H3_FPS:.1f} 秒，将按 "
+                f"两阶段超分的成片约 {foundation.frames / H3_FPS:.1f} 秒，将按 "
                 f"{float(chained_chunk.get('seconds', CHUNK_DEFAULT_SECONDS)):g} 秒自动分块超分并拼接。"
             )
+    watermark = foundation.watermark
     if watermark["applies"]:
         warnings.append(
             f"水印将在 Tela 完成后由 ffmpeg 叠加到右下角：{watermark['text']}"
         )
-    if dual_active:
+    dual_info = pipeline.dual_info
+    if pipeline.dual_active:
         latent_path = output_path.with_name(
             f"{output_path.stem}{DUAL_PASS_LATENT_SUFFIX}"
         )
@@ -2186,9 +995,9 @@ def build_render_command(
         p1_norm = dict(normalized)
         p1_norm.update(
             {
-                "sampler": sampler,
-                "spark": spark,
-                "loras": loras,
+                "sampler": foundation.sampler,
+                "spark": media.spark,
+                "loras": options.loras,
                 "upscaler": "",
                 "canvas": "",
                 "stop_after_step": str(split_step),
@@ -2197,7 +1006,7 @@ def build_render_command(
                 "denoise": None,
             }
         )
-        p2_spark = spark
+        p2_spark = media.spark
         if dual_info.get("spark_mode") == "on":
             p2_spark = True
         elif dual_info.get("spark_mode") == "off":
@@ -2205,10 +1014,10 @@ def build_render_command(
         p2_norm = dict(normalized)
         p2_norm.update(
             {
-                "sampler": dual_info.get("sampler") or sampler,
+                "sampler": dual_info.get("sampler") or foundation.sampler,
                 "spark": p2_spark,
-                "loras": dual_pass_loras,
-                "upscaler": upscaler,
+                "loras": pipeline.dual_pass_loras,
+                "upscaler": media.upscaler,
                 "canvas": str(latent_path),
                 "stop_after_step": "",
                 "stop_preview": "",
@@ -2218,11 +1027,23 @@ def build_render_command(
         )
         # Pass 1 dumps the step-k latent; pass 2 resumes from it at full size.
         command = _assemble_render_command(
-            tela, p1_norm, capabilities, warnings, settings, h3_ref2va_swap, latent_path
+            foundation.tela,
+            p1_norm,
+            capabilities,
+            warnings,
+            settings,
+            foundation.h3_ref2va_swap,
+            latent_path,
         )
         command.extend(["-o", str(latent_path)])
         dual_command = _assemble_render_command(
-            tela, p2_norm, capabilities, warnings, settings, h3_ref2va_swap, output_path
+            foundation.tela,
+            p2_norm,
+            capabilities,
+            warnings,
+            settings,
+            foundation.h3_ref2va_swap,
+            output_path,
         )
         dual_command.extend(["-o", str(output_path)])
         for key in (
@@ -2237,7 +1058,7 @@ def build_render_command(
                 normalized[key] = p1_norm[key]
         sigma = dual_info.get("split_sigma")
         sigma_text = f" · σ={float(sigma):g}" if sigma is not None else ""
-        sampler_text = dual_info.get("sampler") or sampler
+        sampler_text = dual_info.get("sampler") or foundation.sampler
         dual_display = (
             f"# [阶段 1/2 · 同分辨率一采 (0→{split_step}/{dual_info['total_steps']} 步{sigma_text})]\n"
             f"{command_display(command)}\n"
@@ -2255,7 +1076,13 @@ def build_render_command(
         )
     else:
         command = _assemble_render_command(
-            tela, normalized, capabilities, warnings, settings, h3_ref2va_swap, output_path
+            foundation.tela,
+            normalized,
+            capabilities,
+            warnings,
+            settings,
+            foundation.h3_ref2va_swap,
+            output_path,
         )
         command.extend(["-o", str(output_path)])
     normalized["warnings"] = list(dict.fromkeys(warnings))
@@ -2266,29 +1093,6 @@ def build_render_command(
     normalized["window_count"] = metrics["windows"]
     return command, normalized
 
-
-
-def _default_render_steps(mode: str, is_ideogram: bool) -> int:
-    """Default sampling steps shared by precheck and command building."""
-    if is_ideogram:
-        return IDEOGRAM_DEFAULT_STEPS
-    return H3_IMAGE_DEFAULT_STEPS if mode == "image" else 1
-
-
-def _ideogram_quant_filter(quants: list[str]) -> tuple[list[str], list[str]]:
-    """Ideogram 4.6 only accepts int8/bf16 DiT quantisation; drop the rest."""
-    kept: list[str] = []
-    removed: list[str] = []
-    for item in quants:
-        lowered = item.lower()
-        if (
-            lowered.startswith("dit=")
-            and lowered.partition("=")[2] not in {"int8", "bf16"}
-        ):
-            removed.append(item)
-            continue
-        kept.append(item)
-    return kept, removed
 
 
 def preview_render_command(

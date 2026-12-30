@@ -681,8 +681,12 @@ def main() -> int:
         else:
             print(
                 "警告：当前监听地址可被其他设备访问，且未设置 TELA_WEBUI_TOKEN；"
-                "远程设备默认仅可预览，不能提交、修改或删除。"
+                "远程设备可读取任务、日志、项目与预览，不能提交、修改或删除。"
             )
+        print(
+            "安全提示：局域网模式使用未加密的 HTTP，仅应在可信网络使用；"
+            "跨网络访问请使用 VPN 或 SSH 隧道，不要直接暴露到公网。"
+        )
     if args.open:
         browser_timer = threading.Timer(0.6, lambda: webbrowser.open(url))
         browser_timer.daemon = True

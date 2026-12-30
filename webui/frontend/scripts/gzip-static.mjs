@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, writeFileSync, statSync, utimesSync, unlinkSync, existsSync } from "node:fs";
 import { dirname, join, resolve, extname, basename } from "node:path";
 import { fileURLToPath } from "node:url";
-import { gzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
 
 /**
  * E7: 为构建产物生成确定性预压缩 .gz（server_parts/http.py 会按 Accept-Encoding 直出）。
@@ -20,6 +20,43 @@ if (!existsSync(STATIC_DIR)) {
 }
 
 const entries = readdirSync(STATIC_DIR, { withFileTypes: true }).filter((entry) => entry.isFile());
+const checkOnly = process.argv.includes("--check");
+
+if (checkOnly) {
+  const problems = [];
+  const sources = entries.filter((entry) => !entry.name.endsWith(".gz") && isEligible(entry.name));
+  for (const entry of entries) {
+    if (!entry.name.endsWith(".gz")) continue;
+    const baseName = entry.name.slice(0, -3);
+    if (!isEligible(baseName) || !existsSync(join(STATIC_DIR, baseName))) {
+      problems.push(`${entry.name}: orphan gzip file`);
+    }
+  }
+  for (const entry of sources) {
+    const sourcePath = join(STATIC_DIR, entry.name);
+    const gzPath = `${sourcePath}.gz`;
+    if (!existsSync(gzPath)) {
+      problems.push(`${entry.name}.gz: missing`);
+      continue;
+    }
+    try {
+      const expanded = gunzipSync(readFileSync(gzPath));
+      if (!expanded.equals(readFileSync(sourcePath))) {
+        problems.push(`${entry.name}.gz: decompressed content differs from source`);
+      }
+    } catch (error) {
+      problems.push(`${entry.name}.gz: invalid gzip (${error.message})`);
+    }
+  }
+  if (problems.length) {
+    console.error("gzip-static check failed:");
+    console.error(problems.join("\n"));
+    process.exit(1);
+  }
+  console.log(`gzip-static check OK: ${sources.length} gzip file(s) match source content.`);
+  process.exit(0);
+}
+
 let created = 0;
 let reused = 0;
 let removed = 0;
@@ -42,9 +79,6 @@ for (const entry of entries) {
   const source = readFileSync(sourcePath);
   const sourceStat = statSync(sourcePath);
   const compressed = gzipSync(source, { mtime: 0, level: 9 });
-  // gzip 头第 9 字节是 OS 字段：Windows 生成 0x0a、Linux 生成 0x03，
-  // 会让 CI（Linux）重建的 .gz 与 Windows 提交的字节不一致；统一写成 0xff（unknown）。
-  compressed[9] = 0xff;
   // gzip 头第 9 字节是 OS 字段：Windows 生成 0x0a、Linux 生成 0x03，
   // 会让 CI（Linux）重建的 .gz 与 Windows 提交的字节不一致；统一写成 0xff（unknown）。
   compressed[9] = 0xff;

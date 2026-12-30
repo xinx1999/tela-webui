@@ -47,6 +47,7 @@ from webui.models.refmods import (
     build_refmod_command,
     refmods_directory,
 )
+from webui.server_parts.jobs.completion import completion_is_verified
 from webui.workspaces.jobs_data import (
     _normalized_origin,
     public_job,
@@ -102,7 +103,7 @@ class JobPlannerMixin:
                 shutil.rmtree(path, ignore_errors=True)
 
     def _reconcile_orphans(self) -> None:
-        """收尾服务重启后遗留的任务：进程已退出或输出文件已生成时更新状态。"""
+        """收尾服务重启后遗留的任务，只认可校验通过的完成标记。"""
         changed = False
         with self.lock:
             for job in self.jobs.values():
@@ -113,16 +114,17 @@ class JobPlannerMixin:
                 if status not in {"running", "interrupted"}:
                     continue
                 output_path = Path(job.get("output_path") or "")
-                output_ready = output_path.is_file() and output_path.stat().st_size > 0
+                completed = completion_is_verified(job)
                 if status == "running":
-                    if job.get("pid"):
-                        if _server_module()._pid_alive(job["pid"]):
-                            continue
-                    else:
-                        started_epoch = job.get("started_epoch")
-                        if started_epoch and time.time() - float(started_epoch) < 30:
-                            continue
-                    if output_ready:
+                    if not completed:
+                        if job.get("pid"):
+                            if _server_module()._pid_alive(job["pid"]):
+                                continue
+                        else:
+                            started_epoch = job.get("started_epoch")
+                            if started_epoch and time.time() - float(started_epoch) < 30:
+                                continue
+                    if completed:
                         job["status"] = "completed"
                         job["progress"] = 100.0
                         job["error"] = ""
@@ -138,7 +140,7 @@ class JobPlannerMixin:
                         job["error"] = job.get("error") or "渲染进程已退出，未生成输出。"
                         job["finished_at"] = job.get("finished_at") or utc_now()
                     changed = True
-                elif status == "interrupted" and output_ready:
+                elif status == "interrupted" and completed:
                     job["status"] = "completed"
                     job["progress"] = 100.0
                     job["error"] = ""

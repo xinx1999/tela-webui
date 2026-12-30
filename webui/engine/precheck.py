@@ -19,13 +19,6 @@ from webui.base.field_meta import (
     BATCH_SEED_MODES,
 )
 from webui.engine.commands import (
-    CHUNK_DEFAULT_SECONDS,
-    CHUNK_DEFAULT_THRESHOLD,
-    _default_render_steps,
-    _ideogram_quant_filter,
-    _parse_chained_upscale,
-    _parse_chunk_options,
-    _preset_has_fold_lora,
     _upscale_output_extension,
     _upscale_source_kind,
 )
@@ -69,6 +62,15 @@ from webui.engine.render_flags import (
     count_prompt_window_beats,
     engine_preset_family,
     recommend_long_video_beats,
+)
+from webui.engine.render_plan import (
+    CHUNK_DEFAULT_SECONDS,
+    CHUNK_DEFAULT_THRESHOLD,
+    _default_render_steps,
+    _ideogram_quant_filter,
+    _parse_chained_upscale,
+    _parse_chunk_options,
+    _preset_has_fold_lora,
 )
 from webui.engine.tela_caps import supports_flag
 

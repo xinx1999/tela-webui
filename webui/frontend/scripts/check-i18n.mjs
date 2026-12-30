@@ -18,9 +18,9 @@ function translateEn(key) {
   return translateDynamicMessage(key) || translateDynamicLabel(key) || key;
 }
 
-// Baseline snapshot of unwrapped CJK UI occurrences at the start of the i18n boundary cleanup.
-// Warnings are informational; tighten into a fail gate only after this number reaches 0.
-const UNWRAPPED_CJK_BASELINE = 89;
+// Accepted legacy debt: existing occurrences warn, but any new occurrence fails CI.
+// Lower this number as strings are migrated; never raise it to silence regressions.
+const UNWRAPPED_CJK_BASELINE = 94;
 
 function walk(dir, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -202,8 +202,16 @@ if (missing.length) {
 }
 
 console.log(`i18n coverage OK: ${checked} Chinese t() literal occurrences all have English translations.`);
+if (unwrapped.length > UNWRAPPED_CJK_BASELINE) {
+  console.error(
+    `i18n boundary check failed: ${unwrapped.length} unwrapped CJK UI occurrence(s) exceed baseline ${UNWRAPPED_CJK_BASELINE}.`,
+  );
+  console.error(unwrapped.slice(0, 40).join("\n"));
+  if (unwrapped.length > 40) console.error(`  ... and ${unwrapped.length - 40} more`);
+  process.exit(1);
+}
 if (unwrapped.length) {
-  console.warn(`i18n boundary warning: ${unwrapped.length} unwrapped CJK UI occurrence(s) (baseline: ${UNWRAPPED_CJK_BASELINE}; warning only, does not fail CI):`);
+  console.warn(`i18n boundary warning: ${unwrapped.length} unwrapped CJK UI occurrence(s) (baseline: ${UNWRAPPED_CJK_BASELINE}; new occurrences will fail CI):`);
   console.warn(unwrapped.slice(0, 40).join("\n"));
   if (unwrapped.length > 40) console.warn(`  ... and ${unwrapped.length - 40} more`);
 } else {

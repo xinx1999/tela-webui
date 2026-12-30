@@ -165,7 +165,7 @@ First-run checklist:
 
 ## Privacy & Security
 
-- Binds to `127.0.0.1` by default; listening on other interfaces requires an explicit `--host` flag (and an API key is forced for `tela serve` bound to non-loopback addresses).
+- Binds to `127.0.0.1` by default; listening on other interfaces requires an explicit `--host` flag (and an API key is forced for `tela serve` bound to non-loopback addresses). The WebUI's `--host` mode uses plain HTTP and is intended only for trusted LANs. With `TELA_WEBUI_TOKEN`, the first visit exchanges `?token=...` for an HttpOnly session cookie required for writes; without a token, remote clients can still read jobs, logs, projects, and previews. Do not expose it directly to the public internet; use a VPN or SSH tunnel for remote access.
 - API keys are encrypted with DPAPI on Windows or the system keyring on other platforms before being written to `webui/data/settings.json` (falling back to plaintext only when neither is available).
 - Invokes local `tela.exe` with argument arrays — user input is never interpolated into a shell command string.
 - Static files, uploads, and media outputs have directory-boundary checks and sanitized filenames.
@@ -190,6 +190,7 @@ cd webui\frontend
 npm install
 npm run lint      # ESLint (--max-warnings 0) + CSS token check
 npm test          # i18n dictionary coverage + node --test unit tests + vitest UI/i18n tests
+npm run check:gzip # verify committed .gz files decompress to the current static assets
 npm run build     # outputs to webui/static/ and generates .gz precompressed assets
 ```
 
@@ -207,7 +208,7 @@ python -X utf8 -m unittest discover -s tests -p "test_*.py"
 
 `src/` keeps only `main.jsx` and `App.jsx` at the root and groups modules by domain: `shared/`, `ui/`, `i18n/`, `creator/`, `storyboard/`, `library/`, `drama/`, `canvas/`, `models/`, `settings/`, `layout/`, `examples/`, and `styles/`. Use relative imports to the concrete file (no re-export shim barrels).
 
-`npm test` starts with `scripts/check-i18n.mjs`, which fails if any Chinese literal `t("...")` in `src/` lacks an English translation. ESLint also enforces `react-hooks/rules-of-hooks` on all source files.
+`npm test` starts with `scripts/check-i18n.mjs`, which fails if any Chinese literal `t("...")` in `src/` lacks an English translation or if the remaining unwrapped-CJK baseline grows. ESLint also enforces `react-hooks/rules-of-hooks` on all source files.
 
 ## Links
 

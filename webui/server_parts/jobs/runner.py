@@ -35,6 +35,11 @@ from webui.models.media import (
 )
 from webui.models.models import tela_environment
 from webui.models.refmods import make_refmod_thumbnail
+from webui.server_parts.jobs.completion import (
+    completion_marker_path,
+    remove_completion_marker,
+    write_completion_marker,
+)
 from webui.workspaces.jobs_data import (
     _query_gpu_memory_used_mb,
     public_job,
@@ -97,6 +102,7 @@ class JobRunnerMixin:
             output_path = job.get("output_path")
             if output_path and job.get("delete_output", True):
                 candidates.append(str(Path(output_path).with_suffix(".meta.json")))
+                candidates.append(str(completion_marker_path(job)))
                 candidates.append(
                     str(Path(output_path).with_name(f"{Path(output_path).stem}.storyboard.json"))
                 )
@@ -656,6 +662,7 @@ class JobRunnerMixin:
                 job["peak_vram_mb"] = 0
                 job["error_detail"] = ""
                 job["stage_label"] = ""
+                remove_completion_marker(job)
                 # 从任务一开始就标记为当前任务，避免对账逻辑在分块/规划阶段误判为孤儿。
                 self.current_id = job_id
                 self.current_process = None
@@ -889,6 +896,13 @@ class JobRunnerMixin:
                         self._append_log(job, "[canceled] Tela 进程已停止")
                         self._preserve_stage1(job)
                     elif not stage_failure and output_exists:
+                        try:
+                            write_completion_marker(job)
+                        except OSError as error:
+                            self._append_log(
+                                job,
+                                f"[warning] 无法写入完成标记，重启后将按未完成处理：{error}",
+                            )
                         job["status"] = "completed"
                         job["progress"] = 100.0
                         job["finished_at"] = utc_now()

@@ -223,6 +223,7 @@ tela-webui/
    │  ├─ commands.py           # 渲染 / 超分命令构建、共享规则与预检兼容导出
    │  ├─ precheck.py           # 渲染 / 超分提交前冲突预检
    │  ├─ render_flags/         # 声明式 CLI 参数表与归一化（10 个无环模块，__init__.py 统一导出）
+   │  ├─ render_plan/         # 纯计划层：基础校验、素材/选项解析、管线守卫、告警策略与归一化
    │  ├─ render_features.py    # 高级渲染特性参数组装
    │  ├─ memory_guard.py / vram_guard.py / llm_vram.py  # 内存/显存护栏与本地 LLM 显存卸载
    │  ├─ deep_clean.py         # 低内存实时守护与管理员内核级工作集整理
@@ -320,6 +321,7 @@ cd webui\frontend
 npm install
 npm run lint      # ESLint + CSS token 校验
 npm test          # i18n 覆盖校验 + Node 单元测试 + Vitest 组件测试
+npm run check:gzip # 校验已提交的 .gz 解压后与当前静态产物一致
 npm run build     # 写入 webui/static/ 并生成 .gz 预压缩产物
 ```
 
@@ -328,6 +330,7 @@ npm run build     # 写入 webui/static/ 并生成 .gz 预压缩产物
 ## 安全与隐私
 
 - 默认只监听 `127.0.0.1`，只有显式传入 `--host` 才会监听其他网卡。
+- `--host` 模式使用未加密的 HTTP，只适合可信局域网。设置 `TELA_WEBUI_TOKEN` 后，首次访问用 `?token=...` 换取 HttpOnly 会话 Cookie 才能执行写操作；未设置令牌时远程设备仍可读取任务、日志、项目和预览。不要把该端口直接暴露到公网；跨网络使用请走 VPN 或 SSH 隧道。
 - 只调用本地 `tela.exe`，命令参数以数组传递，不经过 shell 拼接用户输入。
 - 静态资源、上传素材和媒体输出都有目录边界检查，文件名会被清洗。
 - 模型下载只接受 HTTPS 直链和已知模型文件类型。
