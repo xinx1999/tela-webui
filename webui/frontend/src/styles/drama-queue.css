@@ -308,8 +308,6 @@
   .drama-ai-draft-options,
   .drama-ai-draft-episode-list,
   .drama-ai-draft-assets { grid-template-columns: 1fr; }
-  .drama-ai-draft-genre-field,
-  .drama-ai-draft-custom-style { grid-column: auto; }
   .drama-ai-draft-summary { align-items: flex-start; flex-direction: column; }
   .drama-ai-draft-stats { justify-content: flex-start; }
   .drama-ai-draft-section-head { align-items: flex-start; flex-direction: column; }

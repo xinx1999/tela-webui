@@ -6,6 +6,86 @@ import { useFocusTrap } from "../shared/useFocusTrap.js";
 import { dramaShotSeconds, normalizeDramaDraftEpisodes } from "./dramaHelpers.js";
 import { EPISODE_DURATION_OPTIONS } from "./dramaUtils.js";
 
+const AI_DRAFT_STYLE_PRESETS = [
+  {
+    value: "真人电影感",
+    label: "真人电影感",
+    description: "真实表演与自然镜头，配合电影级布光与克制调色。",
+    tone: "live-cinema",
+    image: "/static/style-previews/live-cinema.webp",
+  },
+  {
+    value: "都市偶像剧",
+    label: "都市偶像剧",
+    description: "明亮通透的都市质感，时尚造型、柔和肤质与细腻情感光线。",
+    tone: "urban-idol",
+    image: "/static/style-previews/urban-idol.webp",
+  },
+  {
+    value: "3D CG 半写实",
+    label: "3D CG 半写实",
+    description: "半写实角色比例、精细材质与立体光影，不是低龄卡通。",
+    tone: "cg-semi-real",
+    image: "/static/style-previews/cg-semi-real.webp",
+  },
+  {
+    value: "国风 3D 动画",
+    label: "国风 3D 动画",
+    description: "东方角色造型、古风或仙侠气韵，配合锐利光影与华丽材质。",
+    tone: "guofeng-3d",
+    image: "/static/style-previews/guofeng-3d.webp",
+  },
+  {
+    value: "欧美 3D 动画",
+    label: "欧美 3D 动画",
+    description: "圆润夸张的角色造型、清晰表情与柔和全局光，适合合家欢和奇幻。",
+    tone: "western-3d",
+    image: "/static/style-previews/western-3d.webp",
+  },
+  {
+    value: "日系 2D 动画",
+    label: "日系 2D 动画",
+    description: "清晰线稿、赛璐璐上色与鲜明色彩，适合青春、恋爱和幻想。",
+    tone: "anime-2d",
+    image: "/static/style-previews/anime-2d.webp",
+  },
+  {
+    value: "冷调悬疑电影",
+    label: "冷调悬疑电影",
+    description: "低照度、冷色对比、深阴影与压迫构图，强调悬疑和危险感。",
+    tone: "noir-cinema",
+    image: "/static/style-previews/noir-cinema.webp",
+  },
+  {
+    value: "复古胶片",
+    label: "复古胶片",
+    description: "胶片颗粒、柔和反差与偏暖褪色，带出年代感和怀旧质地。",
+    tone: "retro-film",
+    image: "/static/style-previews/retro-film.webp",
+  },
+  {
+    value: "custom",
+    label: "自定义风格",
+    description: "写下专属的质感、色彩与镜头语言。",
+    tone: "custom",
+  },
+];
+
+const AI_DRAFT_IDEA_STARTERS = [
+  {
+    label: "雨夜悬疑",
+    idea: "一名被停职的刑警在雨夜收到自己声音打来的电话，对方预告下一场命案。",
+  },
+  {
+    label: "逆袭复仇",
+    idea: "被扫地出门的继承人改名归来，在旧敌的婚礼上递出一份收购协议。",
+  },
+  {
+    label: "轻喜甜宠",
+    idea: "社恐插画师和毒舌房东被迫合租，却意外一起经营起一家深夜甜品店。",
+  },
+];
+
 export function ScriptPanel({
   script, onChangeScript, onSplit, onAiSplit, aiSplitting, splitCount, onChangeSplitCount, onRenderAll, busy, locked = false, canRender = true,
   onPreviewKeyframes, keyframing, stateCarry, onChangeStateCarry,
@@ -333,18 +413,10 @@ export function AiDramaDraftDialog({
   open, onClose, onGenerate, onCreate, validateTitle,
 }) {
   const { t } = useI18n();
-  const stylePresets = [
-    ["3D 半写实", "3D 半写实"],
-    ["电影写实", "电影写实"],
-    ["国漫 3D", "国漫 3D"],
-    ["二次元", "二次元"],
-    ["暗黑悬疑", "暗黑悬疑"],
-    ["custom", "自定义风格"],
-  ];
   const [idea, setIdea] = useState("");
   const [episodeCount, setEpisodeCount] = useState(10);
   const [episodeSeconds, setEpisodeSeconds] = useState(60);
-  const [stylePreset, setStylePreset] = useState("3D 半写实");
+  const [stylePreset, setStylePreset] = useState("真人电影感");
   const [customStyle, setCustomStyle] = useState("");
   const [genre, setGenre] = useState("");
   const [aspect, setAspect] = useState("9:16");
@@ -355,7 +427,7 @@ export function AiDramaDraftDialog({
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState("");
   const ideaId = useId();
-  const styleId = useId();
+  const styleGroupName = useId();
   const customStyleId = useId();
   const genreId = useId();
   const aspectId = useId();
@@ -373,7 +445,7 @@ export function AiDramaDraftDialog({
     setIdea("");
     setEpisodeCount(10);
     setEpisodeSeconds(60);
-    setStylePreset("3D 半写实");
+    setStylePreset("真人电影感");
     setCustomStyle("");
     setGenre("");
     setAspect("9:16");
@@ -473,7 +545,7 @@ export function AiDramaDraftDialog({
         if (event.target === event.currentTarget && !working) onClose?.();
       }}
     >
-        <section
+      <section
         ref={trapRef}
         className="modal-card drama-prompt-card drama-ai-draft-card"
         role="dialog"
@@ -482,11 +554,14 @@ export function AiDramaDraftDialog({
         tabIndex={-1}
         onMouseDown={(event) => event.stopPropagation()}
       >
-        <header className="modal-header">
-          <div>
-            <span className="eyebrow">DRAMA STUDIO · AI DRAFT</span>
-            <h2>{t("AI 帮我起稿")}</h2>
-            <p>{t("先规划整部短剧和第一集详细分镜；确认后才会创建系列与分集项目。")}</p>
+        <header className="modal-header drama-ai-draft-header">
+          <div className="drama-ai-draft-heading">
+            <span className="drama-ai-draft-mark" aria-hidden="true">✦</span>
+            <div>
+              <span className="eyebrow">DRAMA STUDIO · AI DRAFT</span>
+              <h2>{t("AI 帮我起稿")}</h2>
+              <p>{t("先规划整部短剧和第一集详细分镜；确认后才会创建系列与分集项目。")}</p>
+            </div>
           </div>
           <button type="button" className="icon-button" onClick={() => onClose?.()} disabled={working} aria-label={t("关闭")}>
             ×
@@ -501,95 +576,231 @@ export function AiDramaDraftDialog({
               generateDraft();
             }}
           >
-            <div className="drama-prompt-lead">
-              <span className="drama-prompt-mark" aria-hidden="true">✦</span>
-              <span>{t("只需写故事想法，不需要写模型提示词。角色名和场景会由 AI 统一整理。")}</span>
+            <div className="drama-ai-draft-guide">
+              <div className="drama-ai-draft-guide-copy">
+                <span className="drama-prompt-mark" aria-hidden="true">✦</span>
+                <div>
+                  <strong>{t("把一句想法交给 AI")}</strong>
+                  <span>{t("你只需要负责故事，角色名、场景与分镜由 AI 统一整理。")}</span>
+                </div>
+              </div>
+              <div className="drama-ai-draft-guide-flow" aria-hidden="true">
+                <span><b>01</b>{t("故事想法")}</span>
+                <i>→</i>
+                <span><b>02</b>{t("创作规格")}</span>
+                <i>→</i>
+                <span><b>03</b>{t("视觉方向")}</span>
+              </div>
             </div>
-            <label className="form-field drama-ai-text-field" htmlFor={ideaId}>
-              <span>{t("故事创意")}</span>
-              <textarea
-                id={ideaId}
-                ref={ideaRef}
-                data-autofocus="true"
-                rows="6"
-                maxLength={2000}
-                value={idea}
-                disabled={working}
-                  placeholder={t("例如：一名被停职的刑警在雨夜收到自己声音打来的电话，对方预告下一场命案……")}
-                onChange={(event) => setIdea(event.target.value)}
-              />
-            </label>
-            <div className="drama-ai-draft-options drama-ai-draft-options-plan">
-              <label htmlFor={episodeCountId}>
-                <span>{t("集数")}</span>
-                <input
-                  id={episodeCountId}
-                  type="number"
-                  min="1"
-                  max="30"
-                  value={episodeCount}
-                  disabled={working}
-                  onChange={(event) => setEpisodeCount(Math.min(
-                    30,
-                    Math.max(1, Math.trunc(Number(event.target.value) || 1))
-                  ))}
-                />
-              </label>
-              <label htmlFor={durationId}>
-                <span>{t("每集时长")}</span>
-                <Select
-                  id={durationId}
-                  size="sm"
-                  value={String(durationPreset.seconds)}
-                  disabled={working}
-                  onChange={(event) => setEpisodeSeconds(Number(event.target.value) || 60)}
-                >
-                  {EPISODE_DURATION_OPTIONS.map((option) => (
-                    <option key={option.seconds} value={option.seconds}>{t(option.label)}</option>
-                  ))}
-                </Select>
-              </label>
-              <label htmlFor={aspectId}>
-                <span>{t("画面比例")}</span>
-                <Select
-                  id={aspectId}
-                  size="sm"
-                  value={aspect}
-                  disabled={working}
-                  onChange={(event) => setAspect(event.target.value)}
-                >
-                  {ASPECTS.map(([value, label]) => (
-                    <option key={value} value={value}>{t(label)}</option>
-                  ))}
-                </Select>
-              </label>
-              <label htmlFor={styleId}>
-                <span>{t("视觉风格")}</span>
-                <Select
-                  id={styleId}
-                  size="sm"
-                  value={stylePreset}
-                  disabled={working}
-                  onChange={(event) => setStylePreset(event.target.value)}
-                >
-                  {stylePresets.map(([value, label]) => (
-                    <option key={value} value={value}>{t(label)}</option>
-                  ))}
-                </Select>
-              </label>
-              <label className="drama-ai-draft-genre-field" htmlFor={genreId}>
-                <span>{t("题材与时代（可选）")}</span>
-                <input
-                  id={genreId}
-                  value={genre}
-                  maxLength={400}
-                  disabled={working}
-                  placeholder={t("例如：古装权谋、现代都市、民国悬疑")}
-                  onChange={(event) => setGenre(event.target.value)}
-                />
-              </label>
+
+            <section className="drama-ai-draft-section" aria-label={t("故事想法")}>
+              <header className="drama-ai-draft-section-title">
+                <span className="drama-ai-draft-step">01</span>
+                <div>
+                  <h3>{t("故事想法")}</h3>
+                  <p>{t("一句梗概就够，AI 会接着搭出人物关系、核心冲突与场景。")}</p>
+                </div>
+              </header>
+              <div className="drama-ai-draft-story-grid">
+                <div className="drama-ai-draft-story-field">
+                  <div className="drama-ai-draft-field-head">
+                    <label htmlFor={ideaId}>{t("故事创意")}</label>
+                    <span aria-hidden="true">{idea.length}/2000</span>
+                  </div>
+                  <textarea
+                    id={ideaId}
+                    ref={ideaRef}
+                    data-autofocus="true"
+                    rows="5"
+                    maxLength={2000}
+                    value={idea}
+                    disabled={working}
+                    placeholder={t("例如：一名被停职的刑警在雨夜收到自己声音打来的电话，对方预告下一场命案……")}
+                    onChange={(event) => setIdea(event.target.value)}
+                  />
+                </div>
+                <div className="drama-ai-draft-story-aside">
+                  <label className="drama-ai-draft-compact-field" htmlFor={genreId}>
+                    <span>{t("题材与时代（可选）")}</span>
+                    <input
+                      id={genreId}
+                      value={genre}
+                      maxLength={400}
+                      disabled={working}
+                      placeholder={t("例如：古装权谋、现代都市、民国悬疑")}
+                      onChange={(event) => setGenre(event.target.value)}
+                    />
+                  </label>
+                  <div className="drama-ai-draft-starters">
+                    <span>{t("灵感起点")}</span>
+                    <div>
+                      {AI_DRAFT_IDEA_STARTERS.map((starter) => (
+                        <button
+                          key={starter.label}
+                          type="button"
+                          className="drama-ai-draft-starter"
+                          aria-pressed={idea === starter.idea}
+                          disabled={working}
+                          onClick={() => setIdea(starter.idea)}
+                        >
+                          {t(starter.label)}
+                          <span aria-hidden="true">↗</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <section className="drama-ai-draft-section" aria-label={t("创作规格")}>
+              <header className="drama-ai-draft-section-title">
+                <span className="drama-ai-draft-step">02</span>
+                <div>
+                  <h3>{t("创作规格")}</h3>
+                  <p>{t("先定下体量和画幅，AI 会据此控制节奏与分镜密度。")}</p>
+                </div>
+              </header>
+              <div className="drama-ai-draft-options drama-ai-draft-options-plan">
+                <label htmlFor={episodeCountId}>
+                  <span>{t("集数")}</span>
+                  <input
+                    id={episodeCountId}
+                    type="number"
+                    min="1"
+                    max="30"
+                    value={episodeCount}
+                    disabled={working}
+                    onChange={(event) => setEpisodeCount(Math.min(
+                      30,
+                      Math.max(1, Math.trunc(Number(event.target.value) || 1))
+                    ))}
+                  />
+                </label>
+                <label htmlFor={durationId}>
+                  <span>{t("每集时长")}</span>
+                  <Select
+                    id={durationId}
+                    size="sm"
+                    value={String(durationPreset.seconds)}
+                    disabled={working}
+                    onChange={(event) => setEpisodeSeconds(Number(event.target.value) || 60)}
+                  >
+                    {EPISODE_DURATION_OPTIONS.map((option) => (
+                      <option key={option.seconds} value={option.seconds}>{t(option.label)}</option>
+                    ))}
+                  </Select>
+                </label>
+                <label htmlFor={aspectId}>
+                  <span>{t("画面比例")}</span>
+                  <Select
+                    id={aspectId}
+                    size="sm"
+                    value={aspect}
+                    disabled={working}
+                    onChange={(event) => setAspect(event.target.value)}
+                  >
+                    {ASPECTS.map(([value, label]) => (
+                      <option key={value} value={value}>{t(label)}</option>
+                    ))}
+                  </Select>
+                </label>
+              </div>
+              <div className="drama-ai-draft-blueprint">
+                <div className="drama-ai-draft-blueprint-head">
+                  <div>
+                    <strong>{t("草稿产出")}</strong>
+                    <p>{t("确认创建前只生成草稿预览，不会写入项目。")}</p>
+                  </div>
+                  <span>{t("仅预览")}</span>
+                </div>
+                <div className="drama-ai-draft-blueprint-grid">
+                  <div className="drama-ai-draft-blueprint-item">
+                    <span className="drama-ai-draft-blueprint-index">01</span>
+                    <div>
+                      <span>{t("全剧规划")}</span>
+                      <strong>{t("{n} 集 · 约 {minutes} 分钟", {
+                        n: plannedEpisodeCount,
+                        minutes: plannedTotalMinutes,
+                      })}</strong>
+                    </div>
+                  </div>
+                  <div className="drama-ai-draft-blueprint-item">
+                    <span className="drama-ai-draft-blueprint-index">02</span>
+                    <div>
+                      <span>{t("首集分镜")}</span>
+                      <strong>{t("约 {n} 镜 · 单镜 {min}–{max} 秒", {
+                        n: durationPreset.shots,
+                        min: durationPreset.minSeconds,
+                        max: durationPreset.maxSeconds,
+                      })}</strong>
+                    </div>
+                  </div>
+                  <div className="drama-ai-draft-blueprint-item">
+                    <span className="drama-ai-draft-blueprint-index">03</span>
+                    <div>
+                      <span>{t("角色与场景")}</span>
+                      <strong>{t("自动整理角色名与场景")}</strong>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <section className="drama-ai-draft-section drama-ai-draft-visual-section" aria-label={t("视觉方向")}>
+              <header className="drama-ai-draft-section-title">
+                <span className="drama-ai-draft-step">03</span>
+                <div>
+                  <h3>{t("视觉方向")}</h3>
+                  <p>{t("选一个整体质感，也可以在最后用文字定义自己的镜头语言。")}</p>
+                </div>
+              </header>
+              <fieldset className="drama-ai-draft-style-fieldset">
+                <legend className="drama-ai-draft-sr-only">{t("视觉风格")}</legend>
+                <div className="drama-ai-draft-style-grid">
+                  {AI_DRAFT_STYLE_PRESETS.map((style) => {
+                    const selected = stylePreset === style.value;
+                    return (
+                      <label
+                        key={style.value}
+                        className={`drama-ai-draft-style-card tone-${style.tone}${selected ? " is-selected" : ""}${working ? " is-disabled" : ""}`}
+                      >
+                        <input
+                          type="radio"
+                          name={styleGroupName}
+                          value={style.value}
+                          checked={selected}
+                          disabled={working}
+                          onChange={(event) => setStylePreset(event.target.value)}
+                        />
+                        <span
+                          className={`drama-ai-draft-style-art${style.image ? " has-image" : ""}`}
+                          aria-hidden="true"
+                        >
+                          {style.image ? (
+                            <img src={style.image} alt="" loading="lazy" decoding="async" />
+                          ) : (
+                            <>
+                              <span className="drama-ai-draft-style-streak" />
+                              <span className="drama-ai-draft-style-figure" />
+                              <span className="drama-ai-draft-style-plus">＋</span>
+                            </>
+                          )}
+                        </span>
+                        <span className="drama-ai-draft-style-copy">
+                          <span className="drama-ai-draft-style-name">
+                            <strong>{t(style.label)}</strong>
+                            <span className="drama-ai-draft-style-check" aria-hidden="true">✓</span>
+                          </span>
+                          <span className="drama-ai-draft-style-desc">{t(style.description)}</span>
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </fieldset>
               {stylePreset === "custom" ? (
-                <label className="drama-ai-draft-custom-style" htmlFor={customStyleId}>
+                <label className="form-field drama-ai-text-field drama-ai-draft-custom-style" htmlFor={customStyleId}>
                   <span>{t("自定义风格")}</span>
                   <input
                     id={customStyleId}
@@ -601,17 +812,8 @@ export function AiDramaDraftDialog({
                   />
                 </label>
               ) : null}
-            </div>
-            <p className="drama-ai-draft-scale">
-              {t("{episodes} 集 × 约 {seconds} 秒 ≈ {minutes} 分钟；每集约 {shots} 镜（单镜 {min}–{max} 秒）；本次先生成第一集详细分镜。", {
-                episodes: plannedEpisodeCount,
-                seconds: durationPreset.seconds,
-                minutes: plannedTotalMinutes,
-                shots: durationPreset.shots,
-                min: durationPreset.minSeconds,
-                max: durationPreset.maxSeconds,
-              })}
-            </p>
+            </section>
+
             <p className="drama-script-hint">{t("AI 只负责起稿，不会直接生成视频，也不会改动已有短剧。")}</p>
             {error ? <div className="drama-ai-draft-error" role="alert">{error}</div> : null}
           </form>

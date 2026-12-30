@@ -65,6 +65,32 @@ describe("短剧单镜 AI 优化入口", () => {
 });
 
 describe("短剧 AI 起稿与拆镜确认", () => {
+  it("用灵感起点填入故事，并用视觉风格卡切换自定义风格", () => {
+    const view = render(
+      <AiDramaDraftDialog
+        open
+        onClose={() => {}}
+        onGenerate={vi.fn()}
+        onCreate={vi.fn()}
+      />
+    );
+
+    fireEvent.click(view.getByRole("button", { name: "逆袭复仇" }));
+    expect(view.getByLabelText("故事创意").value).toContain("收购协议");
+    expect(view.getByRole("radio", { name: /真人电影感/ }).checked).toBe(true);
+    const previewImages = view.container.querySelectorAll(".drama-ai-draft-style-art.has-image img");
+    expect(previewImages).toHaveLength(8);
+    expect(Array.from(previewImages).every((image) => (
+      image.getAttribute("src")?.startsWith("/static/style-previews/")
+    ))).toBe(true);
+    expect(view.container.querySelectorAll(".tone-custom .drama-ai-draft-style-plus")).toHaveLength(1);
+
+    fireEvent.click(view.getByRole("radio", { name: /自定义风格/ }));
+    const customStyle = view.getByLabelText("自定义风格");
+    fireEvent.change(customStyle, { target: { value: "冷色雨夜、低饱和胶片" } });
+    expect(customStyle.value).toBe("冷色雨夜、低饱和胶片");
+  });
+
   it("AI 起稿先展示草稿，用户确认后才创建项目", async () => {
     const draft = {
       title: "雨夜来电",
@@ -98,7 +124,8 @@ describe("短剧 AI 起稿与拆镜确认", () => {
       target: { value: "刑警在雨夜接到自己打来的电话" },
     });
     expect(view.getByRole("combobox", { name: "每集时长" }).textContent).toContain("60 秒");
-    expect(view.getByText(/10 集 × 约 60 秒 ≈ 10 分钟/)).toBeTruthy();
+    expect(view.getByText("10 集 · 约 10 分钟")).toBeTruthy();
+    expect(view.getByText("约 10 镜 · 单镜 4–8 秒")).toBeTruthy();
     fireEvent.click(view.getByRole("button", { name: "生成短剧草稿" }));
 
     await waitFor(() => expect(view.getAllByText("刑警接到自己的预告电话").length).toBeGreaterThan(0));
@@ -116,7 +143,7 @@ describe("短剧 AI 起稿与拆镜确认", () => {
       title: "长安夜行",
       logline: "女捕快追查一桩牵动朝局的密室案",
       script: "第一集，长安雨夜。",
-      style: "国漫 3D",
+      style: "国风 3D 动画",
       genre: "古装权谋",
       aspect: "9:16",
       episode_count: 3,
@@ -157,9 +184,9 @@ describe("短剧 AI 起稿与拆镜确认", () => {
     });
     fireEvent.click(view.getByRole("combobox", { name: "每集时长" }));
     fireEvent.click(screen.getByRole("option", { name: "90 秒 · 舒展" }));
-    expect(view.getByText(/3 集 × 约 90 秒 ≈ 4.5 分钟；每集约 12 镜（单镜 6–8 秒）/)).toBeTruthy();
-    fireEvent.click(view.getByRole("combobox", { name: "视觉风格" }));
-    fireEvent.click(screen.getByRole("option", { name: "国漫 3D" }));
+    expect(view.getByText("3 集 · 约 4.5 分钟")).toBeTruthy();
+    expect(view.getByText("约 12 镜 · 单镜 6–8 秒")).toBeTruthy();
+    fireEvent.click(view.getByRole("radio", { name: /国风 3D 动画/ }));
     fireEvent.click(view.getByRole("button", { name: "生成短剧草稿" }));
 
     await waitFor(() => expect(onGenerate).toHaveBeenCalledWith({
@@ -167,7 +194,7 @@ describe("短剧 AI 起稿与拆镜确认", () => {
       episode_count: 3,
       episode_seconds: 90,
       shots_per_episode: 12,
-      style: "国漫 3D",
+      style: "国风 3D 动画",
       genre: "古装权谋",
       aspect: "9:16",
     }));
