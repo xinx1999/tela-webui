@@ -111,12 +111,10 @@ class ReproducibleChainTests(_CommandCase):
             from_path=self.hero,
             save_request=self.request,
             decode="on",
-            save_dtype="bf16",
         )
         self.assertEqual(self._after(command, "--from"), self.hero)
         self.assertEqual(self._after(command, "--save-request"), self.request)
         self.assertEqual(self._after(command, "--decode"), "on")
-        self.assertEqual(self._after(command, "--save-dtype"), "bf16")
 
     def test_request_replay_renders(self) -> None:
         command = self._command(request_path=self.request)
@@ -213,7 +211,7 @@ class CapabilityMatrixTests(unittest.TestCase):
     def test_new_capabilities_in_matrix(self) -> None:
         for name in (
             "from", "request", "save_request", "decode", "stop_after_step",
-            "stop_preview", "resume_step", "save_dtype", "step_cache_thresh",
+            "stop_preview", "resume_step", "step_cache_thresh",
             "reuse", "guides", "canvas", "dwd_adapter",
         ):
             self.assertIn(name, SEMANTIC_CAPABILITY_RULES)

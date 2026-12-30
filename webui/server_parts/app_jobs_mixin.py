@@ -119,6 +119,7 @@ class AppJobsMixin:
             resolved,
             output_path,
             overlap=overlap,
+            capabilities=self.capabilities(),
         )
         normalized = {
             "kind": "latent_chain",

@@ -70,6 +70,8 @@ export function useCreatorRecipes({
         checked: Boolean(entry),
         strength: entry?.strength ?? 1,
         modifier: entry?.modifier || "",
+        sigma: entry?.sigma || "",
+        blocks: entry?.blocks || "",
       });
     }
     const missing = savedLoras.filter((entry) => !modelLoras.some((item) => item.path === entry.path)).length;

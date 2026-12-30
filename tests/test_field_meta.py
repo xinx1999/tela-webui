@@ -29,7 +29,6 @@ from webui.engine.render_flags import (
     _parse_preview_mode,
     _parse_ref_tokens,
     _parse_reuse_schedule,
-    _parse_save_dtype,
     _parse_spectral,
     _parse_step_cache,
     _parse_video_codec,
@@ -101,7 +100,6 @@ class FieldMetaTests(unittest.TestCase):
             ("video_codec_modes", _parse_video_codec),
             ("step_cache_modes", _parse_step_cache),
             ("decode_modes", _parse_decode),
-            ("save_dtype_modes", _parse_save_dtype),
             ("reuse_schedule_modes", _parse_reuse_schedule),
         ):
             self.assertTrue(enums[key], key)

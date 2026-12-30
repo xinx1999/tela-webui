@@ -27,7 +27,6 @@ from webui.engine.render_flags import (
     _parse_onoff,
     _parse_required_path,
     _parse_reuse_schedule,
-    _parse_save_dtype,
     _parse_step_number,
     _payload_bool,
 )
@@ -132,6 +131,55 @@ def _normalize_lora_strength(value: Any, label: str, default: float = 1.0) -> fl
         raise ApiError(f"{label}应在 0 到 5 之间。")
     return number
 
+_LORA_SIGMA_RE = re.compile(r"^(\d+(?:\.\d+)?|\.\d+)\.\.(\d+(?:\.\d+)?|\.\d+)$")
+_LORA_BLOCK_TOKEN_RE = re.compile(r"^(\d+)(?:\.\.(\d+))?$")
+
+
+def _normalize_lora_sigma(value: Any) -> str:
+    text = str(value or "").strip().lower()
+    if not text or text in {"off", "none"}:
+        return ""
+    if text.startswith("sigma="):
+        text = text[len("sigma="):].strip()
+    match = _LORA_SIGMA_RE.fullmatch(text)
+    if not match:
+        raise ApiError("LoRA sigma 门控格式应为 <lo>..<hi>，例如 0.76..1.0。")
+    low = float(match.group(1))
+    high = float(match.group(2))
+    if low < 0.0 or high > 1.0 or low > high:
+        raise ApiError("LoRA sigma 门控需满足 0 ≤ lo ≤ hi ≤ 1。")
+    return f"{low:g}..{high:g}"
+
+
+def _normalize_lora_blocks(value: Any) -> str:
+    text = str(value or "").strip().lower()
+    if not text or text in {"off", "none"}:
+        return ""
+    if text.startswith("blocks="):
+        text = text[len("blocks="):].strip()
+    parts = [part.strip() for part in text.split(",")]
+    if not parts or any(not part for part in parts):
+        raise ApiError("LoRA blocks 门控格式应为 N 或 N..M，逗号分隔，例如 0..41 或 0,5..12。")
+    normalized: list[str] = []
+    for part in parts:
+        match = _LORA_BLOCK_TOKEN_RE.fullmatch(part)
+        if not match:
+            raise ApiError("LoRA blocks 门控格式应为 N 或 N..M，逗号分隔，例如 0..41 或 0,5..12。")
+        start = int(match.group(1))
+        end = int(match.group(2)) if match.group(2) is not None else start
+        if end < start:
+            raise ApiError("LoRA blocks 范围需满足 start ≤ end。")
+        normalized.append(f"{start}..{end}" if match.group(2) is not None else str(start))
+    return ",".join(normalized)
+
+
+def _validate_lora_gating(sigma: str, blocks: str, modifier: str) -> None:
+    if sigma and modifier != "branch":
+        raise ApiError("LoRA sigma 门控仅支持 branch 修饰符。")
+    if blocks and modifier not in {"fold", "branch"}:
+        raise ApiError("LoRA blocks 门控仅支持 fold 或 branch 修饰符。")
+
+
 def _extra_lora_entries(
     payload: dict[str, Any], default_mode: str = ""
 ) -> list[dict[str, Any]]:
@@ -140,6 +188,8 @@ def _extra_lora_entries(
 
     def push(raw: Any, fallback_strength: float = 1.0) -> None:
         mode_raw = default_mode or "auto"
+        sigma_raw: Any = ""
+        blocks_raw: Any = ""
         if isinstance(raw, dict):
             file_text = str(
                 raw.get("file")
@@ -152,11 +202,25 @@ def _extra_lora_entries(
             mode_raw = str(
                 raw.get("mode") or raw.get("modifier") or mode_raw
             ).strip().lower()
+            sigma_raw = raw.get("sigma", "")
+            blocks_raw = raw.get("blocks", "")
         elif isinstance(raw, str):
             text = raw.strip()
             if not text:
                 return
             parts = text.split(":")
+            while len(parts) > 1:
+                tail = parts[-1].strip()
+                tail_low = tail.lower()
+                if tail_low.startswith("sigma="):
+                    sigma_raw = tail[len("sigma="):].strip()
+                    parts.pop()
+                    continue
+                if tail_low.startswith("blocks="):
+                    blocks_raw = tail[len("blocks="):].strip()
+                    parts.pop()
+                    continue
+                break
             if len(parts) >= 2 and parts[-1].strip().lower() in {
                 "auto",
                 "fold",
@@ -177,7 +241,17 @@ def _extra_lora_entries(
         if mode_raw not in {"auto", "fold", "branch", "ref"}:
             raise ApiError("LoRA 修饰符仅支持 fold、branch 或 ref。")
         strength = _normalize_lora_strength(strength_raw, "额外 LoRA 强度", fallback_strength)
-        entries.append({"file": file_text, "strength": strength, "mode": mode_raw})
+        sigma = _normalize_lora_sigma(sigma_raw)
+        blocks = _normalize_lora_blocks(blocks_raw)
+        entries.append(
+            {
+                "file": file_text,
+                "strength": strength,
+                "mode": mode_raw,
+                "sigma": sigma,
+                "blocks": blocks,
+            }
+        )
 
     lora2 = str(payload.get("lora2") or "").strip()
     if lora2 and lora2.lower() not in {"none", "off", "auto"}:
@@ -204,7 +278,7 @@ def _resolve_render_loras(
     loras: list[dict[str, Any]] = []
     prequantized_checkpoint = _is_prequantized_checkpoint(checkpoint)
     lora_mode = _parse_lora_mode(payload.get("lora_mode"))
-    seen_paths: set[str] = set()
+    seen_keys: set[tuple[str, str, str]] = set()
     for raw in payload.get("loras") or []:
         if not isinstance(raw, dict):
             continue
@@ -224,29 +298,42 @@ def _resolve_render_loras(
             raise ApiError("LoRA 修饰符仅支持 fold、branch 或 ref。")
         if prequantized_checkpoint and modifier in {"", "fold"}:
             modifier = "branch"
+        sigma = _normalize_lora_sigma(raw.get("sigma"))
+        blocks = _normalize_lora_blocks(raw.get("blocks"))
+        _validate_lora_gating(sigma, blocks, modifier)
         resolved = str(path.resolve())
-        seen_paths.add(resolved.lower())
+        key = (resolved.lower(), sigma, blocks)
+        if key in seen_keys:
+            continue
+        seen_keys.add(key)
         loras.append(
             {
                 "path": resolved,
                 "strength": strength,
                 "modifier": modifier,
+                "sigma": sigma,
+                "blocks": blocks,
             }
         )
     for entry in _extra_lora_entries(payload, lora_mode):
         resolved = _resolve_lora_payload_path(entry["file"], Path(settings["models_dir"]), "附加 LoRA")
-        key = resolved.lower()
-        if key in seen_paths:
-            continue
         modifier = "" if entry["mode"] in {"", "auto"} else entry["mode"]
         if prequantized_checkpoint and modifier in {"", "fold"}:
             modifier = "branch"
-        seen_paths.add(key)
+        sigma = entry.get("sigma") or ""
+        blocks = entry.get("blocks") or ""
+        _validate_lora_gating(sigma, blocks, modifier)
+        key = (resolved.lower(), sigma, blocks)
+        if key in seen_keys:
+            continue
+        seen_keys.add(key)
         loras.append(
             {
                 "path": resolved,
                 "strength": entry["strength"],
                 "modifier": modifier,
+                "sigma": sigma,
+                "blocks": blocks,
             }
         )
     auto_swap_lora = ""
@@ -257,6 +344,8 @@ def _resolve_render_loras(
                 "path": str(pika_lora.resolve()),
                 "strength": 1.0,
                 "modifier": "",
+                "sigma": "",
+                "blocks": "",
             }]
             auto_swap_lora = pika_lora.name
     return loras, auto_swap_lora
@@ -271,7 +360,6 @@ def _resolve_repro_flags(payload: dict[str, Any]) -> tuple[Any, ...]:
         _parse_step_number(payload.get("stop_after_step"), "早停步数"),
         _parse_required_path(payload.get("stop_preview"), "早停预览路径"),
         _parse_step_number(payload.get("resume_step"), "续跑步数"),
-        _parse_save_dtype(payload.get("save_dtype")),
         _parse_float_in_range(payload.get("step_cache_thresh"), "Step Cache 阈值", 0.0001, 100.0),
         _parse_float_in_range(payload.get("step_cache_alpha"), "Step Cache 外推系数", -1.0, 2.0),
         _parse_onoff(payload.get("reuse")),
@@ -586,6 +674,8 @@ def _resolve_dual_pass_loras(
     for entry in info.get("extra_loras") or []:
         strength = 1.0
         modifier = ""
+        sigma = ""
+        blocks = ""
         if isinstance(entry, dict):
             raw_path = entry.get("path") or entry.get("file") or entry.get("name") or ""
             try:
@@ -593,17 +683,22 @@ def _resolve_dual_pass_loras(
             except (TypeError, ValueError) as error:
                 raise ApiError("二采额外 LoRA 强度无效。") from error
             modifier = str(entry.get("modifier") or "").strip().lower()
+            sigma = _normalize_lora_sigma(entry.get("sigma"))
+            blocks = _normalize_lora_blocks(entry.get("blocks"))
         else:
             raw_path = entry
         if strength < 0 or strength > 5:
             raise ApiError("二采额外 LoRA 强度应在 0 到 5 之间。")
         if modifier and modifier not in {"fold", "branch", "ref"}:
             raise ApiError("二采额外 LoRA 修饰符仅支持 fold、branch 或 ref。")
+        _validate_lora_gating(sigma, blocks, modifier)
         result.append(
             {
                 "path": _resolve_lora_payload_path(raw_path, Path(settings["models_dir"]), "二采 LoRA"),
                 "strength": strength,
                 "modifier": modifier,
+                "sigma": sigma,
+                "blocks": blocks,
             }
         )
     return result

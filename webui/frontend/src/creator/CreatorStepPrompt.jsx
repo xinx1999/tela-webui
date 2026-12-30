@@ -1,6 +1,7 @@
 import React, { Suspense, lazy } from "react";
 import { PromptTemplatePicker } from "./PromptTemplatePicker.jsx";
 import { PromptViewer } from "../ui/PromptViewer.jsx";
+import { Select } from "../ui/Select.jsx";
 import { RefModPicker } from "./RefModPicker.jsx";
 import { UpscaleOptions } from "./UpscalePanel.jsx";
 import { basename } from "../shared/api.js";
@@ -11,6 +12,7 @@ const StoryboardEditor = lazy(() => import("../storyboard/StoryboardEditor.jsx")
 
 export function CreatorStepPrompt({ activeWorkflow, alignedFrames, applyPromptTemplate, availablePromptTemplates, changePromptLanguage, clearPrompt, creative, dubInputRef, extendInputRef, fileInputRef, firstFrame, frameTargetRef, lastFrame, onDubFile, onExtendFile, onFiles, onOpenRefModManager, onPromptLanguageChange, promptLanguage, refBadges, refSort, refmods, refs, resolution, selectedSwapModel, set, setFirstFrame, setFrameLibraryTarget, setLastFrame, setLibraryPickerOpen, setPreviewRef, setPromptAssistantOpen, setRefs, showCharacter, showDub, showExtend, showFrames, showPromptTemplates, showReferences, showStoryboard, showUpscale, watermarkMediaKind }) {
   const { t } = useI18n();
+  const extendIsLatent = /\.safetensors$/i.test(creative.extendClip || creative.extendClipName || "");
   return (
     <>
           <div className="wizard-pane">
@@ -37,10 +39,10 @@ export function CreatorStepPrompt({ activeWorkflow, alignedFrames, applyPromptTe
                 </div>
                 {creative.extendClip ? (
                   <div className="extend-selected">
-                    {creative.extendClipUrl ? (
+                    {creative.extendClipUrl && !extendIsLatent ? (
                       <video src={creative.extendClipUrl} muted preload="metadata" />
                     ) : (
-                      <span className="extend-file-mark">▶</span>
+                      <span className="extend-file-mark">{extendIsLatent ? "◈" : "▶"}</span>
                     )}
                     <div>
                       <strong title={creative.extendClip}>{creative.extendClipName || basename(creative.extendClip)}</strong>
@@ -60,8 +62,8 @@ export function CreatorStepPrompt({ activeWorkflow, alignedFrames, applyPromptTe
                     onClick={() => extendInputRef.current?.click()}
                   >
                     <strong>{t("添加前续视频")}</strong>
-                    <span>{t("拖拽或点击上传 MP4 / MOV / WEBM / MKV")}</span>
-                    <input ref={extendInputRef} type="file" accept="video/*" hidden
+                    <span>{t("拖拽或点击上传 MP4 / MOV / WEBM / MKV 或 .safetensors 潜变量")}</span>
+                    <input ref={extendInputRef} type="file" accept="video/*,.safetensors" hidden
                       onChange={(event) => {
                         onExtendFile(event.target.files?.[0]);
                         event.target.value = "";
@@ -73,6 +75,13 @@ export function CreatorStepPrompt({ activeWorkflow, alignedFrames, applyPromptTe
                     placeholder={t("自动")} onChange={(event) => set({ extendFrames: event.target.value })} /></label>
                   <label htmlFor="extend-at-input"><span>{t("衔接帧索引")}</span><input id="extend-at-input" type="number" min="0" value={creative.extendAt}
                     placeholder={t("自动")} onChange={(event) => set({ extendAt: event.target.value })} /></label>
+                  <label htmlFor="extend-side-select"><span>{t("衔接端")}</span>
+                    <Select id="extend-side-select" size="sm" value={creative.extendSide || ""}
+                      onChange={(event) => set({ extendSide: event.target.value })}>
+                      <option value="">{t("自动")}</option>
+                      <option value="head">{t("头部 :head")}</option>
+                      <option value="tail">{t("尾部 :tail")}</option>
+                    </Select></label>
                   <label className="switch-row inline" htmlFor="extend-no-audio-toggle"><span><strong>{t("不沿用音频")}</strong></span>
                     <input id="extend-no-audio-toggle" type="checkbox" checked={creative.extendNoAudio}
                       onChange={(event) => set({ extendNoAudio: event.target.checked })} />

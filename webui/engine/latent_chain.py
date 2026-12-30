@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from webui.base.core import H3_FPS
-from webui.engine.tela_caps import parse_version
+from webui.engine.tela_caps import parse_version, supports_offline_commands
 from webui.models.model_files import read_safetensors_header
 
 MIN_VERSION = (0, 6, 0)
@@ -167,6 +167,7 @@ def build_decode_command(
     *,
     overlap: Any = "auto",
     encode_flags: list[str] | None = None,
+    capabilities: dict[str, Any] | None = None,
 ) -> list[str]:
     """Build ``tela decode <seg1> [seg2 ...] --overlap auto -o out.mp4``.
 
@@ -192,6 +193,8 @@ def build_decode_command(
     spill_dir = str(settings.get("spill_dir") or "").strip()
     if spill_dir:
         command.extend(["--spill-dir", spill_dir])
+    if settings.get("offline") and supports_offline_commands(capabilities):
+        command.append("--offline")
     for flag in ENCODE_FLAGS:
         if encode_flags and flag in encode_flags:
             index = encode_flags.index(flag)

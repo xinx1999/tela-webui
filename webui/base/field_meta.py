@@ -107,11 +107,6 @@ def payload_meta() -> dict[str, Any]:
                 {"value": "on", "label": "on（解码为媒体）"},
                 {"value": "off", "label": "off（输出原始潜变量）"},
             ],
-            "save_dtype_modes": [
-                {"value": "f32", "label": "f32"},
-                {"value": "f16", "label": "f16"},
-                {"value": "bf16", "label": "bf16"},
-            ],
             "reuse_schedule_modes": [
                 {"value": "adaptive", "label": "adaptive"},
                 {"value": "flat", "label": "flat"},

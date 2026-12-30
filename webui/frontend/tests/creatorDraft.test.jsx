@@ -43,7 +43,7 @@ describe("creator draft persistence", () => {
     const { result } = renderCreator();
     expect(result.current.creative.prompt).toBe("雨夜长镜头");
     expect(result.current.loras.get("loras/style.safetensors")).toEqual({
-      checked: true, strength: 0.8, modifier: "slow",
+      checked: true, strength: 0.8, modifier: "slow", sigma: "", blocks: "",
     });
     expect(result.current.refs[0].path).toBe("uploads/a.png");
     expect(result.current.firstFrame.path).toBe("uploads/first.png");

@@ -156,6 +156,12 @@ class PlanCompilerTests(unittest.TestCase):
         self.assertEqual(preview["ignored_fields"], ["typo_field"])
         self.assertIsInstance(preview["conflicts"], list)
 
+    def test_legacy_save_dtype_field_is_ignored(self) -> None:
+        result = self._compile(self._payload(save_dtype="bf16"))
+        self.assertTrue(result["ok"], result["errors"])
+        self.assertEqual(result["ignored_fields"], ["save_dtype"])
+        self.assertNotIn("--save-dtype", result["command"])
+
     def test_preview_raises_same_message_as_compiler(self) -> None:
         payload = self._payload(width=100)
         compiled = self._compile(payload)

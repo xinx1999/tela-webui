@@ -39,6 +39,10 @@ function ServeSection({ settings, draft, setDraft }) {
   const listenId = useId();
   const idleId = useId();
   const apiKeyId = useId();
+  const workDirId = useId();
+  const ttlId = useId();
+  const queueId = useId();
+  const logFormatId = useId();
   const [status, setStatus] = useState(null);
   const [busy, setBusy] = useState(false);
   const running = Boolean(status?.running);
@@ -75,6 +79,34 @@ function ServeSection({ settings, draft, setDraft }) {
           <small>{t("0 表示常驻不卸载；空闲后自动释放显存，下次请求透明重载。")}</small>
         </div>
       </div>
+      <div className="settings-field split-field">
+        <div>
+          <label htmlFor={workDirId}>{t("工作目录（--work-dir）")}</label>
+          <input id={workDirId} value={draft.serve_work_dir} placeholder={t("留空使用引擎默认目录")} onChange={(e) => setDraft({ ...draft, serve_work_dir: e.target.value })} />
+          <small>{t("serve 的上传与中间产物目录；留空用引擎默认位置。")}</small>
+        </div>
+        <div>
+          <label htmlFor={logFormatId}>{t("日志格式（--log-format）")}</label>
+          <Select id={logFormatId} value={draft.serve_log_format} onChange={(e) => setDraft({ ...draft, serve_log_format: e.target.value })}>
+            <option value="text">text</option>
+            <option value="json">json</option>
+          </Select>
+          <small>{t("serve 日志输出格式。")}</small>
+        </div>
+      </div>
+      <div className="settings-field split-field">
+        <div>
+          <label htmlFor={ttlId}>{t("任务保留（秒，--job-ttl-s）")}</label>
+          <input id={ttlId} type="number" min="0" max="31536000" value={draft.serve_job_ttl_s} onChange={(e) => setDraft({ ...draft, serve_job_ttl_s: e.target.value })} />
+          <small>{t("已完成任务的保留时长（默认 3600 秒）。")}</small>
+        </div>
+        <div>
+          <label htmlFor={queueId}>{t("队列上限（--max-queue）")}</label>
+          <input id={queueId} type="number" min="1" max="10000" value={draft.serve_max_queue} onChange={(e) => setDraft({ ...draft, serve_max_queue: e.target.value })} />
+          <small>{t("排队/保留的视频任务上限（默认 64）。")}</small>
+        </div>
+      </div>
+      <p className="serve-intro">{t("以上存储与队列参数需要 Tela 0.6.3+，旧版引擎会自动跳过这些参数。")}</p>
       <label className="switch-row modal-switch">
         <span><strong>{t("零权重启动（--start-free）")}</strong><small>{t("服务先启动，首次请求再加载权重。")}</small></span>
         <input type="checkbox" checked={draft.serve_start_free} onChange={(e) => setDraft({ ...draft, serve_start_free: e.target.checked })} />
@@ -319,6 +351,10 @@ export function SettingsModal({ settings, system, models, onClose, onSaved, onOp
     serve_listen: settings?.serve_listen || "127.0.0.1:8765",
     serve_start_free: settings?.serve_start_free !== false,
     serve_idle_unload_seconds: String(settings?.serve_idle_unload_seconds ?? "300"),
+    serve_work_dir: settings?.serve_work_dir || "",
+    serve_job_ttl_s: String(settings?.serve_job_ttl_s ?? "3600"),
+    serve_max_queue: String(settings?.serve_max_queue ?? "64"),
+    serve_log_format: settings?.serve_log_format || "text",
     serve_allow_local_paths: Boolean(settings?.serve_allow_local_paths),
     serve_use_local_models: settings?.serve_use_local_models !== false,
     serve_api_key: "",

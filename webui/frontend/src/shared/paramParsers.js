@@ -46,6 +46,23 @@ export function parseExtraLoras(value) {
     .filter(Boolean)
     .map((line) => {
       const parts = line.split(":");
+      let sigma = "";
+      let blocks = "";
+      while (parts.length > 1) {
+        const tail = parts[parts.length - 1].trim();
+        const lower = tail.toLowerCase();
+        if (lower.startsWith("sigma=")) {
+          sigma = tail.slice(6).trim();
+          parts.pop();
+          continue;
+        }
+        if (lower.startsWith("blocks=")) {
+          blocks = tail.slice(7).trim();
+          parts.pop();
+          continue;
+        }
+        break;
+      }
       let mode = "";
       if (
         parts.length > 1
@@ -60,7 +77,7 @@ export function parseExtraLoras(value) {
       ) {
         strength = Number(parts.pop().trim());
       }
-      return { file: parts.join(":").trim(), strength, mode };
+      return { file: parts.join(":").trim(), strength, mode, sigma, blocks };
     })
     .filter((item) => item.file);
 }
@@ -75,9 +92,14 @@ export function formatExtraLoras(list) {
       if (!file) return "";
       const strength = item.strength ?? 1;
       const mode = item.mode || item.modifier || "";
-      if (mode) return `${file}:${strength}:${mode}`;
-      if (Number(strength) !== 1) return `${file}:${strength}`;
-      return file;
+      const gates = [
+        item.sigma ? `sigma=${item.sigma}` : "",
+        item.blocks ? `blocks=${item.blocks}` : "",
+      ].filter(Boolean);
+      const gateSuffix = gates.length ? `:${gates.join(":")}` : "";
+      if (mode) return `${file}:${strength}:${mode}${gateSuffix}`;
+      if (Number(strength) !== 1) return `${file}:${strength}${gateSuffix}`;
+      return gateSuffix ? `${file}:${strength}${gateSuffix}` : file;
     })
     .filter(Boolean)
     .join("\n");

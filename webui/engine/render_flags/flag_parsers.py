@@ -49,16 +49,6 @@ def _parse_metadata(value: Any) -> str:
 def _parse_decode(value: Any) -> str:
     return _parse_onoff(value)
 
-def _parse_save_dtype(value: Any) -> str:
-    if value is None:
-        return ""
-    text = str(value).strip().lower()
-    if not text or text == "auto":
-        return ""
-    if text not in {"f32", "f16", "bf16"}:
-        raise ApiError("潜变量保存精度仅支持 f32、f16 或 bf16。")
-    return text
-
 def _parse_spark_tau(value: Any) -> str:
     if value is None:
         return ""

@@ -484,6 +484,7 @@ export function buildCanvasVideoPayload({
     extend_clip: "",
     extend_frames: "",
     extend_at: null,
+    extend_side: "",
     extend_no_audio: false,
     extend_soft: false,
     watermark_enabled: true,

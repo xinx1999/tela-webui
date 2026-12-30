@@ -246,6 +246,76 @@ class P1BackendTests(unittest.TestCase):
         conflict = self._find(result, "extra_loras_invalid")
         self.assertEqual(conflict["fix_patch"]["lora2_strength"], "")
 
+    def test_lora_sigma_and_blocks_gating(self) -> None:
+        command, normalized = self._build(
+            loras=[
+                {
+                    "path": str(self.lora1),
+                    "strength": 0.8,
+                    "modifier": "branch",
+                    "sigma": "0.76..1.0",
+                    "blocks": "0..41",
+                }
+            ],
+        )
+        self.assertEqual(
+            arguments_after(command, "--lora"),
+            [f"{self.lora1.resolve()}:0.8:branch:sigma=0.76..1:blocks=0..41"],
+        )
+        self.assertEqual(normalized["loras"][0]["sigma"], "0.76..1")
+        self.assertEqual(normalized["loras"][0]["blocks"], "0..41")
+
+        command, _ = self._build(
+            loras=[],
+            extra_loras=[
+                f"{self.lora1.name}:0.8:branch:sigma=0.76..1.0:blocks=0..41",
+                f"{self.lora1.name}:0.3:branch:sigma=0.0..0.75",
+                f"{self.lora1.name}:0.5:fold:blocks=0,5..12",
+            ],
+        )
+        self.assertEqual(
+            arguments_after(command, "--lora"),
+            [
+                f"{self.lora1.resolve()}:0.8:branch:sigma=0.76..1:blocks=0..41",
+                f"{self.lora1.resolve()}:0.3:branch:sigma=0..0.75",
+                f"{self.lora1.resolve()}:0.5:fold:blocks=0,5..12",
+            ],
+        )
+
+        # Same file + identical gating dedupes; a different gate is kept.
+        command, _ = self._build(
+            loras=[
+                {
+                    "path": str(self.lora1),
+                    "strength": 1.0,
+                    "modifier": "branch",
+                    "sigma": "0.76..1",
+                }
+            ],
+            extra_loras=[
+                f"{self.lora1.name}:0.5:branch:sigma=0.76..1",
+                f"{self.lora1.name}:0.5:branch:sigma=0..0.75",
+            ],
+        )
+        self.assertEqual(len(arguments_after(command, "--lora")), 2)
+
+    def test_lora_gating_requires_matching_modifier(self) -> None:
+        cases = (
+            ({"modifier": "fold", "sigma": "0.5..1"}, "sigma"),
+            ({"modifier": "ref", "blocks": "0..41"}, "blocks"),
+            ({"modifier": "branch", "sigma": "1.0..0.5"}, "sigma"),
+            ({"modifier": "branch", "sigma": "0..1.5"}, "sigma"),
+            ({"modifier": "branch", "blocks": "12..3"}, "blocks"),
+            ({"modifier": "branch", "blocks": "0..x"}, "blocks"),
+        )
+        for patch, expected in cases:
+            with self.subTest(patch=patch):
+                with self.assertRaises(ApiError) as caught:
+                    self._build(
+                        loras=[{"path": str(self.lora1), "strength": 1.0, **patch}]
+                    )
+                self.assertIn(expected, caught.exception.message)
+
     # --- mask -----------------------------------------------------------
     def test_mask_structured_and_legacy_pipe_normalization(self) -> None:
         command, _ = self._build(

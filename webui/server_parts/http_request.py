@@ -237,3 +237,67 @@ class HttpRequestMixin:
             return int(self.headers.get("Content-Length") or 0)
         except ValueError as error:
             raise ApiError("Content-Length 无效。") from error
+
+    def _serve_proxy(
+        self,
+        method: str,
+        body: bytes | None = None,
+        content_type: str = "",
+        head_only: bool = False,
+    ) -> None:
+        """Forward ``/api/serve/proxy?path=...`` to tela serve.
+
+        SSE responses are relayed chunk-by-chunk; other responses stay
+        buffered.  DELETE (v2 video job cancel) is supported next to GET/POST
+        so clients can keep using the WebUI origin for the whole v2 API.
+        """
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        target = str((query.get("path") or [""])[0] or "").strip()
+        if not target.startswith("/"):
+            raise ApiError("缺少要转发的路径。")
+        accept = str(self.headers.get("Accept") or "")
+        serve = self.app.serve
+        opener = getattr(serve, "proxy_open", None)
+        if not callable(opener):
+            status, payload, served_type = serve.proxy(target, method, body, content_type)
+            self._send_bytes(status, payload, served_type or "application/json", head_only)
+            return
+        status, served_type, response = opener(
+            target, method, body, content_type, accept=accept
+        )
+        try:
+            if "text/event-stream" in str(served_type or "").lower():
+                self._stream_proxy_response(status, served_type, response, head_only)
+                return
+            payload = response.read()
+            self._send_bytes(status, payload, served_type or "application/json", head_only)
+        finally:
+            response.close()
+
+    def _stream_proxy_response(
+        self,
+        status: int,
+        served_type: str,
+        response: Any,
+        head_only: bool = False,
+    ) -> None:
+        """Relay an upstream SSE body without buffering or Content-Length."""
+        self.close_connection = True
+        self.send_response(status)
+        self.send_header("Content-Type", served_type or "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache, no-transform")
+        self.send_header("Connection", "close")
+        self.send_header("X-Accel-Buffering", "no")
+        self.end_headers()
+        if head_only:
+            return
+        read_chunk = getattr(response, "read1", None) or (lambda size: response.read(size))
+        try:
+            while True:
+                chunk = read_chunk(65536)
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass

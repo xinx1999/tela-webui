@@ -120,7 +120,8 @@ export function useCreatorUploads({
     if (!file) return;
     runUpload(file, async (item, payload) => {
       set({ extendClip: payload.path, extendClipName: item.name, extendClipUrl: payload.url || "" });
-      toast(t("已添加续写前续视频。"), "success", 3600);
+      const isLatent = /\.safetensors$/i.test(item.name || "");
+      toast(t(isLatent ? "已添加续写潜变量。" : "已添加续写前续视频。"), "success", 3600);
     });
   };
 

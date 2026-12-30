@@ -917,6 +917,8 @@ class JobPlannerMixin:
         if latent_path_raw:
             latent_path = Path(latent_path_raw)
             encode_flags = latent_chain.encoding_flags_from_command(job["command"])
+            provider = getattr(self, "capabilities_provider", None)
+            capabilities = provider() if callable(provider) else None
             return [
                 {
                     "kind": "tela",
@@ -937,6 +939,7 @@ class JobPlannerMixin:
                         [latent_path],
                         final_output,
                         encode_flags=encode_flags,
+                        capabilities=capabilities,
                     ),
                     "output": final_output,
                     "weight": 0.12,

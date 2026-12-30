@@ -102,7 +102,6 @@ SEMANTIC_CAPABILITY_RULES: dict[str, tuple[str | None, tuple[str, ...]]] = {
     "stop_after_step": (None, ("--stop-after-step",)),
     "stop_preview": (None, ("--stop-preview",)),
     "resume_step": (None, ("--resume-step",)),
-    "save_dtype": (None, ("--save-dtype",)),
     "step_cache_thresh": (None, ("--step-cache-thresh",)),
     "step_cache_alpha": (None, ("--step-cache-alpha",)),
     "reuse": (None, ("--reuse",)),
@@ -419,3 +418,41 @@ def supports_capability(
     if rule:
         return all(supports_flag(capabilities, flag) for flag in rule[1])
     return True
+
+
+# `tela render` 从 0.5.x 起就接受裸 `--offline`，但 `serve` / `decode` 子命令
+# 直到 0.6.3 才支持 `--offline [on|off]`（0.5.26 实测会报未知参数）。因此这里
+# 不沿用 supports_flag 的「未知即放行」，只在版本明确 >= 0.6.3 时才追加。
+OFFLINE_COMMANDS_MIN_VERSION = "0.6.3"
+
+
+def version_supports(
+    capabilities: dict[str, Any] | None,
+    minimum: str,
+) -> bool:
+    """Conservative gate: True only when the probed version is known and >= minimum.
+
+    Unlike ``supports_flag`` (which treats unknown engines as capable), this is
+    used for options that only exist on newer subcommands: passing an unknown
+    flag to an old ``tela serve`` / ``tela decode`` makes it exit immediately.
+    """
+    if not isinstance(capabilities, dict):
+        return False
+    version = parse_version(capabilities.get("version") or "")
+    if version is None:
+        return False
+    return version_at_least(version, minimum)
+
+
+def supports_offline_commands(capabilities: dict[str, Any] | None) -> bool:
+    """Whether `tela serve` / `tela decode` accept `--offline [on|off]`."""
+    return version_supports(capabilities, OFFLINE_COMMANDS_MIN_VERSION)
+
+
+# 0.6.3 给 `tela serve` 增加了 --work-dir / --job-ttl-s / --max-queue / --log-format。
+SERVE_V2_MIN_VERSION = "0.6.3"
+
+
+def supports_serve_v2_options(capabilities: dict[str, Any] | None) -> bool:
+    """Whether `tela serve` accepts the 0.6.3 storage/queue/logging options."""
+    return version_supports(capabilities, SERVE_V2_MIN_VERSION)

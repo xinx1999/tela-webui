@@ -177,6 +177,10 @@ class HttpServingMixin:
             raise ApiError("缺少文件名。")
         extension = Path(original_name).suffix.lower()
         kind = ALLOWED_EXTENSIONS.get(extension)
+        if not kind and extension == ".safetensors":
+            # Tela 0.6+ 的 --extend 可直接衔接 tela_av_latent_v1 潜变量，
+            # 续写素材上传需要允许这类 .safetensors（其他入口仍按原白名单校验）。
+            kind = "latent"
         if not kind:
             raise ApiError("仅支持常见图片、视频与音频格式。")
         length = self._content_length()

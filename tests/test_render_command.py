@@ -836,6 +836,45 @@ class RenderCommandTests(unittest.TestCase):
             f"{source.resolve()}:39",
         )
 
+    def test_latent_extension_accepts_safetensors_and_side(self) -> None:
+        latent = self.root / "previous.latent.safetensors"
+        latent.write_bytes(b"latent")
+        payload = {
+            "mode": "t2va",
+            "prompt": "Continue from the final frame.",
+            "checkpoint": str(self.checkpoint),
+            "width": 1280,
+            "height": 736,
+            "frames": 124,
+            "sampler": "lcm",
+            "steps": 6,
+            "cfg": 1,
+            "extend_clip": str(latent),
+            "extend_frames": 39,
+            "extend_at": 5,
+            "extend_side": "tail",
+            "extend_soft": True,
+        }
+        command, normalized = build_render_command(
+            payload,
+            self.settings,
+            self.output_dir / "continuation.mp4",
+        )
+
+        self.assertEqual(normalized["extend_clip"], str(latent.resolve()))
+        self.assertEqual(normalized["extend_side"], "tail")
+        self.assertEqual(
+            argument_after(command, "--extend"),
+            f"{latent.resolve()}:39:at=5:tail:soft",
+        )
+
+        with self.assertRaises(ApiError):
+            build_render_command(
+                {**payload, "extend_side": "middle"},
+                self.settings,
+                self.output_dir / "continuation.mp4",
+            )
+
 
 
 class ExtraArgsTests(unittest.TestCase):

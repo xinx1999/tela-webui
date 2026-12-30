@@ -348,7 +348,6 @@ RENDER_FLAG_SPECS: tuple[RenderFlagSpec, ...] = (
     RenderFlagSpec("--stop-after-step", "stop_after_step", critical=True),
     RenderFlagSpec("--stop-preview", "stop_preview", critical=True),
     RenderFlagSpec("--resume-step", "resume_step", critical=True),
-    RenderFlagSpec("--save-dtype", "save_dtype"),
 )
 
 RENDER_REPEATED_FLAG_SPECS: tuple[RenderFlagSpec, ...] = (

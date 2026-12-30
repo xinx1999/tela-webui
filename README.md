@@ -303,12 +303,12 @@ WebUI 的创作向导直接调用 `tela render`，不依赖 `tela serve`，因�
 
 ### 可选：常驻引擎（tela serve）
 
-「设置 → 常驻服务」可单独启动一个 `tela serve` 进程（默认 `127.0.0.1:8765`、`--start-free`、空闲 300 秒自动卸载显存），供 ComfyUI 等 OpenAI 兼容客户端复用热权重。WebUI 自身仍走 `tela render`，功能不受影响。API Key 在 Windows 下用 DPAPI、其他平台优先 keyring 加密保存，不会明文写入设置文件（两者均不可用时退回明文保存）；监听非本机地址时强制要求 API Key。
+「设置 → 常驻服务」可单独启动一个 `tela serve` 进程（默认 `127.0.0.1:8765`、`--start-free`、空闲 300 秒自动卸载显存），供 ComfyUI 等 OpenAI 兼容客户端复用热权重。WebUI 自身仍走 `tela render`，功能不受影响。API Key 在 Windows 下用 DPAPI、其他平台优先 keyring 加密保存，不会明文写入设置文件（两者均不可用时退回明文保存）；监听非本机地址时强制要求 API Key。Tela 0.6.3+ 还可在同一面板配置 `--work-dir`（上传/中间产物目录）、`--job-ttl-s`（已完成任务保留秒数）、`--max-queue`（队列/保留任务上限）和 `--log-format`（text/json）；旧版引擎会自动跳过这些参数。
 
 WebUI 暴露以下管理接口（均带 `/api/` 前缀）：
 - `GET /api/serve/status`：进程、health 与 `/metrics` 摘要。
 - `POST /api/serve/start` / `stop` / `free`：启动、停止、按需释放显存。
-- `GET|POST /api/serve/proxy?path=/v1/models`：白名单转发到 serve 的 `/v1/*`、`/health`、`/livez`、`/readyz`、`/metrics`、`/free`；客户端只需访问 WebUI 同源地址。
+- `GET|POST|DELETE /api/serve/proxy?path=/v1/models`：白名单转发到 serve 的 `/v1/*`、`/health`、`/livez`、`/readyz`、`/metrics`、`/free`；客户端只需访问 WebUI 同源地址。`text/event-stream` 响应（v2 视频任务的 `/v1/videos/{id}/events`）会逐块流式透传，`DELETE /v1/videos/{id}` 可取消任务，`/v1/videos/{id}/preview` 等二进制响应按原 Content-Type 返回。
 
 > 注意：`/v1/*` 是 tela 的能力子集，不支持 `--knots`、`--shots`、`--remake`、`--snapback`、preset、两阶段超分等 CLI 专属参数。需要这些功能时请用 WebUI 创作向导（`tela render`）。
 

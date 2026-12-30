@@ -25,6 +25,8 @@ from webui.engine.commands import (
 from webui.engine.render_features import (
     _extra_lora_entries,
     _is_prequantized_checkpoint,
+    _normalize_lora_blocks,
+    _normalize_lora_sigma,
     _parse_lora_mode,
     _precheck_conflict,
     _resolve_dual_pass,
@@ -36,12 +38,12 @@ from webui.engine.render_flags import (
     _parse_audio_file,
     _parse_color_match,
     _parse_decode,
+    _parse_extend_side,
     _parse_float_in_range,
     _parse_knots,
     _parse_pins,
     _parse_preview_mode,
     _parse_reuse_schedule,
-    _parse_save_dtype,
     _parse_shift,
     _parse_spark_min_rows,
     _parse_spark_tau,
@@ -264,6 +266,7 @@ class _PrecheckState:
         self.mask = str(self.payload.get("mask") or "").strip()
         self.dub = str(self.payload.get("dub") or "").strip()
         self.extend_clip = str(self.payload.get("extend_clip") or "").strip()
+        self.extend_side = str(self.payload.get("extend_side") or "").strip().lower()
         self.extend_soft = bool(self.payload.get("extend_soft"))
         self.facefix = bool(self.payload.get("facefix"))
         self.latent_upscaler_raw = str(self.payload.get("latent_upscaler") or "").strip()
@@ -605,12 +608,13 @@ def _check_extend_dub(state: _PrecheckState) -> None:
     if not state.extend_clip and (
         str(state.payload.get("extend_frames") or "").strip()
         or state.payload.get("extend_at") not in (None, "")
+        or state.extend_side
         or state.payload.get("extend_no_audio")
         or state.extend_soft
     ):
         state.add("error", "extend_options_without_clip", "已填写续写选项，但还没有选择前续视频。",
             "清空续写选项",
-            {"extend_frames": "", "extend_at": None, "extend_no_audio": False, "extend_soft": False})
+            {"extend_frames": "", "extend_at": None, "extend_side": "", "extend_no_audio": False, "extend_soft": False})
     if state.workflow == "dub" and not state.dub:
         state.add("error", "dub_missing", "配音重制需要先上传源视频。")
 
@@ -776,7 +780,7 @@ def _check_reproducibility_sampling(state: _PrecheckState) -> None:
             "清除提示词列表", {"guides": ""})
     for field, parser, label in (
         ("decode", _parse_decode, "潜变量解码开关"),
-        ("save_dtype", _parse_save_dtype, "潜变量保存精度"),
+        ("extend_side", _parse_extend_side, "续写衔接端"),
         ("stop_after_step", lambda v: _parse_step_number(v, "早停步数"), "早停步数"),
         ("resume_step", lambda v: _parse_step_number(v, "续跑步数"), "续跑步数"),
         ("step_cache_thresh", lambda v: _parse_float_in_range(v, "Step Cache 阈值", 0.0001, 100.0), "Step Cache 阈值"),
@@ -952,26 +956,46 @@ def _check_vae_lora_guards(state: _PrecheckState) -> None:
             "改为自动匹配 H3 图像 VAE", {"image_vae": ""},
         )
 
-    primary_lora_names = {
-        Path(str(item.get("path") or "")).name.lower()
-        for item in (state.payload.get("loras") or [])
-        if isinstance(item, dict) and item.get("path")
-    }
+    primary_lora_keys: set[tuple[str, str, str]] = set()
+    for item in (state.payload.get("loras") or []):
+        if not isinstance(item, dict) or not item.get("path"):
+            continue
+        try:
+            sigma = _normalize_lora_sigma(item.get("sigma"))
+            blocks = _normalize_lora_blocks(item.get("blocks"))
+        except ApiError:
+            sigma, blocks = "", ""
+        primary_lora_keys.add(
+            (Path(str(item["path"])).name.lower(), sigma, blocks)
+        )
     lora2_raw = str(state.payload.get("lora2") or "").strip()
-    if lora2_raw and Path(lora2_raw).name.lower() in primary_lora_names:
+    if lora2_raw and (Path(lora2_raw).name.lower(), "", "") in primary_lora_keys:
         state.add(
             "warning", "duplicate_lora2",
             f"附加 LoRA 2（{Path(lora2_raw).name}）与上方已勾选的 LoRA 重复，提交时会被去重忽略（填写的附加强度也不会生效）。",
             "清空附加 LoRA 2", {"lora2": "", "lora2_strength": ""},
         )
     raw_extra = state.payload.get("extra_loras")
-    if isinstance(raw_extra, list) and raw_extra and primary_lora_names:
+    if isinstance(raw_extra, list) and raw_extra and primary_lora_keys:
         kept_extra = []
         dropped_names = []
         for entry in raw_extra:
-            fname = str(entry.get("file") or entry.get("path") or "") if isinstance(entry, dict) else str(entry)
-            if Path(fname.split(":")[0]).name.lower() in primary_lora_names:
-                dropped_names.append(Path(fname.split(":")[0]).name)
+            try:
+                parsed = _extra_lora_entries({"extra_loras": [entry]}, "")
+            except ApiError:
+                kept_extra.append(entry)
+                continue
+            duplicated = any(
+                (
+                    Path(str(item["file"])).name.lower(),
+                    item.get("sigma") or "",
+                    item.get("blocks") or "",
+                )
+                in primary_lora_keys
+                for item in parsed
+            )
+            if duplicated:
+                dropped_names.append(Path(str(parsed[0]["file"])).name)
             else:
                 kept_extra.append(entry)
         if dropped_names:

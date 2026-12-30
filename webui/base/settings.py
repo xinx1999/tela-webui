@@ -347,6 +347,11 @@ class SettingsStore:
             "serve_use_local_models": os.environ.get("TELA_SERVE_USE_LOCAL_MODELS", "1") == "1",
             "serve_api_key": os.environ.get("TELA_API_KEY", ""),
             "serve_cors_origin": os.environ.get("TELA_CORS_ORIGIN", ""),
+            # Tela 0.6.3+ 的 serve 存储/队列/日志参数（旧引擎不传）。
+            "serve_work_dir": os.environ.get("TELA_SERVE_WORK_DIR", ""),
+            "serve_job_ttl_s": os.environ.get("TELA_SERVE_JOB_TTL", "3600"),
+            "serve_max_queue": os.environ.get("TELA_SERVE_MAX_QUEUE", "64"),
+            "serve_log_format": os.environ.get("TELA_SERVE_LOG_FORMAT", "text"),
         }
 
     def snapshot(self) -> dict[str, Any]:
@@ -448,6 +453,29 @@ class SettingsStore:
                 candidate["serve_use_local_models"] = bool(incoming["serve_use_local_models"])
             if "serve_cors_origin" in incoming:
                 candidate["serve_cors_origin"] = str(incoming["serve_cors_origin"] or "").strip()[:500]
+            if "serve_work_dir" in incoming:
+                candidate["serve_work_dir"] = str(incoming["serve_work_dir"] or "").strip()[:1000]
+            if "serve_job_ttl_s" in incoming:
+                try:
+                    ttl = int(incoming.get("serve_job_ttl_s") or 0)
+                except (TypeError, ValueError) as error:
+                    raise ApiError("任务保留秒数必须是整数。") from error
+                if ttl < 0 or ttl > 31536000:
+                    raise ApiError("任务保留秒数应在 0 到 31536000 之间。")
+                candidate["serve_job_ttl_s"] = str(ttl)
+            if "serve_max_queue" in incoming:
+                try:
+                    queue_limit = int(incoming.get("serve_max_queue") or 0)
+                except (TypeError, ValueError) as error:
+                    raise ApiError("队列上限必须是整数。") from error
+                if queue_limit < 1 or queue_limit > 10000:
+                    raise ApiError("队列上限应在 1 到 10000 之间。")
+                candidate["serve_max_queue"] = str(queue_limit)
+            if "serve_log_format" in incoming:
+                log_format = str(incoming.get("serve_log_format") or "text").strip().lower()
+                if log_format not in {"text", "json"}:
+                    raise ApiError("日志格式只能是 text 或 json。")
+                candidate["serve_log_format"] = log_format
             if incoming.get("serve_api_key_clear"):
                 candidate["serve_api_key"] = ""
             elif "serve_api_key" in incoming:

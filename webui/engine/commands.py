@@ -166,6 +166,7 @@ def _assemble_render_command(
     extend_clip = normalized["extend_clip"]
     extend_frames = normalized["extend_frames"]
     extend_at = normalized["extend_at"]
+    extend_side = normalized["extend_side"]
     extend_no_audio = normalized["extend_no_audio"]
     extend_soft = normalized["extend_soft"]
     audio = normalized["audio"]
@@ -331,6 +332,7 @@ def _assemble_render_command(
             extend_clip,
             frames=extend_frames,
             at=extend_at,
+            side=extend_side,
             no_audio=extend_no_audio,
             soft=extend_soft,
         )
@@ -354,10 +356,15 @@ def _assemble_render_command(
         for lora in loras:
             strength = format(lora["strength"], ".6g")
             suffix = f"{strength}:{lora['modifier']}" if lora["modifier"] else strength
+            spec = f"{lora['path']}:{suffix}"
+            if lora.get("sigma"):
+                spec += f":sigma={lora['sigma']}"
+            if lora.get("blocks"):
+                spec += f":blocks={lora['blocks']}"
             _append_supported_flag(
                 command,
                 "--lora",
-                (f"{lora['path']}:{suffix}",),
+                (spec,),
                 capabilities,
                 warnings,
                 critical=True,

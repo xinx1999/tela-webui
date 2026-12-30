@@ -185,6 +185,31 @@ class LatentChainTests(unittest.TestCase):
                 self.tela, {}, [seg1], out, overlap="999x"
             )
 
+    def test_decode_offline_flag_only_for_063_and_newer(self) -> None:
+        """decode 的 --offline 是 0.6.3 新增；旧引擎不传。"""
+        seg = self.root / "seg.latent.safetensors"
+        out = self.output_dir / "out.mp4"
+        settings = {"offline": True}
+        legacy = latent_chain.build_decode_command(
+            self.tela, settings, [seg], out, capabilities={"version": "0.5.26"}
+        )
+        self.assertNotIn("--offline", legacy)
+        unknown = latent_chain.build_decode_command(self.tela, settings, [seg], out)
+        self.assertNotIn("--offline", unknown)
+        modern = latent_chain.build_decode_command(
+            self.tela, settings, [seg], out, capabilities={"version": "0.6.3"}
+        )
+        self.assertIn("--offline", modern)
+        self.assertLess(modern.index("--offline"), modern.index(str(seg)))
+        off = latent_chain.build_decode_command(
+            self.tela,
+            {"offline": False},
+            [seg],
+            out,
+            capabilities={"version": "0.6.3"},
+        )
+        self.assertNotIn("--offline", off)
+
     def test_inspect_latent(self) -> None:
         valid = _write_latent(self.root / "valid.safetensors")
         info = latent_chain.inspect_latent(valid)
@@ -228,6 +253,13 @@ class LatentChainTests(unittest.TestCase):
             self.assertEqual(stages[1]["output"], Path(stored["output_path"]))
             self.assertIn("decode", stages[1]["command"])
             self.assertIn(str(latent), stages[1]["command"])
+            self.assertNotIn("--offline", stages[1]["command"])
+            manager.capabilities_provider = lambda: {"version": "0.6.3"}
+            with manager.lock:
+                modern = manager._plan_initial_stages(
+                    stored, self.settings.snapshot()
+                )
+            self.assertIn("--offline", modern[1]["command"])
         finally:
             manager.shutdown()
 
@@ -268,6 +300,11 @@ class LatentChainTests(unittest.TestCase):
             self.assertEqual(job["params"]["kind"], "latent_chain")
             self.assertEqual(job["params"]["latents"], [str(latent.resolve())])
             self.assertIn("decode", job["command"])
+            self.assertNotIn("--offline", job["command"])
+            app.capabilities = lambda: {**CAPABLE, "version": "0.6.3"}
+            offline_job = app.create_latent_chain_job({"latents": [str(latent)]})
+            self.assertIn("--offline", offline_job["command"])
+            app.capabilities = lambda: CAPABLE
             app.capabilities = lambda: LEGACY
             with self.assertRaises(ApiError):
                 app.create_latent_chain_job({"latents": [str(latent)]})

@@ -556,15 +556,20 @@ test("paramParsers split composite P1 strings without breaking drive colons", ()
     feather: "",
   });
   assert.deepEqual(parseExtraLoras("detail.safetensors:0.8:branch\nstyle.safetensors"), [
-    { file: "detail.safetensors", strength: 0.8, mode: "branch" },
-    { file: "style.safetensors", strength: 1, mode: "" },
+    { file: "detail.safetensors", strength: 0.8, mode: "branch", sigma: "", blocks: "" },
+    { file: "style.safetensors", strength: 1, mode: "", sigma: "", blocks: "" },
   ]);
+  assert.deepEqual(
+    parseExtraLoras("style.safetensors:0.8:branch:sigma=0.76..1.0:blocks=0..41"),
+    [{ file: "style.safetensors", strength: 0.8, mode: "branch", sigma: "0.76..1.0", blocks: "0..41" }]
+  );
   assert.equal(
     formatExtraLoras([
       { file: "a.safetensors", strength: 1, mode: "" },
       { file: "b.safetensors", strength: 0.5, mode: "fold" },
+      { file: "c.safetensors", strength: 0.8, mode: "branch", sigma: "0.76..1.0", blocks: "0..41" },
     ]),
-    "a.safetensors\nb.safetensors:0.5:fold"
+    "a.safetensors\nb.safetensors:0.5:fold\nc.safetensors:0.8:branch:sigma=0.76..1.0:blocks=0..41"
   );
 });
 

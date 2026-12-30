@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from webui.base.core import DATA_DIR, ApiError
+from webui.engine.tela_caps import supports_offline_commands, supports_serve_v2_options
 
 SERVE_LOG = DATA_DIR / "serve.log"
 LISTEN_RE = re.compile(r"^(\[[^\]]+\]|[^:]+):(\d{1,5})$")
@@ -134,7 +135,11 @@ def parse_listen(value: str) -> tuple[str, int]:
     return host, port
 
 
-def build_serve_command(settings: dict[str, Any], listen: str) -> list[str]:
+def build_serve_command(
+    settings: dict[str, Any],
+    listen: str,
+    capabilities: dict[str, Any] | None = None,
+) -> list[str]:
     """Build the `tela serve` argv from WebUI settings (no shell involved)."""
     tela = str(settings.get("tela_path") or "")
     if not tela or not Path(tela).is_file():
@@ -167,6 +172,21 @@ def build_serve_command(settings: dict[str, Any], listen: str) -> list[str]:
         value = str(settings.get(key) or "").strip()
         if value and value.lower() != "auto":
             command.extend([flag, value])
+    if settings.get("offline") and supports_offline_commands(capabilities):
+        command.append("--offline")
+    if supports_serve_v2_options(capabilities):
+        work_dir = str(settings.get("serve_work_dir") or "").strip()
+        if work_dir:
+            command.extend(["--work-dir", work_dir])
+        job_ttl = str(settings.get("serve_job_ttl_s") or "").strip()
+        if job_ttl:
+            command.extend(["--job-ttl-s", job_ttl])
+        max_queue = str(settings.get("serve_max_queue") or "").strip()
+        if max_queue:
+            command.extend(["--max-queue", max_queue])
+        log_format = str(settings.get("serve_log_format") or "").strip().lower()
+        if log_format in {"text", "json"}:
+            command.extend(["--log-format", log_format])
     return command
 
 
@@ -184,9 +204,16 @@ def serve_environment(settings: dict[str, Any]) -> dict[str, str]:
 class ServeManager:
     """Own the `tela serve` child process and its HTTP status surface."""
 
-    def __init__(self, settings: Any, log_path: Path = SERVE_LOG) -> None:
+    def __init__(
+        self,
+        settings: Any,
+        log_path: Path = SERVE_LOG,
+        capabilities_provider: Any = None,
+    ) -> None:
         self.settings = settings
         self.log_path = Path(log_path)
+        # 由 App 注入：返回当前探测到的引擎能力，用于按版本门控 serve 参数。
+        self.capabilities_provider = capabilities_provider
         self._lock = threading.RLock()
         self._process: subprocess.Popen[str] | None = None
         self._listen = ""
@@ -245,7 +272,9 @@ class ServeManager:
         host, _ = parse_listen(listen)
         if host not in _LOOPBACK_HOSTS and not str(snapshot.get("serve_api_key") or "").strip():
             raise ApiError("监听非本机地址时必须设置 API Key，避免未授权访问。")
-        return build_serve_command(snapshot, listen)
+        provider = self.capabilities_provider
+        capabilities = provider() if callable(provider) else None
+        return build_serve_command(snapshot, listen, capabilities)
 
     def start(self) -> dict[str, Any]:
         with self._lock:
@@ -329,14 +358,16 @@ class ServeManager:
             self._listen = ""
             return self.status()
 
-    def _request(
+    def _upstream_request(
         self,
         path: str,
-        method: str = "GET",
-        body: bytes | None = None,
-        content_type: str = "",
-        timeout: float = 8.0,
-    ) -> tuple[int, bytes, str]:
+        method: str,
+        body: bytes | None,
+        content_type: str,
+        *,
+        accept: str = "",
+    ) -> urllib.request.Request:
+        """Build the upstream Request with auth/content headers (no I/O)."""
         if not self._listen:
             raise ApiError("tela serve 尚未启动。", 409)
         with self._lock:
@@ -347,10 +378,22 @@ class ServeManager:
         headers: dict[str, str] = {}
         if body is not None:
             headers["Content-Type"] = content_type or "application/json"
+        if accept:
+            headers["Accept"] = accept
         api_key = str(self._snapshot().get("serve_api_key") or "").strip()
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
-        request = urllib.request.Request(url, data=body, headers=headers, method=method)
+        return urllib.request.Request(url, data=body, headers=headers, method=method)
+
+    def _request(
+        self,
+        path: str,
+        method: str = "GET",
+        body: bytes | None = None,
+        content_type: str = "",
+        timeout: float = 8.0,
+    ) -> tuple[int, bytes, str]:
+        request = self._upstream_request(path, method, body, content_type)
         try:
             with urllib.request.urlopen(request, timeout=timeout) as response:
                 return response.status, response.read(), response.headers.get("Content-Type", "")
@@ -358,6 +401,36 @@ class ServeManager:
             return error.code, error.read(), error.headers.get("Content-Type", "")
         except (urllib.error.URLError, OSError, TimeoutError) as error:
             raise ApiError(f"请求 tela serve 失败：{error}", 502) from error
+
+    def proxy_open(
+        self,
+        path: str,
+        method: str,
+        body: bytes | None,
+        content_type: str,
+        *,
+        accept: str = "",
+        timeout: float = 300.0,
+    ) -> tuple[int, str, Any]:
+        """Validate and open a proxied upstream request for incremental reads.
+
+        Returns ``(status, content_type, response)``; the caller owns the
+        response and must close it.  SSE bodies are read with ``read1`` so
+        events reach the client as they arrive instead of being buffered.
+        """
+        if not any(path == prefix or path.startswith(prefix) for prefix in ALLOWED_PROXY_PREFIXES):
+            raise ApiError("不支持转发该 tela serve 路径。", 403)
+        if method not in {"GET", "POST", "PUT", "DELETE"}:
+            raise ApiError("不支持转发该 HTTP 方法。", 405)
+        request = self._upstream_request(path, method, body, content_type, accept=accept)
+        try:
+            response = urllib.request.urlopen(request, timeout=timeout)
+        except urllib.error.HTTPError as error:
+            response = error
+        except (urllib.error.URLError, OSError, TimeoutError) as error:
+            raise ApiError(f"请求 tela serve 失败：{error}", 502) from error
+        status = getattr(response, "status", None) or response.code
+        return status, response.headers.get("Content-Type", ""), response
 
     def status(self, probe: bool = True) -> dict[str, Any]:
         with self._lock:

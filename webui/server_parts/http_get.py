@@ -248,15 +248,7 @@ class HttpGetMixin:
         self._send_json(200, self.app.refmods_info())
 
     def _get_serve_proxy(self, ctx: _RequestContext) -> None:
-        target = str((ctx.query.get("path") or [""])[0] or "").strip()
-        if not target.startswith("/"):
-            raise ApiError("缺少要转发的路径。")
-        status, payload, served_type = self.app.serve.proxy(
-            target, "GET", None, ""
-        )
-        self._send_bytes(
-            status, payload, served_type or "application/json", ctx.head_only
-        )
+        self._serve_proxy("GET", head_only=ctx.head_only)
 
     def _get_serve_status(self, ctx: _RequestContext) -> None:
         self._send_json(200, self.app.serve_status())

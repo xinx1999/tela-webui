@@ -96,7 +96,6 @@ const CREATIVE = {
   stopAfterStep: "",
   stopPreview: "",
   resumeStep: "",
-  saveDtype: "",
   stepCacheThresh: "",
   stepCacheAlpha: "",
   reuse: "",
@@ -650,7 +649,7 @@ describe("DramaStudio", () => {
       title: "长安夜行",
       logline: "女捕快追查牵动朝局的密室案",
       script: "第一集，长安雨夜。",
-      style: "国漫 3D",
+      style: "国风 3D 动画",
       genre: "古装权谋",
       aspect: "9:16",
       episode_count: 3,
@@ -751,7 +750,7 @@ describe("DramaStudio", () => {
       name: "长安夜行",
       logline: "女捕快追查密室案",
       genre: "古装权谋",
-      style: "国漫 3D",
+      style: "国风 3D 动画",
       aspect: "9:16",
       shots_per_episode: 6,
       characters,
@@ -1234,8 +1233,8 @@ describe("appPayload", () => {
     expect(p1Payload.lora2_strength).toBe("0.7");
     expect(p1Payload.lora_mode).toBe("branch");
     expect(p1Payload.extra_loras).toEqual([
-      { file: "detail.safetensors", strength: 0.8, mode: "branch" },
-      { file: "style.safetensors", strength: 1, mode: "" },
+      { file: "detail.safetensors", strength: 0.8, mode: "branch", sigma: "", blocks: "" },
+      { file: "style.safetensors", strength: 1, mode: "", sigma: "", blocks: "" },
     ]);
     expect(p1Payload.batch_count).toBe("3");
     expect(p1Payload.batch_seed_mode).toBe("increment");
@@ -1246,6 +1245,26 @@ describe("appPayload", () => {
     expect(p1Payload.audio_file).toBe("voice.wav");
     expect(p1Payload.keep_raw_prompt).toBe(false);
     expect(p1Payload.color_match).toBe("reinhard");
+    const gatedPayload = buildRenderPayload({
+      creative: {
+        ...CREATIVE,
+        extendClip: "prev.latent.safetensors",
+        extendFrames: "39",
+        extendSide: "tail",
+      },
+      resolution: RESOLUTION,
+      effectiveFrames: 209,
+      refs: [],
+      firstFrame: null,
+      lastFrame: null,
+      selectedLoras: [
+        { path: "style.safetensors", strength: 0.8, modifier: "branch", sigma: "0.76..1.0", blocks: "0..41" },
+      ],
+    });
+    expect(gatedPayload.extend_side).toBe("tail");
+    expect(gatedPayload.loras).toEqual([
+      { path: "style.safetensors", strength: 0.8, modifier: "branch", sigma: "0.76..1.0", blocks: "0..41" },
+    ]);
     expect(() => validateCreative({
       settings: { tela_exists: true },
       creative: { ...CREATIVE, prompt: "  " },

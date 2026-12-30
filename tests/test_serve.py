@@ -89,6 +89,85 @@ class ServeCommandTests(unittest.TestCase):
         with self.assertRaises(ApiError):
             build_serve_command(self.settings, "127.0.0.1:8765")
 
+    def test_offline_flag_only_for_063_and_newer(self) -> None:
+        """serve 的 --offline 是 0.6.3 新增；旧引擎传了会启动失败。"""
+        self.settings["offline"] = True
+        self.assertNotIn("--offline", build_serve_command(self.settings, "127.0.0.1:8765"))
+        self.assertNotIn(
+            "--offline",
+            build_serve_command(
+                self.settings, "127.0.0.1:8765", {"version": "0.5.26"}
+            ),
+        )
+        command = build_serve_command(
+            self.settings, "127.0.0.1:8765", {"version": "0.6.3"}
+        )
+        self.assertIn("--offline", command)
+        self.assertEqual(command[-1], "--offline")
+        self.settings["offline"] = False
+        self.assertNotIn(
+            "--offline",
+            build_serve_command(
+                self.settings, "127.0.0.1:8765", {"version": "0.6.3"}
+            ),
+        )
+
+    def test_manager_uses_injected_capabilities_for_offline(self) -> None:
+        self.settings["offline"] = True
+        self.settings["serve_listen"] = "127.0.0.1:8765"
+        manager = ServeManager(self.settings)
+        self.assertNotIn("--offline", manager.command())
+        manager.capabilities_provider = lambda: {"version": "0.6.3"}
+        self.assertIn("--offline", manager.command())
+
+    def test_serve_v2_options_only_for_063_and_newer(self) -> None:
+        """--work-dir / --job-ttl-s / --max-queue / --log-format 是 0.6.3 新增。"""
+        work_dir = str(self.root / "serve-work")
+        self.settings.update({
+            "serve_work_dir": work_dir,
+            "serve_job_ttl_s": "120",
+            "serve_max_queue": "8",
+            "serve_log_format": "json",
+        })
+        flags = ("--work-dir", "--job-ttl-s", "--max-queue", "--log-format")
+        for capabilities in (None, {"version": "0.5.26"}, {"version": "0.6.2"}):
+            command = build_serve_command(self.settings, "127.0.0.1:8765", capabilities)
+            for flag in flags:
+                self.assertNotIn(flag, command)
+        command = build_serve_command(
+            self.settings, "127.0.0.1:8765", {"version": "0.6.3"}
+        )
+        self.assertEqual(command[command.index("--work-dir") + 1], work_dir)
+        self.assertEqual(command[command.index("--job-ttl-s") + 1], "120")
+        self.assertEqual(command[command.index("--max-queue") + 1], "8")
+        self.assertEqual(command[command.index("--log-format") + 1], "json")
+        bare = build_serve_command(
+            {
+                **self.settings,
+                "serve_work_dir": "",
+                "serve_job_ttl_s": "",
+                "serve_max_queue": "",
+                "serve_log_format": "",
+            },
+            "127.0.0.1:8765",
+            {"version": "0.6.3"},
+        )
+        for flag in flags:
+            self.assertNotIn(flag, bare)
+
+    def test_proxy_open_validates_path_and_method(self) -> None:
+        manager = ServeManager(self.settings, log_path=self.root / "serve.log")
+        manager._listen = "127.0.0.1:8765"
+        manager._process = SimpleNamespace(poll=lambda: None)
+        with patch("webui.engine.serve_manager.urllib.request.urlopen") as urlopen:
+            with self.assertRaises(ApiError) as path_error:
+                manager.proxy_open("/etc/passwd", "GET", None, "")
+            self.assertEqual(path_error.exception.status, 403)
+            with self.assertRaises(ApiError) as method_error:
+                manager.proxy_open("/v1/models", "PATCH", None, "")
+            self.assertEqual(method_error.exception.status, 405)
+            urlopen.assert_not_called()
+
     def test_local_models_switch_controls_models_flag(self) -> None:
         """开关默认开启：serve 用本地模型目录；关闭则不传 --models。"""
         self.settings["serve_use_local_models"] = True
@@ -316,6 +395,44 @@ class ServeHttpRouteTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
         self.root = Path(self.temporary.name)
+        self.closed_responses: list[object] = []
+
+        class FakeResponse:
+            def __init__(self, body: bytes) -> None:
+                self._body = body
+                self._offset = 0
+                self.closed = False
+
+            def read(self, size: int = -1) -> bytes:
+                if size is None or size < 0:
+                    data = self._body[self._offset :]
+                    self._offset = len(self._body)
+                    return data
+                data = self._body[self._offset : self._offset + size]
+                self._offset += len(data)
+                return data
+
+            def read1(self, size: int = -1) -> bytes:
+                return self.read(size)
+
+            def close(self) -> None:
+                self.closed = True
+
+        def fake_proxy_open(path, method, body, content_type, accept=""):
+            if path.endswith("/events"):
+                response = FakeResponse(b"data: first\n\ndata: second\n\n")
+                self.closed_responses.append(response)
+                return 200, "text/event-stream", response
+            if path.endswith("/preview"):
+                response = FakeResponse(b"\x89PNG\r\n\x1a\npreview")
+                self.closed_responses.append(response)
+                return 200, "image/png", response
+            response = FakeResponse(
+                json.dumps({"path": path, "method": method}).encode()
+            )
+            self.closed_responses.append(response)
+            return 200, "application/json", response
+
         self.fake_serve = SimpleNamespace(
             status=lambda: {"running": False, "pid": 0, "listen": "", "health": None},
             start=lambda: {"running": True, "pid": 123, "listen": "127.0.0.1:8765"},
@@ -324,6 +441,7 @@ class ServeHttpRouteTests(unittest.TestCase):
             proxy=lambda path, method, body, content_type: (
                 200, json.dumps({"path": path, "method": method}).encode(), "application/json"
             ),
+            proxy_open=fake_proxy_open,
         )
         self.server = TelaHTTPServer(("127.0.0.1", 0), SimpleNamespace(
             serve=self.fake_serve,
@@ -381,6 +499,37 @@ class ServeHttpRouteTests(unittest.TestCase):
             payload = json.loads(response.read())
         self.assertEqual(payload["path"], "/v1/videos")
         self.assertEqual(payload["method"], "POST")
+
+    def test_proxy_delete_route_for_v2_video_jobs(self) -> None:
+        request = urllib.request.Request(
+            self.base + "/api/serve/proxy?path=/v1/videos/job-1",
+            method="DELETE",
+        )
+        with urllib.request.urlopen(request, timeout=5) as response:
+            payload = json.loads(response.read())
+        self.assertEqual(payload["path"], "/v1/videos/job-1")
+        self.assertEqual(payload["method"], "DELETE")
+
+    def test_proxy_streams_sse_events_without_buffering_headers(self) -> None:
+        with urllib.request.urlopen(
+            self.base + "/api/serve/proxy?path=/v1/videos/job-1/events", timeout=5
+        ) as response:
+            self.assertIn("text/event-stream", response.headers.get("Content-Type", ""))
+            self.assertEqual(response.headers.get("Cache-Control"), "no-cache, no-transform")
+            self.assertEqual(response.headers.get("X-Accel-Buffering"), "no")
+            self.assertIsNone(response.headers.get("Content-Length"))
+            body = response.read()
+        self.assertEqual(body, b"data: first\n\ndata: second\n\n")
+        self.assertTrue(self.closed_responses)
+        self.assertTrue(all(item.closed for item in self.closed_responses))
+
+    def test_proxy_returns_preview_bytes_with_original_content_type(self) -> None:
+        with urllib.request.urlopen(
+            self.base + "/api/serve/proxy?path=/v1/videos/job-1/preview", timeout=5
+        ) as response:
+            self.assertEqual(response.headers.get("Content-Type"), "image/png")
+            body = response.read()
+        self.assertTrue(body.startswith(b"\x89PNG"))
 
 
 class ServeFreeStatusContractTests(unittest.TestCase):
@@ -512,6 +661,118 @@ class FreeAllVramTests(unittest.TestCase):
         finally:
             server.shutdown()
             server.server_close()
+
+
+class ServeProxyStreamingTests(unittest.TestCase):
+    """End-to-end: WebUI proxy relays SSE chunks as the upstream emits them."""
+
+    def setUp(self) -> None:
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        self.release = threading.Event()
+        release = self.release
+
+        class SseHandler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def do_GET(self) -> None:  # noqa: N802 - http.server API
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.wfile.write(b"data: first\n\n")
+                self.wfile.flush()
+                release.wait(5)
+                self.wfile.write(b"data: second\n\n")
+                self.wfile.flush()
+                self.close_connection = True
+
+            def log_message(self, *args) -> None:
+                return
+
+        self.upstream = ThreadingHTTPServer(("127.0.0.1", 0), SseHandler)
+        self.upstream.daemon_threads = True
+        threading.Thread(target=self.upstream.serve_forever, daemon=True).start()
+        self.manager = ServeManager({"serve_api_key": ""})
+        self.manager._listen = f"127.0.0.1:{self.upstream.server_port}"
+        self.manager._adopted = True
+        self.server = TelaHTTPServer(
+            ("127.0.0.1", 0), SimpleNamespace(serve=self.manager)
+        )
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.base = f"http://127.0.0.1:{self.server.server_port}"
+
+    def tearDown(self) -> None:
+        self.release.set()
+        self.server.shutdown()
+        self.server.server_close()
+        self.upstream.shutdown()
+        self.upstream.server_close()
+
+    def test_sse_events_stream_through_webui_proxy(self) -> None:
+        with urllib.request.urlopen(
+            self.base + "/api/serve/proxy?path=/v1/videos/job-1/events",
+            timeout=5,
+        ) as response:
+            self.assertIn("text/event-stream", response.headers.get("Content-Type", ""))
+            self.assertEqual(response.headers.get("X-Accel-Buffering"), "no")
+            self.assertIsNone(response.headers.get("Content-Length"))
+            self.assertEqual(response.readline(), b"data: first\n")
+            self.assertEqual(response.readline(), b"\n")
+            # 上游在 release 之前不会发第二个事件；若代理整包缓冲，这里会超时。
+            self.release.set()
+            rest = response.read()
+        self.assertIn(b"data: second", rest)
+
+
+class ServeSettingsValidationTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        self.patcher = patch(
+            "webui.base.settings.SETTINGS_FILE", self.root / "settings.json"
+        )
+        self.patcher.start()
+        from webui.server import SettingsStore
+
+        self.store = SettingsStore()
+        tela = self.root / "tela.exe"
+        tela.write_bytes(b"fake")
+        self.base = {
+            "tela_path": str(tela),
+            "models_dir": str(self.root / "models"),
+            "output_dir": str(self.root / "output"),
+        }
+
+    def tearDown(self) -> None:
+        self.patcher.stop()
+        self.temporary.cleanup()
+
+    def test_serve_v2_settings_round_trip(self) -> None:
+        work_dir = str(self.root / "work")
+        updated = self.store.update({
+            **self.base,
+            "serve_work_dir": f"  {work_dir}  ",
+            "serve_job_ttl_s": "120",
+            "serve_max_queue": "8",
+            "serve_log_format": "JSON",
+        })
+        self.assertEqual(updated["serve_work_dir"], work_dir)
+        self.assertEqual(updated["serve_job_ttl_s"], "120")
+        self.assertEqual(updated["serve_max_queue"], "8")
+        self.assertEqual(updated["serve_log_format"], "json")
+
+    def test_serve_v2_settings_reject_invalid_values(self) -> None:
+        for bad in (
+            {"serve_job_ttl_s": "-1"},
+            {"serve_job_ttl_s": "abc"},
+            {"serve_max_queue": "0"},
+            {"serve_max_queue": "abc"},
+            {"serve_log_format": "xml"},
+        ):
+            with self.assertRaises(ApiError):
+                self.store.update({**self.base, **bad})
 
 
 if __name__ == "__main__":

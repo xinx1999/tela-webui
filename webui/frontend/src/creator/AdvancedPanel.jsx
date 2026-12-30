@@ -200,12 +200,12 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
                   className="advanced-textarea"
                   rows={4}
                   value={creative.extraLoras || ""}
-                  placeholder={"detail.safetensors:0.8:branch\nstyle.safetensors:0.5"}
+                  placeholder={"detail.safetensors:0.8:branch:sigma=0.76..1.0\nstyle.safetensors:0.5"}
                   disabled={!supports("--lora")}
                   aria-describedby="advanced-extra-loras-hint"
                   onChange={(event) => set({ extraLoras: event.target.value })}
                 />
-                <small id="advanced-extra-loras-hint">{supports("--lora") ? t("格式：文件名[:强度[:fold|branch|ref]]；重复文件会自动跳过。") : t("当前 Tela 不支持此参数。")}</small>
+                <small id="advanced-extra-loras-hint">{supports("--lora") ? t("格式：文件名[:强度[:fold|branch|ref]][:sigma=lo..hi][:blocks=0..41]；相同文件+门控会去重。") : t("当前 Tela 不支持此参数。")}</small>
               </div>
             </Group>
 
@@ -494,7 +494,6 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
             <Field label="编码请求 --request" value={creative.requestPath || ""} onChange={(v) => set({ requestPath: v })} placeholder="request.safetensors" hint="重放已保存的文本编码请求，跳过 Qwen3-VL；与 --from 互斥。" disabled={!supports("--request")} />
             <Field label="保存请求 --save-request" value={creative.saveRequest || ""} onChange={(v) => set({ saveRequest: v })} placeholder="request.safetensors" hint="把 prompt/参考编码保存为可复用的请求文件。" disabled={!supports("--save-request")} />
             <Choice label="潜变量解码 --decode" value={creative.decode || ""} onChange={(v) => set({ decode: v })} options={enumOptions("decode_modes", [["on", "on（解码为媒体）"], ["off", "off（输出原始潜变量）"]])} disabled={!supports("--decode")} />
-            <Choice label="潜变量精度 --save-dtype" value={creative.saveDtype || ""} onChange={(v) => set({ saveDtype: v })} options={enumOptions("save_dtype_modes", [["f32", "f32"], ["f16", "f16"], ["bf16", "bf16"]])} disabled={!supports("--save-dtype")} />
             <Field label="早停步数 --stop-after-step" value={creative.stopAfterStep || ""} onChange={(v) => set({ stopAfterStep: v })} type="number" hint="在指定步早停并转储潜变量（须小于总步数）。" disabled={!supports("--stop-after-step")} />
             <Field label="早停预览 --stop-preview" value={creative.stopPreview || ""} onChange={(v) => set({ stopPreview: v })} placeholder="preview.mp4" hint="早停同时解码一份确认预览；需配合早停步数。" disabled={!supports("--stop-preview")} />
             <Field label="续跑步数 --resume-step" value={creative.resumeStep || ""} onChange={(v) => set({ resumeStep: v })} type="number" hint="从早停潜变量继续；需要潜变量画布，且步数一致。" disabled={!supports("--resume-step")} />

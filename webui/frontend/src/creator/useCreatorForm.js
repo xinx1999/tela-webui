@@ -71,12 +71,12 @@ export const DEFAULTS = {
   cudaGraph: "auto", swiglu: "", sparkReblock: "", gpuLimit: "", qkvChunk: "", preloadCodecs: "",
   refinerResidency: "", dub: "", dubName: "", dubUrl: "", platoKey: "", dwdAdapter: "", extraArgs: "",
   fromPath: "", requestPath: "", saveRequest: "", decode: "", stopAfterStep: "", stopPreview: "",
-  resumeStep: "", saveDtype: "", stepCacheThresh: "", stepCacheAlpha: "",
+  resumeStep: "", stepCacheThresh: "", stepCacheAlpha: "",
   reuse: "", reuseBlocks: "", reuseAnchor: "", reuseSchedule: "", prefixNoiseAug: "",
   strictFastpath: "", guides: "",
   storyboardEnabled: false, storyboard: [],
   extendClip: "", extendClipName: "", extendClipUrl: "",
-  extendFrames: "", extendAt: "", extendNoAudio: false, extendSoft: false,
+  extendFrames: "", extendAt: "", extendSide: "", extendNoAudio: false, extendSoft: false,
   upscaleSource: "", upscaleSourceName: "", upscaleSourceKind: "", upscaleSourceUrl: "",
   upscaleSourceSize: 0, upscaleScale: "2", upscaleQuant: "auto", upscaleSeed: "",
   upscaleVae: "", upscaleDetail: "1", upscaleInterval: "15", upscaleColorFix: "lab",
@@ -165,7 +165,13 @@ export function useCreatorForm({
       const next = new Map();
       for (const item of models.loras) {
         const prev = previous.get(item.path);
-        next.set(item.path, { checked: prev?.checked || false, strength: prev?.strength ?? 1.0, modifier: prev?.modifier || "" });
+        next.set(item.path, {
+          checked: prev?.checked || false,
+          strength: prev?.strength ?? 1.0,
+          modifier: prev?.modifier || "",
+          sigma: prev?.sigma || "",
+          blocks: prev?.blocks || "",
+        });
       }
       return next;
     });
@@ -496,7 +502,15 @@ export function useCreatorForm({
   const selectedLoras = useMemo(() => {
     const result = [];
     for (const [path, value] of loras.entries()) {
-      if (value.checked) result.push({ path, strength: value.strength, modifier: value.modifier || "" });
+      if (value.checked) {
+        result.push({
+          path,
+          strength: value.strength,
+          modifier: value.modifier || "",
+          sigma: value.sigma || "",
+          blocks: value.blocks || "",
+        });
+      }
     }
     return result;
   }, [loras]);
@@ -838,7 +852,6 @@ export function useCreatorForm({
       sparkWarmup: params.spark_warmup ?? "",
       sparkMinRows: params.spark_min_rows ?? "",
       sparkTopk: params.spark_topk ?? "",
-      saveDtype: params.save_dtype || "",
       stepCacheThresh: params.step_cache_thresh ?? "",
       stepCacheAlpha: params.step_cache_alpha ?? "",
       reuse: params.reuse || "",
@@ -865,6 +878,7 @@ export function useCreatorForm({
       extendClipUrl: uploadPreviewUrl(params.extend_clip, params.extend_clip_url),
       extendFrames: params.extend_frames || "",
       extendAt: params.extend_at ?? "",
+      extendSide: params.extend_side || "",
       extendNoAudio: Boolean(params.extend_no_audio),
       extendSoft: Boolean(params.extend_soft),
       chainedUpscale: { ...DEFAULT_CHAINED_UPSCALE, ...(params.chained_upscale || {}) },
@@ -898,6 +912,8 @@ export function useCreatorForm({
         checked: Boolean(saved),
         strength: saved?.strength ?? 1,
         modifier: saved?.modifier || "",
+        sigma: saved?.sigma || "",
+        blocks: saved?.blocks || "",
       });
     }
     if (characterPatch) setLoras(pipelineLoraMap(models, characterPatch));

@@ -64,6 +64,10 @@ class HttpPostMixin:
             return
         try:
             path = urllib.parse.urlsplit(self.path).path
+            if path == "/api/serve/proxy":
+                self._drain_body()
+                self._serve_proxy("DELETE")
+                return
             canvas_match = re.fullmatch(r"/api/canvas/projects/([^/]+)", path)
             if canvas_match:
                 self._drain_body()
@@ -321,9 +325,6 @@ class HttpPostMixin:
         self._send_json(200, self.app.serve_free())
 
     def _post_serve_proxy(self, ctx: _RequestContext) -> None:
-        target = str((ctx.query.get("path") or [""])[0] or "").strip()
-        if not target.startswith("/"):
-            raise ApiError("缺少要转发的路径。")
         body = None
         content_type = ""
         try:
@@ -333,10 +334,7 @@ class HttpPostMixin:
         if length > 0:
             body = self.rfile.read(length)
             content_type = str(self.headers.get("Content-Type") or "")
-        status, payload, served_type = self.app.serve.proxy(
-            target, "POST", body, content_type
-        )
-        self._send_bytes(status, payload, served_type or "application/json")
+        self._serve_proxy("POST", body, content_type)
 
     def _post_serve_start(self, ctx: _RequestContext) -> None:
         self._drain_body()

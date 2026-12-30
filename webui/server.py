@@ -250,6 +250,8 @@ class JobManager(JobStoreMixin, JobPlannerMixin, JobRunnerMixin):
             self.shutdown_info = pending
         # 由 App 注入：返回所有被短剧项目/系列引用的生成任务 id，用于归类旧任务。
         self.drama_job_ids_provider: Any = None
+        # 由 App 注入：返回当前探测到的引擎能力，用于按版本门控 decode 参数。
+        self.capabilities_provider: Any = None
         self._load()
         self._cleanup_orphan_chunks()
         self.worker = threading.Thread(target=self._worker_loop, name="tela-worker", daemon=True)
@@ -292,12 +294,13 @@ class App(AppJobsMixin, AppUploadsMixin, AppModelsMixin, AppAiMixin, AppRefmodsM
         self._drama_ids_cache: tuple[tuple[int, int], set[str]] | None = None
         self._refmods_cache: tuple[Any, dict[str, Any]] | None = None
         self.jobs.drama_job_ids_provider = self._drama_job_ids
+        self.jobs.capabilities_provider = self.capabilities
         self.downloads = ModelDownloadManager(
             self.settings,
             DATA_DIR / "model_downloads.json",
         )
         self.presets = parse_presets(self.settings.snapshot())
-        self.serve = ServeManager(self.settings)
+        self.serve = ServeManager(self.settings, capabilities_provider=self.capabilities)
 
     @property
     def ai_service(self) -> AiService:

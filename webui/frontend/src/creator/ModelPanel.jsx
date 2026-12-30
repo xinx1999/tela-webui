@@ -518,51 +518,79 @@ export function ModelStep({
             )}
             {filteredLoras.map((item) => {
               const entry = loras.get(item.path) || { checked: false, strength: 1, modifier: "" };
+              const showGating = entry.checked && (entry.modifier === "branch" || entry.modifier === "fold");
               return (
-                <label key={item.path} className="lora-row">
-                  <input
-                    type="checkbox"
-                    checked={entry.checked}
-                    onChange={(e) => updateLora(item.path, { checked: e.target.checked })}
-                  />
-                  <span className="lora-copy">
-                    <span className="lora-name" title={`${item.name}\n${t(loraUsageHint(item.name))}`}>
-                      {shortName(item.name, 26)}
+                <div key={item.path} className="lora-item">
+                  <label className="lora-row">
+                    <input
+                      type="checkbox"
+                      checked={entry.checked}
+                      onChange={(e) => updateLora(item.path, { checked: e.target.checked })}
+                    />
+                    <span className="lora-copy">
+                      <span className="lora-name" title={`${item.name}\n${t(loraUsageHint(item.name))}`}>
+                        {shortName(item.name, 26)}
+                      </span>
+                      <span className="lora-tags">
+                        {loraTags(item.name).map((tag) => <em key={tag}>{t(tag)}</em>)}
+                      </span>
                     </span>
-                    <span className="lora-tags">
-                      {loraTags(item.name).map((tag) => <em key={tag}>{t(tag)}</em>)}
-                    </span>
-                  </span>
-                  <input
-                    className="lora-strength"
-                    type="number"
-                    min="0"
-                    max="5"
-                    step="0.05"
-                    value={entry.strength}
-                    disabled={!entry.checked}
-                    onChange={(e) => {
-                      const n = Number(e.target.value);
-                      if (Number.isFinite(n)) updateLora(item.path, { strength: n });
-                    }}
-                  />
-                  <Select
-                    className="lora-modifier"
-                    value={entry.modifier || ""}
-                    disabled={!entry.checked}
-                    onChange={(e) => updateLora(item.path, { modifier: e.target.value })}
-                  >
-                    <option value="">{t("标准")}</option>
-                    <option value="fold">{t("fold 折叠")}</option>
-                    <option value="branch">{t("branch 旁路")}</option>
-                    <option value="ref">{t("ref 参考")}</option>
-                  </Select>
-                </label>
+                    <input
+                      className="lora-strength"
+                      type="number"
+                      min="0"
+                      max="5"
+                      step="0.05"
+                      value={entry.strength}
+                      disabled={!entry.checked}
+                      onChange={(e) => {
+                        const n = Number(e.target.value);
+                        if (Number.isFinite(n)) updateLora(item.path, { strength: n });
+                      }}
+                    />
+                    <Select
+                      className="lora-modifier"
+                      value={entry.modifier || ""}
+                      disabled={!entry.checked}
+                      onChange={(e) => updateLora(item.path, { modifier: e.target.value })}
+                    >
+                      <option value="">{t("标准")}</option>
+                      <option value="fold">{t("fold 折叠")}</option>
+                      <option value="branch">{t("branch 旁路")}</option>
+                      <option value="ref">{t("ref 参考")}</option>
+                    </Select>
+                  </label>
+                  {showGating ? (
+                    <div className="lora-gating-row">
+                      {entry.modifier === "branch" ? (
+                        <input
+                          className="lora-gate-input"
+                          type="text"
+                          placeholder="sigma 0.76..1.0"
+                          aria-label={t("LoRA sigma 门控")}
+                          value={entry.sigma || ""}
+                          onChange={(e) => updateLora(item.path, { sigma: e.target.value })}
+                        />
+                      ) : null}
+                      <input
+                        className="lora-gate-input"
+                        type="text"
+                        placeholder="blocks 0..41"
+                        aria-label={t("LoRA blocks 门控")}
+                        value={entry.blocks || ""}
+                        onChange={(e) => updateLora(item.path, { blocks: e.target.value })}
+                      />
+                    </div>
+                  ) : null}
+                </div>
               );
             })}
           </div>
           <div className="lora-modifier-hint">
             {t("fold 折叠 = 加载时并入主模型，仅 INT8/BF16 可用，零额外开销；branch 旁路 = 运行时挂载，INT4 可用，有少量额外开销；ref 参考 = 仅作用于参考 token，需 CodecOPSD LoRA 并配合 --ref-tokens codec。")}
+          </div>
+          <div className="lora-modifier-hint">
+            {t("Tela 0.6.3+：branch 支持 sigma=lo..hi 步域门控（0–1）；fold / branch 支持 blocks=0..41 块门控。")}
           </div>
         </div>
       </div>

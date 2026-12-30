@@ -13,6 +13,7 @@ from webui.engine.render_flags import (
     _parse_crf,
     _parse_cuda_graph,
     _parse_extend_clip,
+    _parse_extend_side,
     _parse_gpu_limit,
     _parse_guidance,
     _parse_metadata,
@@ -66,7 +67,6 @@ class ReproOptions:
     stop_after_step: str
     stop_preview: str
     resume_step: str
-    save_dtype: str
     step_cache_thresh: str
     step_cache_alpha: str
     reuse: str
@@ -88,7 +88,6 @@ def plan_repro_options(payload: dict[str, Any]) -> ReproOptions:
         stop_after_step,
         stop_preview,
         resume_step,
-        save_dtype,
         step_cache_thresh,
         step_cache_alpha,
         reuse,
@@ -107,7 +106,6 @@ def plan_repro_options(payload: dict[str, Any]) -> ReproOptions:
         stop_after_step=stop_after_step,
         stop_preview=stop_preview,
         resume_step=resume_step,
-        save_dtype=save_dtype,
         step_cache_thresh=step_cache_thresh,
         step_cache_alpha=step_cache_alpha,
         reuse=reuse,
@@ -160,6 +158,7 @@ class RenderOptions:
     extend_clip: str
     extend_frames: int
     extend_at: int | None
+    extend_side: str
     extend_no_audio: bool
     extend_soft: bool
     plato_key: str
@@ -244,6 +243,7 @@ def plan_render_options(
         if extend_at_raw not in (None, "")
         else None
     )
+    extend_side = _parse_extend_side(payload.get("extend_side"))
     extend_no_audio = bool(payload.get("extend_no_audio"))
     extend_soft = bool(payload.get("extend_soft"))
     if extend_clip and mode == "image":
@@ -255,7 +255,7 @@ def plan_render_options(
     if extend_clip and media.canvas and not extend_soft:
         raise ApiError("视频续写与画布重绘同时使用时，需要开启续写软引导（:soft）。")
     if not extend_clip and any(
-        (extend_frames > 0, extend_at is not None, extend_no_audio, extend_soft)
+        (extend_frames > 0, extend_at is not None, extend_side, extend_no_audio, extend_soft)
     ):
         raise ApiError("已填写续写选项，但还没有选择前续视频。")
     plato_key = _parse_required_path(payload.get("plato_key"), "Plato 密钥")
@@ -300,6 +300,7 @@ def plan_render_options(
         extend_clip=extend_clip,
         extend_frames=extend_frames,
         extend_at=extend_at,
+        extend_side=extend_side,
         extend_no_audio=extend_no_audio,
         extend_soft=extend_soft,
         plato_key=plato_key,

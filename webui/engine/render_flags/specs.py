@@ -18,9 +18,17 @@ def _parse_extend_clip(value: Any) -> str:
     path = Path(text)
     if not path.is_file():
         raise ApiError(f"找不到前续视频：{text}")
-    if path.suffix.lower() not in {".mp4", ".mov", ".webm", ".mkv"}:
-        raise ApiError("视频续写仅支持 MP4、MOV、WEBM 或 MKV。")
+    if path.suffix.lower() not in {".mp4", ".mov", ".webm", ".mkv", ".safetensors"}:
+        raise ApiError("视频续写仅支持 MP4、MOV、WEBM、MKV 或 .safetensors 潜变量。")
     return str(path.resolve())
+
+def _parse_extend_side(value: Any) -> str:
+    text = str(value or "").strip().lower()
+    if not text or text == "auto":
+        return ""
+    if text not in {"head", "tail"}:
+        raise ApiError("续写衔接端仅支持 head 或 tail。")
+    return text
 
 def _parse_nonnegative_int(value: Any, label: str) -> int:
     if value in (None, ""):
@@ -45,6 +53,7 @@ def build_extend_spec(
     *,
     frames: int = 0,
     at: int | None = None,
+    side: str = "",
     no_audio: bool = False,
     soft: bool = False,
 ) -> str:
@@ -55,6 +64,8 @@ def build_extend_spec(
         spec += f":{frames}"
     if at is not None:
         spec += f":at={at}"
+    if side in {"head", "tail"}:
+        spec += f":{side}"
     if no_audio:
         spec += ":no-audio"
     if soft:

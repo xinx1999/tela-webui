@@ -75,6 +75,10 @@ describe("SettingsModal tabs", () => {
 
     fireEvent.click(screen.getByRole("tab", { name: "常驻服务" }));
     expect(visiblePanel().textContent).toContain("常驻引擎");
+    expect(visiblePanel().textContent).toContain("工作目录（--work-dir）");
+    expect(visiblePanel().textContent).toContain("日志格式（--log-format）");
+    expect(visiblePanel().textContent).toContain("任务保留（秒，--job-ttl-s）");
+    expect(visiblePanel().textContent).toContain("队列上限（--max-queue）");
   });
 
   it("keeps the save action available from every tab", () => {

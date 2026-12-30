@@ -36,6 +36,8 @@ def _effective_summary(normalized: dict[str, Any] | None) -> dict[str, Any]:
                 "name": Path(str(item.get("path") or "")).name,
                 "strength": item.get("strength", 1.0),
                 "modifier": item.get("modifier") or "",
+                "sigma": item.get("sigma") or "",
+                "blocks": item.get("blocks") or "",
             }
         )
     checkpoint = str(normalized.get("checkpoint") or "")
