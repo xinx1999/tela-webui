@@ -73,6 +73,7 @@ from .presets import (
 from .quant import (
     _align_h3_dit_quant,
     _align_h3_text_quant,
+    _checkpoint_declared_precision,
     _is_character_swap_checkpoint,
     _is_h3_ref2va_swap_checkpoint,
     _is_int4_text_encoder,

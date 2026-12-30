@@ -1,6 +1,6 @@
 import { basename } from "../shared/api.js";
 
-import { resolveQuickPreset } from "../shared/modelPresets.js";
+import { declaredPrecision, isUniversalInt8VideoModel, resolveQuickPreset } from "../shared/modelPresets.js";
 
 // Checkpoint quantization and drama model selection
 
@@ -19,6 +19,24 @@ export function quantForCheckpoint(checkpoint) {
   if (/nvfp4/.test(checkpointName)) return "dit=nvfp4";
   if (/int4|w4a4/.test(checkpointName)) return "dit=w4a8";
   return "dit=int8";
+}
+
+export function alignQuantForModel(quant, checkpoint, model) {
+  const declared = typeof model === "object" ? declaredPrecision(model) : "";
+  const name = basename(checkpoint || "").toLowerCase();
+  const precision = declared
+    || (declared === "fp8" ? "fp8" : "")
+    || (/nvfp4/.test(name) ? "nvfp4" : /int4|w4a4/.test(name) ? "int4" : "int8");
+  const required = precision === "nvfp4" ? "dit=nvfp4"
+    : precision === "int4" ? "dit=w4a8"
+    : "dit=int8";
+  const specs = String(quant || "").split(/\s+/).filter(Boolean);
+  const hasDit = specs.some((spec) => spec.toLowerCase().startsWith("dit="));
+  const aligned = specs.map((spec) => (
+    spec.toLowerCase().startsWith("dit=") ? required : spec
+  ));
+  if (!hasDit) aligned.push(required);
+  return aligned.join(" ");
 }
 
 export function dramaModelText(item) {
@@ -68,13 +86,13 @@ export function pickDramaVideoModel(models, precision = "int8") {
   const candidates = (models?.checkpoints || []).filter(isDramaVideoModel);
   const matching = candidates.filter((item) => {
     const name = dramaModelText(item);
-    const declared = String(item.precision || "").toLowerCase();
-    if (declared === "int4" || declared === "nvfp4") return wanted === "int4";
+    const declared = declaredPrecision(item);
+    if (declared === "int4") return wanted === "int4";
     if (declared === "int8") return wanted === "int8";
     return wanted === "int4" ? /int4|w4a4|nvfp4/i.test(name) : /int8/i.test(name);
   });
   const pool = matching.length ? matching : candidates;
-  return pool.find((item) => /singularity.*ref2va/i.test(dramaModelText(item)))
+  return pool.find((item) => isUniversalInt8VideoModel(item))
     || pool.find((item) => /ref2va/i.test(dramaModelText(item)) || String(item.role || "").toLowerCase() === "ref2va")
     || pool[0]
     || null;
@@ -82,12 +100,16 @@ export function pickDramaVideoModel(models, precision = "int8") {
 
 export function alignDramaModelForCheckpoint(model, checkpoint) {
   const current = model || {};
-  const prequant = /int4|w4a4|nvfp4/i.test(basename(checkpoint || ""));
+  const item = (Array.isArray(current.checkpoints) ? current.checkpoints : [])
+    .find((entry) => entry?.path === checkpoint);
+  const declared = declaredPrecision(item);
+  const name = basename(checkpoint || "").toLowerCase();
+  const prequant = declared === "int4" || (!declared && /int4|w4a4|nvfp4/i.test(name));
   const modifier = prequant ? "branch" : "fold";
   return {
     ...current,
     checkpoint,
-    quant: quantForCheckpoint(checkpoint, current.text_encoder || ""),
+    quant: alignQuantForModel(current.quant, checkpoint, item),
     loras: (Array.isArray(current.loras) ? current.loras : []).map((item) => (
       item && typeof item === "object"
         ? { ...item, modifier: item.modifier === "ref" ? "ref" : modifier }
@@ -101,9 +123,10 @@ export function quickVideoModel(models, precision = "int8", steps = 6) {
   const presetBase = preset.base && isDramaVideoModel(preset.base) ? preset.base : null;
   const base = presetBase || pickDramaVideoModel(models, precision);
   const baseName = dramaModelText(base);
-  const baseHasPrecision = /int4|w4a4|w4a8|nvfp4|int8/i.test(baseName);
+  const declared = declaredPrecision(base);
+  const baseHasPrecision = declared || /int4|w4a4|w4a8|nvfp4|int8/i.test(baseName);
   const effectivePrecision = baseHasPrecision
-    ? (/int4|w4a4|w4a8|nvfp4/i.test(baseName) ? "int4" : "int8")
+    ? (declared === "int4" || (!declared && /int4|w4a4|w4a8|nvfp4/i.test(baseName)) ? "int4" : "int8")
     : preset.precision;
   return {
     checkpoint: base?.path || "",

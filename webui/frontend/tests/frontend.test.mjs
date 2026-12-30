@@ -17,7 +17,7 @@ import {
   withDefaultVideoDecodeQuant,
 } from "../src/shared/api.js";
 import { comparePairForJob } from "../src/ui/comparePair.js";
-import { resolveQuickPreset } from "../src/shared/modelPresets.js";
+import { findH3Ref2vaSwapModel, isUniversalInt8VideoModel, resolveQuickPreset } from "../src/shared/modelPresets.js";
 import { checkSkillVersion, readSkillVersion } from "../src/shared/skillVersion.js";
 import { extractMentionTokens, protectCanvasMentions } from "../src/shared/promptAssistantClient.js";
 import { resolveCanvasVideoPreset } from "../src/canvas/canvasPayload.js";
@@ -603,6 +603,51 @@ test("INT8 video presets uniformly prefer Singularity Ref2VA across creator, dra
     resolveCanvasVideoPreset(models, "t2va", { checkpoint: singularity }).base?.path,
     singularity
   );
+});
+
+test("INT8 video presets use role/precision metadata for arbitrarily named checkpoints", () => {
+  const customInt8 = {
+    name: "my_custom_weights.safetensors",
+    path: "C:/models/diffusion_models/my_custom_weights.safetensors",
+    role: "ref2va",
+    precision: "int8",
+  };
+  const customInt4 = {
+    name: "another_random_name.safetensors",
+    path: "C:/models/diffusion_models/another_random_name.safetensors",
+    role: "fl2va",
+    precision: "int4",
+  };
+  const models = {
+    checkpoints: [customInt4, customInt8],
+    loras: [],
+    text_encoders: [],
+  };
+  assert.equal(isUniversalInt8VideoModel(customInt8), true);
+  assert.equal(isUniversalInt8VideoModel(customInt4), false);
+  assert.equal(findH3Ref2vaSwapModel(models, "int8").path, customInt8.path);
+  for (const mode of ["t2va", "fl2va", "ref2va"]) {
+    assert.equal(resolveQuickPreset(mode, 6, models, "int8").base?.path, customInt8.path);
+  }
+  assert.equal(resolveQuickPreset("t2va", 6, models, "int4").base?.path, customInt4.path);
+});
+
+test("newer Singularity versions win over older ones without changing config", () => {
+  const v13 = {
+    name: "Minimax-h3_Singularity_ref2va_Pruned_v1.3_int8.safetensors",
+    path: "C:/models/diffusion_models/v13.safetensors",
+    role: "ref2va",
+    precision: "int8",
+  };
+  const v4 = {
+    name: "SingularityV4_custom_name.safetensors",
+    path: "C:/models/diffusion_models/v4.safetensors",
+    role: "ref2va",
+    precision: "int8",
+  };
+  const models = { checkpoints: [v13, v4], loras: [], text_encoders: [] };
+  assert.equal(resolveQuickPreset("t2va", 6, models, "int8").base?.path, v4.path);
+  assert.equal(findH3Ref2vaSwapModel(models, "int8").path, v4.path);
 });
 
 test("skillVersion detects changes without warning on first load", () => {

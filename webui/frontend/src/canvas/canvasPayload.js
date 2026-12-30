@@ -2,6 +2,8 @@
 import { alignedResolution, alignFramesUp } from "../shared/api.js";
 import { CANVAS_ASPECTS } from "./canvasModel.js";
 import {
+  declaredPrecision,
+  declaredRole,
   findIdeogramModel,
   isIdeogramModel,
   isUniversalInt8VideoModel,
@@ -70,8 +72,10 @@ function checkpointName(models, checkpointPath) {
     || checkpointPath;
 }
 
-function precisionForCheckpoint(name, fallback) {
-  const value = String(name || "");
+function precisionForCheckpoint(item, fallback) {
+  const declared = declaredPrecision(item);
+  if (declared) return declared;
+  const value = String(typeof item === "string" ? item : (item?.name || item?.path || ""));
   if (/int4|w4a8|nvfp4/i.test(value)) return "int4";
   if (/int8/i.test(value)) return "int8";
   return fallback;
@@ -85,6 +89,10 @@ function pickTextEncoder(models, precision) {
 /** Ref2VA 主模型：用于多图参考（含换人权重），与 fl2va/t2va 通用视频模型区分。 */
 export function isRef2vaSwapModel(item) {
   const name = String(item?.name || item?.path || "");
+  const role = declaredRole(item);
+  if (role === "image" || role === "ideogram") return false;
+  if (isUniversalInt8VideoModel(item)) return true;
+  if (role) return role === "ref2va" || role === "hybrid";
   return /ref2va/i.test(name) && !/fl2va|t2va/i.test(name);
 }
 
@@ -135,7 +143,7 @@ export function canvasCheckpointGroups(checkpoints, mode, videoMode = "", t = (v
   const fallback = groups[2];
   const modeLabel = mode === "image" ? t("图片模型") : t("视频模型");
   for (const item of filterCheckpointsForMode(checkpoints, mode, videoMode)) {
-    const precision = precisionForCheckpoint(item.name || item.path, "");
+    const precision = precisionForCheckpoint(item, "");
     const sizeLabel = checkpointSizeLabel(item);
     const group = groups.find((entry) => entry.precision === precision) || fallback;
     const text = [
@@ -189,7 +197,9 @@ export function canvasPresetSummary(models, preset, t = (value) => value) {
 export function checkpointModeFor(item) {
   const name = String(item?.name || item?.path || "");
   if (!name) return "";
-  if (isIdeogramModel(item)) return "image";
+  const role = declaredRole(item);
+  if (role === "image" || role === "ideogram" || isIdeogramModel(item)) return "image";
+  if (role === "ref2va" || role === "fl2va" || role === "t2va" || role === "hybrid") return "video";
   if (/h3[-_]image|minimax_h3_image/i.test(name)) return "image";
   if (/fl2v|t2v|ref2v|h3[-_]?video|ref2va|fl2va|t2va/i.test(name)) return "video";
   if (/h3|minimax/i.test(name)) return "video";
@@ -290,7 +300,7 @@ export function resolveCanvasImagePreset(models, { checkpoint = "", steps = "" }
     if (kind && kind !== "image") throw new Error("所选模型仅支持视频生成，不能用于图片。");
     if (isIdeogramModel(item)) return buildIdeogramPreset(models, override, explicitSteps);
     const name = item.name || override;
-    const precision = precisionForCheckpoint(name, base.precision || "int8");
+    const precision = precisionForCheckpoint(item, base.precision || "int8");
     return {
       ...base,
       base: { ...(base.base || {}), path: override, name },
@@ -350,7 +360,7 @@ export function resolveCanvasVideoPreset(models, mode = "t2va", { checkpoint = "
       throw new Error("「多图参考」模式需要 Ref2VA 主模型，请换选模型或改回自动。");
     }
     const name = item.name || override;
-    const precision = precisionForCheckpoint(name, preset.precision || "int4");
+    const precision = precisionForCheckpoint(item, preset.precision || "int4");
     return {
       ...preset,
       base: { ...(preset.base || {}), path: override, name },

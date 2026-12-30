@@ -35,10 +35,33 @@ const H3_REF2VA_SWAP_RECIPE = {
 };
 export const QUICK_MODE_LABELS = { t2va: "文本生视频", fl2va: "首尾帧", ref2va: "参考视频", image: "图片创作" };
 // INT8 视频模式（文生视频 / 首尾帧 / 多图参考）统一优先使用的主模型；
-// 图片模式仍使用 H3-Image / Ideogram，INT4 模式维持原有按模式匹配。
+// 优先采用扫描得到的 role/precision 元数据，只有元数据缺失时才回退到文件名。
 export const INT8_SINGULARITY_REF2VA_RE = /singularity.*ref2va.*int8/i;
+export function declaredPrecision(item) {
+  const value = String(item?.precision || "").toLowerCase();
+  if (value.startsWith("int8")) return "int8";
+  if (value.startsWith("int4")) return "int4";
+  if (value === "nvfp4") return "int4";
+  if (value === "fp8") return "fp8";
+  return "";
+}
+export function declaredRole(item) {
+  return String(item?.role || "").toLowerCase();
+}
 export function isUniversalInt8VideoModel(item) {
-  const name = typeof item === "string" ? item : (item?.name || item?.path || "");
+  if (typeof item !== "string" && item) {
+    const role = declaredRole(item);
+    if (role === "image" || role === "ideogram") return false;
+    const precision = declaredPrecision(item);
+    if (precision && precision !== "int8") return false;
+    if (role === "ref2va" && precision === "int8") return true;
+    if (!role || role === "unknown") {
+      const name = String(item.name || item.path || "");
+      return INT8_SINGULARITY_REF2VA_RE.test(name);
+    }
+    return false;
+  }
+  const name = typeof item === "string" ? item : "";
   return INT8_SINGULARITY_REF2VA_RE.test(name);
 }
 
@@ -63,6 +86,43 @@ const TEXT_ENCODER_PATTERNS = {
 export function quantForPrecision(precision) {
   // 对齐 H3-Studio 默认：text 走引擎 auto，不显式发 text=（引擎按文本编码器文件自动判断）。
   return precision === "int4" ? "dit=w4a8" : "dit=int8";
+}
+
+export function matchesCheckpointPrecision(item, precision) {
+  if (!item) return false;
+  const declared = declaredPrecision(item);
+  if (declared) return declared === precision;
+  const name = String(item.name || item.path || "");
+  if (precision === "int4") return /int4|w4a4|nvfp4/i.test(name);
+  return /int8/i.test(name);
+}
+
+export function matchesCheckpointRole(item, mode) {
+  if (!item) return false;
+  if (isIdeogramModel(item)) return mode === "image";
+  const role = declaredRole(item);
+  if (role) {
+    if (role === "ideogram") return mode === "image";
+    if (role === "image") return false;
+    if (role === "ref2va" || role === "hybrid") return true;
+    if (role === "fl2va") return mode === "fl2va" || mode === "t2va";
+    return role === mode;
+  }
+  const name = String(item.name || item.path || "");
+  if (/ref2v/i.test(name)) return true;
+  if (mode === "ref2va") return false;
+  return /fl2v|t2v/i.test(name);
+}
+
+export function firstMatchingCheckpoint(checkpoints, mode, precision) {
+  const candidates = (checkpoints || []).filter((item) => (
+    matchesCheckpointPrecision(item, precision)
+    && matchesCheckpointRole(item, mode)
+  ));
+  return candidates.find((item) => isUniversalInt8VideoModel(item))
+    || candidates.find((item) => declaredRole(item) === "ref2va" || /ref2v/i.test(String(item.name || item.path || "")))
+    || candidates[0]
+    || null;
 }
 export function loraModifierForPrecision(precision) {
   return precision === "int4" ? "branch" : "fold";
@@ -106,8 +166,13 @@ export function resolveIdeogramPreset(models) {
 export function isH3Ref2vaSwapModel(item) {
   const name = typeof item === "string" ? item : (item?.name || item?.path || "");
   if (/(?:^|[-_])image(?:[-_]|$)/i.test(name)) return false;
+  if (typeof item === "object" && item) {
+    const role = declaredRole(item);
+    if (role === "image" || role === "ideogram") return false;
+    if (role) return role === "ref2va" || role === "hybrid";
+  }
   if (/(?:ref2va|ref2v)/i.test(name)) return true;
-  return typeof item === "object" && item?.role === "ref2va";
+  return false;
 }
 
 export function isCharacterSwapModel(item) {
@@ -116,9 +181,36 @@ export function isCharacterSwapModel(item) {
 
 export function h3Ref2vaSwapPrecision(item) {
   const name = typeof item === "string" ? item : (item?.name || item?.path || "");
+  const declared = typeof item === "object" ? declaredPrecision(item) : "";
+  if (declared) return declared;
   if (/int4|w4a8|nvfp4/i.test(name)) return "int4";
   if (/int8/i.test(name)) return "int8";
   return "";
+}
+
+function universalVideoRank(item) {
+  const name = String(item?.name || item?.path || "");
+  const version = name.match(/v(\d+(?:\.\d+)?)/i);
+  return {
+    universal: isUniversalInt8VideoModel(item) ? 1 : 0,
+    ref2va: declaredRole(item) === "ref2va" || /ref2v/i.test(name) ? 1 : 0,
+    singularity: /singularity/i.test(name) ? 1 : 0,
+    version: version ? Number(version[1]) : 0,
+  };
+}
+
+function compareUniversalVideoRank(left, right) {
+  const a = universalVideoRank(left);
+  const b = universalVideoRank(right);
+  for (const key of ["universal", "ref2va", "singularity", "version"]) {
+    if (a[key] !== b[key]) return b[key] - a[key];
+  }
+  return 0;
+}
+
+export function pickUniversalInt8VideoModel(checkpoints) {
+  const universal = (checkpoints || []).filter(isUniversalInt8VideoModel);
+  return universal.sort(compareUniversalVideoRank)[0] || null;
 }
 
 export function findH3Ref2vaSwapModel(models, precision = "auto") {
@@ -127,10 +219,10 @@ export function findH3Ref2vaSwapModel(models, precision = "auto") {
   const matching = wanted
     ? candidates.filter((item) => h3Ref2vaSwapPrecision(item) === wanted)
     : candidates;
-  return matching.find((item) => /singularity.*ref2va/i.test(item.name))
+  return matching.slice().sort(compareUniversalVideoRank)[0]
     || matching.find((item) => h3Ref2vaSwapPrecision(item) === "int8")
     || matching[0]
-    || candidates.find((item) => /singularity.*ref2va/i.test(item.name))
+    || candidates.slice().sort(compareUniversalVideoRank)[0]
     || candidates.find((item) => h3Ref2vaSwapPrecision(item) === "int8")
     || candidates[0]
     || null;
@@ -252,20 +344,35 @@ export function resolveQuickPreset(mode, steps, models, precision = "int4", work
     return resolveH3Ref2vaSwapPreset(models, precision);
   }
   const normalizedMode = BASE_PATTERNS.int8[mode] ? mode : "t2va";
+  const checkpoints = models.checkpoints || [];
+  if (normalizedMode === "image") {
+    const imageBase = firstMatch(checkpoints, BASE_PATTERNS.int8.image)
+      || checkpoints.find((item) => (
+        matchesCheckpointPrecision(item, "int8")
+        && declaredRole(item) === "image"
+      ))
+      || null;
+    return {
+      steps: 6,
+      precision: "int8",
+      recipe: IMAGE_RECIPE,
+      base: imageBase,
+      lora: null,
+      textEncoder: firstMatch(models.text_encoders || [], TEXT_ENCODER_PATTERNS.int8),
+      quant: quantForPrecision("int8"),
+      preset: "",
+      experimental: false,
+    };
+  }
   const loras = models.loras || [];
   const anyflow2Lora = steps === 4 && normalizedMode !== "image"
     ? firstMatch(loras, [ANYFLOW2_LORA_PATTERNS[normalizedMode === "ref2va" ? "ref2va" : "t2va"]])
     : null;
   const useAnyFlow2 = Boolean(anyflow2Lora);
-  // 图片创作固定使用 INT8 主模型，不受全局精度切换影响。
-  const normalizedPrecision = normalizedMode === "image" || useAnyFlow2
-    ? "int8"
-    : (precision === "int4" ? "int4" : "int8");
+  const wantedPrecision = useAnyFlow2 ? "int8" : (precision === "int4" ? "int4" : "int8");
   const recipe = useAnyFlow2
     ? ANYFLOW2_RECIPE
-    : normalizedMode === "image"
-      ? IMAGE_RECIPE
-      : steps === 8 && normalizedMode === "ref2va"
+    : steps === 8 && normalizedMode === "ref2va"
         ? REF2VA_8STEP_RECIPE
         : steps === 8
           ? FL2VA_8STEP_RECIPE
@@ -276,22 +383,24 @@ export function resolveQuickPreset(mode, steps, models, precision = "int4", work
   const experimental = effectiveSteps === 6
     && (normalizedMode === "t2va" || normalizedMode === "fl2va");
   // INT8 视频模式统一优先 Singularity Ref2VA int8；没有该模型时回退到按模式匹配。
-  const base = (normalizedPrecision === "int8" && normalizedMode !== "image"
-    ? firstMatch(models.checkpoints || [], [INT8_SINGULARITY_REF2VA_RE])
+  const base = (wantedPrecision === "int8"
+    ? pickUniversalInt8VideoModel(checkpoints)
     : null)
-    || firstMatch(models.checkpoints || [], BASE_PATTERNS[normalizedPrecision][normalizedMode]);
+    || firstMatchingCheckpoint(checkpoints, normalizedMode, wantedPrecision)
+    || firstMatch(checkpoints, BASE_PATTERNS[wantedPrecision][normalizedMode]);
   const lora = useAnyFlow2
     ? anyflow2Lora
     : firstMatch(loras, LORA_PATTERNS[normalizedMode]?.[steps]);
-  const textEncoder = firstMatch(models.text_encoders || [], TEXT_ENCODER_PATTERNS[normalizedPrecision]);
+  const actualPrecision = base && declaredPrecision(base) ? declaredPrecision(base) : wantedPrecision;
+  const textEncoder = firstMatch(models.text_encoders || [], TEXT_ENCODER_PATTERNS[actualPrecision]);
   return {
     steps: effectiveSteps,
-    precision: normalizedPrecision,
+    precision: actualPrecision,
     recipe,
     base,
     lora,
     textEncoder,
-    quant: quantForPrecision(normalizedPrecision),
+    quant: quantForPrecision(actualPrecision),
     preset: useAnyFlow2
       ? (normalizedMode === "ref2va" ? "anyflow2-ref2va" : "anyflow2-t2va")
       : "",

@@ -29,6 +29,7 @@ from webui.engine.render_flags import (
     _parse_reuse_schedule,
     _parse_step_number,
     _payload_bool,
+    _checkpoint_declared_precision,
 )
 from webui.engine.tela_caps import supports_flag
 
@@ -705,7 +706,10 @@ def _resolve_dual_pass_loras(
 
 def _is_prequantized_checkpoint(path: str) -> bool:
     name = Path(path).name.lower()
-    return any(token in name for token in ("int4", "w4a4", "nvfp4"))
+    if any(token in name for token in ("int4", "w4a4", "nvfp4")):
+        return True
+    declared = _checkpoint_declared_precision(path)
+    return declared in {"int4", "w4a4", "w4a8", "nvfp4"}
 
 def _precheck_conflict(
     code: str,

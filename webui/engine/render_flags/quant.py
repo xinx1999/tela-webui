@@ -5,15 +5,52 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from webui.models.model_files import read_safetensors_header
+
+
+def _checkpoint_metadata(path: str | Path) -> dict[str, object]:
+    """Read the safetensors header once to classify renamed checkpoints."""
+    return read_safetensors_header(Path(path))
+
+
+def _checkpoint_declared_precision(path: str | Path) -> str:
+    header = _checkpoint_metadata(path)
+    name = Path(path).name.lower()
+    haystack = " ".join(
+        [name, *(str(value) for value in (header.get("metadata") or {}).values() if value is not None)]
+    ).lower()
+    for token in ("nvfp4", "w4a4", "int4", "fp8", "int8", "bf16", "fp16", "f32"):
+        if token in haystack:
+            return token
+    dtypes = set(header.get("dtypes") or [])
+    if "F8_E4M3" in dtypes or "F8_E5M2" in dtypes:
+        return "fp8"
+    if dtypes & {"I8", "U8"}:
+        return "int8"
+    if "BF16" in dtypes:
+        return "bf16"
+    if "F16" in dtypes:
+        return "fp16"
+    if "F32" in dtypes:
+        return "f32"
+    return ""
+
+
+def _checkpoint_tensor_family(path: str | Path) -> str:
+    return str(_checkpoint_metadata(path).get("family") or "")
+
 
 def _is_h3_ref2va_swap_checkpoint(path: str | Path) -> bool:
     name = Path(path).name
     lowered = name.lower()
-    return (
-        bool(re.search(r"ref2va|ref2v", lowered))
-        and "image" not in lowered
-        and "edit" not in lowered
-    )
+    if "image" in lowered or "edit" in lowered:
+        return False
+    family = _checkpoint_tensor_family(path)
+    if family == "h3":
+        return True
+    if family == "h3-image":
+        return False
+    return bool(re.search(r"ref2va|ref2v", lowered))
 
 
 def _is_character_swap_checkpoint(path: str | Path) -> bool:
@@ -38,13 +75,17 @@ def _align_h3_dit_quant(
     model; return the corrected list plus the replacement type ("" if unchanged).
     """
     name = Path(checkpoint).name.lower() if checkpoint else ""
-    if "nvfp4" in name:
+    declared = _checkpoint_declared_precision(checkpoint) if checkpoint else ""
+    if declared == "nvfp4" or "nvfp4" in name:
         required = "nvfp4"
         allowed = {"nvfp4", "nvfp4a8"}
-    elif "int4" in name or "w4a4" in name:
+    elif declared in {"int4", "w4a4", "w4a8"} or "int4" in name or "w4a4" in name:
         required = "w4a8"
         allowed = {"w4a8", "w4a4"}
-    elif "int8" in name and "ideogram" not in name:
+    elif (
+        declared == "int8"
+        or ("int8" in name and declared in {"", "int8"})
+    ) and "ideogram" not in name:
         # H3 INT8 主模型（含 Singularity / convrot）不能套用残留的 w4a8/w4a4/nvfp4 参数；
         # Ideogram 由 _ideogram_quant_filter 单独处理。
         required = "int8"

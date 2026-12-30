@@ -4,8 +4,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from webui.engine.render_flags import _checkpoint_declared_precision, _is_h3_ref2va_swap_checkpoint
 from webui.engine.precheck import precheck_render_payload, precheck_upscale_payload
 from webui.engine.render_flags import _align_h3_dit_quant
+from webui.models.model_files import _H3_AUDIO_SIGNATURES, _H3_BLOCK_SIGNATURES
 
 
 class ModelUsageGuardsTests(unittest.TestCase):
@@ -58,6 +60,30 @@ class ModelUsageGuardsTests(unittest.TestCase):
         # Ideogram 不走进此对齐分支
         q3, req3 = _align_h3_dit_quant(["dit=w4a8"], "x/ideogram_4.6_int8.safetensors")
         self.assertEqual((q3, req3), (["dit=w4a8"], ""))
+
+    def test_renamed_checkpoint_classified_by_safetensors_header(self) -> None:
+        import json
+        import struct
+
+        def write_checkpoint(path: Path, tensor_names: list[str], dtype: str) -> None:
+            header = {
+                name: {"dtype": dtype, "shape": [1], "data_offsets": [0, 2]}
+                for name in tensor_names
+            }
+            encoded = json.dumps(header).encode("utf-8")
+            path.write_bytes(struct.pack("<Q", len(encoded)) + encoded + b"ab")
+
+        tensors = [_H3_BLOCK_SIGNATURES[-1], *_H3_AUDIO_SIGNATURES[:1]]
+        arbitrary = self.root / "arbitrary_name.safetensors"
+        write_checkpoint(arbitrary, tensors, "I8")
+        self.assertEqual(_checkpoint_declared_precision(arbitrary), "int8")
+        self.assertTrue(_is_h3_ref2va_swap_checkpoint(arbitrary))
+        q, req = _align_h3_dit_quant(["dit=w4a8"], str(arbitrary))
+        self.assertEqual((q, req), (["dit=int8"], "int8"))
+
+        image = self.root / "another_random_name.safetensors"
+        write_checkpoint(image, [_H3_BLOCK_SIGNATURES[-1]], "I8")
+        self.assertFalse(_is_h3_ref2va_swap_checkpoint(image))
 
     def test_duplicate_lora2_warns(self) -> None:
         p = self._payload(mode="t2va", workflow="text", checkpoint=str(self.h3img))

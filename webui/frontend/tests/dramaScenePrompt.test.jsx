@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  alignQuantForModel,
   buildAssetImagePayload,
   buildKeyframePayload,
   composeShotPrompt,
@@ -177,6 +178,24 @@ describe("短剧默认精度与模型自动识别", () => {
       .toBe("C:/models/model-a.safetensors");
     expect(quickVideoModel(roleModels, "int8", 6).checkpoint)
       .toBe("C:/models/model-b.safetensors");
+  });
+
+  it("任意命名的 INT8 视频模型能按元数据对齐 quant 并被自动选用", () => {
+    const renamed = {
+      name: "completely_custom.safetensors",
+      path: "C:/models/completely_custom.safetensors",
+      role: "ref2va",
+      precision: "int8",
+    };
+    const customModels = {
+      checkpoints: [videoInt4, renamed, imageInt8],
+      text_encoders: models.text_encoders,
+      loras: [],
+    };
+    expect(pickDramaVideoModel(customModels, "int8").path).toBe(renamed.path);
+    expect(quickVideoModel(customModels, "int8", 6).checkpoint).toBe(renamed.path);
+    expect(quickVideoModel(customModels, "int8", 6).quant).toBe("dit=int8");
+    expect(alignQuantForModel("dit=w4a8", renamed.path, renamed)).toBe("dit=int8");
   });
 
   it("角色定妆图要求纯色无背景，并在负面词排除场景与背景元素", () => {
