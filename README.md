@@ -202,9 +202,12 @@ tela-webui/
 ├─ docs/                       # 安装、使用要点、许可、常见问题、参数说明、模型配方速查与界面截图
 ├─ tests/                      # Python 后端单元测试
 └─ webui/
-   ├─ server.py                # 启动入口、App 编排、任务队列入口与关停
+   ├─ server.py                # 启动入口、App 编排（薄门面）与关停
    ├─ server_parts/            # 从 server.py 拆出的服务层
-   │  ├─ http.py               # 路由表、WebUIHandler、TelaHTTPServer
+   │  ├─ http.py               # WebUIHandler 组合类与 TelaHTTPServer
+   │  ├─ http_base.py          # 路由表、请求上下文与静态服务 helper
+   │  ├─ http_request.py / http_serving.py / http_get.py / http_post.py  # 鉴权、静态与上传、GET/POST 路由 mixin
+   │  ├─ app_*_mixin.py        # App 的 6 个域 mixin：jobs / uploads / models / ai / refmods / commands
    │  ├─ drama_service.py      # 短剧删除/引用清理与资产读取校验
    │  ├─ ai_service.py         # AI 提示词、短剧起稿、分集扩写与拆解
    │  └─ jobs/                 # JobManager 的三个 mixin：store（持久化/查询）、planner（创建/规划）、runner（执行/内存/关停）
