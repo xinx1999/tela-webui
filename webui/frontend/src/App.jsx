@@ -124,7 +124,7 @@ export default function App() {
   const openDramaJob = useCallback((job) => {
     const projectId = dramaProjectIdForJob(job);
     if (!projectId) {
-      toast("该任务没有关联可打开的短剧分集。", "warning");
+      toast(t("该任务没有关联可打开的短剧分集。"), "warning");
       return;
     }
     dramaTargetSeqRef.current += 1;
@@ -133,7 +133,7 @@ export default function App() {
       token: `${job?.id || "drama"}:${dramaTargetSeqRef.current}`,
     });
     navigate("drama");
-  }, [navigate]);
+  }, [navigate, t]);
 
   useEffect(() => {
     setVisitedViews((previous) => {
@@ -268,9 +268,9 @@ export default function App() {
       const payload = await api("/api/refmods");
       setData((previous) => (previous ? { ...previous, ...payload } : previous));
     } catch (error) {
-      toast(error.message, "error", 5000);
+      toast(t(error.message), "error", 5000);
     }
-  }, [setData]);
+  }, [setData, t]);
 
   const freeVram = async () => {
     try {
@@ -278,17 +278,17 @@ export default function App() {
       const parts = [];
       if (result?.serve_free) {
         parts.push(result.serve_free.ok === false
-          ? `常驻引擎释放失败：${result.serve_free.error || "未知错误"}`
-          : "常驻引擎显存已释放（服务仍在运行）");
+          ? t("常驻引擎释放失败：{error}", { error: result.serve_free.error || t("未知错误") })
+          : t("常驻引擎显存已释放（服务仍在运行）"));
       }
       const llm = result?.llm_free;
       if (llm) {
-        if (llm.unloaded_count) parts.push(`已卸载 ${llm.unloaded_count} 个本地 LLM 模型`);
-        else if (llm.ok === false) parts.push(llm.message || "本地 LLM 卸载失败");
+        if (llm.unloaded_count) parts.push(t("已卸载 {n} 个本地 LLM 模型", { n: llm.unloaded_count }));
+        else if (llm.ok === false) parts.push(t(llm.message || "本地 LLM 卸载失败"));
       }
-      toast(parts.length ? parts.join("；") : "当前没有可释放的常驻显存。", "success", 4500);
+      toast(parts.length ? parts.join(t("；")) : t("当前没有可释放的常驻显存。"), "success", 4500);
     } catch (error) {
-      toast(error.message, "error", 6000);
+      toast(t(error.message), "error", 6000);
     }
   };
 
@@ -297,33 +297,39 @@ export default function App() {
       const stats = await api("/api/uploads/stats");
       const unused = Number(stats?.unused_count) || 0;
       if (!unused) {
-        toast("没有可清理的未引用素材。", "success", 3200);
+        toast(t("没有可清理的未引用素材。"), "success", 3200);
         return;
       }
       const CATEGORY_LABELS = { studio: "创作台", drama: "短剧", canvas: "画布", uploads: "上传素材" };
       const breakdown = Object.entries(stats?.categories || {})
         .sort((a, b) => b[1].count - a[1].count)
-        .map(([key, value]) => `${CATEGORY_LABELS[key] || key} ${value.count} 个`)
-        .join("、");
+        .map(([key, value]) => t("{category} {n} 个", { category: t(CATEGORY_LABELS[key] || key), n: value.count }))
+        .join(t("、"));
       setConfirmDialog({
-        title: "清理素材缓存",
-        message: `确定清理 ${unused} 个未引用素材吗？`,
-        detail: `可释放约 ${formatCacheBytes(stats?.unused_bytes)}${breakdown ? `（${breakdown}）` : ""}。仅清理采纳的片段/首尾帧/成片与手动上传素材，正在被作品或项目引用的文件、任务输出与日志都会保留。此操作不可恢复。`,
-        confirmLabel: "确认清理",
-        cancelLabel: "取消",
+        title: t("清理素材缓存"),
+        message: t("确定清理 {n} 个未引用素材吗？", { n: unused }),
+        detail: t("可释放约 {size}{breakdown}。仅清理采纳的片段/首尾帧/成片与手动上传素材，正在被作品或项目引用的文件、任务输出与日志都会保留。此操作不可恢复。", {
+          size: formatCacheBytes(stats?.unused_bytes),
+          breakdown: breakdown ? t("（{breakdown}）", { breakdown }) : "",
+        }),
+        confirmLabel: t("确认清理"),
+        cancelLabel: t("取消"),
         tone: "danger",
         onConfirm: async () => {
           try {
             const result = await postJson("/api/uploads/cleanup", {});
             setConfirmDialog(null);
-            toast(`已清理 ${result.removed.length} 个未引用素材，释放 ${formatCacheBytes(result.bytes)}。`, "success", 5000);
+            toast(t("已清理 {n} 个未引用素材，释放 {size}。", {
+              n: result.removed.length,
+              size: formatCacheBytes(result.bytes),
+            }), "success", 5000);
           } catch (error) {
-            toast(error.message, "error", 6000);
+            toast(t(error.message), "error", 6000);
           }
         },
       });
     } catch (error) {
-      toast(error.message, "error", 5000);
+      toast(t(error.message), "error", 5000);
     }
   };
 
@@ -345,15 +351,15 @@ export default function App() {
       if (payload && payload.settings) setData(payload);
       toast(
         enabled
-          ? "已开启低内存实时清理：渲染前检查余量，渲染中实时守护并自动释放可清理的内存。"
-          : "已关闭低内存实时清理：渲染前余量不足时只等待，不自动清理。",
+          ? t("已开启低内存实时清理：渲染前检查余量，渲染中实时守护并自动释放可清理的内存。")
+          : t("已关闭低内存实时清理：渲染前余量不足时只等待，不自动清理。"),
         "success",
         3600
       );
     } catch (error) {
-      toast(error.message, "error", 5000);
+      toast(t(error.message), "error", 5000);
     }
-  }, [setData]);
+  }, [setData, t]);
 
   const onSubmit = async () => {
     if (submitting) return;
@@ -371,25 +377,29 @@ export default function App() {
       });
       if (!precheck.ok) {
         const count = (precheck.errors || []).length;
-        toast(`提交前发现 ${count} 项参数冲突，请在「运行前检查」中点击一键修复或调整参数。`, "warning", 6500);
+        toast(t("提交前发现 {n} 项参数冲突，请在「运行前检查」中点击一键修复或调整参数。", { n: count }), "warning", 6500);
         onPrecheckJump();
         return;
       }
-      try { validate(); } catch (error) { toast(error.message, "warning"); return; }
+      try { validate(); } catch (error) { toast(t(error.message), "warning"); return; }
       const job = await postJson("/api/jobs", payload);
       clearDraft();
       setSelectedJobId(job.id);
       selectedJobRef.current = job.id;
       if (Number(job.batch_total) > 1) {
-        toast(`已创建 ${job.batch_total} 个批量任务（组 ${job.batch_group}），首个任务 ${job.id} 已入队。`, "success");
+        toast(t("已创建 {total} 个批量任务（组 {group}），首个任务 {id} 已入队。", {
+          total: job.batch_total,
+          group: job.batch_group,
+          id: job.id,
+        }), "success");
       } else {
-        toast(`任务 ${job.id} 已加入队列。`, "success");
+        toast(t("任务 {id} 已加入队列。", { id: job.id }), "success");
       }
       // 提交成功后立即释放页面；刷新列表与日志放到后台，避免阻塞按钮和遮罩。
       refreshJobs().catch(() => {});
       loadLogs(job.id).catch(() => {});
     } catch (error) {
-      toast(error.message, "error", 6500);
+      toast(t(error.message), "error", 6500);
     } finally {
       setSubmitting(false);
     }
@@ -428,7 +438,7 @@ export default function App() {
           inert={view !== "library"}
         >
           <ErrorBoundary>
-          <Suspense fallback={<ViewLoading label="正在加载作品库…" />}>
+          <Suspense fallback={<ViewLoading label={t("正在加载作品库…")} />}>
           <LibraryPage
             jobs={jobs}
             jobsRevision={jobsRevision}
@@ -462,7 +472,7 @@ export default function App() {
           inert={view !== "examples"}
         >
           <ErrorBoundary>
-          <Suspense fallback={<ViewLoading label="正在加载示例库…" />}>
+          <Suspense fallback={<ViewLoading label={t("正在加载示例库…")} />}>
             <ExamplePage onApply={(example) => applyExample(example, promptLanguage)} />
           </Suspense>
           </ErrorBoundary>
@@ -475,7 +485,7 @@ export default function App() {
           inert={view !== "drama"}
         >
           <ErrorBoundary>
-          <Suspense fallback={<ViewLoading label="正在加载短剧工作区…" />}>
+          <Suspense fallback={<ViewLoading label={t("正在加载短剧工作区…")} />}>
           <DramaStudio
             refreshKey={viewRefresh.drama}
             models={models}
@@ -504,7 +514,7 @@ export default function App() {
           inert={view !== "canvas"}
         >
           <ErrorBoundary>
-          <Suspense fallback={<ViewLoading label="正在加载画布…" />}>
+          <Suspense fallback={<ViewLoading label={t("正在加载画布…")} />}>
           <CanvasPage
             refreshKey={viewRefresh.canvas}
             jobs={jobs}
@@ -563,17 +573,17 @@ export default function App() {
       </div>
       {settingsOpen && (
         <ErrorBoundary>
-        <Suspense fallback={<ModalLoading label="正在加载设置…" />}>
+        <Suspense fallback={<ModalLoading label={t("正在加载设置…")} />}>
         <SettingsModal settings={settings} system={system} models={models} scanSummary={scanSummary}
           onClose={() => setSettingsOpen(false)}
           onOpenModels={() => setModelsModalOpen(true)}
-          onSaved={(payload) => { refresh(true); setScanSummary(payload); toast("配置已保存，模型扫描完成。"); }} />
+          onSaved={(payload) => { refresh(true); setScanSummary(payload); toast(t("配置已保存，模型扫描完成。")); }} />
         </Suspense>
         </ErrorBoundary>
       )}
       {modelsModalOpen && (
         <ErrorBoundary>
-        <Suspense fallback={<ModalLoading label="正在加载模型下载…" />}>
+        <Suspense fallback={<ModalLoading label={t("正在加载模型下载…")} />}>
         <ModelDownloadModal open modelsDir={settings?.models_dir || ""} settings={settings}
           onClose={() => setModelsModalOpen(false)}
           onRefresh={() => refresh(true)} />
@@ -582,7 +592,7 @@ export default function App() {
       )}
       {aiConfigOpen && (
         <ErrorBoundary>
-        <Suspense fallback={<ModalLoading label="正在加载 AI 配置…" />}>
+        <Suspense fallback={<ModalLoading label={t("正在加载 AI 配置…")} />}>
         <AIConfigModal
           settings={settings}
           onClose={() => setAiConfigOpen(false)}
@@ -596,14 +606,14 @@ export default function App() {
       )}
       {promptSkillsOpen && (
         <ErrorBoundary>
-        <Suspense fallback={<ModalLoading label="正在加载提示词技能…" />}>
+        <Suspense fallback={<ModalLoading label={t("正在加载提示词技能…")} />}>
         <PromptSkillsModal onClose={() => setPromptSkillsOpen(false)} />
         </Suspense>
         </ErrorBoundary>
       )}
       {refModManagerOpen && (
         <ErrorBoundary>
-        <Suspense fallback={<ModalLoading label="正在加载 RefMod 管理器…" />}>
+        <Suspense fallback={<ModalLoading label={t("正在加载 RefMod 管理器…")} />}>
         <RefModManager
           modelsDir={settings?.models_dir || ""}
           jobs={jobs}
@@ -616,7 +626,7 @@ export default function App() {
       )}
       {upgradeOpen && (
         <ErrorBoundary>
-        <Suspense fallback={<ModalLoading label="正在加载引擎升级…" />}>
+        <Suspense fallback={<ModalLoading label={t("正在加载引擎升级…")} />}>
         <EngineUpgradeModal
           open
           info={upgradeInfo}

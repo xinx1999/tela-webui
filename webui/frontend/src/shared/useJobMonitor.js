@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { readStorage, writeStorage, removeStorage } from "./storage.js";
 import { api, postJson, toast } from "./api.js";
 import { playChime } from "./appHelpers.js";
+import { useI18n } from "../i18n/i18n.jsx";
 import {
   jobStore,
   useJobsList,
@@ -39,6 +40,7 @@ function persistSelectedJobId(id) {
 }
 
 export function useJobMonitor({ settings, setView, setConfirmDialog, initialSelectedJobId = null }) {
+  const { t } = useI18n();
   const jobs = useJobsList();
   const jobTotal = useJobTotal();
   const sseConnected = useSseConnected();
@@ -114,11 +116,11 @@ export function useJobMonitor({ settings, setView, setConfirmDialog, initialSele
       await postJson("/api/system/shutdown/cancel", {});
       setShutdownNow(Date.now() / 1000);
       clearShutdownInfo();
-      toast("已取消自动关机。", "success", 3600);
+      toast(t("已取消自动关机。"), "success", 3600);
     } catch (error) {
-      toast(error.message, "error", 6000);
+      toast(t(error.message), "error", 6000);
     }
-  }, []);
+  }, [t]);
 
   // SSE 实时推送任务快照、进度/HUD 与日志；断线时自动切回轮询兜底。
   useEffect(() => {
@@ -219,14 +221,14 @@ export function useJobMonitor({ settings, setView, setConfirmDialog, initialSele
       const notifyEnabled = settings?.desktop_notify !== false;
       const soundEnabled = settings?.notify_sound !== false;
       if (job.status === "completed") {
-        const message = `任务完成：${job.title || job.id}`;
+        const message = t("任务完成：{title}", { title: job.title || job.id });
         toast(message, "success", 6000);
         if (soundEnabled) playChime(false);
         if (notifyEnabled && typeof Notification !== "undefined" && Notification.permission === "granted") {
           new Notification("Tela WebUI", { body: message });
         }
       } else if (job.status === "failed") {
-        const message = `任务失败：${job.error || job.id}`;
+        const message = t("任务失败：{error}", { error: job.error || job.id });
         toast(message, "error", 7000);
         if (soundEnabled) playChime(true);
         if (notifyEnabled && typeof Notification !== "undefined" && Notification.permission === "granted") {
@@ -234,7 +236,7 @@ export function useJobMonitor({ settings, setView, setConfirmDialog, initialSele
         }
       }
     }
-  }, [jobs, settings?.desktop_notify, settings?.notify_sound]);
+  }, [jobs, settings?.desktop_notify, settings?.notify_sound, t]);
 
   const logsSeqRef = useRef(0);
   const loadLogs = useCallback(async (jobId) => {
@@ -269,10 +271,10 @@ export function useJobMonitor({ settings, setView, setConfirmDialog, initialSele
       setSelectedJobId(retried.id);
       await refreshJobs();
       await loadLogs(retried.id);
-      toast(`已创建重试任务 ${retried.id}。`, "success", 5000);
+      toast(t("已创建重试任务 {id}。", { id: retried.id }), "success", 5000);
       setView("create");
     } catch (error) {
-      toast(error.message, "error", 6500);
+      toast(t(error.message), "error", 6500);
     }
   };
 
@@ -283,9 +285,9 @@ export function useJobMonitor({ settings, setView, setConfirmDialog, initialSele
       setSelectedJobId(retried.id);
       await refreshJobs();
       await loadLogs(retried.id);
-      toast(`已创建仅重跑阶段 2 的任务 ${retried.id}，复用第一阶段成片。`, "success", 5500);
+      toast(t("已创建仅重跑阶段 2 的任务 {id}，复用第一阶段成片。", { id: retried.id }), "success", 5500);
     } catch (error) {
-      toast(error.message, "error", 6500);
+      toast(t(error.message), "error", 6500);
     }
   };
 
@@ -324,26 +326,26 @@ export function useJobMonitor({ settings, setView, setConfirmDialog, initialSele
   const onCancel = async (jobId) => {
     try {
       await postJson(`/api/jobs/${encodeURIComponent(jobId)}/cancel`, {});
-      toast("已发送停止请求。", "warning");
+      toast(t("已发送停止请求。"), "warning");
       await refreshJobs();
     } catch (error) {
-      toast(error.message, "error");
+      toast(t(error.message), "error");
     }
   };
 
   const onDeleteJob = (job) => {
     if (!job) return;
     if (["queued", "running"].includes(job.status)) {
-      toast("任务正在排队或运行中，请先停止后再删除。", "warning");
+      toast(t("任务正在排队或运行中，请先停止后再删除。"), "warning");
       return;
     }
     const label = job.title || job.id;
     setConfirmDialog({
-      title: "删除作品",
-      message: `确定要删除「${label}」吗？`,
-      detail: "对应的输出文件、日志和参数快照也会一并删除，此操作不可恢复。",
-      confirmLabel: "确认删除",
-      cancelLabel: "取消",
+      title: t("删除作品"),
+      message: t("确定要删除「{label}」吗？", { label }),
+      detail: t("对应的输出文件、日志和参数快照也会一并删除，此操作不可恢复。"),
+      confirmLabel: t("确认删除"),
+      cancelLabel: t("取消"),
       tone: "danger",
       onConfirm: async () => {
         try {
@@ -355,9 +357,9 @@ export function useJobMonitor({ settings, setView, setConfirmDialog, initialSele
           }
           await refreshJobs();
           setConfirmDialog(null);
-          toast("作品已删除。", "success");
+          toast(t("作品已删除。"), "success");
         } catch (error) {
-          toast(error.message, "error", 6000);
+          toast(t(error.message), "error", 6000);
         }
       },
     });

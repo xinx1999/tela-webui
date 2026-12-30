@@ -3,6 +3,7 @@ import { api, ASPECTS, alignedResolution, nearestAlignedFrames, toast, withDefau
 import { resolveQuickPreset, loraModifierForPrecision } from "./modelPresets.js";
 import { getWorkflow } from "./workflows.js";
 import { formatExtraLoras } from "./paramParsers.js";
+import { useI18n } from "../i18n/i18n.jsx";
 
 /** 短剧工作区产出的任务。 */
 export function isDramaOriginJob(job) {
@@ -227,6 +228,7 @@ export const EXAMPLE_MEDIA_RESET = {
 };
 
 export function useBootstrap() {
+  const { t } = useI18n();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const refresh = useCallback(async (force = false) => {
@@ -235,11 +237,11 @@ export function useBootstrap() {
       const payload = await api(`/api/bootstrap${force ? "?refresh=1" : ""}`);
       setData(payload);
     } catch (error) {
-      toast(error.message, "error", 6000);
+      toast(t(error.message), "error", 6000);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
   useEffect(() => { refresh(false); }, [refresh]);
   return { data, loading, refresh, setData };
 }

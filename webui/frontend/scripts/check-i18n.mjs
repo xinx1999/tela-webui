@@ -18,9 +18,8 @@ function translateEn(key) {
   return translateDynamicMessage(key) || translateDynamicLabel(key) || key;
 }
 
-// Accepted legacy debt: existing occurrences warn, but any new occurrence fails CI.
-// Lower this number as strings are migrated; never raise it to silence regressions.
-const UNWRAPPED_CJK_BASELINE = 94;
+// No legacy debt remains; any unwrapped CJK UI occurrence now fails CI.
+const UNWRAPPED_CJK_BASELINE = 0;
 
 function walk(dir, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -162,7 +161,13 @@ for (const file of walk(srcRoot)) {
     const re = /\bt\(\s*(['"])((?:\\.|(?!\1).)*)\1/g;
     let match;
     while ((match = re.exec(line))) {
-      const key = match[2];
+      const key = match[2].replace(/\\(u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|.)/g, (_, esc) => {
+        if (esc === "n") return "\n";
+        if (esc === "r") return "\r";
+        if (esc === "t") return "\t";
+        if (esc[0] === "u" || esc[0] === "x") return String.fromCharCode(parseInt(esc.slice(1), 16));
+        return esc;
+      });
       if (!CJK_RE.test(key)) continue;
       checked += 1;
       if (translateEn(key) === key) {
@@ -206,14 +211,12 @@ if (unwrapped.length > UNWRAPPED_CJK_BASELINE) {
   console.error(
     `i18n boundary check failed: ${unwrapped.length} unwrapped CJK UI occurrence(s) exceed baseline ${UNWRAPPED_CJK_BASELINE}.`,
   );
-  console.error(unwrapped.slice(0, 40).join("\n"));
-  if (unwrapped.length > 40) console.error(`  ... and ${unwrapped.length - 40} more`);
+  console.error(unwrapped.join("\n"));
   process.exit(1);
 }
 if (unwrapped.length) {
   console.warn(`i18n boundary warning: ${unwrapped.length} unwrapped CJK UI occurrence(s) (baseline: ${UNWRAPPED_CJK_BASELINE}; new occurrences will fail CI):`);
-  console.warn(unwrapped.slice(0, 40).join("\n"));
-  if (unwrapped.length > 40) console.warn(`  ... and ${unwrapped.length - 40} more`);
+  console.warn(unwrapped.join("\n"));
 } else {
   console.log(`i18n boundary OK: 0 unwrapped CJK UI occurrences (baseline: ${UNWRAPPED_CJK_BASELINE}).`);
 }

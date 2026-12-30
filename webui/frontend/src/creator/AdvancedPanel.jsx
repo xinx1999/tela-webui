@@ -30,8 +30,8 @@ function Choice({ label, value, onChange, options, disabled = false, emptyLabel 
       <label htmlFor={id}>{typeof label === "string" ? t(label) : label}</label>
       <Select id={id} value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled}
         aria-describedby={hint ? hintId : undefined}>
-        {emptyLabel ? <option value="">{emptyLabel}</option> : null}
-        {options.map(([val, label]) => <option key={val} value={val}>{label}</option>)}
+        {emptyLabel ? <option value="">{typeof emptyLabel === "string" ? t(emptyLabel) : emptyLabel}</option> : null}
+        {options.map(([val, label]) => <option key={val} value={val}>{typeof label === "string" ? t(label) : label}</option>)}
       </Select>
       {hint && <small id={hintId}>{disabled ? t("当前 Tela 不支持此参数。") : (typeof hint === "string" ? t(hint) : hint)}</small>}
     </div>
@@ -152,7 +152,7 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
         <>
         {flow.id !== "upscale" && (
           <>
-            <Group title="批量出片">
+            <Group title={t("批量出片")}>
               <Field label={<>{t("批量数量")} <FieldCode>batch_count</FieldCode></>} value={creative.batchCount ?? "1"} onChange={(v) => set({ batchCount: v })} type="number" placeholder="1" hint="1–10；提交时按每张种子展开为多个独立任务。" />
               <Choice
                 label={<>{t("批量种子模式")} <FieldCode>batch_seed_mode</FieldCode></>}
@@ -164,7 +164,7 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
               />
             </Group>
 
-            <Group title="附加 LoRA" gridClassName="lora-grid">
+            <Group title={t("附加 LoRA")} gridClassName="lora-grid">
               <Choice
                 label={<>{t("挂载模式")} <FieldCode>lora_mode</FieldCode></>}
                 value={creative.loraMode || ""}
@@ -178,7 +178,7 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
                 label={<>{t("附加 LoRA 2")} <FieldCode>lora2</FieldCode></>}
                 value={creative.lora2 || ""}
                 onChange={(v) => set({ lora2: v })}
-                placeholder="文件名或完整路径"
+                placeholder={t("文件名或完整路径")}
                 hint="第二主 LoRA；留空关闭。"
                 disabled={!supports("--lora")}
               />
@@ -209,7 +209,7 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
               </div>
             </Group>
 
-            <Group title="两阶段超分（生成后自动超分）">
+            <Group title={t("两阶段超分（生成后自动超分）")}>
               <label className="switch-row inline advanced-switch">
                 <span>
                   <strong>{t("启用第二阶段超分")}</strong>
@@ -237,7 +237,7 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
                   />
                   <Choice label="超分倍数" value={String(chained.scale || "2")} onChange={(v) => setChained({ scale: v || "2" })} options={chainedRelay ? [["2", "x2"], ["4", "x4"]] : [["1", "x1"], ["2", "x2"], ["4", "x4"]]} disabled={!supports("--upscaler")} />
                   <Choice label="超分量化" value={chained.upscaler_quant || "auto"} onChange={(v) => setChained({ upscaler_quant: v })} options={[["auto", "auto"], ["int8", "int8"], ["bf16", "bf16"]]} disabled={!supports("--upscaler")} />
-                  <Field label="超分种子" value={chained.upscaler_seed ?? ""} onChange={(v) => setChained({ upscaler_seed: v })} placeholder="留空自动" hint="留空自动/随机；支持 0 或正整数（不支持 −1）。" />
+                  <Field label="超分种子" value={chained.upscaler_seed ?? ""} onChange={(v) => setChained({ upscaler_seed: v })} placeholder={t("留空自动")} hint="留空自动/随机；支持 0 或正整数（不支持 −1）。" />
                   {chainedRelay ? (
                     <>
                       <Field label="细节强度 detail" value={chained.upscaler_detail ?? "1"} onChange={(v) => setChained({ upscaler_detail: v })} hint="0–1，RelayVSR 专用。" />
@@ -273,7 +273,7 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
         )}
 
         {showKeyframes && (
-          <Group title="关键帧与采样">
+          <Group title={t("关键帧与采样")}>
             <label className="switch-row inline advanced-switch">
               <span>
                 <strong>{t("pi-H3 DWD 适配器")}</strong>
@@ -291,7 +291,7 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
         )}
 
         {isVideo && (
-          <Group title="引导与扩散">
+          <Group title={t("引导与扩散")}>
             <Field label="引导模式 guidance" value={creative.guidance} onChange={(v) => set({ guidance: v })} placeholder="apg:0.5" hint="off/linear/apg/tcfg/zero-star/norm=，逗号组合如 zero-star,tcfg,norm=1.0（需 CFG>1，分窗不可用）。" disabled={!supports("--guidance")} />
             <Field label="SLG 块" value={creative.slg} onChange={(v) => set({ slg: v })} placeholder="off" hint="off 或 blocks:scale=。" disabled={!supports("--slg")} />
             <Field label="Spectral" value={creative.spectral} onChange={(v) => set({ spectral: v })} placeholder="on" hint="on / speed / off，或 on:<delta>(0~0.25]、on:0.65@0,1.0@8 调度表；speed 会缩小密集参考。" disabled={!supports("--spectral")} />
@@ -301,12 +301,12 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
         )}
 
         {isVideo && (
-          <Group title="潜空间超分">
+          <Group title={t("潜空间超分")}>
             <ComboField
               label="latent-upscaler 模型"
               value={creative.latentUpscaler || ""}
               onChange={(v) => set({ latentUpscaler: v })}
-              placeholder="选择或填写模型名；none = 同尺寸精修"
+              placeholder={t("选择或填写模型名；none = 同尺寸精修")}
               options={(models?.latent_upscalers || []).map((item) => ({
                 value: item.name,
                 label: item.name,
@@ -325,15 +325,15 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
             />
             {(creative.latentUpscalerMode || "split") === "split" ? (
               <>
-                <Field label="一段步数 S1" value={creative.latentUpscalerS1 ?? ""} onChange={(v) => set({ latentUpscalerS1: v })} type="number" placeholder="自动" hint="留空自动按总步数分配；与 S2 之和须等于总步数/knots 步数。" disabled={!supportsFeature("latent_upscaler")} />
-                <Field label="二段步数 S2" value={creative.latentUpscalerS2 ?? ""} onChange={(v) => set({ latentUpscalerS2: v })} type="number" placeholder="自动" hint="留空自动分配。" disabled={!supportsFeature("latent_upscaler")} />
-                <Field label="分界噪声 split_sigma" value={creative.latentUpscalerSplitSigma ?? ""} onChange={(v) => set({ latentUpscalerSplitSigma: v })} type="number" step="0.05" placeholder="自动" hint="0–1 之间，选择步骤迟的可选覆盖。" disabled={!supportsFeature("latent_upscaler")} />
+                <Field label="一段步数 S1" value={creative.latentUpscalerS1 ?? ""} onChange={(v) => set({ latentUpscalerS1: v })} type="number" placeholder={t("自动")} hint="留空自动按总步数分配；与 S2 之和须等于总步数/knots 步数。" disabled={!supportsFeature("latent_upscaler")} />
+                <Field label="二段步数 S2" value={creative.latentUpscalerS2 ?? ""} onChange={(v) => set({ latentUpscalerS2: v })} type="number" placeholder={t("自动")} hint="留空自动分配。" disabled={!supportsFeature("latent_upscaler")} />
+                <Field label="分界噪声 split_sigma" value={creative.latentUpscalerSplitSigma ?? ""} onChange={(v) => set({ latentUpscalerSplitSigma: v })} type="number" step="0.05" placeholder={t("自动")} hint="0–1 之间，选择步骤迟的可选覆盖。" disabled={!supportsFeature("latent_upscaler")} />
               </>
             ) : null}
             {(creative.latentUpscalerMode || "split") === "refine" ? (
               <>
                 <Field label="精修强度 denoise" value={creative.latentUpscalerDenoise ?? ""} onChange={(v) => set({ latentUpscalerDenoise: v })} type="number" step="0.05" placeholder="0.45" hint="0–1；默认 0.45。" disabled={!supportsFeature("latent_upscaler")} />
-                <Field label="精修步数 steps" value={creative.latentUpscalerSteps ?? ""} onChange={(v) => set({ latentUpscalerSteps: v })} type="number" placeholder="自动" hint="仅支持 1 或 2。" disabled={!supportsFeature("latent_upscaler")} />
+                <Field label="精修步数 steps" value={creative.latentUpscalerSteps ?? ""} onChange={(v) => set({ latentUpscalerSteps: v })} type="number" placeholder={t("自动")} hint="仅支持 1 或 2。" disabled={!supportsFeature("latent_upscaler")} />
               </>
             ) : null}
             {creative.latentUpscalerMode === "upscale_only" ? (
@@ -344,7 +344,7 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
         )}
 
         {isVideo && !isStoryboard && flow.id !== "edit" && (
-          <Group title="同分辨率双采接力（dual-pass）">
+          <Group title={t("同分辨率双采接力（dual-pass）")}>
             <div className="form-field compact">
               <label>{t("双采接力")}</label>
               <label className="switch-row inline">
@@ -361,10 +361,10 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
                 <span className="switch-track" />
               </label>
             </div>
-            <Field label="切分步数 split_step" value={creative.dualPassSplitStep ?? ""} onChange={(v) => set({ dualPassSplitStep: v })} type="number" placeholder="自动 = 总步数-3" hint="1 ≤ 切分步数 < 总步数；留空自动推荐。" disabled={!creative.dualPassEnabled} />
+            <Field label="切分步数 split_step" value={creative.dualPassSplitStep ?? ""} onChange={(v) => set({ dualPassSplitStep: v })} type="number" placeholder={t("自动 = 总步数-3")} hint="1 ≤ 切分步数 < 总步数；留空自动推荐。" disabled={!creative.dualPassEnabled} />
             <Choice label="二采采样器" value={creative.dualPassSampler || ""} onChange={(v) => set({ dualPassSampler: v })} emptyLabel="继承一采" options={enumOptions("samplers", [["euler", "euler"], ["lcm", "lcm"], ["piflow", "piflow"], ["res_multistep", "res_multistep"], ["dpmpp_2m", "dpmpp_2m"]])} disabled={!creative.dualPassEnabled} />
             <Choice label="二采 Spark" value={creative.dualPassSparkMode || ""} onChange={(v) => set({ dualPassSparkMode: v })} emptyLabel="继承一采" options={enumOptions("dual_pass_spark_modes", [["on", "on"], ["off", "off"]])} disabled={!creative.dualPassEnabled} />
-            <Field label="二采 LoRA" value={creative.dualPassLora || ""} onChange={(v) => set({ dualPassLora: v })} placeholder="留空继承一采；none 不挂 LoRA" hint="填模型文件名或完整路径；留空沿用一采 LoRA。" disabled={!creative.dualPassEnabled} />
+            <Field label="二采 LoRA" value={creative.dualPassLora || ""} onChange={(v) => set({ dualPassLora: v })} placeholder={t("留空继承一采；none 不挂 LoRA")} hint="填模型文件名或完整路径；留空沿用一采 LoRA。" disabled={!creative.dualPassEnabled} />
             <Field label="二采 LoRA 强度" value={creative.dualPassLoraStrength ?? ""} onChange={(v) => set({ dualPassLoraStrength: v })} type="number" step="0.05" placeholder="1.0" hint="仅当填写了二采 LoRA 时生效。" disabled={!creative.dualPassEnabled} />
             <div className="form-field compact" style={{ gridColumn: "1 / -1" }}>
               <small>{t("双采接力为单次直出，不支持图片、故事板、局部重绘/遮罩、配音、Spectral、潜空间超分、分窗或长视频（超过约 22 秒），也不能与手动早停/续跑参数同时使用。")}</small>
@@ -375,7 +375,7 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
         {isLocalEdit && (
           <Group title={isCharacter ? "替换范围（可选，局部换人/换装）" : "局部编辑"}>
             <Field label="画布素材" value={creative.canvas} onChange={(v) => set({ canvas: v })} hint="重绘/修复源画布。" disabled={!supportsFeature("canvas")} />
-            <Field label="遮罩" value={creative.mask} onChange={(v) => set({ mask: v })} placeholder="path 或 path:invert:grow=10:feather=12" hint="可手写修饰符，或用右侧结构化字段。" disabled={!supportsFeature("mask")} />
+            <Field label="遮罩" value={creative.mask} onChange={(v) => set({ mask: v })} placeholder={t("path 或 path:invert:grow=10:feather=12")} hint="可手写修饰符，或用右侧结构化字段。" disabled={!supportsFeature("mask")} />
             <div className="form-field compact">
               <label>{t("反选遮罩 mask_invert")}</label>
               <label className="switch-row inline">
@@ -392,7 +392,7 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
               label="ControlNet"
               value={creative.controlnet || ""}
               onChange={(v) => set({ controlnet: v })}
-              placeholder="文件名或完整路径（可手写 :强度:起始:结束）"
+              placeholder={t("文件名或完整路径（可手写 :强度:起始:结束）")}
               options={(models?.controlnet || []).map((item) => ({ value: item.path, label: item.name, title: item.path }))}
               hint={models?.controlnet?.length ? "选模型；强度/起始/结束可填下方结构化字段。" : "未发现 model_patches 模型；可手填路径，或先安装 ControlNet Union。"}
               disabled={!supportsFeature("controlnet")}
@@ -414,7 +414,7 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
         )}
 
         {isReference && (
-          <Group title="参考编码">
+          <Group title={t("参考编码")}>
             <label className="switch-row inline advanced-switch">
               <span>
                 <strong>{t("CodecOPSD 参考编码")}</strong>
@@ -431,7 +431,7 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
           </Group>
         )}
 
-        <Group title="量化与编码">
+        <Group title={t("量化与编码")}>
             <Field label="量化 quant" value={creative.quant} onChange={(v) => set({ quant: v })} placeholder="dit=int8" hint="空格分隔，如 dit=int8 attn=fp8 vae-video-dec=int8:bf16 text=int4。" disabled={!supports("--quant")} />
             <Field label="CRF" value={creative.crf} onChange={(v) => set({ crf: v })} type="number" hint="0–51，越小越清晰。" disabled={!supports("--crf")} />
             <Choice label="像素格式" value={creative.pixFmt} onChange={(v) => set({ pixFmt: v })} options={enumOptions("pix_fmt_modes", [["yuv420p", "yuv420p"], ["yuv444p", "yuv444p"]])} disabled={!supports("--pix-fmt")} />
@@ -442,15 +442,15 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
                 : [["ultrafast", "ultrafast"], ["superfast", "superfast"], ["veryfast", "veryfast"], ["faster", "faster"], ["fast", "fast"], ["medium", "medium（默认）"], ["slow", "slow"], ["slower", "slower"], ["veryslow", "veryslow"], ["placebo", "placebo"]]
             } disabled={!supports("--video-preset")} />
             <Choice label="采样预览" value={creative.previewMode || ""} onChange={(v) => set({ previewMode: v })} options={enumOptions("preview_modes", [["on", "on（实时 HUD，默认）"], ["off", "off（关闭预览）"], ["auto", "auto"], ["linear", "linear"], ["vae", "vae（强制 VAE 解码预览）"]])} disabled={!supports("--preview")} />
-            <ComboField label="视频 VAE" value={creative.videoVae || ""} onChange={(v) => set({ videoVae: v })} placeholder="自动" options={(models?.vaes || []).filter((item) => item.kind === "video" || item.kind === "unknown").map((item) => ({ value: item.path, label: item.name, title: item.path }))} hint="留空自动；显式路径会排在 --quant vae-video-dec 之前。" disabled={!supports("--video-vae")} />
-            <ComboField label="视频解码 VAE" value={creative.videoVaeDecode || ""} onChange={(v) => set({ videoVaeDecode: v })} placeholder="自动" options={(models?.vaes || []).filter((item) => item.kind === "video" || item.kind === "unknown").map((item) => ({ value: item.path, label: item.name, title: item.path }))} hint="fp16 解码需对应权重；留空跟随 --quant vae-video-dec。" disabled={!supports("--video-vae-decode")} />
-            <ComboField label="音频 VAE" value={creative.audioVae || ""} onChange={(v) => set({ audioVae: v })} placeholder="自动" options={(models?.vaes || []).filter((item) => item.kind === "audio" || item.kind === "unknown").map((item) => ({ value: item.path, label: item.name, title: item.path }))} hint="留空自动。" disabled={!supports("--audio-vae")} />
+            <ComboField label="视频 VAE" value={creative.videoVae || ""} onChange={(v) => set({ videoVae: v })} placeholder={t("自动")} options={(models?.vaes || []).filter((item) => item.kind === "video" || item.kind === "unknown").map((item) => ({ value: item.path, label: item.name, title: item.path }))} hint="留空自动；显式路径会排在 --quant vae-video-dec 之前。" disabled={!supports("--video-vae")} />
+            <ComboField label="视频解码 VAE" value={creative.videoVaeDecode || ""} onChange={(v) => set({ videoVaeDecode: v })} placeholder={t("自动")} options={(models?.vaes || []).filter((item) => item.kind === "video" || item.kind === "unknown").map((item) => ({ value: item.path, label: item.name, title: item.path }))} hint="fp16 解码需对应权重；留空跟随 --quant vae-video-dec。" disabled={!supports("--video-vae-decode")} />
+            <ComboField label="音频 VAE" value={creative.audioVae || ""} onChange={(v) => set({ audioVae: v })} placeholder={t("自动")} options={(models?.vaes || []).filter((item) => item.kind === "audio" || item.kind === "unknown").map((item) => ({ value: item.path, label: item.name, title: item.path }))} hint="留空自动。" disabled={!supports("--audio-vae")} />
             <Choice label="元数据" value={creative.metadata} onChange={(v) => set({ metadata: v })} options={enumOptions("metadata_modes", [["embed", "embed"], ["sidecar", "sidecar"], ["none", "none"]])} disabled={!supports("--metadata")} />
             <Field label="输出命名" value={creative.name} onChange={(v) => set({ name: v })} placeholder="job-{seed}" hint="文件名模板。" disabled={!supports("--name")} />
         </Group>
 
         {showWindows && !isStoryboard && (
-          <Group title="长视频分窗">
+          <Group title={t("长视频分窗")}>
             <Field label="窗口帧数" value={creative.windowFrames} onChange={(v) => set({ windowFrames: v })} hint="0/留空自动；长视频按 || 段数计算。" disabled={!supports("--window-frames")} />
             <Field label="窗口重叠" value={creative.windowOverlap} onChange={(v) => set({ windowOverlap: v })} hint="0/留空自动；也可与窗口帧数同时手填。" disabled={!supports("--window-overlap")} />
             <Choice label="窗口 RoPE" value={creative.windowRope} onChange={(v) => set({ windowRope: v })} options={enumOptions("window_rope_modes", [["local", "local"], ["global", "global"]])} disabled={!supports("--window-rope")} />
@@ -458,7 +458,7 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
           </Group>
         )}
 
-        <Group title="性能与显存调优">
+        <Group title={t("性能与显存调优")}>
             <label className="switch-row inline">
               <span><strong>{t("Spark 稀疏注意力")}</strong><small>{t("推荐开启。可加速长序列生成，但会增加初始化时间。")}</small></span>
               <input type="checkbox" checked={creative.spark} disabled={!supportsFeature("spark")}
@@ -489,8 +489,8 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
           </Group>
         )}
 
-        <Group title="可复现与潜变量交接">
-            <Field label="从输出复现 --from" value={creative.fromPath || ""} onChange={(v) => set({ fromPath: v })} placeholder="hero.png 或 hero.json" hint="从嵌入的 tela 元数据 1:1 复现；显式参数会覆盖保存的字段。" disabled={!supports("--from")} />
+        <Group title={t("可复现与潜变量交接")}>
+            <Field label="从输出复现 --from" value={creative.fromPath || ""} onChange={(v) => set({ fromPath: v })} placeholder={t("hero.png 或 hero.json")} hint="从嵌入的 tela 元数据 1:1 复现；显式参数会覆盖保存的字段。" disabled={!supports("--from")} />
             <Field label="编码请求 --request" value={creative.requestPath || ""} onChange={(v) => set({ requestPath: v })} placeholder="request.safetensors" hint="重放已保存的文本编码请求，跳过 Qwen3-VL；与 --from 互斥。" disabled={!supports("--request")} />
             <Field label="保存请求 --save-request" value={creative.saveRequest || ""} onChange={(v) => set({ saveRequest: v })} placeholder="request.safetensors" hint="把 prompt/参考编码保存为可复用的请求文件。" disabled={!supports("--save-request")} />
             <Choice label="潜变量解码 --decode" value={creative.decode || ""} onChange={(v) => set({ decode: v })} options={enumOptions("decode_modes", [["on", "on（解码为媒体）"], ["off", "off（输出原始潜变量）"]])} disabled={!supports("--decode")} />
@@ -500,7 +500,7 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
             <Field label="续跑步数 --resume-step" value={creative.resumeStep || ""} onChange={(v) => set({ resumeStep: v })} type="number" hint="从早停潜变量继续；需要潜变量画布，且步数一致。" disabled={!supports("--resume-step")} />
         </Group>
 
-        <Group title="精细采样与缓存">
+        <Group title={t("精细采样与缓存")}>
             <Field label="Step Cache 阈值" value={creative.stepCacheThresh || ""} onChange={(v) => set({ stepCacheThresh: v })} placeholder="0.30" hint="TEA/taylor 相邻步相对 L1 复用阈值。" disabled={!supports("--step-cache-thresh")} />
             <Field label="Step Cache 外推系数" value={creative.stepCacheAlpha || ""} onChange={(v) => set({ stepCacheAlpha: v })} placeholder="-0.15" hint="taylor 外推系数，范围 -1 到 2。" disabled={!supports("--step-cache-alpha")} />
             <Choice label="块级 KV 复用 --reuse" value={creative.reuse || ""} onChange={(v) => set({ reuse: v })} options={enumOptions("onoff_modes", [["on", "on"], ["off", "off"]])} disabled={!supports("--reuse")} />
@@ -512,15 +512,15 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
             <Field label="批量提示词 --guides" value={creative.guides || ""} onChange={(v) => set({ guides: v })} placeholder="guides.txt" hint="每行一条提示词，逐条渲染；不支持参考视频与分镜。" disabled={!supports("--guides")} />
         </Group>
 
-        <Group title="Spark 细调">
+        <Group title={t("Spark 细调")}>
             <Field label="Spark tau" value={creative.sparkTau ?? ""} onChange={(v) => set({ sparkTau: v })} type="number" step="0.05" placeholder="1.0" hint="保留参数，须为正数。" disabled={!supports("--spark-tau")} />
             <Field label="Spark 预热 warmup" value={creative.sparkWarmup ?? ""} onChange={(v) => set({ sparkWarmup: v })} type="number" step="0.05" placeholder="0.2" hint="致密预热比例，0–1；0 关闭预热。" disabled={!supports("--spark-warmup")} />
             <Field label="Spark 最小行数 min-rows" value={creative.sparkMinRows ?? ""} onChange={(v) => set({ sparkMinRows: v })} type="number" placeholder="12288" hint="总行数低于该值走稠密；0 移除阈值。" disabled={!supports("--spark-min-rows")} />
             <Field label="Spark topk" value={creative.sparkTopk ?? ""} onChange={(v) => set({ sparkTopk: v })} type="number" step="0.01" placeholder="0.2" hint="(0, 1) 之间，路由视频块比例。" disabled={!supports("--spark-topk")} />
         </Group>
 
-        <Group title="音频与后处理">
-            <Field label="自定义音频 audio_file" value={creative.audioFile || ""} onChange={(v) => set({ audioFile: v })} placeholder="voice.wav 或 voice.wav:0.0-5.0" hint="覆盖 --audio：指定音频文件（可选起止切片）。" disabled={!supports("--audio")} />
+        <Group title={t("音频与后处理")}>
+            <Field label="自定义音频 audio_file" value={creative.audioFile || ""} onChange={(v) => set({ audioFile: v })} placeholder={t("voice.wav 或 voice.wav:0.0-5.0")} hint="覆盖 --audio：指定音频文件（可选起止切片）。" disabled={!supports("--audio")} />
             <div className="form-field compact">
               <label>{t("保留原始提示词 keep_raw_prompt")}</label>
               <label className="switch-row inline">
@@ -535,12 +535,12 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
             ) : null}
         </Group>
 
-        <Group title="额外参数（高级）">
+        <Group title={t("额外参数（高级）")}>
             <Field label="extra_args" value={creative.extraArgs || ""} onChange={(v) => set({ extraArgs: v })} placeholder="--video-preset p4" hint="原样追加到 tela render 末尾；--models/--checkpoint/-o/--device/--prompt 等核心参数不可覆盖，--steps 与 --knots 互斥。" />
         </Group>
 
         {showModelIntegration && (
-          <Group title="高级模型接入">
+          <Group title={t("高级模型接入")}>
             <Field label="Plato 密钥" value={creative.platoKey} onChange={(v) => set({ platoKey: v })} hint="可选密钥文件路径。" disabled={!supports("--plato-key")} />
             <Field label="DWD 适配器" value={creative.dwdAdapter} onChange={(v) => set({ dwdAdapter: v })} hint="可选适配器路径。" disabled={!supports("--dwd-adapter")} />
           </Group>
@@ -549,7 +549,7 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
         ) : (
         <>
         {flow.id !== "upscale" && (
-          <Group title="批量出片">
+          <Group title={t("批量出片")}>
             <Field label={<>{t("批量数量")} <FieldCode>batch_count</FieldCode></>} value={creative.batchCount ?? "1"} onChange={(v) => set({ batchCount: v })} type="number" placeholder="1" hint="1–10；提交时按每张种子展开为多个独立任务。" />
             <Choice
               label={<>{t("批量种子模式")} <FieldCode>batch_seed_mode</FieldCode></>}
@@ -562,7 +562,7 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
         )}
 
         {showKeyframes && (
-          <Group title="采样微调">
+          <Group title={t("采样微调")}>
             <Field label="关键帧间隔 knots" value={creative.knots} onChange={(v) => set({ knots: v })} placeholder="0.3,0.6" hint="留空按配方；填写后按 knots 数量定步数。" disabled={!supports("--knots")} />
             <Choice label="偏移校正 shift" value={creative.shift} onChange={(v) => set({ shift: v })} options={[["", "跟随配方"], ["12/3", "12/3（默认）"], ["6/3", "6/3（8步加速）"], ["3/3", "3/3（静帧）"]]} disabled={!supports("--shift")} />
             <div className="form-field compact span-full">
@@ -580,7 +580,7 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
         )}
 
         {flow.id !== "upscale" && (
-          <Group title="两阶段超分">
+          <Group title={t("两阶段超分")}>
             <label className="switch-row inline advanced-switch span-full">
               <span>
                 <strong>{t("启用第二阶段超分")}</strong>
@@ -613,14 +613,14 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
         )}
 
         {flow.id !== "upscale" && creative.mode !== "image" && (
-          <Group title="编码输出">
+          <Group title={t("编码输出")}>
             <Field label="CRF" value={creative.crf} onChange={(v) => set({ crf: v })} type="number" hint="留空默认；数值越小越清晰、体积越大（0–51）。" disabled={!supports("--crf")} />
             <Choice label="视频编码器" value={creative.videoCodec} onChange={(v) => set({ videoCodec: v })} options={enumOptions("video_codec_modes", [["auto", "auto（默认）"], ["libx264", "libx264（CPU）"], ["h264_nvenc", "h264_nvenc（显卡）"]])} disabled={!supports("--video-codec")} />
           </Group>
         )}
 
         {isReference && (
-          <Group title="参考编码">
+          <Group title={t("参考编码")}>
             <label className="switch-row inline advanced-switch span-full">
               <span>
                 <strong>{t("CodecOPSD 参考编码")}</strong>
@@ -634,7 +634,7 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
         )}
 
         {isLocalEdit && (
-          <Group title="遮罩微调">
+          <Group title={t("遮罩微调")}>
             <Field label="重绘强度" value={creative.denoise} onChange={(v) => set({ denoise: v })} type="number" step="0.05" hint="0–1，越高越自由；画布与遮罩在上方上传卡片添加。" disabled={!supports("--denoise")} />
             <div className="form-field compact">
               <label>{t("反选遮罩 mask_invert")}</label>

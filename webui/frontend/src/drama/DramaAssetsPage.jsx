@@ -2,6 +2,7 @@ import React from "react";
 import { Pagination } from "../ui/Pagination.jsx";
 import { AssetCard, assetProgressKey } from "./dramaParts.jsx";
 import { createCharacter, createScene } from "./dramaHelpers.js";
+import { useI18n } from "../i18n/i18n.jsx";
 
 /**
  * 系列资产页：角色库与场景库（系列级共享，分集自动沿用）。
@@ -24,35 +25,36 @@ export function DramaAssetsPage({
   setAssetLibraryTarget,
   onBack,
 }) {
+  const { t } = useI18n();
   return (
     <div className="drama-assets-page">
       <header className="drama-list-head">
         <div>
           <span className="eyebrow">SERIES ASSETS</span>
-          <h1>系列资产</h1>
-          <p>角色与场景在整个短剧系列内共享，修改一次后各分集自动沿用。</p>
+          <h1>{t("系列资产")}</h1>
+          <p>{t("角色与场景在整个短剧系列内共享，修改一次后各分集自动沿用。")}</p>
         </div>
         <div className="drama-list-actions">
-          <button type="button" className="button secondary-button" onClick={onBack}>返回本集</button>
+          <button type="button" className="button secondary-button" onClick={onBack}>{t("返回本集")}</button>
         </div>
       </header>
     <section>
       <header className="drama-section-head">
         <div>
           <span className="eyebrow">CAST</span>
-          <h2>角色库</h2>
-          <p>每个角色只维护一次外观与 RefMod，分镜里勾选即可复用，并自动作为该镜的人物参考。</p>
+          <h2>{t("角色库")}</h2>
+          <p>{t("每个角色只维护一次外观与 RefMod，分镜里勾选即可复用，并自动作为该镜的人物参考。")}</p>
         </div>
         <button
           type="button"
           className="button model-path-button"
           onClick={() => {
-            const next = createCharacter(`角色 ${project.characters.length + 1}`);
+            const next = createCharacter(t("角色 {n}", { n: project.characters.length + 1 }));
             setCurrentProject({ ...project, characters: [...project.characters, next] });
             characterPager.setPage(Math.max(1, Math.ceil((project.characters.length + 1) / characterPager.pageSize)));
           }}
         >
-          ＋ 添加角色
+          {t("＋ 添加角色")}
         </button>
       </header>
       {project.characters.length ? (
@@ -81,7 +83,7 @@ export function DramaAssetsPage({
               page={characterPager.page}
               pageSize={characterPager.pageSize}
               total={characterPager.total}
-              unit="个角色"
+              unit={t("个角色")}
               onPageChange={characterPager.setPage}
               onPageSizeChange={characterPager.setPageSize}
             />
@@ -89,8 +91,8 @@ export function DramaAssetsPage({
         </>
       ) : (
         <div className="drama-empty-state">
-          <strong>还没有角色</strong>
-          <span>先添加主角和配角，后续每个分镜都能沿用同一套人物参考。</span>
+          <strong>{t("还没有角色")}</strong>
+          <span>{t("先添加主角和配角，后续每个分镜都能沿用同一套人物参考。")}</span>
         </div>
       )}
     </section>
@@ -99,19 +101,19 @@ export function DramaAssetsPage({
       <header className="drama-section-head">
         <div>
           <span className="eyebrow">LOCATIONS</span>
-          <h2>场景库</h2>
-          <p>一个项目可反复使用同一场景图，保持空间布局、时间、天气和光线方向一致。</p>
+          <h2>{t("场景库")}</h2>
+          <p>{t("一个项目可反复使用同一场景图，保持空间布局、时间、天气和光线方向一致。")}</p>
         </div>
         <button
           type="button"
           className="button model-path-button"
           onClick={() => {
-            const next = createScene(`场景 ${project.scenes.length + 1}`);
+            const next = createScene(t("场景 {n}", { n: project.scenes.length + 1 }));
             setCurrentProject({ ...project, scenes: [...project.scenes, next] });
             scenePager.setPage(Math.max(1, Math.ceil((project.scenes.length + 1) / scenePager.pageSize)));
           }}
         >
-          ＋ 添加场景
+          {t("＋ 添加场景")}
         </button>
       </header>
       {project.scenes.length ? (
@@ -140,7 +142,7 @@ export function DramaAssetsPage({
               page={scenePager.page}
               pageSize={scenePager.pageSize}
               total={scenePager.total}
-              unit="个场景"
+              unit={t("个场景")}
               onPageChange={scenePager.setPage}
               onPageSizeChange={scenePager.setPageSize}
             />
@@ -148,8 +150,8 @@ export function DramaAssetsPage({
         </>
       ) : (
         <div className="drama-empty-state">
-          <strong>还没有场景</strong>
-          <span>先建立主场景和常用空间，续写与新镜头都能继续沿用相同视觉。</span>
+          <strong>{t("还没有场景")}</strong>
+          <span>{t("先建立主场景和常用空间，续写与新镜头都能继续沿用相同视觉。")}</span>
         </div>
       )}
     </section>

@@ -19,18 +19,17 @@ function parseList(value) {
     .map((item) => item.trim())
     .filter(Boolean);
 }
-
-function parseJsonObject(value, label) {
+function parseJsonObject(value, label, t) {
   const raw = String(value || "").trim();
   if (!raw) return {};
   let parsed;
   try {
     parsed = JSON.parse(raw);
   } catch {
-    throw new Error(`${label} 不是有效的 JSON。`);
+    throw new Error(t("{label} 不是有效的 JSON。", { label }));
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new Error(`${label} 必须是 JSON 对象。`);
+    throw new Error(t("{label} 必须是 JSON 对象。", { label }));
   }
   return parsed;
 }
@@ -55,10 +54,10 @@ function toDraft(skill) {
   };
 }
 
-function newDraft() {
+function newDraft(t) {
   return {
     id: "custom.my-rule",
-    name: "自定义提示词规则",
+    name: t("自定义提示词规则"),
     version: "1.0.0",
     layer: "task",
     priority: 85,
@@ -71,7 +70,7 @@ function newDraft() {
     when_any: "",
     constraints: "{}",
     issue_messages: "{}",
-    body: "在这里写要追加到系统提示词中的规则。",
+    body: t("在这里写要追加到系统提示词中的规则。"),
   };
 }
 
@@ -99,7 +98,7 @@ export function PromptSkillsPanel({ onChanged }) {
     try {
       const data = await api("/api/prompt/skills");
       if (checkVersion && checkSkillVersion(data.skill_version)) {
-        toast("检测到提示词技能变更，请刷新页面以同步全部设置。", "success", 4200);
+        toast(t("检测到提示词技能变更，请刷新页面以同步全部设置。"), "success", 4200);
       }
       const next = data.skills || [];
       setSkills(next);
@@ -113,7 +112,7 @@ export function PromptSkillsPanel({ onChanged }) {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     load(false, true);
@@ -144,8 +143,8 @@ export function PromptSkillsPanel({ onChanged }) {
     let constraints;
     let issueMessages;
     try {
-      constraints = parseJsonObject(draft.constraints, "技能约束");
-      issueMessages = parseJsonObject(draft.issue_messages, "校验文案");
+      constraints = parseJsonObject(draft.constraints, t("技能约束"), t);
+      issueMessages = parseJsonObject(draft.issue_messages, t("校验文案"), t);
     } catch (parseError) {
       setError(parseError.message);
       toast(parseError.message, "error", 6000);
@@ -175,7 +174,7 @@ export function PromptSkillsPanel({ onChanged }) {
       setSelectedId(payload.id);
       const saved = (data.skills || []).find((item) => item.id === payload.id);
       if (saved) setDraft(toDraft(saved));
-      toast("提示词技能已保存并生效。", "success", 3600);
+      toast(t("提示词技能已保存并生效。"), "success", 3600);
       onChanged?.(data.skills || []);
     } catch (requestError) {
       setError(requestError.message);
@@ -188,7 +187,7 @@ export function PromptSkillsPanel({ onChanged }) {
   const importSkill = async () => {
     const source = importSource.trim();
     if (!source) {
-      setError("请填写 GitHub 链接或粘贴 SKILL.md 原文。");
+      setError(t("请填写 GitHub 链接或粘贴 SKILL.md 原文。"));
       return;
     }
     setImporting(true);
@@ -210,7 +209,7 @@ export function PromptSkillsPanel({ onChanged }) {
       setImportId("");
       setImportAutoApply(false);
       setImportOpen(false);
-      toast(`已导入技能「${data.skill.name}」并生效。`, "success", 4200);
+      toast(t("已导入技能「{name}」并生效。", { name: data.skill.name }), "success", 4200);
       onChanged?.(next);
     } catch (requestError) {
       setError(requestError.message);
@@ -233,7 +232,11 @@ export function PromptSkillsPanel({ onChanged }) {
         const updated = (data.skills || []).find((item) => item.id === skill.id);
         if (updated) setDraft(toDraft(updated));
       }
-      toast(t(updatedToast(skill.id, !skill.enabled)), "success", 3000);
+      toast(
+        t(!skill.enabled ? "已启用技能 {id}。" : "已禁用技能 {id}。", { id: skill.id }),
+        "success",
+        3000
+      );
       onChanged?.(data.skills || []);
     } catch (requestError) {
       setError(requestError.message);
@@ -252,7 +255,7 @@ export function PromptSkillsPanel({ onChanged }) {
       setSkills(data.skills || []);
       setSelectedId(null);
       setDraft(null);
-      toast("已恢复内置技能默认内容。", "success", 3400);
+      toast(t("已恢复内置技能默认内容。"), "success", 3400);
       onChanged?.(data.skills || []);
     } catch (requestError) {
       setError(requestError.message);
@@ -271,7 +274,7 @@ export function PromptSkillsPanel({ onChanged }) {
         const found = (data.skills || []).find((item) => item.id === selectedId);
         if (found) setDraft(toDraft(found));
       }
-      toast("已重新读取技能文件。", "success", 3000);
+      toast(t("已重新读取技能文件。"), "success", 3000);
       onChanged?.(data.skills || []);
     } catch (requestError) {
       setError(requestError.message);
@@ -286,7 +289,7 @@ export function PromptSkillsPanel({ onChanged }) {
         <div>
           <strong>{t("提示词技能（Skill）")}</strong>
           <small>
-            系统提示词按技能文件组合；修改后即时生效，无需重启。用户技能保存在 <code>webui/data/skills/</code>。
+            {t("系统提示词按技能文件组合；修改后即时生效，无需重启。用户技能保存在")} <code>webui/data/skills/</code>{t("。")}
           </small>
         </div>
         <div className="prompt-skills-head-actions">
@@ -310,7 +313,7 @@ export function PromptSkillsPanel({ onChanged }) {
             className="mini-button accent-outline"
             onClick={() => {
               setSelectedId("__new__");
-              setDraft(newDraft());
+              setDraft(newDraft(t));
               setError("");
             }}
             disabled={saving}
@@ -426,7 +429,7 @@ export function PromptSkillsPanel({ onChanged }) {
 
               <div className="prompt-skills-row">
                 <div className="settings-field">
-                  <label htmlFor="skill-id">技能 ID</label>
+                  <label htmlFor="skill-id">{t("技能 ID")}</label>
                   <input
                     id="skill-id"
                     value={draft.id}
@@ -436,7 +439,7 @@ export function PromptSkillsPanel({ onChanged }) {
                   />
                 </div>
                 <div className="settings-field">
-                  <label htmlFor="skill-name">名称</label>
+                  <label htmlFor="skill-name">{t("名称")}</label>
                   <input
                     id="skill-name"
                     value={draft.name}
@@ -447,7 +450,7 @@ export function PromptSkillsPanel({ onChanged }) {
 
               <div className="prompt-skills-row">
                 <div className="settings-field">
-                  <label htmlFor="skill-layer">层级</label>
+                  <label htmlFor="skill-layer">{t("层级")}</label>
                   <Select
                     id="skill-layer"
                     value={draft.layer}
@@ -455,13 +458,13 @@ export function PromptSkillsPanel({ onChanged }) {
                   >
                     {LAYERS.map((layer) => (
                       <option key={layer} value={layer}>
-                        {LAYER_LABELS[layer]} ({layer})
+                        {t("{label} ({id})", { label: t(LAYER_LABELS[layer]), id: layer })}
                       </option>
                     ))}
                   </Select>
                 </div>
                 <div className="settings-field">
-                  <label htmlFor="skill-priority">优先级（0-999）</label>
+                  <label htmlFor="skill-priority">{t("优先级（0-999）")}</label>
                   <input
                     id="skill-priority"
                     type="number"
@@ -475,7 +478,7 @@ export function PromptSkillsPanel({ onChanged }) {
 
               <div className="prompt-skills-row">
                 <div className="settings-field">
-                  <label htmlFor="skill-modes">适用模式（逗号分隔）</label>
+                  <label htmlFor="skill-modes">{t("适用模式（逗号分隔）")}</label>
                   <input
                     id="skill-modes"
                     value={draft.modes}
@@ -484,7 +487,7 @@ export function PromptSkillsPanel({ onChanged }) {
                   />
                 </div>
                 <div className="settings-field">
-                  <label htmlFor="skill-workflows">适用工作流</label>
+                  <label htmlFor="skill-workflows">{t("适用工作流")}</label>
                   <input
                     id="skill-workflows"
                     value={draft.workflows}
@@ -496,7 +499,7 @@ export function PromptSkillsPanel({ onChanged }) {
 
               <div className="prompt-skills-row">
                 <div className="settings-field">
-                  <label htmlFor="skill-when-all">必须满足条件</label>
+                  <label htmlFor="skill-when-all">{t("必须满足条件")}</label>
                   <input
                     id="skill-when-all"
                     value={draft.when_all}
@@ -505,7 +508,7 @@ export function PromptSkillsPanel({ onChanged }) {
                   />
                 </div>
                 <div className="settings-field">
-                  <label htmlFor="skill-when-any">满足任一条件</label>
+                  <label htmlFor="skill-when-any">{t("满足任一条件")}</label>
                   <input
                     id="skill-when-any"
                     value={draft.when_any}
@@ -516,7 +519,7 @@ export function PromptSkillsPanel({ onChanged }) {
               </div>
 
               <div className="settings-field">
-                <label htmlFor="skill-body">技能正文（支持 {"{{变量}}"} 与 {"{{#if 标志}}...{{/if}}"}</label>
+                <label htmlFor="skill-body">{t("技能正文（支持 {vars} 与 {blocks}", { vars: "{{变量}}", blocks: "{{#if 标志}}...{{/if}}" })}</label>
                 <textarea
                   id="skill-body"
                   className="prompt-skills-body"
@@ -526,9 +529,7 @@ export function PromptSkillsPanel({ onChanged }) {
                   spellCheck="false"
                 />
                 <small>
-                  可用变量：language_label、dialogue_language、source_segments、explicit_segments、frame_alignment、
-                  workflow_label；可用标志：is_video_prompt、reference_workflow、frames_workflow、edit_workflow、
-                  has_explicit_segments、source_has_sections 及其 not_ 取反。
+                  {t("可用变量：language_label、dialogue_language、source_segments、explicit_segments、frame_alignment、 workflow_label；可用标志：is_video_prompt、reference_workflow、frames_workflow、edit_workflow、 has_explicit_segments、source_has_sections 及其 not_ 取反。")}
                 </small>
               </div>
 
@@ -539,7 +540,7 @@ export function PromptSkillsPanel({ onChanged }) {
                 <summary>{t("守卫约束与校验文案（JSON）")}</summary>
                 <div className="prompt-skills-row">
                   <div className="settings-field">
-                    <label htmlFor="skill-constraints">约束（constraints）</label>
+                    <label htmlFor="skill-constraints">{t("约束（constraints）")}</label>
                     <textarea
                       id="skill-constraints"
                       className="prompt-skills-body"
@@ -549,13 +550,11 @@ export function PromptSkillsPanel({ onChanged }) {
                       spellCheck="false"
                     />
                     <small>
-                      支持 max_chars、retention_tokens、required_sections、required_schema、
-                      require_sections、forbid_sections、require_nondiegetic_na、
-                      forbid_reference_tags、require_frame_alignment。
+                      {t("支持 max_chars、retention_tokens、required_sections、required_schema、 require_sections、forbid_sections、require_nondiegetic_na、 forbid_reference_tags、require_frame_alignment。")}
                     </small>
                   </div>
                   <div className="settings-field">
-                    <label htmlFor="skill-issue-messages">校验文案（issue_messages）</label>
+                    <label htmlFor="skill-issue-messages">{t("校验文案（issue_messages）")}</label>
                     <textarea
                       id="skill-issue-messages"
                       className="prompt-skills-body"
@@ -565,8 +564,7 @@ export function PromptSkillsPanel({ onChanged }) {
                       spellCheck="false"
                     />
                     <small>
-                      按 key 覆盖 Guard 报错文案，如 empty_prompt、max_chars_exceeded、
-                      output_language_wrong、timeline_duplicate_number；支持 {"{max_chars}"} 等变量。
+                      {t("按 key 覆盖 Guard 报错文案，如 empty_prompt、max_chars_exceeded、 output_language_wrong、timeline_duplicate_number；支持 {vars} 等变量。", { vars: "{max_chars}" })}
                     </small>
                   </div>
                 </div>
@@ -626,8 +624,4 @@ export function PromptSkillsPanel({ onChanged }) {
       </div>
     </div>
   );
-}
-
-function updatedToast(id, enabled) {
-  return enabled ? `已启用技能 ${id}。` : `已禁用技能 ${id}。`;
 }

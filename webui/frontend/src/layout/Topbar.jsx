@@ -286,15 +286,15 @@ export function Topbar({
             <span className="topbar-job-meta">{activeJobMeta}</span>
           </button>
         ) : null}
-        <div className="lang-switch" role="group" aria-label="Language / 语言">
+        <div className="lang-switch" role="group" aria-label={t("Language / 语言")}>
           <button
             type="button"
             className={lang === "zh-CN" ? "active" : ""}
             aria-pressed={lang === "zh-CN"}
-            title="简体中文"
+            title={t("简体中文")}
             onClick={() => setLang("zh-CN")}
           >
-            中
+            {"\u4e2d"}
           </button>
           <button
             type="button"

@@ -1,21 +1,21 @@
 // 画布 JSON 备份/恢复：导出保留完整项目结构；导入剥离身份字段，始终创建新画布避免覆盖。
 
-export function canvasExportFilename(title) {
+export function canvasExportFilename(title, fallbackTitle = "未命名画布") {
   const safe = String(title || "")
     .replace(/[\\/:*?"<>|\r\n\t]+/g, "_")
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 60)
     .replace(/[._ ]+$/, "");
-  return `${safe || "未命名画布"}.json`;
+  return `${safe || fallbackTitle}.json`;
 }
 
-export function canvasExportPayload(project) {
+export function canvasExportPayload(project, fallbackTitle = "未命名画布") {
   const source = project && typeof project === "object" ? project : {};
   const payload = {
     schema: 1,
     id: String(source.id || ""),
-    title: String(source.title || "未命名画布"),
+    title: String(source.title || fallbackTitle),
     viewport: source.viewport && typeof source.viewport === "object"
       ? { ...source.viewport }
       : { x: 0, y: 0, zoom: 1 },
@@ -26,7 +26,7 @@ export function canvasExportPayload(project) {
   return payload;
 }
 
-export function parseCanvasImport(text) {
+export function parseCanvasImport(text, fallbackTitle = "导入的画布") {
   let parsed;
   try {
     parsed = JSON.parse(text);
@@ -48,7 +48,7 @@ export function parseCanvasImport(text) {
     project: {
       schema: 1,
       id: "",
-      title: String(parsed.title || "导入的画布"),
+      title: String(parsed.title || fallbackTitle),
       viewport: parsed.viewport && typeof parsed.viewport === "object" ? { ...parsed.viewport } : undefined,
       nodes: parsed.nodes,
       edges: Array.isArray(parsed.edges) ? parsed.edges : [],

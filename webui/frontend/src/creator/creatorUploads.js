@@ -1,4 +1,5 @@
 import { nearestAlignedFrames, toast } from "../shared/api.js";
+import { useI18n } from "../i18n/i18n.jsx";
 import { probeVideoFile, swapOutputForVideo } from "./creatorParts.jsx";
 
 // 上传（XHR 进度 + 取消 + 互斥）与视频元数据探测，供创作台各上传入口共用。
@@ -7,6 +8,8 @@ export function useCreatorUploads({
   firstFrame, lastFrame, setFirstFrame, setLastFrame, setRefs,
   uploadAbortRef, uploadActiveRef, frameTargetRef, setUploadState,
 }) {
+  const { t } = useI18n();
+  const cancelledMessage = t("上传已取消。");
   const applyCharacterVideoMetadata = (metadata) => {
     if (!showCharacter || !metadata?.width || !metadata?.height) return false;
     const size = swapOutputForVideo(metadata.width, metadata.height);
@@ -23,7 +26,13 @@ export function useCreatorUploads({
       keyframeUntil: "",
     });
     toast(
-      `已按参考视频 ${metadata.width}×${metadata.height} · ${Number(metadata.duration || 0).toFixed(1)} 秒设置 ${size.width}×${size.height} 输出，并将音频设为沿用原声。`,
+      t("已按参考视频 {width}×{height} · {seconds} 秒设置 {outWidth}×{outHeight} 输出，并将音频设为沿用原声。", {
+        width: metadata.width,
+        height: metadata.height,
+        seconds: Number(metadata.duration || 0).toFixed(1),
+        outWidth: size.width,
+        outHeight: size.height,
+      }),
       "success",
       7000
     );
@@ -52,22 +61,22 @@ export function useCreatorUploads({
       let payload = null;
       try { payload = JSON.parse(xhr.responseText); } catch { /* handled below */ }
       if (xhr.status < 200 || xhr.status >= 300) {
-        reject(new Error(payload?.error || `上传失败（HTTP ${xhr.status}）`));
+        reject(new Error(payload?.error || t("上传失败（HTTP {status}）", { status: xhr.status })));
         return;
       }
       if (!payload || typeof payload.path !== "string") {
-        reject(new Error("上传失败：服务端返回的格式不对，请检查地址是否正确。"));
+        reject(new Error(t("上传失败：服务端返回的格式不对，请检查地址是否正确。")));
         return;
       }
       resolve(payload);
     };
     xhr.onerror = () => {
       uploadAbortRef.current = null;
-      reject(new Error("上传失败：网络连接中断。"));
+      reject(new Error(t("上传失败：网络连接中断。")));
     };
     xhr.onabort = () => {
       uploadAbortRef.current = null;
-      reject(new Error("上传已取消。"));
+      reject(new Error(cancelledMessage));
     };
     xhr.send(file);
   });
@@ -75,11 +84,11 @@ export function useCreatorUploads({
   // 所有上传入口共用：互斥、显示文件大小/进度/当前文件、允许取消。
   const runUpload = async (files, handler) => {
     if (uploadActiveRef.current) {
-      toast("正在上传素材，请等待完成或取消后再试。", "warning", 3200);
+      toast(t("正在上传素材，请等待完成或取消后再试。"), "warning", 3200);
       return;
     }
     if (submitting) {
-      toast("任务提交中，请稍后再上传素材。", "warning", 3200);
+      toast(t("任务提交中，请稍后再上传素材。"), "warning", 3200);
       return;
     }
     uploadActiveRef.current = true;
@@ -93,11 +102,11 @@ export function useCreatorUploads({
           const payload = await uploadOne(file, { index: i + 1, count: list.length });
           await handler(file, payload);
         } catch (error) {
-          if (error.message === "上传已取消。") {
-            toast("上传已取消。", "warning", 2800);
+          if (error.message === cancelledMessage) {
+            toast(cancelledMessage, "warning", 2800);
             break;
           }
-          toast(error.message, "error");
+          toast(t(error.message), "error");
         }
       }
     } finally {
@@ -111,7 +120,7 @@ export function useCreatorUploads({
     if (!file) return;
     runUpload(file, async (item, payload) => {
       set({ extendClip: payload.path, extendClipName: item.name, extendClipUrl: payload.url || "" });
-      toast("已添加续写前续视频。", "success", 3600);
+      toast(t("已添加续写前续视频。"), "success", 3600);
     });
   };
 
@@ -119,7 +128,7 @@ export function useCreatorUploads({
     if (!file) return;
     runUpload(file, async (item, payload) => {
       set({ dub: payload.path, dubName: item.name, dubUrl: payload.url || "" });
-      toast("已添加配音源视频。", "success", 3600);
+      toast(t("已添加配音源视频。"), "success", 3600);
     });
   };
 
@@ -133,7 +142,7 @@ export function useCreatorUploads({
         upscaleSourceUrl: payload.url || "",
         upscaleSourceSize: payload.size || 0,
       });
-      toast("已添加超分源文件。", "success", 3200);
+      toast(t("已添加超分源文件。"), "success", 3200);
     });
   };
 
@@ -141,7 +150,7 @@ export function useCreatorUploads({
     if (!file) return;
     runUpload(file, async (item, payload) => {
       set({ [field]: payload.path });
-      toast(field === "canvas" ? "已添加画布素材。" : "已添加遮罩素材。", "success", 3200);
+      toast(t(field === "canvas" ? "已添加画布素材。" : "已添加遮罩素材。"), "success", 3200);
     });
   };
 

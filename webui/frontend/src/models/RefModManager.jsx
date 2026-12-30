@@ -29,10 +29,10 @@ function kindFromName(name) {
   return "image";
 }
 
-function refmodUsage(item) {
-  if (!item.valid) return item.error || "文件无效";
+function refmodUsage(item, t) {
+  if (!item.valid) return item.error || t("文件无效");
   const pieces = [];
-  if (item.kind === "bundle") pieces.push(`${item.members || 1} 个成员`);
+  if (item.kind === "bundle") pieces.push(t("{n} 个成员", { n: item.members || 1 }));
   if (item.source_kind) pieces.push(item.source_kind);
   if (item.tokens) pieces.push(`${item.tokens} tokens`);
   if (item.dtype) pieces.push(item.dtype.toUpperCase());
@@ -81,11 +81,11 @@ export function RefModManager({ modelsDir, jobs = [], onClose, onChanged, onUse 
       const payload = await api("/api/refmods");
       setData(payload);
     } catch (error) {
-      toast(error.message, "error", 5000);
+      toast(t(error.message), "error", 5000);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => { refresh(); }, [refresh]);
 
@@ -96,18 +96,18 @@ export function RefModManager({ modelsDir, jobs = [], onClose, onChanged, onUse 
         const payload = await api(`/api/jobs/${encodeURIComponent(bakeJob.id)}`);
         setBakeJob(payload);
         if (payload.status === "completed") {
-          toast(`RefMod「${payload.params?.name || form.name}」烘焙完成。`, "success", 5000);
+          toast(t("RefMod「{name}」烘焙完成。", { name: payload.params?.name || form.name }), "success", 5000);
           await refresh();
           onChangedRef.current?.();
         } else if (payload.status === "failed") {
-          toast(payload.error || "RefMod 烘焙失败。", "error", 7000);
+          toast(payload.error || t("RefMod 烘焙失败。"), "error", 7000);
         }
       } catch (error) {
-        toast(error.message, "error", 5000);
+        toast(t(error.message), "error", 5000);
       }
     }, 1600);
     return () => window.clearInterval(timer);
-  }, [activeJob, bakeJob?.id, form.name, refresh]);
+  }, [activeJob, bakeJob?.id, form.name, refresh, t]);
 
   const upload = async (file) => {
     const response = await fetch(`/api/upload?filename=${encodeURIComponent(file.name)}`, {
@@ -115,7 +115,7 @@ export function RefModManager({ modelsDir, jobs = [], onClose, onChanged, onUse 
       body: file,
     });
     const payload = await response.json();
-    if (!response.ok) throw new Error(payload?.error || "上传失败");
+    if (!response.ok) throw new Error(payload?.error || t("上传失败"));
     return payload;
   };
 
@@ -134,7 +134,7 @@ export function RefModManager({ modelsDir, jobs = [], onClose, onChanged, onUse 
           },
         ]);
       } catch (error) {
-        toast(error.message, "error", 5000);
+        toast(t(error.message), "error", 5000);
       }
     }
   };
@@ -145,7 +145,7 @@ export function RefModManager({ modelsDir, jobs = [], onClose, onChanged, onUse 
       const payload = await upload(file);
       setMask({ path: payload.path, url: payload.url, name: file.name });
     } catch (error) {
-      toast(error.message, "error", 5000);
+      toast(t(error.message), "error", 5000);
     }
   };
 
@@ -168,11 +168,11 @@ export function RefModManager({ modelsDir, jobs = [], onClose, onChanged, onUse 
   const startBake = async (event) => {
     event.preventDefault();
     if (!refs.length) {
-      toast("请先添加至少一个参考图片、视频或音频。", "warning");
+      toast(t("请先添加至少一个参考图片、视频或音频。"), "warning");
       return;
     }
     if (!form.name.trim()) {
-      toast("请填写 RefMod 名称。", "warning");
+      toast(t("请填写 RefMod 名称。"), "warning");
       return;
     }
     setBaking(true);
@@ -192,9 +192,9 @@ export function RefModManager({ modelsDir, jobs = [], onClose, onChanged, onUse 
         refs: refs.map((item) => ({ path: item.path, size: item.size })),
       });
       setBakeJob(payload);
-      toast("RefMod 烘焙已加入后台队列。", "success", 4600);
+      toast(t("RefMod 烘焙已加入后台队列。"), "success", 4600);
     } catch (error) {
-      toast(error.message, "error", 6500);
+      toast(t(error.message), "error", 6500);
     } finally {
       setBaking(false);
     }
@@ -207,13 +207,13 @@ export function RefModManager({ modelsDir, jobs = [], onClose, onChanged, onUse 
     }
     try {
       const result = await postJson("/api/refmods/delete", { file: item.file });
-      const extra = result?.thumb_removed ? "，并清理了配套缩略图" : "";
-      toast(`已删除 RefMod「${item.name}」${extra}。`, "success");
+      const extra = result?.thumb_removed ? t("，并清理了配套缩略图") : "";
+      toast(t("已删除 RefMod「{name}」{extra}。", { name: item.name, extra }), "success");
       setDeleting("");
       await refresh();
       onChanged?.();
     } catch (error) {
-      toast(error.message, "error", 6000);
+      toast(t(error.message), "error", 6000);
     }
   };
 
@@ -232,7 +232,7 @@ export function RefModManager({ modelsDir, jobs = [], onClose, onChanged, onUse 
     setMask(null);
     setBakeJob(null);
     setAdvanced(false);
-    toast(`已载入「${item.label || item.name}」，可修改信息，或重新选择素材覆盖烘焙。`, "success", 5200);
+    toast(t("已载入「{name}」，可修改信息，或重新选择素材覆盖烘焙。", { name: item.label || item.name }), "success", 5200);
   };
 
   const cancelEdit = () => {
@@ -260,11 +260,11 @@ export function RefModManager({ modelsDir, jobs = [], onClose, onChanged, onUse 
         retention: form.retention,
       });
       setEditing({ ...editing, label: form.label.trim() });
-      toast(`已保存「${payload.refmod?.label || editing.name}」的信息。`, "success", 5000);
+      toast(t("已保存「{name}」的信息。", { name: payload.refmod?.label || editing.name }), "success", 5000);
       await refresh();
       onChanged?.();
     } catch (error) {
-      toast(error.message, "error", 6000);
+      toast(t(error.message), "error", 6000);
     } finally {
       setBaking(false);
     }
@@ -281,19 +281,20 @@ export function RefModManager({ modelsDir, jobs = [], onClose, onChanged, onUse 
     >
         <div className="refmod-manager-body">
           <div className="model-manager-note">
-            <strong>什么是 RefMod</strong>
+            <strong>{t("什么是 RefMod")}</strong>
             <span>
-              把人物、服装或声音的 VAE latent 预先烘焙成一个小文件。渲染时用
-              <code>--refmod name:强度:复制数</code> 引用，不再重复编码参考图。
+              {t("把人物、服装或声音的 VAE latent 预先烘焙成一个小文件。渲染时用")}
+              <code>{t("--refmod name:强度:复制数")}</code>
+              {t("引用，不再重复编码参考图。")}
             </span>
-            <code>{data.directory || `${modelsDir || "模型目录"}/refmods`}</code>
+            <code>{data.directory || `${modelsDir || t("模型目录")}/refmods`}</code>
           </div>
 
           <div className="refmod-manager-grid">
             <section className="refmod-library">
               <div className="download-history-head">
-                <h3>已安装 RefMod</h3>
-                <button type="button" className="mini-button" onClick={refresh} disabled={loading}>刷新</button>
+                <h3>{t("已安装 RefMod")}</h3>
+                <button type="button" className="mini-button" onClick={refresh} disabled={loading}>{t("刷新")}</button>
               </div>
               <div className="refmod-list">
                 {data.refmods?.length ? data.refmods.map((item) => (
@@ -312,7 +313,7 @@ export function RefModManager({ modelsDir, jobs = [], onClose, onChanged, onUse 
                     )}
                     <div className="refmod-row-main">
                       <strong title={item.label || item.name}>{item.label || item.name}</strong>
-                      <span>{item.name} · {refmodUsage(item)}</span>
+                      <span>{item.name} · {refmodUsage(item, t)}</span>
                       {item.description ? <small>{item.description}</small> : null}
                       <div className="refmod-badges">
                         <span>
@@ -321,7 +322,7 @@ export function RefModManager({ modelsDir, jobs = [], onClose, onChanged, onUse 
                             : `Single v${item.format_version || 4}`}
                         </span>
                         {item.retention ? <span>retention {item.retention}</span> : null}
-                        {!item.valid ? <span className="bad">无效</span> : null}
+                        {!item.valid ? <span className="bad">{t("无效")}</span> : null}
                       </div>
                     </div>
                     <div className="refmod-row-actions">
@@ -331,7 +332,7 @@ export function RefModManager({ modelsDir, jobs = [], onClose, onChanged, onUse 
                           className="mini-button accent-outline"
                           onClick={() => onUse?.(item.name)}
                         >
-                          用于当前人物
+                          {t("用于当前人物")}
                         </button>
                       ) : null}
                       {item.valid ? (
@@ -340,7 +341,7 @@ export function RefModManager({ modelsDir, jobs = [], onClose, onChanged, onUse 
                           className={`mini-button${editing?.name === item.name ? " accent-button" : ""}`}
                           onClick={() => beginEdit(item)}
                         >
-                          {editing?.name === item.name ? "编辑中" : "编辑"}
+                          {editing?.name === item.name ? t("编辑中") : t("编辑")}
                         </button>
                       ) : null}
                       <button
@@ -349,13 +350,13 @@ export function RefModManager({ modelsDir, jobs = [], onClose, onChanged, onUse 
                         onClick={() => removeRefmod(item)}
                         onBlur={() => setDeleting("")}
                       >
-                        {deleting === item.name ? "确认删除" : "删除"}
+                        {deleting === item.name ? t("确认删除") : t("删除")}
                       </button>
                     </div>
                   </div>
                 )) : (
                   <div className="download-empty">
-                    {loading ? "正在读取 RefMod…" : "还没有 RefMod。右侧可以用参考素材烘焙一个。"}
+                    {loading ? t("正在读取 RefMod…") : t("还没有 RefMod。右侧可以用参考素材烘焙一个。")}
                   </div>
                 )}
               </div>
@@ -363,33 +364,34 @@ export function RefModManager({ modelsDir, jobs = [], onClose, onChanged, onUse 
 
             <form className="refmod-bake-form" onSubmit={editing ? saveMetadata : startBake}>
               <div className="download-history-head">
-                <h3>{editing ? `编辑「${editing.label}」` : "烘焙新 RefMod"}</h3>
+                <h3>{editing ? t("编辑「{name}」", { name: editing.label }) : t("烘焙新 RefMod")}</h3>
                 <span className="section-meta">
-                  {editing ? "改信息用“保存修改”，换素材或烘焙参数用“重新烘焙覆盖”" : "1 个参考生成 v4，多个参考生成 v5 bundle"}
+                  {editing ? t("改信息用“保存修改”，换素材或烘焙参数用“重新烘焙覆盖”") : t("1 个参考生成 v4，多个参考生成 v5 bundle")}
                 </span>
               </div>
 
               {editing ? (
                 <div className="refmod-edit-note">
-                  <strong>正在编辑已有 RefMod</strong>
+                  <strong>{t("正在编辑已有 RefMod")}</strong>
                   <span>
-                    名称、标签、描述、概念与保留度属于文件信息，点“保存修改”立即生效，不改动角色本体。
-                    若要换素材或改烘焙参数，请在下方重新添加参考素材后点“重新烘焙覆盖”；原文件会被同名覆盖。
+                    {t("名称、标签、描述、概念与保留度属于文件信息，点“保存修改”立即生效，不改动角色本体。 若要换素材或改烘焙参数，请在下方重新添加参考素材后点“重新烘焙覆盖”；原文件会被同名覆盖。")}
                   </span>
                   <div className="refmod-edit-note-actions">
                     <button type="submit" className="mini-button accent-button" disabled={baking || activeJob}>
-                      {baking ? "正在保存…" : "保存修改（改完点这里）"}
+                      {baking ? t("正在保存…") : t("保存修改（改完点这里）")}
                     </button>
-                    <button type="button" className="mini-button" onClick={cancelEdit}>取消编辑 / 新建</button>
+                    <button type="button" className="mini-button" onClick={cancelEdit}>{t("取消编辑 / 新建")}</button>
                   </div>
                 </div>
               ) : null}
 
               {editing ? (
                 <label className="settings-field">
-                  <span>文件名（引用 ID，编辑时不可改）</span>
+                  <span>{t("文件名（引用 ID，编辑时不可改）")}</span>
                   <input value={editing.name} readOnly disabled spellCheck="false" />
-                  <small>提示词里用 <code>{editing.name}:强度</code> 引用；想换文件名请新建一个。要改名请在下方“显示标签”里改。</small>
+                  <small>
+                    {t("提示词里用")} <code>{editing.name}:{t("强度")}</code> {t("引用；想换文件名请新建一个。要改名请在下方“显示标签”里改。")}
+                  </small>
                 </label>
               ) : null}
 
@@ -403,8 +405,8 @@ export function RefModManager({ modelsDir, jobs = [], onClose, onChanged, onUse 
                 onClick={() => fileInputRef.current?.click()}
               >
                 <span className="frame-empty-icon" aria-hidden="true">＋</span>
-                <strong>添加参考素材</strong>
-                <span>图片、视频或音频；顺序会影响 bundle 内的 <code>Picture 1 / Video 1 / Audio 1</code></span>
+                <strong>{t("添加参考素材")}</strong>
+                <span>{t("图片、视频或音频；顺序会影响 bundle 内的")} <code>Picture 1 / Video 1 / Audio 1</code></span>
                 <input
                   ref={fileInputRef}
                   type="file"
@@ -421,7 +423,7 @@ export function RefModManager({ modelsDir, jobs = [], onClose, onChanged, onUse 
                   className="frame-library-link"
                   onClick={(event) => { event.stopPropagation(); setLibraryPickerOpen(true); }}
                 >
-                  从作品库选择
+                  {t("从作品库选择")}
                 </button>
               </div>
 
@@ -447,10 +449,10 @@ export function RefModManager({ modelsDir, jobs = [], onClose, onChanged, onUse 
                         >
                           {SIZE_OPTIONS
                             .filter(([value]) => item.kind === "image" || !["match", "max"].includes(value))
-                            .map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                            .map(([value, label]) => <option key={value} value={value}>{t(label)}</option>)}
                         </Select>
                       ) : (
-                        <span className="refmod-audio-note">音频不加尺寸</span>
+                        <span className="refmod-audio-note">{t("音频不加尺寸")}</span>
                       )}
                       <div className="refmod-ref-tools">
                         <button type="button" className="icon-button" disabled={index === 0}
@@ -469,7 +471,7 @@ export function RefModManager({ modelsDir, jobs = [], onClose, onChanged, onUse 
               <div className="refmod-form-grid">
                 {editing ? null : (
                   <label className="settings-field">
-                    <span>名称（文件名）</span>
+                    <span>{t("名称（文件名）")}</span>
                     <input
                       value={form.name}
                       onChange={(event) => {
@@ -483,11 +485,11 @@ export function RefModManager({ modelsDir, jobs = [], onClose, onChanged, onUse 
                       placeholder="hero"
                       spellCheck="false"
                     />
-                    <small>只允许字母、数字、点、下划线、短横线。</small>
+                    <small>{t("只允许字母、数字、点、下划线、短横线。")}</small>
                   </label>
                 )}
                 <label className="settings-field">
-                  <span>显示标签</span>
+                  <span>{t("显示标签")}</span>
                   <input
                     value={form.label}
                     onChange={(event) => setForm((previous) => ({ ...previous, label: event.target.value }))}
@@ -495,7 +497,7 @@ export function RefModManager({ modelsDir, jobs = [], onClose, onChanged, onUse 
                   />
                 </label>
                 <label className="settings-field">
-                  <span>概念类型</span>
+                  <span>{t("概念类型")}</span>
                   <input
                     value={form.concept}
                     onChange={(event) => setForm((previous) => ({ ...previous, concept: event.target.value }))}
@@ -503,17 +505,17 @@ export function RefModManager({ modelsDir, jobs = [], onClose, onChanged, onUse 
                   />
                 </label>
                 <label className="settings-field">
-                  <span>烘焙保留度 retention</span>
+                  <span>{t("烘焙保留度 retention")}</span>
                   <Select
                     value={form.retention}
                     onChange={(event) => setForm((previous) => ({ ...previous, retention: event.target.value }))}
                   >
                     {form.retention && !RETENTION_OPTIONS.some(([value]) => value === form.retention)
-                      ? <option value={form.retention}>{form.retention} · 自定义</option>
+                      ? <option value={form.retention}>{t("{value} · 自定义", { value: form.retention })}</option>
                       : null}
-                    {RETENTION_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                    {RETENTION_OPTIONS.map(([value, label]) => <option key={value} value={value}>{t(label)}</option>)}
                   </Select>
-                  <small>这是烘焙强度；渲染时的 strength 会再乘一次。</small>
+                  <small>{t("这是烘焙强度；渲染时的 strength 会再乘一次。")}</small>
                 </label>
                 <label className="settings-field">
                   <span>dtype</span>
@@ -521,15 +523,15 @@ export function RefModManager({ modelsDir, jobs = [], onClose, onChanged, onUse 
                     value={form.dtype}
                     onChange={(event) => setForm((previous) => ({ ...previous, dtype: event.target.value }))}
                   >
-                    <option value="f32">f32 · 默认最稳</option>
-                    <option value="f16">f16 · 体积更小</option>
-                    <option value="bf16">bf16 · 兼容上游</option>
+                    <option value="f32">{t("f32 · 默认最稳")}</option>
+                    <option value="f16">{t("f16 · 体积更小")}</option>
+                    <option value="bf16">{t("bf16 · 兼容上游")}</option>
                   </Select>
                 </label>
               </div>
 
               <label className="settings-field">
-                <span>外观描述（换人时会写进提示词）</span>
+                <span>{t("外观描述（换人时会写进提示词）")}</span>
                 <textarea
                   rows="2"
                   value={form.description}
@@ -540,17 +542,17 @@ export function RefModManager({ modelsDir, jobs = [], onClose, onChanged, onUse 
 
               <div className="refmod-mask-row">
                 <div>
-                  <strong>RefMod 遮罩（可选）</strong>
-                  <small>白色 = 保留清晰前景，黑色 = 弱化背景；和局部重绘遮罩的语义相反。</small>
+                  <strong>{t("RefMod 遮罩（可选）")}</strong>
+                  <small>{t("白色 = 保留清晰前景，黑色 = 弱化背景；和局部重绘遮罩的语义相反。")}</small>
                 </div>
                 {mask ? (
                   <div className="refmod-mask-selected">
                     <span title={mask.name}>{mask.name}</span>
-                    <button type="button" className="mini-button danger-button" onClick={() => setMask(null)}>移除</button>
+                    <button type="button" className="mini-button danger-button" onClick={() => setMask(null)}>{t("移除")}</button>
                   </div>
                 ) : (
                   <button type="button" className="mini-button" onClick={() => maskInputRef.current?.click()}>
-                    选择遮罩
+                    {t("选择遮罩")}
                   </button>
                 )}
                 <input
@@ -566,10 +568,10 @@ export function RefModManager({ modelsDir, jobs = [], onClose, onChanged, onUse 
               </div>
 
               <details className="refmod-advanced" open={advanced} onToggle={(event) => setAdvanced(event.currentTarget.open)}>
-                <summary>高级烘焙参数</summary>
+                <summary>{t("高级烘焙参数")}</summary>
                 <div className="refmod-form-grid">
                   <label className="settings-field">
-                    <span>音频最长秒数</span>
+                    <span>{t("音频最长秒数")}</span>
                     <input
                       type="number"
                       min="0.1"
@@ -581,7 +583,7 @@ export function RefModManager({ modelsDir, jobs = [], onClose, onChanged, onUse 
                     />
                   </label>
                   <label className="settings-field">
-                    <span>视频帧数上限</span>
+                    <span>{t("视频帧数上限")}</span>
                     <input
                       type="number"
                       min="1"
@@ -592,7 +594,7 @@ export function RefModManager({ modelsDir, jobs = [], onClose, onChanged, onUse 
                     />
                   </label>
                   <label className="settings-field">
-                    <span>烘焙尺寸</span>
+                    <span>{t("烘焙尺寸")}</span>
                     <input
                       value={form.size}
                       onChange={(event) => setForm((previous) => ({ ...previous, size: event.target.value }))}
@@ -604,8 +606,8 @@ export function RefModManager({ modelsDir, jobs = [], onClose, onChanged, onUse 
 
               <label className="switch-row inline refmod-overwrite-row">
                 <span>
-                  <strong>覆盖同名 RefMod</strong>
-                  <small>关闭时会拒绝覆盖；开启后烘焙成功会替换旧文件。</small>
+                  <strong>{t("覆盖同名 RefMod")}</strong>
+                  <small>{t("关闭时会拒绝覆盖；开启后烘焙成功会替换旧文件。")}</small>
                 </span>
                 <input
                   type="checkbox"
@@ -617,7 +619,7 @@ export function RefModManager({ modelsDir, jobs = [], onClose, onChanged, onUse 
 
               {bakeJob ? (
                 <div className="refmod-job" data-status={bakeJob.status}>
-                  <strong>{bakeJob.status === "completed" ? "烘焙完成" : bakeJob.status === "failed" ? "烘焙失败" : "正在烘焙…"}</strong>
+                  <strong>{bakeJob.status === "completed" ? t("烘焙完成") : bakeJob.status === "failed" ? t("烘焙失败") : t("正在烘焙…")}</strong>
                   <span>{bakeJob.error || bakeJob.params?.output_file || bakeJob.id}</span>
                   {bakeJob.command_display ? <code>{bakeJob.command_display}</code> : null}
                 </div>
@@ -626,7 +628,7 @@ export function RefModManager({ modelsDir, jobs = [], onClose, onChanged, onUse 
               {editing ? (
                 <div className="refmod-edit-actions">
                   <button type="submit" className="button model-path-button" disabled={baking || activeJob}>
-                    {baking ? "正在保存…" : "保存修改（不改变角色本体）"}
+                    {baking ? t("正在保存…") : t("保存修改（不改变角色本体）")}
                   </button>
                   <button
                     type="button"
@@ -635,12 +637,12 @@ export function RefModManager({ modelsDir, jobs = [], onClose, onChanged, onUse 
                     title={refs.length ? t("用重新选择的素材覆盖烘焙") : t("请先在上方添加参考素材")}
                     onClick={(event) => startBake(event)}
                   >
-                    {activeJob ? "烘焙进行中…" : "重新烘焙覆盖"}
+                    {activeJob ? t("烘焙进行中…") : t("重新烘焙覆盖")}
                   </button>
                 </div>
               ) : (
                 <button type="submit" className="button model-path-button" disabled={baking || activeJob}>
-                  {baking ? "正在提交…" : activeJob ? "烘焙进行中…" : "开始烘焙 RefMod"}
+                  {baking ? t("正在提交…") : activeJob ? t("烘焙进行中…") : t("开始烘焙 RefMod")}
                 </button>
               )}
             </form>

@@ -431,11 +431,11 @@ export function OutputPanel({
       {!setConfirmDialog && cancelConfirmJob ? (
         <ConfirmDialog
           open
-          title="停止当前任务"
-          message="确定停止这次生成吗？"
-          detail="已完成的部分不会保留，需要重新生成。"
-          confirmLabel="确认停止"
-          cancelLabel="继续生成"
+          title={t("停止当前任务")}
+          message={t("确定停止这次生成吗？")}
+          detail={t("已完成的部分不会保留，需要重新生成。")}
+          confirmLabel={t("确认停止")}
+          cancelLabel={t("继续生成")}
           tone="danger"
           onConfirm={() => confirmCancel(cancelConfirmJob)}
           onCancel={() => setCancelConfirmJob(null)}

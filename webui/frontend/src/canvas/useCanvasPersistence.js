@@ -1,5 +1,6 @@
 import { useCallback, useEffect } from "react";
 import { api, toast } from "../shared/api.js";
+import { useI18n } from "../i18n/i18n.jsx";
 import { saveSnapshotWithMerge } from "../shared/optimisticSave.js";
 import { mergeSnapshots } from "../shared/snapshotMerge.js";
 import { syncGroupGeometry } from "./canvasModel.js";
@@ -48,6 +49,7 @@ export function useCanvasPersistence({
   textBaselineRef,
   resetHistory,
 }) {
+  const { t } = useI18n();
   const persistProject = useCallback((target) => {
     if (!target?.id) return Promise.resolve(true);
     queuedProjectRef.current = target;
@@ -74,7 +76,7 @@ export function useCanvasPersistence({
             savedSnapshotRef.current = saved;
             if (result.conflicts.length) {
               toast(
-                `画布也已在其他窗口被修改，已合并 ${result.conflicts.length} 处同字段冲突并保存当前修改。`,
+                t("画布也已在其他窗口被修改，已合并 {n} 处同字段冲突并保存当前修改。", { n: result.conflicts.length }),
                 "warning",
                 7600,
               );
@@ -109,7 +111,7 @@ export function useCanvasPersistence({
             savingRef.current = false;
             queuedProjectRef.current = null;
             setSaveState({ status: "error", error: error.message });
-            toast(`画布保存失败：${error.message}`, "error", 6500);
+            toast(t("画布保存失败：{error}", { error: t(error.message) }), "error", 6500);
             const waiters = saveWaitersRef.current;
             saveWaitersRef.current = [];
             waiters.forEach((done) => done(false));
@@ -123,7 +125,7 @@ export function useCanvasPersistence({
       };
       drain();
     });
-  }, [projectRef, queuedProjectRef, saveWaitersRef, savedSnapshotRef, savingRef, setProject, setProjects, setSaveState]);
+  }, [projectRef, queuedProjectRef, saveWaitersRef, savedSnapshotRef, savingRef, setProject, setProjects, setSaveState, t]);
 
   const flushPendingSave = useCallback(async () => {
     const current = projectRef.current;
@@ -220,11 +222,11 @@ export function useCanvasPersistence({
     savedSnapshotRef.current = normalized;
     setProject(normalized);
     setProjectId(target.id);
-    setTitleDraft(target.title || "未命名画布");
+    setTitleDraft(target.title || t("未命名画布"));
     setSaveState({ status: "saved", error: "" });
     writeLastVisit(target.id);
     setMode("detail");
-  }, [listRenameDraftRef, projectRef, renameDraftRef, resetHistory, savedSnapshotRef, selectedEdgeIdRef, selectedIdsRef, setBusyNodeId, setConnecting, setFailedMedia, setGenNodeId, setListRenameDraft, setMarquee, setMode, setPicker, setProject, setProjectId, setRenameDraft, setRenamingListId, setRenamingNodeId, setSaveState, setSelectedEdgeId, setSelectedIds, setTitleDraft, skipSaveRef, textBaselineRef]);
+  }, [listRenameDraftRef, projectRef, renameDraftRef, resetHistory, savedSnapshotRef, selectedEdgeIdRef, selectedIdsRef, setBusyNodeId, setConnecting, setFailedMedia, setGenNodeId, setListRenameDraft, setMarquee, setMode, setPicker, setProject, setProjectId, setRenameDraft, setRenamingListId, setRenamingNodeId, setSaveState, setSelectedEdgeId, setSelectedIds, setTitleDraft, skipSaveRef, t, textBaselineRef]);
 
   const loadProjects = useCallback(async ({ refresh = false } = {}) => {
     setLoading(true);
@@ -243,18 +245,18 @@ export function useCanvasPersistence({
         setFailedMedia({});
         skipSaveRef.current = true;
         setProject(normalized);
-        setTitleDraft(target.title || "未命名画布");
+        setTitleDraft(target.title || t("未命名画布"));
       } else if (target) {
         selectProject(target);
       } else {
         selectProject(null, { clearVisit: false });
       }
     } catch (error) {
-      toast(`加载画布项目失败：${error.message}`, "error", 6500);
+      toast(t("加载画布项目失败：{error}", { error: t(error.message) }), "error", 6500);
     } finally {
       setLoading(false);
     }
-  }, [projectRef, savedSnapshotRef, selectProject, setFailedMedia, setLoading, setProject, setProjects, setTitleDraft, skipSaveRef]);
+  }, [projectRef, savedSnapshotRef, selectProject, setFailedMedia, setLoading, setProject, setProjects, setTitleDraft, skipSaveRef, t]);
 
   // 每次进入画布页重新拉取项目数据；先把尚未落盘的改动保存掉，避免覆盖本地编辑。
   useEffect(() => {

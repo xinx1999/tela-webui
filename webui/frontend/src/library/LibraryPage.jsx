@@ -503,7 +503,7 @@ export function LibraryPage({ jobs, jobsRevision: jobsRevisionProp, selectedJobI
       })
       .catch((error) => {
         if (cancelled) return;
-        setLoadError(error?.message || "作品库加载失败。");
+        setLoadError(error?.message || t("作品库加载失败。"));
       })
       .finally(() => {
         if (cancelled) return;
@@ -513,7 +513,7 @@ export function LibraryPage({ jobs, jobsRevision: jobsRevisionProp, selectedJobI
     return () => {
       cancelled = true;
     };
-  }, [queryString, jobsRevision, reloadTick]);
+  }, [queryString, jobsRevision, reloadTick, t]);
 
   const handleRefresh = () => {
     if (refreshing) return;
@@ -607,10 +607,10 @@ export function LibraryPage({ jobs, jobsRevision: jobsRevisionProp, selectedJobI
         chunk_seconds: "30",
         chunk_threshold: "45",
       });
-      toast("已加入快速超分队列（RelayVSR x2）。", "success");
+      toast(t("已加入快速超分队列（RelayVSR x2）。"), "success");
       onRefresh?.();
     } catch (error) {
-      toast(`快速超分提交失败：${error.message}`, "error", 6500);
+      toast(t("快速超分提交失败：{error}", { error: error.message }), "error", 6500);
     } finally {
       setUpscalingId(null);
     }
@@ -642,7 +642,7 @@ export function LibraryPage({ jobs, jobsRevision: jobsRevisionProp, selectedJobI
 
   const batchDownload = () => {
     if (!downloadableSelected.length) {
-      toast("选中的作品里没有可下载的输出文件。", "warning");
+      toast(t("选中的作品里没有可下载的输出文件。"), "warning");
       return;
     }
     downloadableSelected.forEach((job, index) => {
@@ -655,18 +655,18 @@ export function LibraryPage({ jobs, jobsRevision: jobsRevisionProp, selectedJobI
         anchor.remove();
       }, index * 180);
     });
-    toast(`已开始下载 ${downloadableSelected.length} 个作品。`, "success");
+    toast(t("已开始下载 {n} 个作品。", { n: downloadableSelected.length }), "success");
   };
 
   const requestBatchDelete = () => {
     if (!selectedCount) return;
     const skipped = selectedCount - deletableSelected.length;
     if (!deletableSelected.length) {
-      toast("选中的作品都在排队或生成中，请先停止后再删除。", "warning");
+      toast(t("选中的作品都在排队或生成中，请先停止后再删除。"), "warning");
       return;
     }
     if (skipped > 0) {
-      toast(`已跳过 ${skipped} 个排队/生成中的作品。`, "warning");
+      toast(t("已跳过 {n} 个排队/生成中的作品。", { n: skipped }), "warning");
     }
     setBatchConfirmOpen(true);
   };
@@ -808,7 +808,7 @@ export function LibraryPage({ jobs, jobsRevision: jobsRevisionProp, selectedJobI
               onChange={(event) => setFilter(event.target.value)}
             >
               {filters.map(([key, label, count]) => (
-                <option key={key} value={key}>{label}（{count}）</option>
+                <option key={key} value={key}>{t("{label}（{count}）", { label: t(label), count })}</option>
               ))}
             </Select>
           </div>
@@ -1188,7 +1188,7 @@ export function LibraryPage({ jobs, jobsRevision: jobsRevisionProp, selectedJobI
         message={t("确定要删除选中的 {n} 个作品吗？", { n: deletableSelected.length })}
         detail={t("对应的输出文件、日志和参数快照也会一并删除，此操作不可恢复。")}
         confirmLabel={batchBusy ? t("正在删除…") : t("确认删除")}
-        cancelLabel="取消"
+        cancelLabel={t("取消")}
         tone="danger"
         onConfirm={confirmBatchDelete}
         onCancel={() => { if (!batchBusy) setBatchConfirmOpen(false); }}

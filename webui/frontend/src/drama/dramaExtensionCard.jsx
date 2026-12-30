@@ -1,6 +1,7 @@
 // Shot extension card
 
 import { useId } from "react";
+import { useI18n } from "../i18n/i18n.jsx";
 
 import { Select } from "../ui/Select.jsx";
 
@@ -11,6 +12,7 @@ import { statusText, statusTone } from "./dramaUtils.js";
 export function ExtensionCard({
   extension, characters, scenes, busy, onUpdate, onUpload, onRender, onDelete, onContinue,
 }) {
+  const { t } = useI18n();
   const sourceInputId = useId();
   const chipIdBase = useId();
   const secondsId = useId();
@@ -19,10 +21,10 @@ export function ExtensionCard({
     <article className="drama-extension-card">
       <header>
         <div>
-          <strong>{extension.source_name || "未选择前续视频"}</strong>
-          <span className={`drama-status ${statusTone(extension.status)}`}>{statusText(extension.status)}</span>
+          <strong>{extension.source_name || t("未选择前续视频")}</strong>
+          <span className={`drama-status ${statusTone(extension.status)}`}>{t(statusText(extension.status))}</span>
         </div>
-        <button type="button" className="icon-button danger-text" onClick={onDelete} title="删除续写段">✕</button>
+        <button type="button" className="icon-button danger-text" onClick={onDelete} title={t("删除续写段")}>✕</button>
       </header>
 
       <div className="drama-extension-media">
@@ -32,7 +34,7 @@ export function ExtensionCard({
           <video src={extension.source_url} controls preload="metadata" />
         ) : (
           <label className="drama-extension-drop" htmlFor={sourceInputId}>
-            <strong>上传前续视频</strong>
+            <strong>{t("上传前续视频")}</strong>
             <span>MP4 / MOV / WEBM / MKV</span>
             <input
               type="file"
@@ -52,12 +54,12 @@ export function ExtensionCard({
       <textarea
         rows="4"
         value={extension.prompt || ""}
-        placeholder="从上一段结尾继续：人物接下来做什么、镜头如何运动、环境与声音如何变化…"
+        placeholder={t("从上一段结尾继续：人物接下来做什么、镜头如何运动、环境与声音如何变化…")}
         onChange={(event) => onUpdate({ prompt: event.target.value })}
       />
 
       <details className="drama-shot-advanced">
-        <summary>续写提示词预览</summary>
+        <summary>{t("续写提示词预览")}</summary>
         <pre className="drama-shot-prompt-preview">
           {composeExtensionPrompt({ style: "", characters, scenes }, extension)}
         </pre>
@@ -65,7 +67,7 @@ export function ExtensionCard({
 
       <div className="drama-shot-casting">
         <div>
-          <span className="drama-mini-label">出场角色</span>
+          <span className="drama-mini-label">{t("出场角色")}</span>
           <div className="drama-chip-grid">
             {characters.length ? characters.map((character) => {
               const checked = (extension.character_ids || []).includes(character.id);
@@ -87,17 +89,17 @@ export function ExtensionCard({
                   {character.name}
                 </label>
               );
-            }) : <small>先到「角色」页添加角色。</small>}
+            }) : <small>{t("先到「角色」页添加角色。")}</small>}
           </div>
         </div>
         <label>
-          <span className="drama-mini-label">所在场景</span>
+          <span className="drama-mini-label">{t("所在场景")}</span>
           <Select
             size="sm"
             value={extension.scene_id || ""}
             onChange={(event) => onUpdate({ scene_id: event.target.value })}
           >
-            <option value="">不指定场景</option>
+            <option value="">{t("不指定场景")}</option>
             {scenes.map((scene) => <option key={scene.id} value={scene.id}>{scene.name}</option>)}
           </Select>
         </label>
@@ -105,7 +107,7 @@ export function ExtensionCard({
 
       <div className="drama-extension-meta">
         <label htmlFor={secondsId}>
-          <span>新增时长</span>
+          <span>{t("新增时长")}</span>
           <input
             type="number"
             min="2"
@@ -114,14 +116,14 @@ export function ExtensionCard({
             value={extension.seconds}
             onChange={(event) => onUpdate({ seconds: Number(event.target.value) || 2 })}
             id={secondsId} />
-          <em>秒</em>
+          <em>{t("秒")}</em>
         </label>
-        <span>默认锚定前 39 帧，保持人物、空间和声音连续</span>
+        <span>{t("默认锚定前 39 帧，保持人物、空间和声音连续")}</span>
       </div>
       <div className="drama-extension-actions">
         {extension.source_path ? (
           <label className="mini-button" htmlFor={replaceInputId}>
-            更换源视频
+            {t("更换源视频")}
             <input
               type="file"
               accept="video/*"
@@ -141,10 +143,10 @@ export function ExtensionCard({
           disabled={busy || !extension.source_path || ["queued", "running", "generating"].includes(extension.status)}
           onClick={onRender}
         >
-          {["queued", "running", "generating"].includes(extension.status) ? "续写中…" : "生成续写"}
+          {["queued", "running", "generating"].includes(extension.status) ? t("续写中…") : t("生成续写")}
         </button>
         {extension.output_path ? (
-          <button type="button" className="mini-button" onClick={onContinue}>以本段继续</button>
+          <button type="button" className="mini-button" onClick={onContinue}>{t("以本段继续")}</button>
         ) : null}
       </div>
     </article>

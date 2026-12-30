@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, postJson, toast } from "../shared/api.js";
+import { useI18n } from "../i18n/i18n.jsx";
 
 export function useEngineUpgrade() {
+  const { t } = useI18n();
   const [upgradeOpen, setUpgradeOpen] = useState(false);
   const [upgradeInfo, setUpgradeInfo] = useState(null);
 
@@ -26,10 +28,10 @@ export function useEngineUpgrade() {
         sha256: upgradeInfo.sha256,
         size: upgradeInfo.size,
       });
-      toast("引擎升级已开始，请等待下载与校验完成。", "success");
+      toast(t("引擎升级已开始，请等待下载与校验完成。"), "success");
       await loadUpgrade();
     } catch (error) {
-      toast(error.message, "error", 6500);
+      toast(t(error.message), "error", 6500);
     }
   };
 

@@ -21,6 +21,7 @@ import {
 } from "../shared/appHelpers.js";
 import { buildRenderPayload, creativeForSubmission, jobParamsUseExpertMode, validateCreative } from "../shared/appPayload.js";
 import { formatExtraLoras, parseControlnetSpec, parseMaskSpec } from "../shared/paramParsers.js";
+import { useI18n } from "../i18n/i18n.jsx";
 import { useCreatorRecipes } from "./useCreatorRecipes.js";
 import {
   CREATOR_DRAFT_DELAY_MS,
@@ -126,6 +127,7 @@ export function useCreatorForm({
   setDramaImport,
   onToast = toast,
 }) {
+  const { t } = useI18n();
   const [initialDraft] = useState(() => readCreatorDraft(DEFAULTS));
   const [creative, setCreative] = useState(() => ({ ...DEFAULTS, ...(initialDraft?.creative || {}) }));
   const [loras, setLoras] = useState(() => new Map(initialDraft?.loras || []));
@@ -241,7 +243,7 @@ export function useCreatorForm({
       setLoras(pipelineLoraMap(models, patch));
       const modelsReady = Array.isArray(models?.checkpoints) && models.checkpoints.length > 0;
       if (!patch.checkpoint && notify && modelsReady) {
-        onToast("未找到可用于视频换人的 H3 Ref2VA / Singularity 主模型。", "warning", 8000);
+        onToast(t("未找到可用于视频换人的 H3 Ref2VA / Singularity 主模型。"), "warning", 8000);
       }
       return Boolean(patch.checkpoint);
     }
@@ -262,9 +264,12 @@ export function useCreatorForm({
       }));
       if (notify) {
         const label = mode === "image"
-          ? "INT8 图片主模型（minimax_h3_image_pruned_int8）"
-          : `${precision.toUpperCase()} 预设主模型`;
-        onToast(`当前模型目录没有适合「${QUICK_MODE_LABELS[mode] || mode}」的 ${label}，请手动选择。`, "warning", 5000);
+          ? t("INT8 图片主模型（minimax_h3_image_pruned_int8）")
+          : t("{precision} 预设主模型", { precision: precision.toUpperCase() });
+        onToast(t("当前模型目录没有适合「{mode}」的 {label}，请手动选择。", {
+          mode: t(QUICK_MODE_LABELS[mode] || mode),
+          label,
+        }), "warning", 5000);
       }
       return false;
     }
@@ -299,7 +304,7 @@ export function useCreatorForm({
     }
     setLoras(next);
     return true;
-  }, [creative.precision, models, refs, onToast]);
+  }, [creative.precision, models, refs, onToast, t]);
 
   const applyWorkflow = useCallback((workflowId) => {
     const flow = getWorkflow(workflowId);
@@ -353,7 +358,7 @@ export function useCreatorForm({
         token: `example-${example.id || example.workflow}-${Date.now()}`,
       });
       navigate("drama");
-      onToast(`已在新短剧项目中导入「${example.title}」，可继续补充角色、场景与分镜。`, "success", 6200);
+      onToast(t("已在新短剧项目中导入「{title}」，可继续补充角色、场景与分镜。", { title: example.title }), "success", 6200);
       return;
     }
     const exampleWorkflowId = getWorkflow(example.workflow || "text").id;
@@ -376,11 +381,11 @@ export function useCreatorForm({
     setLastFrame(null);
     setStep(1);
     navigate("create");
-    onToast(`已套用「${example.title}」。请按示例清单上传本机素材，主模型与采样预设保持你当前的选择。`, "success", 6200);
+    onToast(t("已套用「{title}」。请按示例清单上传本机素材，主模型与采样预设保持你当前的选择。", { title: example.title }), "success", 6200);
     window.setTimeout(() => {
       document.querySelector(".creator-panel")?.scrollTo({ top: 0, behavior: "smooth" });
     }, 0);
-  }, [applyWorkflow, navigate, setDramaImport, onToast]);
+  }, [applyWorkflow, navigate, setDramaImport, onToast, t]);
 
   // 选择新工作流后点「下一步」：把上一个工作流的提示词、参考素材、LoRA 与高级参数全部清空，
   // 只保留输出偏好（水印/专家模式）并按新工作流套用默认模型与采样参数。
@@ -417,7 +422,7 @@ export function useCreatorForm({
         precisionOverride: DEFAULTS.precision,
       });
     }
-    onToast(`已切换到「${targetFlow.title}」，已清空上一个工作流的提示词与参数。`, "success", 3600);
+    onToast(t("已切换到「{title}」，已清空上一个工作流的提示词与参数。", { title: t(targetFlow.title) }), "success", 3600);
     return true;
   }, [
     applyModeDefault,
@@ -429,6 +434,7 @@ export function useCreatorForm({
     creative.watermarkVideo,
     models,
     onToast,
+    t,
   ]);
 
   const modeInitialized = useRef(restoredModeSettings(initialDraft));
@@ -626,17 +632,17 @@ export function useCreatorForm({
       }
       return next;
     });
-    onToast("已应用修复：" + (conflict.fix_label || "参数已更新"), "success", 2600);
-  }, [onToast]);
+    onToast(t("已应用修复：{label}", { label: t(conflict.fix_label || "参数已更新") }), "success", 2600);
+  }, [onToast, t]);
 
   const reuseJob = useCallback((job) => {
     const params = job?.params;
     if (!params) {
-      onToast("该任务没有可复用的参数快照。", "warning");
+      onToast(t("该任务没有可复用的参数快照。"), "warning");
       return;
     }
     if (isDramaStoryboardJob(job)) {
-      onToast("短剧分镜或续写任务请到「短剧创作」里继续编辑，创作台不支持复用这类参数。", "warning", 4800);
+      onToast(t("短剧分镜或续写任务请到「短剧创作」里继续编辑，创作台不支持复用这类参数。"), "warning", 4800);
       return;
     }
     if (params.kind === "upscale" || params.mode === "upscale") {
@@ -687,7 +693,7 @@ export function useCreatorForm({
       workflowDraftRef.current = "upscale";
       setStep(3);
       navigate("create");
-      onToast("已复用超分任务的源文件与参数。", "success");
+      onToast(t("已复用超分任务的源文件与参数。"), "success");
       document.querySelector(".creator-panel")?.scrollTo({ top: 0, behavior: "smooth" });
       return;
     }
@@ -901,14 +907,14 @@ export function useCreatorForm({
     navigate("create");
     const missingLoras = savedLoras.filter((lora) => !models.loras.some((item) => item.path === lora.path));
     if (missingLoras.length) {
-      onToast(`已复用参数，但有 ${missingLoras.length} 个 LoRA 不在当前模型目录，已跳过。`, "warning", 6000);
+      onToast(t("已复用参数，但有 {n} 个 LoRA 不在当前模型目录，已跳过。", { n: missingLoras.length }), "warning", 6000);
     } else if (characterPatch) {
-      onToast("已复用参数，并自动套用可用的 H3 Ref2VA 换人管线。", "success", 5200);
+      onToast(t("已复用参数，并自动套用可用的 H3 Ref2VA 换人管线。"), "success", 5200);
     } else {
-      onToast("已复用该任务的参数。", "success");
+      onToast(t("已复用该任务的参数。"), "success");
     }
     document.querySelector(".creator-panel")?.scrollTo({ top: 0, behavior: "smooth" });
-  }, [models, navigate, onToast]);
+  }, [models, navigate, onToast, t]);
 
   const applyRefmod = useCallback((name, setRefModManagerOpen) => {
     const token = `${name}:1:1`;
@@ -931,11 +937,11 @@ export function useCreatorForm({
     setStep(3);
     navigate("create");
     if (pipeline.checkpoint) {
-      onToast(`已切换到视频换人，并加入 RefMod「${name}」。`, "success", 4200);
+      onToast(t("已切换到视频换人，并加入 RefMod「{name}」。", { name }), "success", 4200);
     } else {
-      onToast(`已加入 RefMod「${name}」，但没有找到可用的 H3 Ref2VA 换人模型；请先安装主模型。`, "warning", 8000);
+      onToast(t("已加入 RefMod「{name}」，但没有找到可用的 H3 Ref2VA 换人模型；请先安装主模型。", { name }), "warning", 8000);
     }
-  }, [models, refs, navigate, onToast]);
+  }, [models, refs, navigate, onToast, t]);
 
   const applyRecipeTracked = useCallback((recipe) => {
     applyRecipe(recipe);

@@ -1,4 +1,5 @@
 import { toast } from "../shared/api.js";
+import { useI18n } from "../i18n/i18n.jsx";
 import {
   CANVAS_NODE_DEFAULTS,
   createCanvasNode,
@@ -45,6 +46,7 @@ export function useCanvasNodes({
   mutateProject,
   models,
 }) {
+  const { t } = useI18n();
   const beginTextEdit = () => {
     textBaselineRef.current = projectRef.current;
   };
@@ -253,10 +255,10 @@ export function useCanvasNodes({
           payload = null;
         }
         if (!response.ok || !payload?.path) {
-          throw new Error(payload?.error || `上传失败（HTTP ${response.status}）`);
+          throw new Error(payload?.error || t("上传失败（HTTP {status}）", { status: response.status }));
         }
         const media = payload.kind === "video" ? "video" : payload.kind === "image" ? "image" : "";
-        if (!media) throw new Error("画布只支持图片或视频文件。");
+        if (!media) throw new Error(t("画布只支持图片或视频文件。"));
         const asset = {
           kind: "upload",
           media,
@@ -290,7 +292,7 @@ export function useCanvasNodes({
           { title: asset.name, asset, job_status: "completed", options: defaultNodeOptions(media) }
         ));
       } catch (error) {
-        toast(`${file.name}：${error.message}`, "error", 6500);
+        toast(t("{name}：{error}", { name: file.name, error: t(error.message) }), "error", 6500);
       }
     }
     if (created.length) spawnNodes(created);

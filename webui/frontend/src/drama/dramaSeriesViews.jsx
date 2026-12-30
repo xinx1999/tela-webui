@@ -7,6 +7,7 @@ import { SHOT_BUSY_STATUSES, SHOT_FAILED_STATUSES, episodeNumber, episodeStage, 
 import { DeleteIcon, FilterChips } from "./dramaCommon.jsx";
 
 export function SeriesCard({ series, onOpen, onDelete }) {
+  const { t } = useI18n();
   const episodes = series.episodes || [];
   const first = episodes[0] || {};
   const previewUrl = episodes.find((item) => item.render_output_url)?.render_output_url
@@ -31,7 +32,7 @@ export function SeriesCard({ series, onOpen, onDelete }) {
       className="drama-series-card"
       role="button"
       tabIndex={0}
-      aria-label={`打开短剧 ${series.name}`}
+      aria-label={t("打开短剧 {name}", { name: series.name })}
       onClick={() => onOpen(series.name)}
       onKeyDown={handleKeyDown}
     >
@@ -44,27 +45,27 @@ export function SeriesCard({ series, onOpen, onDelete }) {
             <strong>{series.name}</strong>
           </div>
         )}
-        <span className="drama-series-count">{episodes.length} 集</span>
+        <span className="drama-series-count">{t("{n} 集", { n: episodes.length })}</span>
         {onDelete ? (
           <button
             type="button"
             className="drama-card-delete drama-series-delete"
             onClick={(event) => { event.stopPropagation(); onDelete(series); }}
-            title="删除整部短剧"
-            aria-label={`删除短剧 ${series.name}`}
+            title={t("删除整部短剧")}
+            aria-label={t("删除短剧 {name}", { name: series.name })}
           ><DeleteIcon /></button>
         ) : null}
       </div>
       <div className="drama-series-body">
         <div className="drama-series-title">
           <h3>{series.name}</h3>
-          <span>查看分集 ›</span>
+          <span>{t("查看分集 ›")}</span>
         </div>
         <div className="drama-series-meta">
           <span>{first.aspect || "—"} · {first.megapixels || "—"} MP</span>
-          <span>{totalSeconds.toFixed(0)} 秒总时长</span>
-          {rendered ? <span className="ok">已成片 {rendered} 集</span> : null}
-          {latestUpdated ? <span className="drama-updated-at">更新 {formatUpdatedAt(latestUpdated)}</span> : null}
+          <span>{t("{seconds} 秒总时长", { seconds: totalSeconds.toFixed(0) })}</span>
+          {rendered ? <span className="ok">{t("已成片 {n} 集", { n: rendered })}</span> : null}
+          {latestUpdated ? <span className="drama-updated-at">{t("更新 {time}", { time: formatUpdatedAt(latestUpdated, t) })}</span> : null}
         </div>
       </div>
     </article>
@@ -72,6 +73,7 @@ export function SeriesCard({ series, onOpen, onDelete }) {
 }
 
 export function DramaSeriesHome({ series, onCreate, onAiCreate, onOpen, onDelete, onRefresh, refreshing }) {
+  const { t } = useI18n();
   const [statusFilter, setStatusFilter] = useState("all");
   const totalEpisodes = series.reduce((sum, item) => sum + item.episodes.length, 0);
   const stageCounts = series.reduce((acc, item) => {
@@ -88,23 +90,23 @@ export function DramaSeriesHome({ series, onCreate, onAiCreate, onOpen, onDelete
       <header className="drama-list-head">
         <div>
           <span className="eyebrow">DRAMA STUDIO</span>
-          <h1>我的短剧</h1>
-          <p>{series.length} 部短剧 · {totalEpisodes} 集 · 点击剧集查看分集</p>
+          <h1>{t("我的短剧")}</h1>
+          <p>{t("{series} 部短剧 · {episodes} 集 · 点击剧集查看分集", { series: series.length, episodes: totalEpisodes })}</p>
         </div>
         <div className="drama-list-actions">
           {onAiCreate ? (
             <button type="button" className="button secondary-button drama-ai-entry" onClick={onAiCreate}>
-              ✦ AI 帮我起稿
+              {t("✦ AI 帮我起稿")}
             </button>
           ) : null}
-          <button type="button" className="button model-path-button" onClick={onCreate}>＋ 新建短剧</button>
-          <button type="button" className="button secondary-button" onClick={onRefresh} disabled={refreshing}>刷新</button>
+          <button type="button" className="button model-path-button" onClick={onCreate}>{t("＋ 新建短剧")}</button>
+          <button type="button" className="button secondary-button" onClick={onRefresh} disabled={refreshing}>{t("刷新")}</button>
         </div>
       </header>
       {series.length ? (
         <>
           <FilterChips
-            ariaLabel="按短剧状态筛选"
+            ariaLabel={t("按短剧状态筛选")}
             value={statusFilter}
             onChange={setStatusFilter}
             options={[
@@ -128,7 +130,7 @@ export function DramaSeriesHome({ series, onCreate, onAiCreate, onOpen, onDelete
                   page={pager.page}
                   pageSize={pager.pageSize}
                   total={pager.total}
-                  unit="部短剧"
+                  unit={t("部短剧")}
                   onPageChange={pager.setPage}
                   onPageSizeChange={pager.setPageSize}
                 />
@@ -136,23 +138,23 @@ export function DramaSeriesHome({ series, onCreate, onAiCreate, onOpen, onDelete
             </>
           ) : (
             <div className="drama-empty-state drama-list-empty">
-              <strong>没有符合筛选的短剧</strong>
-              <span>当前状态筛选下没有匹配的短剧，试试切换到其他状态。</span>
-              <button type="button" className="mini-button" onClick={() => setStatusFilter("all")}>查看全部短剧</button>
+              <strong>{t("没有符合筛选的短剧")}</strong>
+              <span>{t("当前状态筛选下没有匹配的短剧，试试切换到其他状态。")}</span>
+              <button type="button" className="mini-button" onClick={() => setStatusFilter("all")}>{t("查看全部短剧")}</button>
             </div>
           )}
         </>
       ) : (
         <div className="drama-empty-state drama-list-empty">
-          <strong>还没有短剧</strong>
-          <span>让 AI 从一句创意搭出人物、场景和分镜草稿，也可以从空白项目开始。</span>
+          <strong>{t("还没有短剧")}</strong>
+          <span>{t("让 AI 从一句创意搭出人物、场景和分镜草稿，也可以从空白项目开始。")}</span>
           <div className="drama-empty-actions">
             {onAiCreate ? (
               <button type="button" className="button model-path-button" onClick={onAiCreate}>
-                ✦ AI 帮我起稿
+                {t("✦ AI 帮我起稿")}
               </button>
             ) : null}
-            <button type="button" className="button secondary-button" onClick={onCreate}>＋ 新建空白短剧</button>
+            <button type="button" className="button secondary-button" onClick={onCreate}>{t("＋ 新建空白短剧")}</button>
           </div>
         </div>
       )}
@@ -187,7 +189,7 @@ export function EpisodeCard({ project, onOpen, onDelete }) {
           ? { key: "ready", text: t("制作中") }
           : { key: "draft", text: t("草稿") };
   const progressPercent = shotCount > 0 ? Math.round((doneCount / shotCount) * 100) : 0;
-  const updatedLabel = formatUpdatedAt(project.updated_at);
+  const updatedLabel = formatUpdatedAt(project.updated_at, t);
   const handleKeyDown = (event) => {
     if (event.target !== event.currentTarget) return;
     if (event.key === "Enter" || event.key === " ") {
@@ -257,6 +259,7 @@ export function EpisodeCard({ project, onOpen, onDelete }) {
 }
 
 export function DramaEpisodes({ seriesName, episodes, onOpen, onBack, onCreateEpisode, onDelete, onRefresh, refreshing }) {
+  const { t } = useI18n();
   const [statusFilter, setStatusFilter] = useState("all");
   const ordered = [...episodes].sort(
     (a, b) => episodeNumber(a.episodeLabel) - episodeNumber(b.episodeLabel)
@@ -278,20 +281,23 @@ export function DramaEpisodes({ seriesName, episodes, onOpen, onBack, onCreateEp
     <>
       <header className="drama-list-head drama-episodes-head">
         <div>
-          <button type="button" className="mini-button drama-back-link" onClick={onBack}>← 全部短剧</button>
+          <button type="button" className="mini-button drama-back-link" onClick={onBack}>{t("← 全部短剧")}</button>
           <span className="eyebrow">EPISODES</span>
           <h1>{seriesName}</h1>
-          <p>{episodes.length} 集{renderedCount ? ` · 已成片 ${renderedCount} 集` : ""} · 点击分集进入角色、场景与分镜编辑</p>
+          <p>{t("{episodes} 集{rendered} · 点击分集进入角色、场景与分镜编辑", {
+            episodes: episodes.length,
+            rendered: renderedCount ? t(" · 已成片 {n} 集", { n: renderedCount }) : "",
+          })}</p>
         </div>
         <div className="drama-list-actions">
-          <button type="button" className="button model-path-button" onClick={onCreateEpisode}>＋ 新建一集</button>
-          <button type="button" className="button secondary-button" onClick={onRefresh} disabled={refreshing}>刷新</button>
+          <button type="button" className="button model-path-button" onClick={onCreateEpisode}>{t("＋ 新建一集")}</button>
+          <button type="button" className="button secondary-button" onClick={onRefresh} disabled={refreshing}>{t("刷新")}</button>
         </div>
       </header>
       {ordered.length ? (
         <>
           <FilterChips
-            ariaLabel="按分集状态筛选"
+            ariaLabel={t("按分集状态筛选")}
             value={statusFilter}
             onChange={setStatusFilter}
             options={[
@@ -311,8 +317,8 @@ export function DramaEpisodes({ seriesName, episodes, onOpen, onBack, onCreateEp
                 {pager.page === pager.totalPages && statusFilter === "all" ? (
                   <button type="button" className="drama-episode-add" onClick={onCreateEpisode}>
                     <span className="drama-episode-add-mark" aria-hidden="true">＋</span>
-                    <strong>新建下一集</strong>
-                    <small>继续写后续剧情</small>
+                    <strong>{t("新建下一集")}</strong>
+                    <small>{t("继续写后续剧情")}</small>
                   </button>
                 ) : null}
               </div>
@@ -322,7 +328,7 @@ export function DramaEpisodes({ seriesName, episodes, onOpen, onBack, onCreateEp
                   page={pager.page}
                   pageSize={pager.pageSize}
                   total={pager.total}
-                  unit="集"
+                  unit={t("集")}
                   onPageChange={pager.setPage}
                   onPageSizeChange={pager.setPageSize}
                 />
@@ -330,18 +336,18 @@ export function DramaEpisodes({ seriesName, episodes, onOpen, onBack, onCreateEp
             </>
           ) : (
             <div className="drama-empty-state drama-list-empty">
-              <strong>没有符合筛选的分集</strong>
-              <span>当前状态筛选下没有匹配的分集。</span>
-              <button type="button" className="mini-button" onClick={() => setStatusFilter("all")}>查看全部分集</button>
+              <strong>{t("没有符合筛选的分集")}</strong>
+              <span>{t("当前状态筛选下没有匹配的分集。")}</span>
+              <button type="button" className="mini-button" onClick={() => setStatusFilter("all")}>{t("查看全部分集")}</button>
             </div>
           )}
         </>
       ) : (
         <div className="drama-empty-state drama-list-empty drama-episodes-empty">
           <span className="drama-empty-mark" aria-hidden="true">＋</span>
-          <strong>还没有分集</strong>
-          <span>创建第一集后就可以添加角色、场景与分镜，并开始试拍。</span>
-          <button type="button" className="button model-path-button" onClick={onCreateEpisode}>＋ 新建第一集</button>
+          <strong>{t("还没有分集")}</strong>
+          <span>{t("创建第一集后就可以添加角色、场景与分镜，并开始试拍。")}</span>
+          <button type="button" className="button model-path-button" onClick={onCreateEpisode}>{t("＋ 新建第一集")}</button>
         </div>
       )}
     </>

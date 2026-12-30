@@ -49,31 +49,32 @@ export function CanvasToolbar({
   onImport,
   onHelp,
 }) {
+  const { t } = useI18n();
   return (
     <div className="canvas-toolbar" data-canvas-no-zoom>
-      <button type="button" className="canvas-tool-btn" onClick={onAddText}>＋ 文本</button>
-      <button type="button" className="canvas-tool-btn" onClick={onAddImage}>＋ 图片</button>
-      <button type="button" className="canvas-tool-btn" onClick={onAddVideo}>＋ 视频</button>
-      <button type="button" className="canvas-tool-btn" onClick={onUploadFile}>上传文件</button>
+      <button type="button" className="canvas-tool-btn" onClick={onAddText}>{t("＋ 文本")}</button>
+      <button type="button" className="canvas-tool-btn" onClick={onAddImage}>{t("＋ 图片")}</button>
+      <button type="button" className="canvas-tool-btn" onClick={onAddVideo}>{t("＋ 视频")}</button>
+      <button type="button" className="canvas-tool-btn" onClick={onUploadFile}>{t("上传文件")}</button>
       <span className="canvas-tool-divider" aria-hidden="true" />
-      <button type="button" className="canvas-tool-btn" onClick={onUndo} disabled={!canUndo}>撤销</button>
-      <button type="button" className="canvas-tool-btn" onClick={onRedo} disabled={!canRedo}>重做</button>
-      <button type="button" className="canvas-tool-btn" onClick={onPaste} disabled={!clipboardSize} title="粘贴已复制的卡片与连线 (Ctrl+V)">粘贴</button>
-      <button type="button" className="canvas-tool-btn" onClick={onFitAll}>适应</button>
-      <button type="button" className="canvas-tool-btn" onClick={onResetView}>重置视图</button>
+      <button type="button" className="canvas-tool-btn" onClick={onUndo} disabled={!canUndo}>{t("撤销")}</button>
+      <button type="button" className="canvas-tool-btn" onClick={onRedo} disabled={!canRedo}>{t("重做")}</button>
+      <button type="button" className="canvas-tool-btn" onClick={onPaste} disabled={!clipboardSize} title={t("粘贴已复制的卡片与连线 (Ctrl+V)")}>{t("粘贴")}</button>
+      <button type="button" className="canvas-tool-btn" onClick={onFitAll}>{t("适应")}</button>
+      <button type="button" className="canvas-tool-btn" onClick={onResetView}>{t("重置视图")}</button>
       <span className="canvas-tool-divider" aria-hidden="true" />
-      <button type="button" className="canvas-tool-btn" onClick={onExport} title="导出当前画布为 JSON 备份">导出</button>
+      <button type="button" className="canvas-tool-btn" onClick={onExport} title={t("导出当前画布为 JSON 备份")}>{t("导出")}</button>
       <button
         type="button"
         className="canvas-tool-btn"
         onClick={onImport}
         disabled={creating}
-        title="从 JSON 备份导入为新画布"
+        title={t("从 JSON 备份导入为新画布")}
       >
-        导入
+        {t("导入")}
       </button>
       <span className="canvas-tool-divider" aria-hidden="true" />
-      <button type="button" className="canvas-tool-btn" onClick={onHelp} title="快捷键与节点手册 (?)">? 帮助</button>
+      <button type="button" className="canvas-tool-btn" onClick={onHelp} title={t("快捷键与节点手册 (?)")}>{t("? 帮助")}</button>
     </div>
   );
 }

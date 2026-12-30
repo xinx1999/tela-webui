@@ -49,13 +49,13 @@ export function RefModPicker({ value, onChange, refmods = [], onManage }) {
     <div className="refmod-picker">
       <div className="section-title-row">
         <div>
-          <h2>角色 RefMod</h2>
-          <span className="section-meta">烘焙 retention × 渲染 strength = 最终强度</span>
+          <h2>{t("角色 RefMod")}</h2>
+          <span className="section-meta">{t("烘焙 retention × 渲染 strength = 最终强度")}</span>
         </div>
         <div className="refmod-picker-actions">
-          <span className="workflow-badge">{refmods.length} 个可用</span>
+          <span className="workflow-badge">{t("{n} 个可用", { n: refmods.length })}</span>
           <button type="button" className="mini-button accent-outline" onClick={onManage}>
-            {refmods.length ? "管理 / 新建" : "新建 RefMod"}
+            {refmods.length ? t("管理 / 新建") : t("新建 RefMod")}
           </button>
         </div>
       </div>
@@ -125,28 +125,28 @@ export function RefModPicker({ value, onChange, refmods = [], onManage }) {
         </div>
       ) : (
         <div className="refmod-picker-empty">
-          <span>还没有选择 RefMod。也可以只用角色参考图；纯 RefMod 不需要原图，跨镜头复用更稳定。</span>
+          <span>{t("还没有选择 RefMod。也可以只用角色参考图；纯 RefMod 不需要原图，跨镜头复用更稳定。")}</span>
         </div>
       )}
 
       <div className="refmod-picker-footer">
         <button type="button" className="mini-button" onClick={addRow} disabled={!names.length}>
-          ＋ 添加 RefMod
+          {t("＋ 添加 RefMod")}
         </button>
         <span>
-          <strong>strength</strong> 控制 latent 细节保留，<strong>copies</strong> 是条件权重复制次数，不是角色数量。
+          <strong>strength</strong> {t("控制 latent 细节保留，")}<strong>copies</strong> {t("是条件权重复制次数，不是角色数量。")}
         </span>
       </div>
 
       <details className="refmod-raw">
-        <summary>手动编辑参数</summary>
+        <summary>{t("手动编辑参数")}</summary>
         <input
           value={value}
           onChange={(event) => onChange(event.target.value)}
           placeholder="hero:1:1 other:0.85:2"
           spellCheck="false"
         />
-        <small>格式 <code>name[:strength[:copies]]</code>，空格分隔多个；<code>none</code> 可清空。</small>
+        <small>{t("格式")} <code>name[:strength[:copies]]</code>{t("，空格分隔多个；")}<code>none</code>{t(" 可清空。")}</small>
       </details>
     </div>
   );

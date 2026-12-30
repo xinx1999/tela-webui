@@ -1,5 +1,6 @@
 import { useCallback } from "react";
 import { api, postJson, toast } from "../shared/api.js";
+import { useI18n } from "../i18n/i18n.jsx";
 import { saveSnapshotWithMerge } from "../shared/optimisticSave.js";
 import {
   canvasExportFilename,
@@ -34,13 +35,14 @@ export function useCanvasProjects({
   persistProject,
   mutateProject,
 }) {
+  const { t } = useI18n();
   // ---------- 项目操作 ----------
   const commitTitle = () => {
     const current = projectRef.current;
     if (!current) return;
     const value = titleDraft.trim();
     if (!value) {
-      setTitleDraft(current.title || "未命名画布");
+      setTitleDraft(current.title || t("未命名画布"));
       return;
     }
     if (value !== current.title) mutateProject({ ...current, title: value });
@@ -52,12 +54,12 @@ export function useCanvasProjects({
     if (!flushed) return;
     setCreating(true);
     try {
-      const created = await postJson("/api/canvas/projects", { title: "未命名画布" });
+      const created = await postJson("/api/canvas/projects", { title: t("未命名画布") });
       setProjects((previous) => [created, ...previous.filter((item) => item.id !== created.id)]);
       selectProject(created);
-      toast("已新建画布，点底部工具栏开始添加卡片。", "success", 3600);
+      toast(t("已新建画布，点底部工具栏开始添加卡片。"), "success", 3600);
     } catch (error) {
-      toast(`新建画布失败：${error.message}`, "error", 6500);
+      toast(t("新建画布失败：{error}", { error: t(error.message) }), "error", 6500);
     } finally {
       setCreating(false);
     }
@@ -66,22 +68,22 @@ export function useCanvasProjects({
   const exportCanvas = useCallback(() => {
     const current = projectRef.current;
     if (!current) return;
-    const text = JSON.stringify(canvasExportPayload(current), null, 2);
+    const text = JSON.stringify(canvasExportPayload(current, t("未命名画布")), null, 2);
     const url = URL.createObjectURL(new Blob([text], { type: "application/json;charset=utf-8" }));
     const link = document.createElement("a");
     link.href = url;
-    link.download = canvasExportFilename(current.title);
+    link.download = canvasExportFilename(current.title, t("未命名画布"));
     document.body.appendChild(link);
     link.click();
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    toast(`已导出「${current.title || "未命名画布"}」的 JSON 备份。`, "success", 3600);
-  }, [projectRef]);
+    toast(t("已导出「{title}」的 JSON 备份。", { title: t(current.title || "未命名画布") }), "success", 3600);
+  }, [projectRef, t]);
 
   const importCanvasText = useCallback(async (text) => {
-    const parsed = parseCanvasImport(text);
+    const parsed = parseCanvasImport(text, t("导入的画布"));
     if (!parsed.ok) {
-      toast(`导入失败：${parsed.error}`, "error", 6000);
+      toast(t("导入失败：{error}", { error: t(parsed.error) }), "error", 6000);
       return null;
     }
     const flushed = await flushPendingSave();
@@ -91,15 +93,15 @@ export function useCanvasProjects({
       const created = await postJson("/api/canvas/projects", parsed.project);
       setProjects((previous) => [created, ...previous.filter((item) => item.id !== created.id)]);
       selectProject(created);
-      toast(`已导入「${created.title || "导入的画布"}」为新画布。`, "success", 4200);
+      toast(t("已导入「{title}」为新画布。", { title: t(created.title || "导入的画布") }), "success", 4200);
       return created;
     } catch (error) {
-      toast(`导入画布失败：${error.message}`, "error", 6500);
+      toast(t("导入画布失败：{error}", { error: t(error.message) }), "error", 6500);
       return null;
     } finally {
       setCreating(false);
     }
-  }, [flushPendingSave, selectProject, setCreating, setProjects]);
+  }, [flushPendingSave, selectProject, setCreating, setProjects, t]);
 
   const handleImportPicked = useCallback(async (event) => {
     const file = event.target.files?.[0];
@@ -109,9 +111,9 @@ export function useCanvasProjects({
       const text = await file.text();
       await importCanvasText(text);
     } catch (error) {
-      toast(`读取导入文件失败：${error.message}`, "error", 6500);
+      toast(t("读取导入文件失败：{error}", { error: t(error.message) }), "error", 6500);
     }
-  }, [importCanvasText]);
+  }, [importCanvasText, t]);
 
   const onSwitchProject = async (event) => {
     const nextId = event.target.value;
@@ -136,10 +138,10 @@ export function useCanvasProjects({
       const remaining = projects.filter((item) => item.id !== current.id);
       setProjects(remaining);
       setConfirmDelete(false);
-      toast("画布项目已删除，已生成的作品仍保留在作品库。", "success", 4200);
+      toast(t("画布项目已删除，已生成的作品仍保留在作品库。"), "success", 4200);
       selectProject(remaining[0] || null);
     } catch (error) {
-      toast(`删除画布失败：${error.message}`, "error", 6500);
+      toast(t("删除画布失败：{error}", { error: t(error.message) }), "error", 6500);
     }
   };
 
@@ -178,11 +180,11 @@ export function useCanvasProjects({
         setTitleDraft(updated.title);
       }
       if (result.conflicts.length) {
-        toast(`画布名称已在其他窗口修改，已合并 ${result.conflicts.length} 处冲突。`, "warning", 7000);
+        toast(t("画布名称已在其他窗口修改，已合并 {n} 处冲突。", { n: result.conflicts.length }), "warning", 7000);
       }
-      toast("画布名称已更新。", "success", 2600);
+      toast(t("画布名称已更新。"), "success", 2600);
     } catch (error) {
-      toast(`重命名画布失败：${error.message}`, "error", 5600);
+      toast(t("重命名画布失败：{error}", { error: t(error.message) }), "error", 5600);
     }
   };
 
@@ -194,9 +196,9 @@ export function useCanvasProjects({
       setProjects((previous) => previous.filter((entry) => entry.id !== id));
       if (readLastVisit() === id) writeLastVisit("");
       setConfirmDeleteListId("");
-      toast("画布项目已删除，已生成的作品仍保留在作品库。", "success", 4200);
+      toast(t("画布项目已删除，已生成的作品仍保留在作品库。"), "success", 4200);
     } catch (error) {
-      toast(`删除画布失败：${error.message}`, "error", 6500);
+      toast(t("删除画布失败：{error}", { error: t(error.message) }), "error", 6500);
     }
   };
 

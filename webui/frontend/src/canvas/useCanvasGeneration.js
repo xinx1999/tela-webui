@@ -1,4 +1,5 @@
 import { api, basename, postJson, toast } from "../shared/api.js";
+import { useI18n } from "../i18n/i18n.jsx";
 import {
   addEdge,
   createCanvasNode,
@@ -48,6 +49,7 @@ export function useCanvasGeneration({
   onReuseJob,
   defaultNodeOptions,
 }) {
+  const { t } = useI18n();
   const rememberOptions = (type, options) => {
     if (type !== "image" && type !== "video") return;
     const stored = lastOptionsRef.current || {};
@@ -94,7 +96,7 @@ export function useCanvasGeneration({
     const jobId = asset?.source_job_id
       || String(asset?.url || "").match(/\/api\/jobs\/([^/]+)\/output/)?.[1]
       || "";
-    if (!jobId) throw new Error("上游素材缺少可采用的源文件。");
+    if (!jobId) throw new Error(t("上游素材缺少可采用的源文件。"));
     const adopted = await postJson(`/api/jobs/${encodeURIComponent(jobId)}/adopt`, {});
     const next = {
       kind: "upload",
@@ -104,7 +106,7 @@ export function useCanvasGeneration({
       name: adopted.name || asset?.name || basename(adopted.path || ""),
       source_job_id: jobId,
     };
-    if (!next.path) throw new Error("采用上游素材失败：服务端没有返回文件路径。");
+    if (!next.path) throw new Error(t("采用上游素材失败：服务端没有返回文件路径。"));
     if (nodeId) {
       mutateProject((previous) => (previous ? {
         ...previous,
@@ -158,7 +160,7 @@ export function useCanvasGeneration({
     const target = current?.nodes.find((node) => node.id === nodeId);
     if (!current || !target || submittingRef.current) return;
     if (isJobActive(target, jobById)) {
-      toast("这张卡片的任务还在运行中，完成或停止后再生成。", "warning", 3600);
+      toast(t("这张卡片的任务还在运行中，完成或停止后再生成。"), "warning", 3600);
       return;
     }
     const upstreamImageNodes = orderedUpstreamImageNodes(
@@ -180,7 +182,7 @@ export function useCanvasGeneration({
     });
     const promptText = mentionResult.prompt || upstreamPrompt(current.nodes, current.edges, nodeId);
     if (!promptText) {
-      toast("请先填写提示词，或连接一个上游文本卡片。", "warning", 3600);
+      toast(t("请先填写提示词，或连接一个上游文本卡片。"), "warning", 3600);
       return;
     }
     submittingRef.current = true;
@@ -189,9 +191,9 @@ export function useCanvasGeneration({
       if (mentionResult.ignoredTokens.length) {
         const detail = mentionResult.ignoredTokens
           .slice(0, 3)
-          .map((item) => `${item.token}（${item.reason}）`)
-          .join("、");
-        toast(`部分 @ 引用未参与本次生成，已忽略：${detail}`, "warning", 5200);
+          .map((item) => t("{token}（{reason}）", { token: item.token, reason: t(item.reason) }))
+          .join(t("、"));
+        toast(t("部分 @ 引用未参与本次生成，已忽略：{detail}", { detail }), "warning", 5200);
       }
       if (target.type === "image") {
         const imageNodes = mentionResult.hasExplicitImages ? mentionResult.imageNodes : upstreamImageNodes;
@@ -229,7 +231,7 @@ export function useCanvasGeneration({
             gen_meta: genMeta,
           }),
         } : previous), { record: false });
-        toast(`图片任务 ${job.id} 已加入队列。`, "success", 4200);
+        toast(t("图片任务 {id} 已加入队列。", { id: job.id }), "success", 4200);
       } else if (target.type === "video") {
         const effectiveGenMode = mentionResult.hasExplicitImages ? mentionResult.videoMode : rawGenMode;
         // 多图参考收集全部参与图片作 --ref；其余模式沿用首帧/首尾帧（只需前两张）。
@@ -280,14 +282,14 @@ export function useCanvasGeneration({
             gen_meta: genMeta,
           }),
         } : previous), { record: false });
-        toast(`视频任务 ${job.id} 已加入队列。`, "success", 4200);
+        toast(t("视频任务 {id} 已加入队列。", { id: job.id }), "success", 4200);
       }
     } catch (error) {
       mutateProject((previous) => (previous ? {
         ...previous,
         nodes: patchCanvasNode(previous.nodes, nodeId, { error: error.message }),
       } : previous), { record: false });
-      toast(`提交失败：${error.message}`, "error", 7000);
+      toast(t("提交失败：{error}", { error: t(error.message) }), "error", 7000);
     } finally {
       submittingRef.current = false;
       setBusyNodeId("");
@@ -301,11 +303,11 @@ export function useCanvasGeneration({
     const target = current?.nodes.find((node) => node.id === nodeId);
     const meta = target?.gen_meta;
     if (!current || !target || !meta || submittingRef.current) {
-      if (target && !meta) toast("这张卡片还没有可重试的生成记录，请先正常生成一次。", "warning", 3200);
+      if (target && !meta) toast(t("这张卡片还没有可重试的生成记录，请先正常生成一次。"), "warning", 3200);
       return;
     }
     if (isJobActive(target, jobById)) {
-      toast("这张卡片的任务还在运行中，完成或停止后再重试。", "warning", 3600);
+      toast(t("这张卡片的任务还在运行中，完成或停止后再重试。"), "warning", 3600);
       return;
     }
     submittingRef.current = true;
@@ -313,8 +315,9 @@ export function useCanvasGeneration({
     try {
       const missing = await findMissingGenMetaInputs(meta);
       if (missing.length) {
-        const detail = missing.slice(0, 3).join("、") + (missing.length > 3 ? ` 等 ${missing.length} 项` : "");
-        const message = `无法按上次快照重试：以下参考素材已丢失或不可用（${detail}）。请重新上传或连线后再生成。`;
+        const detail = missing.slice(0, 3).map((name) => t(name)).join(t("、"))
+          + (missing.length > 3 ? t(" 等 {n} 项", { n: missing.length }) : "");
+        const message = t("无法按上次快照重试：以下参考素材已丢失或不可用（{detail}）。请重新上传或连线后再生成。", { detail });
         mutateProject((previous) => (previous ? {
           ...previous,
           nodes: patchCanvasNode(previous.nodes, nodeId, { error: message }),
@@ -322,7 +325,7 @@ export function useCanvasGeneration({
         toast(message, "error", 7000);
         return;
       }
-      const payload = buildRetryPayload(meta);
+      const payload = buildRetryPayload(meta, t);
       const job = await postJson("/api/jobs", payload);
       mutateProject((previous) => (previous ? {
         ...previous,
@@ -333,13 +336,13 @@ export function useCanvasGeneration({
           gen_meta: { ...meta, job_id: job.id, submitted_at: new Date().toISOString() },
         }),
       } : previous), { record: false });
-      toast(`已按上次提交快照重试，任务 ${job.id} 已加入队列。`, "success", 4200);
+      toast(t("已按上次提交快照重试，任务 {id} 已加入队列。", { id: job.id }), "success", 4200);
     } catch (error) {
       mutateProject((previous) => (previous ? {
         ...previous,
         nodes: patchCanvasNode(previous.nodes, nodeId, { error: error.message }),
       } : previous), { record: false });
-      toast(`重试提交失败：${error.message}`, "error", 7000);
+      toast(t("重试提交失败：{error}", { error: t(error.message) }), "error", 7000);
     } finally {
       submittingRef.current = false;
       setBusyNodeId("");
@@ -351,7 +354,7 @@ export function useCanvasGeneration({
     const target = current?.nodes.find((node) => node.id === nodeId);
     if (!current || !target || submittingRef.current) return;
     if (!canUpscaleAsset(target.asset)) {
-      toast("这张卡片还没有可超分的图片或视频。", "warning", 3600);
+      toast(t("这张卡片还没有可超分的图片或视频。"), "warning", 3600);
       return;
     }
     submittingRef.current = true;
@@ -372,7 +375,7 @@ export function useCanvasGeneration({
         Math.round(source.x + source.width + 90),
         Math.round(source.y),
         {
-          title: `超分 · ${source.title || upgraded.asset.name || "素材"}`,
+          title: t("超分 · {title}", { title: source.title || upgraded.asset.name || t("素材") }),
           job_id: job.id,
           job_status: job.status || "queued",
           options: {
@@ -393,9 +396,9 @@ export function useCanvasGeneration({
       setSelectedEdgeId("");
       selectedEdgeIdRef.current = "";
       setGenNodeId("");
-      toast(`超分任务 ${job.id} 已加入队列，完成后会在新卡片显示结果。`, "success", 4400);
+      toast(t("超分任务 {id} 已加入队列，完成后会在新卡片显示结果。", { id: job.id }), "success", 4400);
     } catch (error) {
-      toast(`超分提交失败：${error.message}`, "error", 7000);
+      toast(t("超分提交失败：{error}", { error: t(error.message) }), "error", 7000);
     } finally {
       submittingRef.current = false;
       setBusyNodeId("");
@@ -407,25 +410,25 @@ export function useCanvasGeneration({
     if (!jobId) return;
     try {
       await postJson(`/api/jobs/${encodeURIComponent(jobId)}/cancel`, {});
-      toast("已发送停止请求。", "warning", 3000);
+      toast(t("已发送停止请求。"), "warning", 3000);
     } catch (error) {
-      toast(`停止失败：${error.message}`, "error", 6000);
+      toast(t("停止失败：{error}", { error: t(error.message) }), "error", 6000);
     }
   };
 
   const reuseNodeJob = async (node) => {
     const jobId = sourceJobIdOf(node);
     if (!jobId) {
-      toast("这张卡片没有关联的生成任务。", "warning", 3200);
+      toast(t("这张卡片没有关联的生成任务。"), "warning", 3200);
       return;
     }
     try {
       const job = jobById.get(jobId) || await api(`/api/jobs/${encodeURIComponent(jobId)}`);
-      if (!job?.params) throw new Error("该任务没有可复用的参数快照。");
+      if (!job?.params) throw new Error(t("该任务没有可复用的参数快照。"));
       await flushPendingSave();
       onReuseJob?.(job);
     } catch (error) {
-      toast(`无法带入创作台：${error.message}`, "error", 6500);
+      toast(t("无法带入创作台：{error}", { error: t(error.message) }), "error", 6500);
     }
   };
 

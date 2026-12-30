@@ -1,4 +1,5 @@
 import { basename, toast } from "../shared/api.js";
+import { useI18n } from "../i18n/i18n.jsx";
 import {
   extractMentionTokens,
   protectCanvasMentions,
@@ -14,6 +15,7 @@ import { CANVAS_VIDEO_REF_LIMIT, resolveCanvasVideoMode } from "./canvasPayload.
  * 从 CanvasPage 抽出的逻辑块；状态与 ref 仍由宿主定义，通过参数注入。
  */
 export function useCanvasAi({ projectRef, genNode, canvasAi, setCanvasAi }) {
+  const { t } = useI18n();
   const runCanvasAiPrompt = async (requestedAction = "optimize") => {
     const current = projectRef.current;
     const node = current?.nodes.find((item) => item.id === genNode?.id);
@@ -29,8 +31,8 @@ export function useCanvasAi({ projectRef, genNode, canvasAi, setCanvasAi }) {
     if (!source) {
       toast(
         action === "generate"
-          ? "请先写一句创意，或连接一个上游文本卡片。"
-          : "请先填写提示词，再让 AI 优化。",
+          ? t("请先写一句创意，或连接一个上游文本卡片。")
+          : t("请先填写提示词，再让 AI 优化。"),
         "warning",
         3600
       );
@@ -112,7 +114,7 @@ export function useCanvasAi({ projectRef, genNode, canvasAi, setCanvasAi }) {
       });
     } catch (error) {
       setCanvasAi({ busyId: "", suggestion: null });
-      toast(error.message, "error", 7200);
+      toast(t(error.message), "error", 7200);
     }
   };
 

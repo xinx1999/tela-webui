@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef } from "react";
 import { toast } from "../shared/api.js";
+import { useI18n } from "../i18n/i18n.jsx";
 import {
   CANVAS_RESIZE_MAX,
   CANVAS_RESIZE_MIN,
@@ -69,6 +70,7 @@ export function useCanvasPointer({
   hasViewport,
   genNodeId,
 }) {
+  const { t } = useI18n();
   const dragRef = useRef(null);
   const wheelBaselineRef = useRef(null);
   const wheelTimerRef = useRef(null);
@@ -245,7 +247,7 @@ export function useCanvasPointer({
             if (next !== before) {
               const membershipChanged = groupMembershipSignature(before.nodes) !== groupMembershipSignature(next.nodes);
               mutateProject(next, { record: false, skipGroupSync: true });
-              if (membershipChanged) toast("卡片已移出分组。", "success", 2600);
+              if (membershipChanged) toast(t("卡片已移出分组。"), "success", 2600);
             }
           }
         }
@@ -287,24 +289,24 @@ export function useCanvasPointer({
       const toNode = current.nodes.find((node) => node.id === targetId);
       if (!fromNode || !toNode) return;
       if (isGroupNode(toNode)) {
-        toast("分组框只能作为输入连出，不能作为生成目标；请连到具体的图片或视频卡片。", "warning", 3600);
+        toast(t("分组框只能作为输入连出，不能作为生成目标；请连到具体的图片或视频卡片。"), "warning", 3600);
         return;
       }
       if (!isEffectiveEdge({ from: fromNode.id, to: toNode.id }, new Map([[fromNode.id, fromNode], [toNode.id, toNode]]))) {
-        toast("这样连不会参与生成：文本/图片/分组可连到图片或视频卡片（文本作提示词，图片作参考图或首帧，分组一次性带入组内卡片），视频卡片暂不支持作为上游。", "warning", 5600);
+        toast(t("这样连不会参与生成：文本/图片/分组可连到图片或视频卡片（文本作提示词，图片作参考图或首帧，分组一次性带入组内卡片），视频卡片暂不支持作为上游。"), "warning", 5600);
         return;
       }
       const nextEdges = addEdge(current.edges, drag.fromId, targetId);
       if (nextEdges) {
         mutateProject({ ...current, edges: nextEdges });
       } else {
-        toast("这两张卡片之间已有连线，或这样连会形成环路。", "warning", 3200);
+        toast(t("这两张卡片之间已有连线，或这样连会形成环路。"), "warning", 3200);
       }
     }
   }, [
     applyDragMove, canvasRef, clearDragStyles, mutateProject, projectRef,
     pushHistorySnapshot, selectedEdgeIdRef, selectedIdsRef, setConnecting,
-    setMarquee, setSelectedEdgeId, setSelectedIds, setIsPanning,
+    setMarquee, setSelectedEdgeId, setSelectedIds, setIsPanning, t,
   ]);
 
   useEffect(() => {

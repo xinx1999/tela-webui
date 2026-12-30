@@ -15,7 +15,7 @@ export function AssetCard({
   const { t } = useI18n();
   const uploadInputId = useId();
   const isCharacter = kind === "character";
-  const label = assetName(kind);
+  const label = t(assetName(kind));
   const progressStatus = progress?.status || "";
   const progressPercent = !progress
     ? 0
@@ -28,20 +28,20 @@ export function AssetCard({
       ? "is-complete"
       : "is-active";
   const progressLabel = progressStatus === "completed"
-    ? "生成完成"
+    ? t("生成完成")
     : progressStatus === "failed"
-      ? "生成失败"
+      ? t("生成失败")
       : progressStatus === "canceled"
-        ? "已取消"
+        ? t("已取消")
         : progressStatus === "interrupted"
-          ? "已中断"
+          ? t("已中断")
           : progressStatus === "queued"
-            ? "排队中"
+            ? t("排队中")
             : progressStatus === "submitting"
-              ? "提交中"
+              ? t("提交中")
               : progressPercent >= 96
-                ? "正在收尾"
-                : "生成中";
+                ? t("正在收尾")
+                : t("生成中");
   const validRefmods = (Array.isArray(refmods) ? refmods : []).filter((item) => item.valid);
   const currentRefmod = String(asset.refmod || "").trim();
   const refmodKnown = !currentRefmod || validRefmods.some((item) => item.name === currentRefmod);
@@ -53,22 +53,22 @@ export function AssetCard({
             type="button"
             className="drama-asset-image-button"
             onClick={() => onPreview?.({ asset, kind })}
-            aria-label={`预览${asset.name}${label}参考图`}
+            aria-label={t("预览{name}{label}参考图", { name: asset.name, label })}
           >
             <img src={asset.ref_url} alt={asset.name} loading="lazy" />
-            <span className="drama-asset-preview-hint" aria-hidden="true">点击放大预览</span>
+            <span className="drama-asset-preview-hint" aria-hidden="true">{t("点击放大预览")}</span>
           </button>
         ) : (
           <div className="drama-asset-placeholder">
             <span>{isCharacter ? "◉" : "▧"}</span>
-            <strong>{asset.status === "generating" ? "形象生成中" : `尚未设置${label}参考图`}</strong>
-            <small>{isCharacter ? "可上传定妆照，也可直接生成形象图" : "可上传场景图，也可直接生成概念图"}</small>
+            <strong>{asset.status === "generating" ? t("形象生成中") : t("尚未设置{label}参考图", { label })}</strong>
+            <small>{isCharacter ? t("可上传定妆照，也可直接生成形象图") : t("可上传场景图，也可直接生成概念图")}</small>
           </div>
         )}
         <div className="drama-asset-badges">
-          <span className={`drama-status ${statusTone(asset.status)}`}>{statusText(asset.status)}</span>
+          <span className={`drama-status ${statusTone(asset.status)}`}>{t(statusText(asset.status))}</span>
           {isCharacter && asset.refmod ? <span className="drama-status refmod">RefMod</span> : null}
-          {asset.ref_path ? <span className="drama-status ok">已就绪</span> : <span className="drama-status">缺参考</span>}
+          {asset.ref_path ? <span className="drama-status ok">{t("已就绪")}</span> : <span className="drama-status">{t("缺参考")}</span>}
         </div>
       </div>
 
@@ -81,7 +81,7 @@ export function AssetCard({
           <div
             className="drama-asset-progress-track"
             role="progressbar"
-            aria-label={`${asset.name}${label}参考图生成进度`}
+            aria-label={t("{name}{label}参考图生成进度", { name: asset.name, label })}
             aria-valuemin="0"
             aria-valuemax="100"
             aria-valuenow={progressPercent}
@@ -95,28 +95,28 @@ export function AssetCard({
         <div className="drama-asset-title">
           <input
             value={asset.name}
-            aria-label={`${label}名称`}
+            aria-label={t("{label}名称", { label })}
             onChange={(event) => onChange({ name: event.target.value })}
           />
-          <button type="button" className="icon-button danger-text" onClick={onDelete} title={`删除${label}`}>✕</button>
+          <button type="button" className="icon-button danger-text" onClick={onDelete} title={t("删除{label}", { label })}>✕</button>
         </div>
         <textarea
           rows="3"
           value={asset.description || ""}
-          placeholder={isCharacter ? "身份、性格、年龄、服装与关键道具…" : "空间结构、时间、陈设、天气与氛围…"}
+          placeholder={isCharacter ? t("身份、性格、年龄、服装与关键道具…") : t("空间结构、时间、陈设、天气与氛围…")}
           onChange={(event) => onChange({ description: event.target.value })}
         />
         {isCharacter ? (
           <textarea
             rows="2"
             value={asset.appearance || ""}
-            placeholder="固定外观：脸型、发型、身形、服装颜色与材质…"
+            placeholder={t("固定外观：脸型、发型、身形、服装颜色与材质…")}
             onChange={(event) => onChange({ appearance: event.target.value })}
           />
         ) : null}
         <input
           value={asset.style || ""}
-          placeholder={isCharacter ? "造型风格（可选）" : "影像风格（可选）"}
+          placeholder={isCharacter ? t("造型风格（可选）") : t("影像风格（可选）")}
           onChange={(event) => onChange({ style: event.target.value })}
         />
         {isCharacter ? (
@@ -126,8 +126,8 @@ export function AssetCard({
             onChange={(event) => onChange({ refmod: event.target.value })}
             aria-label={t("已烘焙 RefMod（可选）")}
           >
-            <option value="">不使用 RefMod（可选）</option>
-            {!refmodKnown && <option value={currentRefmod}>{currentRefmod}（自定义）</option>}
+            <option value="">{t("不使用 RefMod（可选）")}</option>
+            {!refmodKnown && <option value={currentRefmod}>{t("{name}（自定义）", { name: currentRefmod })}</option>}
             {validRefmods.map((item) => (
               <option key={item.name} value={item.name} title={item.name}>{item.label || item.name}</option>
             ))}
@@ -135,7 +135,7 @@ export function AssetCard({
         ) : null}
         <div className="drama-asset-actions">
           <label className={`mini-button${busy ? " disabled" : ""}`} htmlFor={uploadInputId}>
-            上传图片
+            {t("上传图片")}
             <input
               type="file"
               accept="image/*"
@@ -152,9 +152,9 @@ export function AssetCard({
             type="button"
             className="mini-button"
             onClick={onSelectLibrary}
-            title={`从作品库选择${label}参考图`}
+            title={t("从作品库选择{label}参考图", { label })}
           >
-            作品库
+            {t("作品库")}
           </button>
           <button
             type="button"
@@ -163,8 +163,8 @@ export function AssetCard({
             onClick={onGenerate}
           >
             {asset.status === "generating"
-              ? `生成中${progress ? ` ${progressPercent}%` : "…"}`
-              : `生成${label}图`}
+              ? t("生成中{progress}", { progress: progress ? ` ${progressPercent}%` : "…" })
+              : t("生成{label}图", { label })}
           </button>
         </div>
       </div>

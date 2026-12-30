@@ -43,18 +43,19 @@ export function templatesForWorkflow(workflowId) {
   return WORKFLOW_PROMPT_TEMPLATES.filter((template) => template.workflow === workflowId);
 }
 
-export function templatePresetSummary(templateId, { includeFrames = true } = {}) {
+export function templatePresetSummary(templateId, { includeFrames = true, language = "zh" } = {}) {
   const preset = templateByID(templateId).recommended || {};
+  const en = language === "en";
   const parts = [];
   if (includeFrames && preset.frames) {
     const seconds = Number(preset.frames) / H3_FPS;
-    parts.push(`${seconds.toFixed(1).replace(/\.0$/, "")} 秒`);
+    parts.push(`${seconds.toFixed(1).replace(/\.0$/, "")} ${en ? "sec" : "秒"}`);
   }
   if (preset.aspect) parts.push(preset.aspect);
   if (preset.megapixels) parts.push(`${preset.megapixels} MP`);
-  if (preset.audio === "forced") parts.push("沿用参考音频");
-  if (preset.audio === "generate") parts.push("自动音频");
-  if (preset.audio === "none") parts.push("无音频");
+  if (preset.audio === "forced") parts.push(en ? "reuse reference audio" : "沿用参考音频");
+  if (preset.audio === "generate") parts.push(en ? "auto audio" : "自动音频");
+  if (preset.audio === "none") parts.push(en ? "no audio" : "无音频");
   if (preset.cfg !== undefined) parts.push(`CFG ${preset.cfg}`);
   return parts.join(" · ");
 }

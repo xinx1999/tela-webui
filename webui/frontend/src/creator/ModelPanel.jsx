@@ -34,9 +34,12 @@ export function ModelStep({
     );
     if (!preset.base) {
       if (creative.workflow === "character") {
-        toast("未找到可用于视频换人的 H3 Ref2VA 主模型。", "warning", 7000);
+        toast(t("未找到可用于视频换人的 H3 Ref2VA 主模型。"), "warning", 7000);
       } else {
-        toast(`当前模型目录没有适合「${QUICK_MODE_LABELS[creative.mode] || creative.mode}」的 ${precision.toUpperCase()} 主模型。`, "warning", 5000);
+        toast(t("当前模型目录没有适合「{mode}」的 {precision} 主模型。", {
+          mode: t(QUICK_MODE_LABELS[creative.mode] || creative.mode),
+          precision: precision.toUpperCase(),
+        }), "warning", 5000);
       }
       return;
     }
@@ -74,31 +77,59 @@ export function ModelStep({
         ? { preset: preset.preset || "", pins: "", keyframeUntil: "" }
         : {}),
     });
-    const label = resolvedPrecision === "int4" ? "INT4 低显存" : "INT8 高画质";
+    const label = resolvedPrecision === "int4" ? t("INT4 低显存") : t("INT8 高画质");
     const forcedInt8Note = preset.preset && precision === "int4"
-      ? "（AnyFlow2 官方配方，已自动切到 INT8）"
+      ? t("（AnyFlow2 官方配方，已自动切到 INT8）")
       : "";
     if (creative.workflow === "character") {
-      toast(`已应用 H3 Ref2VA 换人管线：${preset.base.name}`, "success", 6000);
+      toast(t("已应用 H3 Ref2VA 换人管线：{model}", { model: preset.base.name }), "success", 6000);
     } else if (preset.preset) {
-      toast(`已应用官方 ${preset.preset} 配方 · ${label} · ${preset.steps} 步${forcedInt8Note}：${preset.base.name} + ${preset.lora?.name || "preset 内置 LoRA"}`, "success", 6000);
+      toast(t("已应用官方 {preset} 配方 · {label} · {steps} 步{note}：{base} + {lora}", {
+        preset: preset.preset,
+        label,
+        steps: preset.steps,
+        note: forcedInt8Note,
+        base: preset.base.name,
+        lora: preset.lora?.name || t("preset 内置 LoRA"),
+      }), "success", 6000);
     } else if (steps === 8 && creative.mode === "ref2va") {
-      toast(`已应用 8 步实验性配方${label}（Tela 无官方 Ref2VA 8 步配方）：${preset.base.name} + ${preset.lora?.name || "无匹配 LoRA"}`, "warning", 6000);
+      toast(t("已应用 8 步实验性配方{label}（Tela 无官方 Ref2VA 8 步配方）：{base} + {lora}", {
+        label,
+        base: preset.base.name,
+        lora: preset.lora?.name || t("无匹配 LoRA"),
+      }), "warning", 6000);
     } else if (preset.experimental) {
-      toast(`已应用 ${label} · 6 步实验性配方（该 Pika 调度是 Tela 官方 Ref2VA 换人配方，文生视频/首尾帧无官方 6 步背书）：${preset.base.name}${preset.lora ? ` + ${preset.lora.name}` : ""}`, "warning", 7000);
+      toast(t("已应用 {label} · 6 步实验性配方（该 Pika 调度是 Tela 官方 Ref2VA 换人配方，文生视频/首尾帧无官方 6 步背书）：{base}{lora}", {
+        label,
+        base: preset.base.name,
+        lora: preset.lora ? ` + ${preset.lora.name}` : "",
+      }), "warning", 7000);
     } else if (preset.lora) {
-      toast(`已应用 ${label} · ${preset.steps} 步${preset.recipe.label}：${preset.base.name} + ${preset.lora.name}`, "success", 5500);
+      toast(t("已应用 {label} · {steps} 步{recipe}：{base} + {lora}", {
+        label,
+        steps: preset.steps,
+        recipe: t(preset.recipe.label),
+        base: preset.base.name,
+        lora: preset.lora.name,
+      }), "success", 5500);
     } else if (creative.mode === "image") {
-      toast(`已应用 ${label} · ${preset.recipe.label}：${preset.base.name}`, "success", 5000);
+      toast(t("已应用 {label} · {recipe}：{base}", {
+        label,
+        recipe: t(preset.recipe.label),
+        base: preset.base.name,
+      }), "success", 5000);
     } else {
-      toast(`已切换 ${label} 主模型与 ${preset.steps} 步参数，但未找到匹配的加速 LoRA。`, "warning", 5500);
+      toast(t("已切换 {label} 主模型与 {steps} 步参数，但未找到匹配的加速 LoRA。", {
+        label,
+        steps: preset.steps,
+      }), "warning", 5500);
     }
   };
 
   const applyIdeogramPreset = () => {
     const preset = resolveIdeogramPreset(models);
     if (!preset) {
-      toast("未找到 Ideogram 4.6 主模型（ideogram_4.6_*.safetensors）。", "warning", 7000);
+      toast(t("未找到 Ideogram 4.6 主模型（ideogram_4.6_*.safetensors）。"), "warning", 7000);
       return;
     }
     const next = new Map();
@@ -126,7 +157,9 @@ export function ModelStep({
       keyframeUntil: "",
     });
     toast(
-      `已应用 Ideogram 4.6 官方配方：12 步 CFG-free Euler · Qwen3-VL-8B + Flux.2 VAE · ${preset.base.name}`,
+      t("已应用 Ideogram 4.6 官方配方：12 步 CFG-free Euler · Qwen3-VL-8B + Flux.2 VAE · {model}", {
+        model: preset.base.name,
+      }),
       "success",
       7000
     );
@@ -135,7 +168,7 @@ export function ModelStep({
   const applyInt4BranchPreset = () => {
     const preset = resolveInt4BranchPreset(creative.mode, models);
     if (!preset.base || !preset.lora) {
-      toast("INT4 4 步需要 INT4 主模型和 anyflow2 4 步 LoRA。", "warning", 7000);
+      toast(t("INT4 4 步需要 INT4 主模型和 anyflow2 4 步 LoRA。"), "warning", 7000);
       return;
     }
     const next = new Map();
@@ -160,7 +193,10 @@ export function ModelStep({
       audio: creative.audio || "generate",
     });
     toast(
-      `已应用实验性 INT4 4 步配方：${preset.base.name} + ${preset.lora.name}（:branch，不套预设）。请实测画质。`,
+      t("已应用实验性 INT4 4 步配方：{base} + {lora}（:branch，不套预设）。请实测画质。", {
+        base: preset.base.name,
+        lora: preset.lora.name,
+      }),
       "warning",
       7000
     );
@@ -186,9 +222,12 @@ export function ModelStep({
     );
     if (!probe.base) {
       if (creative.workflow === "character") {
-        toast("未找到可用于视频换人的 H3 Ref2VA 主模型。", "warning", 7000);
+        toast(t("未找到可用于视频换人的 H3 Ref2VA 主模型。"), "warning", 7000);
       } else {
-        toast(`当前模型目录没有适合「${QUICK_MODE_LABELS[creative.mode] || creative.mode}」的 ${precision.toUpperCase()} 主模型。`, "warning", 5000);
+        toast(t("当前模型目录没有适合「{mode}」的 {precision} 主模型。", {
+          mode: t(QUICK_MODE_LABELS[creative.mode] || creative.mode),
+          precision: precision.toUpperCase(),
+        }), "warning", 5000);
       }
       return;
     }
@@ -364,7 +403,9 @@ export function ModelStep({
               type="button"
               className={`quick-preset-button${ideogramActive ? " active" : ""}`}
               onClick={applyIdeogramPreset}
-              title={`Ideogram 4.6 官方配方：12 步 CFG-free Euler · 清晰排版 / 零掩码编辑 · ${ideogramModel.name}`}
+              title={t("Ideogram 4.6 官方配方：12 步 CFG-free Euler · 清晰排版 / 零掩码编辑 · {model}", {
+                model: ideogramModel.name,
+              })}
             >
               <strong>{t("{n}步", { n: 12 })}</strong>
               <span>Ideogram</span>

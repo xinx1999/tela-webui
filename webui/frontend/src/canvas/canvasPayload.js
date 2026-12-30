@@ -99,16 +99,16 @@ export function resolveCanvasVideoMode(genMode, imageCount = 0) {
 }
 
 /** 把 checkpoint 文件名转成可读的语义短名，去掉常见噪声后缀。 */
-export function checkpointLabel(item) {
+export function checkpointLabel(item, t = (value) => value) {
   const raw = String(item?.name || item?.path || "").replace(/\.(safetensors|pth|pt|gguf)$/i, "");
-  if (!raw) return "未命名模型";
+  if (!raw) return t("未命名模型");
   if (/ideogram/i.test(raw)) return "Ideogram 4.6";
-  if (/anyflow2.*4step/i.test(raw)) return "AnyFlow2 4 步";
-  if (/turbo_8step/i.test(raw)) return "LightX2V 8 步";
+  if (/anyflow2.*4step/i.test(raw)) return t("AnyFlow2 4 步");
+  if (/turbo_8step/i.test(raw)) return t("LightX2V 8 步");
   if (/pika_h3_flex_ref2va/i.test(raw)) return "Pika Flex Ref2VA";
-  if (/singularity.*ref2va/i.test(raw)) return "Singularity Ref2VA 换人";
+  if (/singularity.*ref2va/i.test(raw)) return t("Singularity Ref2VA 换人");
   if (/h3[-_]?image|minimax_h3_image/i.test(raw)) return "H3-Image";
-  if (/ref2va/i.test(raw)) return "H3 Ref2VA 换人";
+  if (/ref2va/i.test(raw)) return t("H3 Ref2VA 换人");
   if (/fl2va|fl2v/i.test(raw)) return "H3 FL2VA";
   if (/t2va|t2v/i.test(raw)) return "H3 T2VA";
   return raw.length > 28 ? `${raw.slice(0, 27)}…` : raw;
@@ -126,20 +126,20 @@ export function checkpointSizeLabel(item) {
  * 画布模型下拉的语义化分组：按精度分 INT4 / INT8 / 其他，
  * 每项带语义简称、精度与大小，完整路径放在 title 里。
  */
-export function canvasCheckpointGroups(checkpoints, mode, videoMode = "") {
+export function canvasCheckpointGroups(checkpoints, mode, videoMode = "", t = (value) => value) {
   const groups = [
-    { label: "INT4 低显存", precision: "int4", items: [] },
-    { label: "INT8 高画质", precision: "int8", items: [] },
-    { label: "其他模型", precision: "", items: [] },
+    { label: t("INT4 低显存"), precision: "int4", items: [] },
+    { label: t("INT8 高画质"), precision: "int8", items: [] },
+    { label: t("其他模型"), precision: "", items: [] },
   ];
   const fallback = groups[2];
-  const modeLabel = mode === "image" ? "图片模型" : "视频模型";
+  const modeLabel = mode === "image" ? t("图片模型") : t("视频模型");
   for (const item of filterCheckpointsForMode(checkpoints, mode, videoMode)) {
     const precision = precisionForCheckpoint(item.name || item.path, "");
     const sizeLabel = checkpointSizeLabel(item);
     const group = groups.find((entry) => entry.precision === precision) || fallback;
     const text = [
-      checkpointLabel(item),
+      checkpointLabel(item, t),
       precision ? precision.toUpperCase() : "",
       sizeLabel,
     ].filter(Boolean).join(" · ");
@@ -153,30 +153,30 @@ export function canvasCheckpointGroups(checkpoints, mode, videoMode = "") {
 }
 
 /** 生成面板的生效配置摘要：直接反映实际提交载荷的关键参数。 */
-export function canvasPresetSummary(models, preset) {
+export function canvasPresetSummary(models, preset, t = (value) => value) {
   const basePath = preset.base?.path || "";
   const checkpoint = (models?.checkpoints || []).find((item) => item.path === basePath);
   const sizeLabel = checkpointSizeLabel(checkpoint);
   const main = [
-    checkpointLabel(checkpoint || { name: preset.base?.name, path: basePath }),
+    checkpointLabel(checkpoint || { name: preset.base?.name, path: basePath }, t),
     preset.precision ? preset.precision.toUpperCase() : "",
     sizeLabel,
   ].filter(Boolean).join(" · ");
   const lora = preset.lora
-    ? `${checkpointLabel(preset.lora)} (${loraModifierForPrecision(preset.precision)})`
-    : "无加速 LoRA";
+    ? `${checkpointLabel(preset.lora, t)} (${loraModifierForPrecision(preset.precision)})`
+    : t("无加速 LoRA");
   const quant = String(preset.quant || "").trim();
   const sampler = preset.recipe?.sampler || "euler";
   const shift = preset.recipe?.shift ? ` · shift ${preset.recipe.shift}` : "";
   const detail = [
     `LoRA ${lora}`,
     ...(quant ? [quant] : []),
-    `${sampler} · ${preset.steps} 步${shift}`,
+    t("{sampler} · {steps} 步{shift}", { sampler, steps: preset.steps, shift }),
   ].join(" · ");
   const encoder = preset.textEncoder?.path
-    ? `文本编码器 ${checkpointLabel(preset.textEncoder)}`
+    ? t("文本编码器 {name}", { name: checkpointLabel(preset.textEncoder, t) })
     : "";
-  return { main, detail, encoder, manualNote: preset.manualNote || "" };
+  return { main, detail, encoder, manualNote: preset.manualNote ? t(preset.manualNote) : "" };
 }
 
 // ---------- 模型按生成模式过滤 ----------

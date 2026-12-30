@@ -53,7 +53,7 @@ function ServeSection({ settings, draft, setDraft }) {
       setStatus(result);
       toast(path === "start" ? t("Tela Serve 已启动。") : t("Tela Serve 已停止。"), "success", 4000);
     } catch (error) {
-      toast(error.message, "error", 6000);
+      toast(t(error.message), "error", 6000);
     } finally {
       setBusy(false);
     }
@@ -158,11 +158,11 @@ function PathPicker({ kind, extensions, initial, onPick, onClose }) {
       setEntries(data.entries || []);
       setSelected("");
     } catch (error) {
-      toast(error.message, "error", 5000);
+      toast(t(error.message), "error", 5000);
     } finally {
       setLoading(false);
     }
-  }, [kind]);
+  }, [kind, t]);
 
   useEffect(() => {
     load(initial || "");
@@ -386,7 +386,7 @@ export function SettingsModal({ settings, system, models, onClose, onSaved, onOp
       setDirtyPrompt(false);
       onSaved(payload);
     } catch (error) {
-      toast(error.message, "error", 6500);
+      toast(t(error.message), "error", 6500);
     } finally {
       setSaving(false);
     }
@@ -465,21 +465,21 @@ export function SettingsModal({ settings, system, models, onClose, onSaved, onOp
           <div className="settings-tab-panel" role="tabpanel" hidden={tab !== "paths"}>
             <PathRow
               emphasized
-              label="模型根目录"
+              label={t("模型根目录")}
               value={draft.models_dir}
               onChange={(value) => setDraft({ ...draft, models_dir: value })}
               kind="directory"
               hint={<>{t("对应")} <code>TELA_MODELS</code>。{t("Tela 会从以下子目录读取")}：<code>diffusion_models</code>、<code>loras</code>、<code>text_encoders</code>、<code>vae</code>。</>}
             />
             <PathRow
-              label="Tela 可执行文件"
+              label={t("Tela 可执行文件")}
               value={draft.tela_path}
               onChange={(value) => setDraft({ ...draft, tela_path: value })}
               kind="file"
               extensions={[".exe"]}
             />
             <PathRow
-              label="作品输出目录"
+              label={t("作品输出目录")}
               value={draft.output_dir}
               onChange={(value) => setDraft({ ...draft, output_dir: value })}
               kind="directory"

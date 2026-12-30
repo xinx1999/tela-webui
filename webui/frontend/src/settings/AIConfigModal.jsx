@@ -73,7 +73,7 @@ export function AIConfigModal({ settings, onClose, onSaved }) {
       await detectLocalLlm();
     } catch (error) {
       setVramMessage({ ok: false, text: error.message });
-      toast(error.message, "error", 7000);
+      toast(t(error.message), "error", 7000);
     } finally {
       setVramUnloading(false);
     }
@@ -134,7 +134,7 @@ export function AIConfigModal({ settings, onClose, onSaved }) {
       );
     } catch (error) {
       setTestResult({ ok: false, error: error.message });
-      toast(error.message, "error", 7000);
+      toast(t(error.message), "error", 7000);
     } finally {
       setTesting(false);
     }
@@ -166,7 +166,7 @@ export function AIConfigModal({ settings, onClose, onSaved }) {
     } catch (error) {
       setModelMessage(error.message);
       setModelMessageError(true);
-      toast(error.message, "error", 7000);
+      toast(t(error.message), "error", 7000);
     } finally {
       setLoadingModels(false);
     }
@@ -191,7 +191,7 @@ export function AIConfigModal({ settings, onClose, onSaved }) {
     } catch (error) {
       setModelMessage(error.message);
       setModelMessageError(true);
-      toast(error.message, "error", 7000);
+      toast(t(error.message), "error", 7000);
     } finally {
       setScanning(false);
     }
@@ -223,7 +223,7 @@ export function AIConfigModal({ settings, onClose, onSaved }) {
       onSaved?.(payload.settings || payload);
       toast(t("AI 模型配置已保存。"), "success", 3600);
     } catch (error) {
-      toast(error.message, "error", 7000);
+      toast(t(error.message), "error", 7000);
     } finally {
       setSaving(false);
     }

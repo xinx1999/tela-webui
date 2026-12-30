@@ -161,7 +161,7 @@ export function CreatorStepReview({ activeWorkflow, alignedFrames, creative, eff
                       <div><span>{t("主模型")}</span><strong title={previewMeta.effective.checkpoint}>{previewMeta.effective.checkpoint || t("未指定")}</strong></div>
                       <div><span>{t("尺寸 / 帧数")}</span><strong>{previewMeta.effective.width} × {previewMeta.effective.height} · {previewMeta.effective.frames} {t("帧")}</strong></div>
                       <div><span>{t("步数 / 采样器")}</span><strong>{previewMeta.effective.steps} · {previewMeta.effective.sampler || "—"}{previewMeta.effective.auto_schedule ? ` · ${t("自动调度")}` : ""}</strong></div>
-                      <div><span>CFG / SEED</span><strong>{previewMeta.effective.cfg} · {Number(previewMeta.effective.seed) === -1 ? "随机" : previewMeta.effective.seed}</strong></div>
+                      <div><span>CFG / SEED</span><strong>{previewMeta.effective.cfg} · {Number(previewMeta.effective.seed) === -1 ? t("随机") : previewMeta.effective.seed}</strong></div>
                       <div><span>{t("量化")}</span><strong>{previewMeta.effective.quant?.length ? previewMeta.effective.quant.join(" ") : t("默认")}</strong></div>
                       <div><span>{t("音频 / Spark")}</span><strong>{previewMeta.effective.audio || "—"} · {previewMeta.effective.spark ? t("开") : t("关")}</strong></div>
                       <div><span>LoRA</span><strong title={previewMeta.effective.loras?.length ? previewMeta.effective.loras.map((item) => `${item.name}${item.modifier ? `（${item.modifier}）` : ""} ×${item.strength}`).join("、") : t("未启用")}>{previewMeta.effective.loras?.length ? previewMeta.effective.loras.map((item) => `${item.name}${item.modifier ? `（${item.modifier}）` : ""} ×${item.strength}`).join("、") : t("未启用")}</strong></div>

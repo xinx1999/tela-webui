@@ -306,9 +306,9 @@ export function SelectField({ label, value, onChange, options, placeholder, clas
     <div className={`form-field compact select-field ${className}`}>
       {label && <label htmlFor={fieldId}>{t(label)}</label>}
       <Select id={fieldId} value={value} onChange={(event) => onChange(event.target.value)}>
-        {placeholder !== undefined && <option value="">{placeholder}</option>}
+        {placeholder !== undefined && <option value="">{t(placeholder)}</option>}
         {options.map(([optionValue, labelText]) => (
-          <option key={optionValue} value={optionValue}>{labelText}</option>
+          <option key={optionValue} value={optionValue}>{t(labelText)}</option>
         ))}
       </Select>
     </div>

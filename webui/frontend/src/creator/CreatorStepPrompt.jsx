@@ -21,7 +21,7 @@ export function CreatorStepPrompt({ activeWorkflow, alignedFrames, applyPromptTe
                   creative={creative}
                   set={set}
                   mediaKind={watermarkMediaKind}
-                  note="超分任务会在放大完成后叠加水印。"
+                  note={t("超分任务会在放大完成后叠加水印。")}
                 />
               </>
             ) : (
@@ -342,7 +342,7 @@ export function CreatorStepPrompt({ activeWorkflow, alignedFrames, applyPromptTe
                     <button
                       type="button"
                       className="prompt-tool-button"
-                      onClick={() => clearPrompt("prompt", "提示词")}
+                      onClick={() => clearPrompt("prompt", t("提示词"))}
                       disabled={!String(creative.prompt || "").trim()}
                       title={t("清空正向提示词")}
                     >
@@ -379,7 +379,7 @@ export function CreatorStepPrompt({ activeWorkflow, alignedFrames, applyPromptTe
                     <button
                       type="button"
                       className="prompt-tool-button"
-                      onClick={() => clearPrompt("negativePrompt", "负向提示词")}
+                      onClick={() => clearPrompt("negativePrompt", t("负向提示词"))}
                       disabled={!String(creative.negativePrompt || "").trim()}
                       title={t("清空负向提示词")}
                     >

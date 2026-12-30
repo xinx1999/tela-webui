@@ -59,11 +59,11 @@ export function RecipeManager({ recipes = [], creative, loras, onSave, onApply, 
 
   const exportAll = () => {
     if (!recipes.length) {
-      toast("还没有可导出的配方。", "warning");
+      toast(t("还没有可导出的配方。"), "warning");
       return;
     }
     downloadRecipes(recipes);
-    toast(`已导出 ${recipes.length} 个配方。`, "success", 3600);
+    toast(t("已导出 {n} 个配方。", { n: recipes.length }), "success", 3600);
   };
 
   const importFile = async (file) => {
@@ -72,13 +72,16 @@ export function RecipeManager({ recipes = [], creative, loras, onSave, onApply, 
       const text = await file.text();
       const parsed = JSON.parse(text);
       const list = Array.isArray(parsed) ? parsed : parsed?.recipes;
-      if (!Array.isArray(list)) throw new Error("文件里没有 recipes 数组。");
+      if (!Array.isArray(list)) throw new Error(t("文件里没有 recipes 数组。"));
       const valid = list.filter((item) => item && typeof item === "object" && item.creative && typeof item.creative === "object");
-      if (!valid.length) throw new Error("没有找到有效的配方。");
+      if (!valid.length) throw new Error(t("没有找到有效的配方。"));
       const result = onImport?.(valid);
-      toast(`已导入 ${result?.imported ?? valid.length} 个配方${result?.replaced ? `，覆盖 ${result.replaced} 个同名配方` : ""}。`, "success", 5200);
+      const extra = result?.replaced
+        ? t("，覆盖 {n} 个同名配方", { n: result.replaced })
+        : "";
+      toast(t("已导入 {n} 个配方{extra}。", { n: result?.imported ?? valid.length, extra }), "success", 5200);
     } catch (error) {
-      toast(`导入失败：${error.message}`, "error", 6000);
+      toast(t("导入失败：{error}", { error: error.message }), "error", 6000);
     } finally {
       if (importRef.current) importRef.current.value = "";
     }
@@ -87,8 +90,8 @@ export function RecipeManager({ recipes = [], creative, loras, onSave, onApply, 
   return (
     <details className="recipe-manager">
       <summary>
-        <span>我的配方</span>
-        <small>保存当前整套参数，随时一键套用</small>
+        <span>{t("我的配方")}</span>
+        <small>{t("保存当前整套参数，随时一键套用")}</small>
         <span className="recipe-count">{recipes.length}</span>
       </summary>
       <div className="recipe-body">
@@ -97,7 +100,11 @@ export function RecipeManager({ recipes = [], creative, loras, onSave, onApply, 
             value={name}
             onChange={(event) => setName(event.target.value)}
             onKeyDown={(event) => { if (event.key === "Enter") save(); }}
-            placeholder={`例如：${getWorkflow(creative.workflow || "text").shortTitle} · ${creative.precision?.toUpperCase() || "INT8"} ${creative.steps}步`}
+            placeholder={t("例如：{workflow} · {precision} {steps}步", {
+              workflow: t(getWorkflow(creative.workflow || "text").shortTitle),
+              precision: creative.precision?.toUpperCase() || "INT8",
+              steps: creative.steps,
+            })}
           />
           <button type="button" className="mini-button accent-outline" onClick={save}>{t("保存当前")}</button>
           <button type="button" className="mini-button" onClick={exportAll}
@@ -113,7 +120,7 @@ export function RecipeManager({ recipes = [], creative, loras, onSave, onApply, 
           />
         </div>
         {recipes.length === 0 ? (
-          <div className="recipe-empty">还没有保存的配方。调好模型、步数、采样参数后，点「保存当前」即可。</div>
+          <div className="recipe-empty">{t("还没有保存的配方。调好模型、步数、采样参数后，点「保存当前」即可。")}</div>
         ) : (
           <div className="recipe-list">
             {recipes.map((recipe) => {
@@ -126,13 +133,13 @@ export function RecipeManager({ recipes = [], creative, loras, onSave, onApply, 
                   <div className="recipe-row-main">
                     <strong title={recipe.name}>{recipe.name}</strong>
                     <span>
-                      {flow.shortTitle} · {precision} · {steps}步 · {loraCount} 个 LoRA
+                      {t(flow.shortTitle)} · {precision} · {t("{n} 步", { n: steps })} · {t("{n} 个 LoRA", { n: loraCount })}
                       {recipe.created_at ? ` · ${recipeTime(recipe.created_at)}` : ""}
                     </span>
                   </div>
                   <div className="recipe-actions">
-                    <button type="button" className="mini-button" onClick={() => onApply?.(recipe)}>套用</button>
-                    <button type="button" className="mini-button danger-button" onClick={() => onDelete?.(recipe.id)}>删除</button>
+                    <button type="button" className="mini-button" onClick={() => onApply?.(recipe)}>{t("套用")}</button>
+                    <button type="button" className="mini-button danger-button" onClick={() => onDelete?.(recipe.id)}>{t("删除")}</button>
                   </div>
                 </div>
               );
@@ -140,7 +147,11 @@ export function RecipeManager({ recipes = [], creative, loras, onSave, onApply, 
           </div>
         )}
         <div className="recipe-foot">
-          当前将保存：{getWorkflow(creative.workflow || "text").shortTitle} · {creative.steps}步 · {selectedLoras} 个已勾选 LoRA
+          {t("当前将保存：{workflow} · {steps} 步 · {loras} 个已勾选 LoRA", {
+            workflow: t(getWorkflow(creative.workflow || "text").shortTitle),
+            steps: creative.steps,
+            loras: selectedLoras,
+          })}
         </div>
       </div>
     </details>

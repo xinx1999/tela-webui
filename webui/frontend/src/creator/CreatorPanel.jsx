@@ -119,7 +119,7 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
   const clearPrompt = (field, label) => {
     if (!String(creative[field] || "").trim()) return;
     set({ [field]: "" });
-    toast(`已清空${label}。`, "success", 2600);
+    toast(t("已清空{label}。", { label }), "success", 2600);
   };
   const referenceKinds = refs.reduce((counts, ref) => {
     const kind = normalizedRefKind(ref);
@@ -317,7 +317,6 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
   const applyPromptTemplate = async (template) => {
     const nextAudio = template.recommended?.audio || creative.audio;
     const nextPrompt = await buildPromptFromTemplate(template, promptLanguage, nextAudio);
-    const appearanceNotice = "";
     appliedPromptTemplateRef.current = {
       id: template.id,
       prompt: nextPrompt,
@@ -329,7 +328,7 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
     });
     const audioLabel = AUDIO_LABELS[nextAudio] || nextAudio;
     const audioNotice = nextAudio !== creative.audio
-      ? ` 已同步切换音频模式为「${audioLabel}」。`
+      ? t("已同步切换音频模式为「{label}」。", { label: t(audioLabel) })
       : "";
     const missing = missingTemplateRequirements(template, {
       firstFrame,
@@ -338,17 +337,28 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
       creative,
     });
     const refmodNotice = refmodMissingDescription && /character/.test(template.workflow || "")
-      ? " 所选 RefMod 没有填写 description，脸部替换效果会变弱，建议在 RefMod 管理器补全发色、发型和服装描述。"
+      ? t("所选 RefMod 没有填写 description，脸部替换效果会变弱，建议在 RefMod 管理器补全发色、发型和服装描述。")
       : "";
+    const notice = [audioNotice, refmodNotice].filter(Boolean).join(" ");
+    const noticeSuffix = notice ? ` ${notice}` : "";
+    const missingText = missing.map((item) => t(item)).join(lang === "en" ? ", " : "、");
     if (missing.length) {
       toast(
-        `已清空原提示词并填入「${template.label}」模板；还需要准备：${missing.join("、")}。${audioNotice}${appearanceNotice}${refmodNotice}`,
+        t("已清空原提示词并填入「{label}」模板；还需要准备：{missing}。{notice}", {
+          label: template.label,
+          missing: missingText,
+          notice: noticeSuffix,
+        }),
         "warning",
         7200
       );
       return;
     }
-    toast(`已清空原提示词并填入「${template.label}」模板：${template.hint}${audioNotice}${appearanceNotice}${refmodNotice}`, refmodNotice ? "warning" : "success", 7200);
+    toast(t("已清空原提示词并填入「{label}」模板：{hint}{notice}", {
+      label: template.label,
+      hint: template.hint,
+      notice: noticeSuffix,
+    }), refmodNotice ? "warning" : "success", 7200);
   };
 
   const changePromptLanguage = async (nextLanguage) => {
@@ -370,7 +380,7 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
       };
       set({ prompt: nextPrompt });
       toast(
-        nextLanguage === "en" ? "已将模板提示词切换为 English。" : "已将模板提示词切换为中文。",
+        t(nextLanguage === "en" ? "已将模板提示词切换为 English。" : "已将模板提示词切换为中文。"),
         "success",
         2800
       );
@@ -768,8 +778,8 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
                 <span className="section-meta">{creative.mode === "image" ? "PNG · 1 FRAME" : "24 FPS"}</span>
               </div>
               <div className="output-grid">
-                <SelectField label="画面比例" value={creative.aspect} onChange={(v) => set({ aspect: v })} options={ASPECTS} />
-                <SelectField label="输出像素" value={creative.megapixels} onChange={(v) => set({ megapixels: v })} options={megapixelOptions} />
+                <SelectField label={t("画面比例")} value={creative.aspect} onChange={(v) => set({ aspect: v })} options={ASPECTS} />
+                <SelectField label={t("输出像素")} value={creative.megapixels} onChange={(v) => set({ megapixels: v })} options={megapixelOptions} />
                 <div className="resolution-display">
                   <span>{t("输出分辨率")}</span>
                   <strong>{resolution.width} × {resolution.height}</strong>
@@ -880,7 +890,7 @@ export function CreatorPanel({ creative, set, resolution, alignedFrames,
                 </small>
               )}
               <div className="sampling-grid">
-                <SelectField label="采样器" value={creative.sampler} onChange={(v) => set({ sampler: v })} options={SAMPLERS} />
+                <SelectField label={t("采样器")} value={creative.sampler} onChange={(v) => set({ sampler: v })} options={SAMPLERS} />
                 <div className="form-field compact">
                   <label htmlFor="creator-steps-input">{t("步数")}{creative.mode === "image" ? t("（默认 6）") : ""}</label>
                   <input id="creator-steps-input" type="number" min="1" max="200" value={creative.steps}

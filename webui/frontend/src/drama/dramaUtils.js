@@ -108,7 +108,7 @@ export function rememberSettingsOpen(open) {
   }
 }
 
-export function formatUpdatedAt(value) {
+export function formatUpdatedAt(value, t) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "";
   const now = new Date();
@@ -116,7 +116,7 @@ export function formatUpdatedAt(value) {
   const sameYear = date.getFullYear() === now.getFullYear();
   const sameDay = sameYear && date.getMonth() === now.getMonth() && date.getDate() === now.getDate();
   const clock = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
-  if (sameDay) return `今天 ${clock}`;
+  if (sameDay) return `${t ? t("今天") : "今天"} ${clock}`;
   return `${sameYear ? "" : `${date.getFullYear()}-`}${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${clock}`;
 }
 

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "../shared/api.js";
+import { useI18n } from "../i18n/i18n.jsx";
 import { usePagination } from "../ui/Pagination.jsx";
 import {
   batchSetShotCharacters,
@@ -16,6 +17,7 @@ import { EMPTY_LIST, shotStage } from "./dramaParts.jsx";
 
 /** D4：分镜 tab 的筛选、分页、多选、批量时长与批量删除状态归位。 */
 export function useDramaShotSelection({ project, projectRef, setCurrentProject, setConfirmDialog, projectResetKey }) {
+  const { t } = useI18n();
   const [shotFilter, setShotFilter] = useState("all");
   const [shotSelectMode, setShotSelectMode] = useState(false);
   const [selectedShotIds, setSelectedShotIds] = useState([]);
@@ -165,7 +167,7 @@ export function useDramaShotSelection({ project, projectRef, setCurrentProject, 
     const current = projectRef.current;
     if (!current || !selectedShotIds.length) return;
     if (dramaStoryboardBusy(current)) {
-      toast("分镜正在生成，请等待当前任务结束后再批量修改。", "warning", 4600);
+      toast(t("分镜正在生成，请等待当前任务结束后再批量修改。"), "warning", 4600);
       return;
     }
     const seconds = Math.max(0.2, Math.min(120, Number(batchShotSeconds) || 5));
@@ -173,100 +175,108 @@ export function useDramaShotSelection({ project, projectRef, setCurrentProject, 
       ...current,
       shots: batchSetShotSeconds(current.shots, selectedShotIds, seconds),
     }));
-    toast(`已把选中的 ${selectedShotIds.length} 个镜头时长设为 ${seconds} 秒。`, "success", 3600);
-  }, [batchShotSeconds, projectRef, selectedShotIds, setCurrentProject]);
+    toast(t("已把选中的 {n} 个镜头时长设为 {seconds} 秒。", { n: selectedShotIds.length, seconds }), "success", 3600);
+  }, [batchShotSeconds, projectRef, selectedShotIds, setCurrentProject, t]);
 
   const applyBatchShotCharacters = useCallback(() => {
     const current = projectRef.current;
     if (!current || !selectedShotIds.length) return;
     if (dramaStoryboardBusy(current)) {
-      toast("分镜正在生成，请等待当前任务结束后再批量修改。", "warning", 4600);
+      toast(t("分镜正在生成，请等待当前任务结束后再批量修改。"), "warning", 4600);
       return;
     }
     setCurrentProject(invalidateDramaFilm({
       ...current,
       shots: batchSetShotCharacters(current.shots, selectedShotIds, batchShotCharacterIds, batchShotCharacterMode),
     }));
-    const label = batchShotCharacterMode === "replace" ? "替换为" : "添加";
-    toast(`已${label}选中 ${selectedShotIds.length} 个镜头的出场角色。`, "success", 4000);
-  }, [batchShotCharacterIds, batchShotCharacterMode, projectRef, selectedShotIds, setCurrentProject]);
+    toast(batchShotCharacterMode === "replace"
+      ? t("已将选中的 {n} 个镜头的出场角色替换为所选角色。", { n: selectedShotIds.length })
+      : t("已为选中的 {n} 个镜头添加所选出场角色。", { n: selectedShotIds.length }), "success", 4000);
+  }, [batchShotCharacterIds, batchShotCharacterMode, projectRef, selectedShotIds, setCurrentProject, t]);
 
   const applyBatchShotScene = useCallback(() => {
     const current = projectRef.current;
     if (!current || !selectedShotIds.length) return;
     if (dramaStoryboardBusy(current)) {
-      toast("分镜正在生成，请等待当前任务结束后再批量修改。", "warning", 4600);
+      toast(t("分镜正在生成，请等待当前任务结束后再批量修改。"), "warning", 4600);
       return;
     }
     setCurrentProject(invalidateDramaFilm({
       ...current,
       shots: batchSetShotScene(current.shots, selectedShotIds, batchShotSceneId),
     }));
-    toast(`已把选中的 ${selectedShotIds.length} 个镜头场景设为「${batchShotSceneId || "不指定"}」。`, "success", 4000);
-  }, [batchShotSceneId, projectRef, selectedShotIds, setCurrentProject]);
+    toast(t("已把选中的 {n} 个镜头场景设为「{scene}」。", {
+      n: selectedShotIds.length,
+      scene: batchShotSceneId || t("不指定"),
+    }), "success", 4000);
+  }, [batchShotSceneId, projectRef, selectedShotIds, setCurrentProject, t]);
 
   const applyBatchShotKeyframeFirst = useCallback(() => {
     const current = projectRef.current;
     if (!current || !selectedShotIds.length) return;
     if (dramaStoryboardBusy(current)) {
-      toast("分镜正在生成，请等待当前任务结束后再批量修改。", "warning", 4600);
+      toast(t("分镜正在生成，请等待当前任务结束后再批量修改。"), "warning", 4600);
       return;
     }
     setCurrentProject(invalidateDramaFilm({
       ...current,
       shots: batchSetShotKeyframeFirst(current.shots, selectedShotIds, batchShotKeyframeFirst),
     }));
-    toast(`已把选中的 ${selectedShotIds.length} 个镜头的关键帧首帧设为${batchShotKeyframeFirst ? "开启" : "关闭"}。`, "success", 4000);
-  }, [batchShotKeyframeFirst, projectRef, selectedShotIds, setCurrentProject]);
+    toast(batchShotKeyframeFirst
+      ? t("已把选中的 {n} 个镜头的关键帧首帧设为开启。", { n: selectedShotIds.length })
+      : t("已把选中的 {n} 个镜头的关键帧首帧设为关闭。", { n: selectedShotIds.length }), "success", 4000);
+  }, [batchShotKeyframeFirst, projectRef, selectedShotIds, setCurrentProject, t]);
 
   const applyBatchShotChain = useCallback(() => {
     const current = projectRef.current;
     if (!current || !selectedShotIds.length) return;
     if (dramaStoryboardBusy(current)) {
-      toast("分镜正在生成，请等待当前任务结束后再批量修改。", "warning", 4600);
+      toast(t("分镜正在生成，请等待当前任务结束后再批量修改。"), "warning", 4600);
       return;
     }
     setCurrentProject(invalidateDramaFilm({
       ...current,
       shots: batchSetShotChain(current.shots, selectedShotIds, batchShotChain),
     }));
-    toast(`已把选中的 ${selectedShotIds.length} 个镜头的衔接设为${batchShotChain ? "承接上一镜" : "独立起拍"}。`, "success", 4000);
-  }, [batchShotChain, projectRef, selectedShotIds, setCurrentProject]);
+    toast(batchShotChain
+      ? t("已把选中的 {n} 个镜头的衔接设为承接上一镜。", { n: selectedShotIds.length })
+      : t("已把选中的 {n} 个镜头的衔接设为独立起拍。", { n: selectedShotIds.length }), "success", 4000);
+  }, [batchShotChain, projectRef, selectedShotIds, setCurrentProject, t]);
 
   const applyBatchShotReview = useCallback((review) => {
     const current = projectRef.current;
     if (!current || !selectedShotIds.length) return;
     if (dramaStoryboardBusy(current)) {
-      toast("分镜正在生成，请等待当前任务结束后再批量审片。", "warning", 4600);
+      toast(t("分镜正在生成，请等待当前任务结束后再批量审片。"), "warning", 4600);
       return;
     }
     setCurrentProject(invalidateDramaFilm({
       ...current,
       shots: batchSetShotReview(current.shots, selectedShotIds, review),
     }));
-    const label = review === "approved" ? "已通过" : review === "needs_fix" ? "需修改" : "未审";
-    toast(`已把选中的 ${selectedShotIds.length} 个镜头审片状态设为「${label}」。`, "success", 4000);
-  }, [projectRef, selectedShotIds, setCurrentProject]);
+    const label = review === "approved" ? t("已通过") : review === "needs_fix" ? t("需修改") : t("未审");
+    toast(t("已把选中的 {n} 个镜头审片状态设为「{label}」。", { n: selectedShotIds.length, label }), "success", 4000);
+  }, [projectRef, selectedShotIds, setCurrentProject, t]);
 
   const requestBatchDeleteShots = useCallback(() => {
     if (!selectedShotIds.length) return;
     const current = projectRef.current;
     if (current && dramaStoryboardBusy(current)) {
-      toast("分镜正在生成，请等待当前任务结束后再删除。", "warning", 4600);
+      toast(t("分镜正在生成，请等待当前任务结束后再删除。"), "warning", 4600);
       return;
     }
     const count = selectedShotIds.length;
     setConfirmDialog({
-      title: "批量删除镜头",
-      message: `确定要删除选中的 ${count} 个镜头吗？`,
-      detail: "删除后无法恢复，剩余镜头会重新排列并刷新承接关系。",
-      confirmLabel: "确认删除",
-      cancelLabel: "取消",
+      title: t("批量删除镜头"),
+      message: t("确定要删除选中的 {n} 个镜头吗？", { n: count }),
+      detail: t("删除后无法恢复，剩余镜头会重新排列并刷新承接关系。"),
+      confirmLabel: t("确认删除"),
+      cancelLabel: t("取消"),
       tone: "danger",
       onConfirm: () => {
         const current = projectRef.current;
         if (current && dramaStoryboardBusy(current)) {
-          toast("分镜正在生成，请等待当前任务结束后再删除。", "warning", 4600);
+          toast(t("分镜正在生成，请等待当前任务结束后再删除。"), "warning", 4600);
           setConfirmDialog(null);
           return;
         }
@@ -280,7 +290,7 @@ export function useDramaShotSelection({ project, projectRef, setCurrentProject, 
         setConfirmDialog(null);
       },
     });
-  }, [projectRef, selectedShotIds, setConfirmDialog, setCurrentProject]);
+  }, [projectRef, selectedShotIds, setConfirmDialog, setCurrentProject, t]);
 
   return {
     shotFilter, setShotFilter,

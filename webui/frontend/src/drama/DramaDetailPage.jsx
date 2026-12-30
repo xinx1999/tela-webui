@@ -71,37 +71,42 @@ export function DramaDetailPage({ activeSeries, activeTab, onOpenAssets, addShot
               disabled={saving}
               title={
                 saveError
-                  ? `自动保存失败：${saveError}\n点击手动保存重试`
+                  ? t("自动保存失败：{error}\n点击手动保存重试", { error: saveError })
                   : seriesSyncError
-                    ? `本集已保存，但系列资产同步失败：${seriesSyncError}\n点击重试同步`
+                    ? t("本集已保存，但系列资产同步失败：{error}\n点击重试同步", { error: seriesSyncError })
                     : dirty
-                      ? "点击保存项目"
-                      : "所有修改已保存"
+                      ? t("点击保存项目")
+                      : t("所有修改已保存")
               }
             >
               <span className="dot" aria-hidden="true" />
               {saving
-                ? "保存中…"
+                ? t("保存中…")
                 : saveError
-                  ? "自动保存失败 · 点击重试"
+                  ? t("自动保存失败 · 点击重试")
                   : seriesSyncError
-                    ? "已保存 · 系列未同步 · 点击重试"
+                    ? t("已保存 · 系列未同步 · 点击重试")
                     : dirty
-                      ? "未保存 · 点击保存"
-                      : "已保存"}
+                      ? t("未保存 · 点击保存")
+                      : t("已保存")}
             </button>
           </div>
           <div className="drama-head-meta">
-            <span>{project.characters.length} 个角色</span>
-            <span>{project.scenes.length} 个场景</span>
-            <span>{project.shots.length} 个分镜</span>
+            <span>{t("{n} 个角色", { n: project.characters.length })}</span>
+            <span>{t("{n} 个场景", { n: project.scenes.length })}</span>
+            <span>{t("{n} 个分镜", { n: project.shots.length })}</span>
             <span>
-              参考就绪 {readiness.charactersReady}/{readiness.characters} 角色 · {readiness.scenesReady}/{readiness.scenes} 场景
+              {t("参考就绪 {readyCharacters}/{totalCharacters} 角色 · {readyScenes}/{totalScenes} 场景", {
+                readyCharacters: readiness.charactersReady,
+                totalCharacters: readiness.characters,
+                readyScenes: readiness.scenesReady,
+                totalScenes: readiness.scenes,
+              })}
             </span>
           </div>
         </div>
         <div className="drama-head-actions">
-          <button type="button" className="mini-button" onClick={backToEpisodes}>← 返回分集</button>
+          <button type="button" className="mini-button" onClick={backToEpisodes}>{t("← 返回分集")}</button>
           <Select className="drama-head-select" value={project.id} onChange={(event) => switchProject(event.target.value)} aria-label={t("切换分集")}>
             {projects
               .filter((item) => parseDramaTitle(item.title).series === parseDramaTitle(project.title).series)
@@ -111,7 +116,7 @@ export function DramaDetailPage({ activeSeries, activeTab, onOpenAssets, addShot
               ))
               .map((item) => <option key={item.id} value={item.id}>{parseDramaTitle(item.title).episode || item.title}</option>)}
           </Select>
-          <button type="button" className="mini-button" onClick={() => openNewEpisodeDialog(parseDramaTitle(project.title).series)}>＋ 新建一集</button>
+          <button type="button" className="mini-button" onClick={() => openNewEpisodeDialog(parseDramaTitle(project.title).series)}>{t("＋ 新建一集")}</button>
           <DramaHeadMoreMenu
             saving={saving}
             dirty={dirty}
@@ -150,12 +155,12 @@ export function DramaDetailPage({ activeSeries, activeTab, onOpenAssets, addShot
             className={activeTab === id ? "active" : ""}
             onClick={() => setActiveTab(id)}
           >
-            {label}
+            {t(label)}
             <span>{id === "script" ? (project.script ? project.script.length : 0) : id === "shots" || id === "timeline" ? project.shots.length : project.extensions.length}</span>
           </button>
         ))}
         <button type="button" className="drama-tab-assets" onClick={onOpenAssets}>
-          系列资产
+          {t("系列资产")}
           <span>{project.characters.length + project.scenes.length}</span>
         </button>
       </nav>
@@ -277,8 +282,8 @@ export function DramaDetailPage({ activeSeries, activeTab, onOpenAssets, addShot
             <header className="drama-section-head">
               <div>
                 <span className="eyebrow">CONTINUATION</span>
-                <h2>视频续写</h2>
-                <p>从已有片段结尾继续动作；完成后可直接“以本段继续”，逐段延长同一场戏。</p>
+                <h2>{t("视频续写")}</h2>
+                <p>{t("从已有片段结尾继续动作；完成后可直接“以本段继续”，逐段延长同一场戏。")}</p>
               </div>
               <button
                 type="button"
@@ -291,7 +296,7 @@ export function DramaDetailPage({ activeSeries, activeTab, onOpenAssets, addShot
                   extensionPager.setPage(Math.max(1, Math.ceil((project.extensions.length + 1) / extensionPager.pageSize)));
                 }}
               >
-                ＋ 新建续写段
+                {t("＋ 新建续写段")}
               </button>
             </header>
             {project.extensions.length ? (
@@ -321,7 +326,7 @@ export function DramaDetailPage({ activeSeries, activeTab, onOpenAssets, addShot
                     page={extensionPager.page}
                     pageSize={extensionPager.pageSize}
                     total={extensionPager.total}
-                    unit="段续写"
+                    unit={t("段续写")}
                     onPageChange={extensionPager.setPage}
                     onPageSizeChange={extensionPager.setPageSize}
                   />
@@ -329,8 +334,8 @@ export function DramaDetailPage({ activeSeries, activeTab, onOpenAssets, addShot
               </>
             ) : (
               <div className="drama-empty-state">
-                <strong>还没有续写片段</strong>
-                <span>上传已有视频，写清结尾之后发生什么，再生成下一段。</span>
+                <strong>{t("还没有续写片段")}</strong>
+                <span>{t("上传已有视频，写清结尾之后发生什么，再生成下一段。")}</span>
               </div>
             )}
           </section>

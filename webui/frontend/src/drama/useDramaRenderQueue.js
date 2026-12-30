@@ -1,5 +1,6 @@
 import { useCallback, useEffect } from "react";
 import { postJson, toast } from "../shared/api.js";
+import { useI18n } from "../i18n/i18n.jsx";
 import {
   buildSingleShotPayload,
   collectNeedsFixShots,
@@ -32,6 +33,7 @@ export function useDramaRenderQueue({
   continueQueueRef,
   watchersRef,
 }) {
+  const { t } = useI18n();
   /**
    * B 方案逐镜队列：整集镜头在 submitStoryboard 里一次性按分镜顺序提交，
    * 服务端单 worker FIFO 严格逐镜执行，chain 镜头的首帧由服务端在本镜真正
@@ -56,7 +58,7 @@ export function useDramaRenderQueue({
         };
         commitDramaSnapshot(stopped, { markDirty: false });
         await persistNow(stopped, { quiet: true });
-        toast("生成期间分镜或项目设定有改动，已跳过旧成片拼接；请重新生成。", "warning", 7200);
+        toast(t("生成期间分镜或项目设定有改动，已跳过旧成片拼接；请重新生成。"), "warning", 7200);
         return;
       }
       assembleResumeRef.current = `${current.id}:assembling`;
@@ -73,7 +75,7 @@ export function useDramaRenderQueue({
           const retry = prepareDramaMissingShotRetry(finished, result.missing);
           commitDramaSnapshot(retry, { markDirty: false });
           await persistNow(retry, { quiet: true });
-          toast(result.detail || "部分镜头成片缺失，正在自动补齐。", "warning", 6200);
+          toast(result.detail ? t(result.detail) : t("部分镜头成片缺失，正在自动补齐。"), "warning", 6200);
           await continueDramaQueue(retry);
           return;
         }
@@ -86,7 +88,7 @@ export function useDramaRenderQueue({
           render_job_ids: {},
           render_fingerprints: {},
         };
-        toast("短剧成片已生成，可在项目成片处预览和下载。", "success", 5200);
+        toast(t("短剧成片已生成，可在项目成片处预览和下载。"), "success", 5200);
       } catch (error) {
         finished = {
           ...finished,
@@ -94,7 +96,7 @@ export function useDramaRenderQueue({
           render_queue: [],
           render_fingerprints: {},
         };
-        toast(`成片拼接失败：${error.message}`, "error", 7200);
+        toast(t("成片拼接失败：{error}", { error: error.message }), "error", 7200);
       }
       commitDramaSnapshot(finished, { markDirty: false });
       await persistNow(finished, { quiet: true });
@@ -145,7 +147,7 @@ export function useDramaRenderQueue({
       queueResumeRef.current = "";
       commitDramaSnapshot(failed, { markDirty: false });
       await persistNow(failed, { quiet: true }).catch(() => null);
-      toast(`镜头 ${index + 1} 补提交失败：${error.message}`, "error", 7200);
+      toast(t("镜头 {n} 补提交失败：{error}", { n: index + 1, error: error.message }), "error", 7200);
       return;
     }
     const next = {
@@ -171,8 +173,8 @@ export function useDramaRenderQueue({
       expectedFingerprint,
     }]);
     await persistNow(next, { quiet: true });
-    toast(`镜头 ${index + 1} 已补入生成队列（${queue.length} 镜待生成）。`, "success", 4200);
-  }, [addWatchers, assembleResumeRef, commitDramaSnapshot, persistNow, projectRef, queueResumeRef]);
+    toast(t("镜头 {n} 已补入生成队列（{count} 镜待生成）。", { n: index + 1, count: queue.length }), "success", 4200);
+  }, [addWatchers, assembleResumeRef, commitDramaSnapshot, persistNow, projectRef, queueResumeRef, t]);
 
   continueQueueRef.current = continueDramaQueue;
 
@@ -222,16 +224,18 @@ export function useDramaRenderQueue({
         ? snapshot
         : projectRef.current;
       if (dramaStoryboardBusy(current)) {
-        toast("分镜任务正在生成，请等待当前任务结束后再提交。", "warning", 4800);
+        toast(t("分镜任务正在生成，请等待当前任务结束后再提交。"), "warning", 4800);
         return;
       }
-      if (!settings?.tela_exists) throw new Error("找不到 Tela 可执行文件，请先检查模型路径设置。");
+      if (!settings?.tela_exists) throw new Error(t("找不到 Tela 可执行文件，请先检查模型路径设置。"));
       const finalCheck = await checkProject(current);
       if (finalCheck && !finalCheck.ok) {
-        throw new Error(`提交前检查未通过：${(finalCheck.errors || []).slice(0, 3).join(" ")}`);
+        throw new Error(t("提交前检查未通过：{errors}", {
+          errors: (finalCheck.errors || []).slice(0, 3).join(" "),
+        }));
       }
       const plan = planDramaRender(current);
-      if (!plan.total) throw new Error("至少添加一个分镜后才能生成。");
+      if (!plan.total) throw new Error(t("至少添加一个分镜后才能生成。"));
       const impact = dramaRerunImpact(current);
       // 所有待生成镜头都先完成载荷校验，避免中途报错后留下无项目记录的任务。
       const batch = prepareDramaJobBatch(current, plan);
@@ -261,7 +265,7 @@ export function useDramaRenderQueue({
         await Promise.all(Object.values(jobIds).map((jobId) => (
           postJson(`/api/jobs/${encodeURIComponent(jobId)}/cancel`, {}).catch(() => null)
         )));
-        throw new Error(`提交分镜任务失败：${error.message}`, { cause: error });
+        throw new Error(t("提交分镜任务失败：{error}", { error: error.message }), { cause: error });
       }
       const pendingSet = new Set(plan.pending);
       const next = {
@@ -283,29 +287,35 @@ export function useDramaRenderQueue({
       addWatchers(watches);
       await persistNow(next, { quiet: true });
       if (!batch.length) {
-        toast(`全部 ${plan.reusableCount} 个镜头均已成片，直接拼接整集。`, "success", 5200);
+        toast(t("全部 {n} 个镜头均已成片，直接拼接整集。", { n: plan.reusableCount }), "success", 5200);
         await continueDramaQueue(next);
         return;
       }
       const first = batch[0].shotIndex;
       const last = batch[batch.length - 1].shotIndex;
       toast(
-        `${batch[0].label}：已按镜头顺序一次性排入 ${batch.length} 个任务（第 ${first}~${last}/${next.shots.length} 镜），`
-        + `服务端严格逐个执行，衔接镜头自动取上一镜尾帧；本次预计重新生成 ${impact.pendingCount} 镜。`,
+        t("{label}：已按镜头顺序一次性排入 {count} 个任务（第 {first}~{last}/{total} 镜），服务端严格逐个执行，衔接镜头自动取上一镜尾帧；本次预计重新生成 {pending} 镜。", {
+          label: batch[0].label,
+          count: batch.length,
+          first,
+          last,
+          total: next.shots.length,
+          pending: impact.pendingCount,
+        }),
         "success", 7200
       );
     });
-  }, [addWatchers, checkProject, commitDramaSnapshot, continueDramaQueue, persistNow, projectRef, queueResumeRef, runBusy, settings?.tela_exists]);
+  }, [addWatchers, checkProject, commitDramaSnapshot, continueDramaQueue, persistNow, projectRef, queueResumeRef, runBusy, settings?.tela_exists, t]);
 
   const redrawAllShots = useCallback(() => {
     runBusy("storyboard-redraw", async () => {
       const current = projectRef.current;
-      if (!current?.shots?.length) throw new Error("没有可重绘的镜头。");
+      if (!current?.shots?.length) throw new Error(t("没有可重绘的镜头。"));
       if (dramaStoryboardBusy(current)) {
-        toast("分镜任务正在生成，请等待当前任务结束后再全部重绘。", "warning", 4800);
+        toast(t("分镜任务正在生成，请等待当前任务结束后再全部重绘。"), "warning", 4800);
         return;
       }
-      if (!settings?.tela_exists) throw new Error("找不到 Tela 可执行文件，请先检查模型路径设置。");
+      if (!settings?.tela_exists) throw new Error(t("找不到 Tela 可执行文件，请先检查模型路径设置。"));
       const next = {
         ...invalidateDramaFilm(current),
         shots: current.shots.map((shot) => ({
@@ -322,30 +332,32 @@ export function useDramaRenderQueue({
       prepareDramaJobBatch(next);
       const finalCheck = await checkProject(next);
       if (finalCheck && !finalCheck.ok) {
-        throw new Error(`提交前检查未通过：${(finalCheck.errors || []).slice(0, 3).join(" ")}`);
+        throw new Error(t("提交前检查未通过：{errors}", {
+          errors: (finalCheck.errors || []).slice(0, 3).join(" "),
+        }));
       }
       commitDramaSnapshot(next, { markDirty: false });
       await persistNow(next, { quiet: true });
-      toast("已清空全部镜头成片，将全部重新生成。", "success", 4200);
+      toast(t("已清空全部镜头成片，将全部重新生成。"), "success", 4200);
       await submitStoryboard(next);
     });
-  }, [checkProject, commitDramaSnapshot, persistNow, projectRef, runBusy, settings?.tela_exists, submitStoryboard]);
+  }, [checkProject, commitDramaSnapshot, persistNow, projectRef, runBusy, settings?.tela_exists, submitStoryboard, t]);
 
   /** 只清空标记为「需修改」的镜头成片并重新生成，其余镜头按指纹复用。 */
   const rerunNeedsFixShots = useCallback(() => {
     runBusy("storyboard-redraw", async () => {
       const current = projectRef.current;
-      if (!current?.shots?.length) throw new Error("没有可重跑的镜头。");
+      if (!current?.shots?.length) throw new Error(t("没有可重跑的镜头。"));
       const needsFix = collectNeedsFixShots(current.shots);
       if (!needsFix.length) {
-        toast("没有标记为「需修改」的镜头。", "warning", 4200);
+        toast(t("没有标记为「需修改」的镜头。"), "warning", 4200);
         return;
       }
       if (dramaStoryboardBusy(current)) {
-        toast("分镜任务正在生成，请等待当前任务结束后再重跑。", "warning", 4800);
+        toast(t("分镜任务正在生成，请等待当前任务结束后再重跑。"), "warning", 4800);
         return;
       }
-      if (!settings?.tela_exists) throw new Error("找不到 Tela 可执行文件，请先检查模型路径设置。");
+      if (!settings?.tela_exists) throw new Error(t("找不到 Tela 可执行文件，请先检查模型路径设置。"));
       const needsFixIds = new Set(needsFix.map((shot) => shot.id));
       const next = {
         ...invalidateDramaFilm(current),
@@ -365,14 +377,16 @@ export function useDramaRenderQueue({
       prepareDramaJobBatch(next);
       const finalCheck = await checkProject(next);
       if (finalCheck && !finalCheck.ok) {
-        throw new Error(`提交前检查未通过：${(finalCheck.errors || []).slice(0, 3).join(" ")}`);
+        throw new Error(t("提交前检查未通过：{errors}", {
+          errors: (finalCheck.errors || []).slice(0, 3).join(" "),
+        }));
       }
       commitDramaSnapshot(next, { markDirty: false });
       await persistNow(next, { quiet: true });
-      toast(`已清空 ${needsFix.length} 个需修改镜头的成片，将重新生成，其余镜头自动复用。`, "success", 5200);
+      toast(t("已清空 {n} 个需修改镜头的成片，将重新生成，其余镜头自动复用。", { n: needsFix.length }), "success", 5200);
       await submitStoryboard(next);
     });
-  }, [checkProject, commitDramaSnapshot, persistNow, projectRef, runBusy, settings?.tela_exists, submitStoryboard]);
+  }, [checkProject, commitDramaSnapshot, persistNow, projectRef, runBusy, settings?.tela_exists, submitStoryboard, t]);
 
   /** 只清项目级成片引用，不动各镜头片段，也不删磁盘文件。 */
   const clearRenderOutput = useCallback(() => {
@@ -380,30 +394,30 @@ export function useDramaRenderQueue({
     if (!current?.render_output_url) return;
     if (current.render_queue?.length
       || ["submitting", "queued", "running", "assembling"].includes(current.render_status)) {
-      toast("正在生成短剧成片，请等任务结束后再移除。", "warning");
+      toast(t("正在生成短剧成片，请等任务结束后再移除。"), "warning");
       return;
     }
     setConfirmDialog({
-      title: "移除项目成片",
-      message: "确定要移除项目成片引用吗？",
-      detail: "只清除项目级的成片 URL 与任务记录，磁盘文件和各镜头片段都保留；之后可重新点「生成短剧成片」拼接。",
-      confirmLabel: "确认移除",
-      cancelLabel: "取消",
+      title: t("移除项目成片"),
+      message: t("确定要移除项目成片引用吗？"),
+      detail: t("只清除项目级的成片 URL 与任务记录，磁盘文件和各镜头片段都保留；之后可重新点「生成短剧成片」拼接。"),
+      confirmLabel: t("确认移除"),
+      cancelLabel: t("取消"),
       tone: "danger",
       onConfirm: async () => {
         try {
           const next = invalidateDramaFilm(current);
           commitDramaSnapshot(next, { markDirty: false });
           await persistNow(next, { quiet: true });
-          toast("已移除项目成片引用，镜头片段保持不变。", "success", 4200);
+          toast(t("已移除项目成片引用，镜头片段保持不变。"), "success", 4200);
         } catch (error) {
-          toast(error.message, "error", 6500);
+          toast(t(error.message), "error", 6500);
         } finally {
           setConfirmDialog(null);
         }
       },
     });
-  }, [commitDramaSnapshot, persistNow, projectRef, setConfirmDialog]);
+  }, [commitDramaSnapshot, persistNow, projectRef, setConfirmDialog, t]);
 
 
   /** 清掉单镜引用；后续 chain 镜头上游已变，指纹一并失效以便规划自动补跑。 */
@@ -412,15 +426,15 @@ export function useDramaRenderQueue({
     const index = current?.shots.findIndex((item) => item.id === shotId) ?? -1;
     if (!current || index < 0 || !current.shots[index].output_url) return;
     if (dramaStoryboardBusy(current)) {
-      toast("这一镜正在生成中，请等任务结束后再移除。", "warning");
+      toast(t("这一镜正在生成中，请等任务结束后再移除。"), "warning");
       return;
     }
     setConfirmDialog({
-      title: "移除本镜成片",
-      message: `确定要移除镜头 ${index + 1} 的成片引用吗？`,
-      detail: "只清除项目里的引用与生成指纹，磁盘上的视频文件保留；后续衔接镜头会因此失效并在下次生成时自动补跑。",
-      confirmLabel: "确认移除",
-      cancelLabel: "取消",
+      title: t("移除本镜成片"),
+      message: t("确定要移除镜头 {n} 的成片引用吗？", { n: index + 1 }),
+      detail: t("只清除项目里的引用与生成指纹，磁盘上的视频文件保留；后续衔接镜头会因此失效并在下次生成时自动补跑。"),
+      confirmLabel: t("确认移除"),
+      cancelLabel: t("取消"),
       tone: "danger",
       onConfirm: async () => {
         try {
@@ -447,30 +461,32 @@ export function useDramaRenderQueue({
           };
           commitDramaSnapshot(next, { markDirty: false });
           await persistNow(next, { quiet: true });
-          toast("已移除本镜成片，下次生成短剧成片会补跑这一镜。", "success", 4800);
+          toast(t("已移除本镜成片，下次生成短剧成片会补跑这一镜。"), "success", 4800);
         } catch (error) {
-          toast(error.message, "error", 6500);
+          toast(t(error.message), "error", 6500);
         } finally {
           setConfirmDialog(null);
         }
       },
     });
-  }, [commitDramaSnapshot, persistNow, projectRef, setConfirmDialog]);
+  }, [commitDramaSnapshot, persistNow, projectRef, setConfirmDialog, t]);
 
 
   const renderShot = useCallback((shotId) => {
     runBusy(`shot-render-${shotId}`, async () => {
       const current = projectRef.current;
       if (dramaStoryboardBusy(current)) {
-        toast("分镜任务正在生成，请等待当前任务结束后再试拍。", "warning", 4600);
+        toast(t("分镜任务正在生成，请等待当前任务结束后再试拍。"), "warning", 4600);
         return;
       }
-      if (!settings?.tela_exists) throw new Error("找不到 Tela 可执行文件，请先检查模型路径设置。");
+      if (!settings?.tela_exists) throw new Error(t("找不到 Tela 可执行文件，请先检查模型路径设置。"));
       const shot = current.shots.find((item) => item.id === shotId);
-      if (!shot) throw new Error("没有找到要试拍的镜头。");
+      if (!shot) throw new Error(t("没有找到要试拍的镜头。"));
       const finalCheck = await checkProject(current);
       if (finalCheck && !finalCheck.ok) {
-        throw new Error(`提交前检查未通过：${(finalCheck.errors || []).slice(0, 3).join(" ")}`);
+        throw new Error(t("提交前检查未通过：{errors}", {
+          errors: (finalCheck.errors || []).slice(0, 3).join(" "),
+        }));
       }
       const index = current.shots.findIndex((item) => item.id === shotId);
       const previous = index > 0 ? current.shots[index - 1] : null;
@@ -524,11 +540,17 @@ export function useDramaRenderQueue({
       }]);
       await persistNow(next, { quiet: true });
       toast(
-        `镜头 ${index + 1} 试拍任务 ${job.id} 已加入队列。${downstream ? `另有 ${downstream} 个后续镜头需要重新生成，点「生成短剧成片」会自动补齐。` : ""}`,
+        t("镜头 {n} 试拍任务 {id} 已加入队列。{downstream}", {
+          n: index + 1,
+          id: job.id,
+          downstream: downstream
+            ? t("另有 {n} 个后续镜头需要重新生成，点「生成短剧成片」会自动补齐。", { n: downstream })
+            : "",
+        }),
         "success", 6200
       );
     });
-  }, [addWatchers, checkProject, commitDramaSnapshot, persistNow, projectRef, runBusy, settings?.tela_exists]);
+  }, [addWatchers, checkProject, commitDramaSnapshot, persistNow, projectRef, runBusy, settings?.tela_exists, t]);
 
   return {
     continueDramaQueue,

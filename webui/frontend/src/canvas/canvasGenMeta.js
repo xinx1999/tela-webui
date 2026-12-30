@@ -52,9 +52,9 @@ export async function findMissingGenMetaInputs(meta, fetchImpl = globalThis.fetc
 }
 
 /** 按快照原样重建提交载荷（深拷贝），seed 保持 -1 随机。 */
-export function buildRetryPayload(meta) {
+export function buildRetryPayload(meta, translate = (value) => value) {
   if (!meta || typeof meta !== "object" || !meta.payload || typeof meta.payload !== "object") {
-    throw new Error("这张卡片还没有可重试的生成记录。");
+    throw new Error(translate("这张卡片还没有可重试的生成记录。"));
   }
   const payload = JSON.parse(JSON.stringify(meta.payload));
   payload.seed = -1;

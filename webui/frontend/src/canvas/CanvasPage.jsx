@@ -565,48 +565,48 @@ export function CanvasPage({
           fullLabel: preset.base.path || preset.base.name || "",
           precision: preset.precision,
           steps: preset.steps,
-          summary: canvasPresetSummary(models, preset),
+          summary: canvasPresetSummary(models, preset, t),
         };
       }
       const imageCount = genUpstream.images.length;
       const preset = resolveCanvasVideoPreset(models, genVideoMode, { checkpoint, steps });
       const modeLabel = genVideoMode === "ref2va"
-        ? `多图参考 · ${imageCount} 张`
+        ? t("多图参考 · {n} 张", { n: imageCount })
         : genVideoMode === "t2va"
-          ? "文生视频"
-          : imageCount >= 2 ? "首尾帧生视频" : imageCount === 1 ? "首帧生视频" : "文生视频";
+          ? t("文生视频")
+          : imageCount >= 2 ? t("首尾帧生视频") : imageCount === 1 ? t("首帧生视频") : t("文生视频");
       return {
         label: shortName(preset.base.path || preset.base.name || "", 34),
         fullLabel: preset.base.path || preset.base.name || "",
         modeLabel,
         precision: preset.precision,
         steps: preset.steps,
-        summary: canvasPresetSummary(models, preset),
+        summary: canvasPresetSummary(models, preset, t),
       };
     } catch (error) {
-      return { error: error.message };
+      return { error: t(error.message) };
     }
-  }, [genNode, genUpstream, genVideoMode, models]);
+  }, [genNode, genUpstream, genVideoMode, models, t]);
 
   const genAutoModel = useMemo(() => {
-    if (!genNode) return { label: "自动预设", fullPath: "" };
+    if (!genNode) return { label: t("自动预设"), fullPath: "" };
     try {
       const steps = genNode.options?.steps || "";
       const preset = genNode.type === "image"
         ? resolveCanvasImagePreset(models, { steps })
         : resolveCanvasVideoPreset(models, genVideoMode, { steps });
-      const fullPath = preset.base.path || preset.base.name || "自动预设";
-      return { label: shortName(fullPath, 28), fullPath };
+      const fullPath = preset.base.path || preset.base.name || t("自动预设");
+      return { label: t(shortName(fullPath, 28)), fullPath };
     } catch {
-      return { label: "自动预设", fullPath: "" };
+      return { label: t("自动预设"), fullPath: "" };
     }
-  }, [genNode, genVideoMode, models]);
+  }, [genNode, genVideoMode, models, t]);
 
   const genCheckpointMode = genNode?.type === "image" ? "image" : "video";
   const genVideoModeArg = genNode?.type === "image" ? "" : genVideoMode;
   const genCheckpointGroups = useMemo(
-    () => canvasCheckpointGroups(models?.checkpoints || [], genCheckpointMode, genVideoModeArg),
-    [models, genCheckpointMode, genVideoModeArg]
+    () => canvasCheckpointGroups(models?.checkpoints || [], genCheckpointMode, genVideoModeArg, t),
+    [models, genCheckpointMode, genVideoModeArg, t]
   );
   const genCheckpointMismatch = Boolean(
     genNode?.options?.checkpoint
@@ -648,7 +648,7 @@ export function CanvasPage({
     if (FINAL_JOB_STATUSES.has(node.job_status)) return null;
     const progress = Number(job?.progress);
     return {
-      label: JOB_STATUS_LABELS[rawStatus] || "排队中",
+      label: t(JOB_STATUS_LABELS[rawStatus] || "排队中"),
       percent: Number.isFinite(progress) && progress > 0 ? Math.round(progress) : null,
       job,
     };
@@ -710,7 +710,7 @@ export function CanvasPage({
                   aria-label={t("切换画布项目")}
                 >
                   {projects.map((item) => (
-                    <option key={item.id} value={item.id}>{item.title || "未命名画布"}</option>
+                    <option key={item.id} value={item.id}>{item.title || t("未命名画布")}</option>
                   ))}
                 </select>
               ) : null}
@@ -737,28 +737,28 @@ export function CanvasPage({
         <div className="canvas-topbar-actions">
           {project ? (
             <button type="button" className="mini-button" onClick={showProjectList}>
-              ← 画布列表
+              {t("← 画布列表")}
             </button>
           ) : null}
           <button type="button" className="mini-button accent-outline" onClick={createProject} disabled={creating}>
-            {creating ? "新建中…" : "＋ 新建画布"}
+            {creating ? t("新建中…") : t("＋ 新建画布")}
           </button>
           <button
             type="button"
             className="mini-button"
             onClick={() => importInputRef.current?.click()}
             disabled={creating}
-            title="从 JSON 备份导入为新画布"
+            title={t("从 JSON 备份导入为新画布")}
           >
-            导入 JSON
+            {t("导入 JSON")}
           </button>
           <button
             type="button"
             className="mini-button"
             onClick={() => setHelpOpen(true)}
-            title="查看画布快捷键与节点手册 (?)"
+            title={t("查看画布快捷键与节点手册 (?)")}
           >
-            ? 帮助
+            {t("? 帮助")}
           </button>
           {project ? (
             <>
@@ -767,19 +767,19 @@ export function CanvasPage({
                 className="mini-button danger-outline"
                 onClick={() => setConfirmDelete(true)}
               >
-                删除画布
+                {t("删除画布")}
               </button>
               <button
                 type="button"
                 className="canvas-save-chip"
                 data-state={saveState.status}
                 onClick={saveState.status === "error" ? retrySave : undefined}
-                title={saveState.status === "error" ? "点击重试保存" : "画布自动保存到本机"}
+                title={saveState.status === "error" ? t("点击重试保存") : t("画布自动保存到本机")}
               >
-                {saveState.status === "saved" ? "已保存" : null}
-                {saveState.status === "pending" ? "待保存…" : null}
-                {saveState.status === "saving" ? "保存中…" : null}
-                {saveState.status === "error" ? `保存失败 · 点击重试` : null}
+                {saveState.status === "saved" ? t("已保存") : null}
+                {saveState.status === "pending" ? t("待保存…") : null}
+                {saveState.status === "saving" ? t("保存中…") : null}
+                {saveState.status === "error" ? t("保存失败 · 点击重试") : null}
               </button>
             </>
           ) : null}
@@ -790,14 +790,14 @@ export function CanvasPage({
         {loading ? (
           <div className="canvas-empty-state" role="status">
             <span className="view-loading-spinner" aria-hidden="true" />
-            <strong>正在加载画布…</strong>
+            <strong>{t("正在加载画布…")}</strong>
           </div>
         ) : mode === "list" ? (
           <div className="canvas-project-list">
             <div className="canvas-project-list-head">
               <span className="eyebrow">INFINITE CANVAS</span>
-              <strong>画布项目</strong>
-              <p>点击任意画布进入工作区；最近使用过的会自动直接进入。</p>
+              <strong>{t("画布项目")}</strong>
+              <p>{t("点击任意画布进入工作区；最近使用过的会自动直接进入。")}</p>
             </div>
             {projects.length ? (
               <div className="canvas-project-grid">
@@ -811,7 +811,7 @@ export function CanvasPage({
                       className={`canvas-project-item${isRenaming ? " renaming" : ""}`}
                       role="button"
                       tabIndex={0}
-                      aria-label={`进入画布 ${item.title || "未命名画布"}`}
+                      aria-label={t("进入画布 {name}", { name: item.title || t("未命名画布") })}
                       onClick={() => {
                         const flushed = flushPendingSave();
                         selectProject(item);
@@ -855,7 +855,7 @@ export function CanvasPage({
                         ) : (
                           <span
                             className="canvas-project-item-title"
-                            title={`${item.title || "未命名画布"}（双击重命名）`}
+                            title={t("{title}（双击重命名）", { title: item.title || t("未命名画布") })}
                             onClick={(event) => event.stopPropagation()}
                             onDoubleClick={(event) => {
                               event.stopPropagation();
@@ -864,7 +864,7 @@ export function CanvasPage({
                               setListRenameDraft(item.title || "");
                             }}
                           >
-                            {item.title || "未命名画布"}
+                            {item.title || t("未命名画布")}
                           </span>
                         )}
                         <div className="canvas-project-item-actions">
@@ -876,13 +876,17 @@ export function CanvasPage({
                               setConfirmDeleteListId(item.id);
                             }}
                           >
-                            删除
+                            {t("删除")}
                           </button>
                         </div>
                       </div>
                       <div className="canvas-project-item-meta">
-                        {cardCount} 张卡片{groupCount > 0 ? ` · ${groupCount} 个分组` : ""} ·
-                        {item.updated_at ? ` 更新 ${formatUpdatedAt(item.updated_at)}` : " 未记录时间"}
+                        {t("{n} 张卡片{groups}", {
+                          n: cardCount,
+                          groups: groupCount > 0 ? t(" · {n} 个分组", { n: groupCount }) : "",
+                        })}
+                        {" · "}
+                        {item.updated_at ? t("更新 {time}", { time: formatUpdatedAt(item.updated_at, t) }) : t("未记录时间")}
                       </div>
                     </div>
                   );
@@ -922,10 +926,10 @@ export function CanvasPage({
                     <circle cx="156" cy="84" r="2.6" fill="#3fe0b4" />
                   </svg>
                   <span className="eyebrow">FREE-FORM WORKSPACE</span>
-                  <strong>从一张空白画布开始</strong>
-                  <p>把作品库里的图片和视频拖到画布上，用连线表达参考与派生关系，在卡片里直接生成、续写和超分。</p>
+                  <strong>{t("从一张空白画布开始")}</strong>
+                  <p>{t("把作品库里的图片和视频拖到画布上，用连线表达参考与派生关系，在卡片里直接生成、续写和超分。")}</p>
                   <button type="button" className="canvas-empty-cta" onClick={createProject} disabled={creating}>
-                    {creating ? "新建中…" : "＋ 新建第一张画布"}
+                    {creating ? t("新建中…") : t("＋ 新建第一张画布")}
                   </button>
                 </div>
               </div>
@@ -956,12 +960,12 @@ export function CanvasPage({
                     onPointerDown={(event) => onGroupPointerDown(event, group)}
                   >
                     <div className="canvas-group-head">
-                      <span className="canvas-group-title">{group.title || "分组"}</span>
-                      <span className="canvas-group-count">{members.length} 张卡片</span>
+                      <span className="canvas-group-title">{group.title || t("分组")}</span>
+                      <span className="canvas-group-count">{t("{n} 张卡片", { n: members.length })}</span>
                       <button
                         type="button"
                         className="canvas-group-btn"
-                        title="解散分组（保留卡片，也可按 Ctrl+Shift+G）"
+                        title={t("解散分组（保留卡片，也可按 Ctrl+Shift+G）")}
                         aria-label={t("解散分组")}
                         onPointerDown={(event) => event.stopPropagation()}
                         onClick={(event) => {
@@ -969,13 +973,13 @@ export function CanvasPage({
                           dissolveGroup(group.id);
                         }}
                       >
-                        解散
+                        {t("解散")}
                       </button>
                     </div>
                     <span
                       className="canvas-handle canvas-handle-out canvas-group-handle-out"
                       data-side="output"
-                      title="拖动连线到图片或视频卡片，一次性带入组内所有卡片"
+                      title={t("拖动连线到图片或视频卡片，一次性带入组内所有卡片")}
                       onPointerDown={(event) => onConnectPointerDown(event, group)}
                     />
                   </div>
@@ -993,7 +997,7 @@ export function CanvasPage({
                   const inert = !isEffectiveEdge(edge, nodeMap);
                   return (
                     <g key={edge.id} className={`canvas-edge${active ? " selected" : ""}${related ? " related" : ""}${inert ? " inert" : ""}`}>
-                      {inert ? <title>该连线类型不会参与生成（文本/图片/分组 → 图片/视频 才有效）</title> : null}
+                      {inert ? <title>{t("该连线类型不会参与生成（文本/图片/分组 → 图片/视频 才有效）")}</title> : null}
                       <path
                         className="canvas-edge-hit"
                         d={d}
@@ -1023,7 +1027,7 @@ export function CanvasPage({
                           deleteEdge(edge.id);
                         }}
                       >
-                        <title>删除连线</title>
+                        <title>{t("删除连线")}</title>
                         <circle r="11" className="canvas-edge-delete-bg" />
                         <path d="M -4 -4 L 4 4 M 4 -4 L -4 4" className="canvas-edge-delete-icon" />
                       </g>
@@ -1070,8 +1074,8 @@ export function CanvasPage({
 
             {!nodes.length ? (
               <div className="canvas-empty-hint">
-                <strong>画布是空的</strong>
-                <span>用底部工具栏添加文本、图片或视频卡片，或从作品库添加作品。</span>
+                <strong>{t("画布是空的")}</strong>
+                <span>{t("用底部工具栏添加文本、图片或视频卡片，或从作品库添加作品。")}</span>
               </div>
             ) : null}
 
@@ -1098,31 +1102,31 @@ export function CanvasPage({
               <div className="canvas-selection-bar" data-canvas-no-zoom>
                 <span>
                   {selectedGroupCount && !selectedCardIds.length
-                    ? `已选 ${selectedGroupCount} 个分组`
-                    : `已选 ${selectedIds.length} 项`}
+                    ? t("已选 {n} 个分组", { n: selectedGroupCount })
+                    : t("已选 {n} 项", { n: selectedIds.length })}
                 </span>
                 {selectedCardIds.length ? (
-                  <button type="button" className="mini-button" onClick={groupSelection} title="打组 (Ctrl+G)">打组</button>
+                  <button type="button" className="mini-button" onClick={groupSelection} title={t("打组 (Ctrl+G)")}>{t("打组")}</button>
                 ) : null}
                 {selectedGroupCount ? (
-                  <button type="button" className="mini-button" onClick={dissolveSelection} title="解散分组 (Ctrl+Shift+G)">解散分组</button>
+                  <button type="button" className="mini-button" onClick={dissolveSelection} title={t("解散分组 (Ctrl+Shift+G)")}>{t("解散分组")}</button>
                 ) : null}
                 {selectedCardIds.length ? (
-                  <button type="button" className="mini-button" onClick={duplicateSelection} title="复制所选卡片与内部连线 (Ctrl+D)">复制</button>
+                  <button type="button" className="mini-button" onClick={duplicateSelection} title={t("复制所选卡片与内部连线 (Ctrl+D)")}>{t("复制")}</button>
                 ) : null}
                 <button
                   type="button"
                   className="mini-button danger-outline"
                   onClick={deleteSelection}
                 >
-                  {selectedGroupCount && !selectedCardIds.length ? "解散" : "删除"}
+                  {selectedGroupCount && !selectedCardIds.length ? t("解散") : t("删除")}
                 </button>
               </div>
             ) : null}
             {selectedEdgeId && !selectedIds.length ? (
               <div className="canvas-selection-bar" data-canvas-no-zoom>
-                <span>已选 1 条连线</span>
-                <button type="button" className="mini-button danger-outline" onClick={deleteSelectedEdge}>删除连线</button>
+                <span>{t("已选 1 条连线")}</span>
+                <button type="button" className="mini-button danger-outline" onClick={deleteSelectedEdge}>{t("删除连线")}</button>
               </div>
             ) : null}
 
@@ -1180,7 +1184,7 @@ export function CanvasPage({
 
             {!genNode ? (
               <div className="canvas-hint" data-canvas-no-zoom>
-                拖动空白平移 · 滚轮缩放 · Ctrl/⌘+拖动框选 · 拖动右侧圆点连线 · Ctrl+C/V 复制粘贴（含连线） · Ctrl+G 打组 · Delete 删除 · Ctrl+Z 撤销 · 按 ? 查看完整快捷键与节点手册
+                {t("拖动空白平移 · 滚轮缩放 · Ctrl/⌘+拖动框选 · 拖动右侧圆点连线 · Ctrl+C/V 复制粘贴（含连线） · Ctrl+G 打组 · Delete 删除 · Ctrl+Z 撤销 · 按 ? 查看完整快捷键与节点手册")}
               </div>
             ) : null}
           </div>
@@ -1211,7 +1215,7 @@ export function CanvasPage({
       />
 
       <PromptViewer
-        label="卡片提示词"
+        label={t("卡片提示词")}
         open={Boolean(promptPreview)}
         value={promptPreview}
         readOnly
@@ -1223,13 +1227,13 @@ export function CanvasPage({
         jobs={jobs}
         kinds={picker?.kinds || ["image"]}
         multiple={Boolean(picker?.multiple)}
-        title={picker?.title || "从作品库添加"}
+        title={picker?.title || t("从作品库添加")}
         eyebrow="LIBRARY ASSETS"
-        description="采用后会复制一份上传素材副本并放到画布上，原作品之后删除也不影响画布。"
-        emptyTitle="作品库里还没有完成的图片或视频"
-        emptyHint="先在创作台完成一次生成，再回来添加到画布。"
-        footHint={picker?.multiple ? "可多选；每个作品会成为一张独立卡片。" : "选择 1 个作品替换当前卡片素材。"}
-        confirmLabel={picker?.multiple ? "添加到画布" : "替换素材"}
+        description={t("采用后会复制一份上传素材副本并放到画布上，原作品之后删除也不影响画布。")}
+        emptyTitle={t("作品库里还没有完成的图片或视频")}
+        emptyHint={t("先在创作台完成一次生成，再回来添加到画布。")}
+        footHint={picker?.multiple ? t("可多选；每个作品会成为一张独立卡片。") : t("选择 1 个作品替换当前卡片素材。")}
+        confirmLabel={picker?.multiple ? t("添加到画布") : t("替换素材")}
         successMessage=""
         onClose={() => setPicker(null)}
         onAdopted={handleAdopted}
@@ -1237,11 +1241,11 @@ export function CanvasPage({
 
       <ConfirmDialog
         open={confirmDelete}
-        title="删除画布项目"
-        message={`确定要删除「${project?.title || "未命名画布"}」吗？`}
-        detail="画布上的卡片、连线与位置记录会一并删除，此操作不可恢复；已生成的作品和上传素材仍保留在作品库。"
-        confirmLabel="确认删除"
-        cancelLabel="取消"
+        title={t("删除画布项目")}
+        message={t("确定要删除「{title}」吗？", { title: project?.title || t("未命名画布") })}
+        detail={t("画布上的卡片、连线与位置记录会一并删除，此操作不可恢复；已生成的作品和上传素材仍保留在作品库。")}
+        confirmLabel={t("确认删除")}
+        cancelLabel={t("取消")}
         tone="danger"
         onConfirm={confirmDeleteProject}
         onCancel={() => setConfirmDelete(false)}
@@ -1249,11 +1253,13 @@ export function CanvasPage({
 
       <ConfirmDialog
         open={Boolean(confirmDeleteListId)}
-        title="删除画布项目"
-        message={`确定要删除「${projects.find((item) => item.id === confirmDeleteListId)?.title || "未命名画布"}」吗？`}
-        detail="画布上的卡片、连线与位置记录会一并删除，此操作不可恢复；已生成的作品和上传素材仍保留在作品库。"
-        confirmLabel="确认删除"
-        cancelLabel="取消"
+        title={t("删除画布项目")}
+        message={t("确定要删除「{title}」吗？", {
+          title: projects.find((item) => item.id === confirmDeleteListId)?.title || t("未命名画布"),
+        })}
+        detail={t("画布上的卡片、连线与位置记录会一并删除，此操作不可恢复；已生成的作品和上传素材仍保留在作品库。")}
+        confirmLabel={t("确认删除")}
+        cancelLabel={t("取消")}
         tone="danger"
         onConfirm={() => deleteListProject(confirmDeleteListId)}
         onCancel={() => setConfirmDeleteListId("")}

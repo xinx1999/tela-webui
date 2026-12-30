@@ -1,5 +1,6 @@
 import { useCallback } from "react";
 import { toast } from "../shared/api.js";
+import { useI18n } from "../i18n/i18n.jsx";
 import {
   buildGroup,
   dissolveGroups,
@@ -26,6 +27,7 @@ export function useCanvasSelection({
   setClipboardSize,
   mutateProject,
 }) {
+  const { t } = useI18n();
   const deleteSelection = useCallback(() => {
     const current = projectRef.current;
     if (!current) return;
@@ -81,8 +83,11 @@ export function useCanvasSelection({
     clipboardRef.current = { nodes: clip.nodes, edges: clip.edges };
     pasteCountRef.current = 0;
     setClipboardSize(clip.nodes.length);
-    toast(`已复制 ${clip.nodes.length} 张卡片${clip.edges.length ? `与 ${clip.edges.length} 条连线` : ""}。`, "success", 3000);
-  }, [clipboardRef, pasteCountRef, projectRef, selectedIdsRef, setClipboardSize]);
+    toast(t("已复制 {n} 张卡片{edges}。", {
+      n: clip.nodes.length,
+      edges: clip.edges.length ? t("与 {n} 条连线", { n: clip.edges.length }) : "",
+    }), "success", 3000);
+  }, [clipboardRef, pasteCountRef, projectRef, selectedIdsRef, setClipboardSize, t]);
 
   const pasteClipboard = useCallback(() => {
     const clip = clipboardRef.current;
@@ -103,8 +108,11 @@ export function useCanvasSelection({
       edges: [...current.edges, ...pasted.edges],
     });
     selectNewNodes(pasted.nodes.map((node) => node.id));
-    toast(`已粘贴 ${pasted.nodes.length} 张卡片${pasted.edges.length ? `与 ${pasted.edges.length} 条连线` : ""}。`, "success", 3000);
-  }, [clipboardRef, mutateProject, pasteCountRef, projectRef, selectNewNodes]);
+    toast(t("已粘贴 {n} 张卡片{edges}。", {
+      n: pasted.nodes.length,
+      edges: pasted.edges.length ? t("与 {n} 条连线", { n: pasted.edges.length }) : "",
+    }), "success", 3000);
+  }, [clipboardRef, mutateProject, pasteCountRef, projectRef, selectNewNodes, t]);
 
   const duplicateNode = (node) => {
     const copy = duplicateCanvasNode(node);
@@ -127,13 +135,13 @@ export function useCanvasSelection({
     const current = projectRef.current;
     const ids = selectedIdsRef.current;
     if (!current || !ids.length) {
-      toast("先选中要打组的卡片。", "warning", 3200);
+      toast(t("先选中要打组的卡片。"), "warning", 3200);
       return;
     }
     const groupCount = current.nodes.filter(isGroupNode).length + 1;
-    const built = buildGroup(current.nodes, ids, `分组 ${groupCount}`);
+    const built = buildGroup(current.nodes, ids, t("分组 {n}", { n: groupCount }));
     if (!built) {
-      toast("请先选中至少一张卡片再打组。", "warning", 3200);
+      toast(t("请先选中至少一张卡片再打组。"), "warning", 3200);
       return;
     }
     mutateProject({ ...current, nodes: built.nodes });
@@ -142,8 +150,8 @@ export function useCanvasSelection({
     setSelectedEdgeId("");
     selectedEdgeIdRef.current = "";
     setGenNodeId("");
-    toast(`已打组（${built.group.group_members.length} 张卡片），拖动分组可整体移动。`, "success", 3600);
-  }, [mutateProject, projectRef, selectedEdgeIdRef, selectedIdsRef, setGenNodeId, setSelectedEdgeId, setSelectedIds]);
+    toast(t("已打组（{n} 张卡片），拖动分组可整体移动。", { n: built.group.group_members.length }), "success", 3600);
+  }, [mutateProject, projectRef, selectedEdgeIdRef, selectedIdsRef, setGenNodeId, setSelectedEdgeId, setSelectedIds, t]);
 
   const dissolveGroup = useCallback((groupId) => {
     const current = projectRef.current;
@@ -154,8 +162,8 @@ export function useCanvasSelection({
       selectedIdsRef.current = next;
       return next;
     });
-    toast("已解散分组，卡片保留。", "success", 3200);
-  }, [mutateProject, projectRef, selectedIdsRef, setSelectedIds]);
+    toast(t("已解散分组，卡片保留。"), "success", 3200);
+  }, [mutateProject, projectRef, selectedIdsRef, setSelectedIds, t]);
 
   const dissolveSelection = useCallback(() => {
     const current = projectRef.current;
@@ -163,14 +171,14 @@ export function useCanvasSelection({
     if (!current) return;
     const groupIds = ids.filter((id) => isGroupNode(current.nodes.find((node) => node.id === id)));
     if (!groupIds.length) {
-      toast("没有选中分组。", "warning", 3000);
+      toast(t("没有选中分组。"), "warning", 3000);
       return;
     }
     mutateProject({ ...current, nodes: dissolveGroups(current.nodes, groupIds) });
     setSelectedIds([]);
     selectedIdsRef.current = [];
-    toast("已解散分组，卡片保留。", "success", 3200);
-  }, [mutateProject, projectRef, selectedIdsRef, setSelectedIds]);
+    toast(t("已解散分组，卡片保留。"), "success", 3200);
+  }, [mutateProject, projectRef, selectedIdsRef, setSelectedIds, t]);
 
   const deleteEdge = (edgeId) => {
     mutateProject((previous) => (previous ? {

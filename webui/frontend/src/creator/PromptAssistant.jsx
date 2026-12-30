@@ -210,9 +210,9 @@ function diffPieces(text, keepMask) {
   return pieces;
 }
 
-function diffPrompt(before, after) {
+function diffPrompt(before, after, t) {
   const { keepBefore, keepAfter } = diffChars(before, after);
-  const source = before || "当前为空";
+  const source = before || t("当前为空");
   const keep = before ? keepBefore : new Uint8Array(source.length).fill(1);
   return {
     originalPieces: diffPieces(source, keep),
@@ -267,8 +267,12 @@ function SkillPicker({ skills, selectedIds, onChange, disabled = false, exclusiv
     .filter((skill) => selectedIds.includes(skill.id))
     .map((skill) => skill.name);
   const summary = selectedIds.length
-    ? `${exclusive ? "仅用勾选" : "自动匹配 + 追加"} ${selectedIds.length} 项：${selectedNames.join("、")}`
-    : "按工作流自动匹配";
+    ? t("{mode} {n} 项：{names}", {
+      mode: exclusive ? t("仅用勾选") : t("自动匹配 + 追加"),
+      n: selectedIds.length,
+      names: selectedNames.join(t("、")),
+    })
+    : t("按工作流自动匹配");
 
   useLayoutEffect(() => {
     if (!open) return undefined;
@@ -362,7 +366,7 @@ function SkillPicker({ skills, selectedIds, onChange, disabled = false, exclusiv
         onClick={toggle}
       >
         <span className="ui-select-value">
-          <span className="prompt-ai-skills-name">指定提示词技能</span>
+          <span className="prompt-ai-skills-name">{t("指定提示词技能")}</span>
           <span className={`prompt-ai-skills-summary${selectedIds.length ? " has-selection" : ""}`}>{summary}</span>
         </span>
         <svg className="ui-select-chevron" viewBox="0 0 12 12" aria-hidden="true">
@@ -404,11 +408,11 @@ function SkillPicker({ skills, selectedIds, onChange, disabled = false, exclusiv
                 checked={!selectedIds.length}
                 onChange={() => onChange([])}
               />
-              <span>按工作流自动匹配</span>
+              <span>{t("按工作流自动匹配")}</span>
             </label>
             <label
               className="prompt-ai-skills-option prompt-ai-skills-exclusive"
-              title={selectedIds.length ? "只用下面勾选的技能，不叠加自动匹配" : "请先勾选至少一个技能"}
+              title={selectedIds.length ? t("只用下面勾选的技能，不叠加自动匹配") : t("请先勾选至少一个技能")}
             >
               <input
                 type="checkbox"
@@ -416,12 +420,12 @@ function SkillPicker({ skills, selectedIds, onChange, disabled = false, exclusiv
                 onChange={(event) => onExclusiveChange?.(event.target.checked)}
                 disabled={disabled || !selectedIds.length}
               />
-              <span>仅用勾选（不叠加自动匹配）</span>
+              <span>{t("仅用勾选（不叠加自动匹配）")}</span>
             </label>
             {groups.length ? groups.map(([prefix, items]) => (
               <React.Fragment key={prefix}>
                 <div className="prompt-ai-skills-group">
-                  {SKILL_GROUP_LABELS[prefix] || prefix}<code>{prefix}</code>
+                  {t(SKILL_GROUP_LABELS[prefix] || prefix)}<code>{prefix}</code>
                 </div>
                 {items.map((skill) => (
                   <label key={skill.id} className="prompt-ai-skills-option" title={skill.id}>
@@ -432,17 +436,17 @@ function SkillPicker({ skills, selectedIds, onChange, disabled = false, exclusiv
                     />
                     <span>{skill.name}</span>
                     <code>{skill.id}</code>
-                    {skill.auto_apply === false ? <em>仅手动</em> : null}
-                    {skill.enabled === false ? <em>已禁用</em> : null}
+                    {skill.auto_apply === false ? <em>{t("仅手动")}</em> : null}
+                    {skill.enabled === false ? <em>{t("已禁用")}</em> : null}
                   </label>
                 ))}
               </React.Fragment>
-            )) : <div className="ui-select-empty">{skills.length ? "没有匹配的技能" : "暂无可用技能"}</div>}
+            )) : <div className="ui-select-empty">{skills.length ? t("没有匹配的技能") : t("暂无可用技能")}</div>}
           </div>
           <div className="prompt-ai-skills-menu-foot">
-            <small>默认在自动匹配基础上追加，仅本次请求生效；可在「设置 → 提示词技能（Skill）」中编辑</small>
+            <small>{t("默认在自动匹配基础上追加，仅本次请求生效；可在「设置 → 提示词技能（Skill）」中编辑")}</small>
             {selectedIds.length ? (
-              <button type="button" className="mini-button" onClick={() => onChange([])}>清空选择</button>
+              <button type="button" className="mini-button" onClick={() => onChange([])}>{t("清空选择")}</button>
             ) : null}
           </div>
         </div>,
@@ -571,14 +575,14 @@ export function PromptAssistant({
 
   const run = async (briefOverride) => {
     if (!aiReady) {
-      setError("尚未配置 AI 模型，请先在顶栏「AI 模型」中配置接口与模型。");
+      setError(t("尚未配置 AI 模型，请先在顶栏「AI 模型」中配置接口与模型。"));
       return;
     }
     const source = mode === "optimize"
       ? String(currentPrompt || "").trim()
       : String(briefOverride ?? brief).trim();
     if (!source) {
-      setError(mode === "optimize" ? "当前提示词为空，请改用「一句话生成」。" : "请先写一句你想生成的画面或剧情。");
+      setError(mode === "optimize" ? t("当前提示词为空，请改用「一句话生成」。") : t("请先写一句你想生成的画面或剧情。"));
       return;
     }
     const requestId = requestRef.current + 1;
@@ -602,7 +606,7 @@ export function PromptAssistant({
       if (requestRef.current !== requestId) return;
       setResult(data.prompt);
       setUsedSkills(data.skills);
-      toast(mode === "optimize" ? "提示词优化完成。" : "提示词生成完成。", "success", 3200);
+      toast(mode === "optimize" ? t("提示词优化完成。") : t("提示词生成完成。"), "success", 3200);
     } catch (requestError) {
       if (requestRef.current !== requestId) return;
       setError(requestError.message);
@@ -622,9 +626,9 @@ export function PromptAssistant({
     if (!result || loading) return;
     try {
       await navigator.clipboard.writeText(result);
-      toast("已复制 AI 结果。", "success", 2200);
+      toast(t("已复制 AI 结果。"), "success", 2200);
     } catch {
-      toast("复制失败，请手动选中结果文本。", "error", 3200);
+      toast(t("复制失败，请手动选中结果文本。"), "error", 3200);
     }
   };
 
@@ -647,8 +651,8 @@ export function PromptAssistant({
   const showCompare = Boolean(result);
   const promptSource = String(currentPrompt || "").trim();
   const diff = showCompare && mode === "optimize"
-    ? diffPrompt(promptSource, result)
-    : { originalPieces: [{ text: promptSource || "当前为空", changed: false }], added: [] };
+    ? diffPrompt(promptSource, result, t)
+    : { originalPieces: [{ text: promptSource || t("当前为空"), changed: false }], added: [] };
   const originalTokens = diff.originalPieces.map((piece, index) => piece.changed
     ? <del key={index} className="prompt-ai-diff-del">{piece.text}</del>
     : <React.Fragment key={index}>{piece.text}</React.Fragment>);
@@ -657,28 +661,28 @@ export function PromptAssistant({
     : [];
   const resultActions = (
     <div className="prompt-ai-result-actions">
-      <button type="button" className="mini-button" onClick={run} disabled={loading}>重新生成</button>
+      <button type="button" className="mini-button" onClick={run} disabled={loading}>{t("重新生成")}</button>
       <button type="button" className="mini-button accent-button" onClick={apply} disabled={loading || !result.trim()}>
-        使用并替换当前提示词
+        {t("使用并替换当前提示词")}
       </button>
     </div>
   );
   const resultBlock = result ? (
     <div className="prompt-ai-result" ref={resultRef}>
       <div className="prompt-ai-block-head">
-        <span>AI 结果<em className="prompt-ai-tag">可编辑</em></span>
+        <span>{t("AI 结果")}<em className="prompt-ai-tag">{t("可编辑")}</em></span>
         <div className="prompt-ai-block-tools">
           <small>
-            {resultLength} 字符{usedSkills.length ? ` · ${usedSkills.length} 个技能` : ""}
+            {t("{n} 字符", { n: resultLength })}{usedSkills.length ? ` · ${t("{n} 个技能", { n: usedSkills.length })}` : ""}
           </small>
-          <button type="button" className="mini-button" onClick={copyResult} disabled={loading}>复制</button>
+          <button type="button" className="mini-button" onClick={copyResult} disabled={loading}>{t("复制")}</button>
         </div>
       </div>
       {mode === "optimize" && diff.added.length ? (
         <div className="prompt-ai-diff-summary">
-          <span>新增 {diff.added.length} 处</span>
+          <span>{t("新增 {n} 处", { n: diff.added.length })}</span>
           {diff.added.filter((part) => part.length >= 2).slice(0, 3).map((part) => <mark key={part}>{part}</mark>)}
-          {diff.added.length > 3 ? <small>等 {diff.added.length} 处</small> : null}
+          {diff.added.length > 3 ? <small>{t("等 {n} 处", { n: diff.added.length })}</small> : null}
         </div>
       ) : null}
       <textarea
@@ -744,7 +748,7 @@ export function PromptAssistant({
           </div>
           <div className="prompt-ai-language" role="group" aria-label={t("输出语言")}>
             <span>{t("输出语言")}</span>
-            <button type="button" className={language === "zh" ? "active" : ""} onClick={() => onLanguageChange?.("zh")} disabled={loading}>中文</button>
+            <button type="button" className={language === "zh" ? "active" : ""} onClick={() => onLanguageChange?.("zh")} disabled={loading}>{t("中文")}</button>
             <button type="button" className={language === "en" ? "active" : ""} onClick={() => onLanguageChange?.("en")} disabled={loading}>English</button>
           </div>
           <div className="prompt-ai-skills-inline">

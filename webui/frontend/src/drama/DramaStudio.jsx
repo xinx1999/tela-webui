@@ -326,12 +326,12 @@ export function DramaStudio({
     const current = projectRef.current;
     if (!current) return;
     if (dramaStoryboardBusy(current)) {
-      toast("分镜正在生成，请等待当前任务结束后再拆解剧本。", "warning", 4600);
+      toast(t("分镜正在生成，请等待当前任务结束后再拆解剧本。"), "warning", 4600);
       return;
     }
     const nextShots = splitScriptToShots(current.script, count);
     if (!nextShots.length) {
-      toast("剧本还没有可拆分的内容。", "warning", 3600);
+      toast(t("剧本还没有可拆分的内容。"), "warning", 3600);
       return;
     }
     const appended = nextShots.map((shot, index) => (
@@ -344,20 +344,20 @@ export function DramaStudio({
     setShotFilter("all");
     pendingShotJumpRef.current = current.shots.length + 1;
     setActiveTab("shots");
-    toast(`已从剧本拆分 ${nextShots.length} 个镜头。`, "success", 4200);
-  }, [pendingShotJumpRef, setCurrentProject, setShotFilter]);
+    toast(t("已从剧本拆分 {n} 个镜头。", { n: nextShots.length }), "success", 4200);
+  }, [pendingShotJumpRef, setCurrentProject, setShotFilter, t]);
 
 
   const previewKeyframes = useCallback(async () => {
     const current = projectRef.current;
     if (!current || keyframing) return;
     if (dramaStoryboardBusy(current)) {
-      toast("分镜正在生成，请等待当前任务结束后再试拍关键帧。", "warning", 4600);
+      toast(t("分镜正在生成，请等待当前任务结束后再试拍关键帧。"), "warning", 4600);
       return;
     }
     const shots = (current.shots || []).filter((shot) => String(shot.prompt || "").trim());
     if (!shots.length) {
-      toast("请先拆分或填写分镜提示词。", "warning", 4200);
+      toast(t("请先拆分或填写分镜提示词。"), "warning", 4200);
       return;
     }
     let payloads;
@@ -367,7 +367,7 @@ export function DramaStudio({
         payload: buildKeyframePayload(current, shot, models),
       }));
     } catch (error) {
-      toast(error.message, "error", 7200);
+      toast(t(error.message), "error", 7200);
       return;
     }
     setKeyframing(true);
@@ -401,16 +401,16 @@ export function DramaStudio({
       commitDramaSnapshot(next);
       addWatchers(watchItems);
       await persistNow(next, { quiet: true });
-      toast(`${watchItems.length} 个关键帧已加入生成队列，完成后会在分镜卡片显示。`, "success", 4600);
+      toast(t("{n} 个关键帧已加入生成队列，完成后会在分镜卡片显示。", { n: watchItems.length }), "success", 4600);
     } catch (error) {
       await Promise.all(submitted.map((jobId) => (
         postJson(`/api/jobs/${encodeURIComponent(jobId)}/cancel`, {}).catch(() => null)
       )));
-      toast(error.message, "error", 7200);
+      toast(t(error.message), "error", 7200);
     } finally {
       setKeyframing(false);
     }
-  }, [addWatchers, commitDramaSnapshot, keyframing, models, persistNow]);
+  }, [addWatchers, commitDramaSnapshot, keyframing, models, persistNow, t]);
 
   const updateSplitCount = useCallback((count) => {
     setSplitCount(Math.max(1, Math.min(12, Math.round(count) || 1)));
@@ -423,21 +423,21 @@ export function DramaStudio({
     try {
       await task();
     } catch (error) {
-      toast(error.message, "error", 6500);
+      toast(t(error.message), "error", 6500);
     } finally {
       const next = { ...busyRef.current };
       delete next[key];
       busyRef.current = next;
       setBusy(next);
     }
-  }, []);
+  }, [t]);
 
   const saveProjectNow = useCallback(() => runBusy("save-project", async () => {
     await persistNow(projectRef.current, { quiet: false });
     if (!seriesSyncErrorRef.current) {
-      toast("短剧项目已保存。", "success", 3200);
+      toast(t("短剧项目已保存。"), "success", 3200);
     }
-  }), [persistNow, runBusy]);
+  }), [persistNow, runBusy, t]);
 
   // Ctrl/Cmd+S 保存当前短剧项目（由 App 统一派发事件）。
   useEffect(() => {
@@ -487,12 +487,12 @@ export function DramaStudio({
     const title = episodeMode ? `${activeSeries}·${name}` : `${name}·第一集`;
     const series = parseDramaTitle(title).series;
     if (!episodeMode && projects.some((item) => parseDramaTitle(item.title).series === name)) {
-      toast("已存在同名短剧，请换一个名称。", "warning", 4200);
+      toast(t("已存在同名短剧，请换一个名称。"), "warning", 4200);
       return;
     }
     if (episodeMode) {
       if (series !== activeSeries) {
-        toast("分集名称请写成「第二集」这样的格式。", "warning", 4200);
+        toast(t("分集名称请写成「第二集」这样的格式。"), "warning", 4200);
         return;
       }
       const sameEpisode = projects.some((item) => {
@@ -500,7 +500,7 @@ export function DramaStudio({
         return parsed.series === activeSeries && (parsed.episode || "正片") === name;
       });
       if (sameEpisode) {
-        toast(`「${activeSeries}」里已经有「${name}」了。`, "warning", 4200);
+        toast(t("「{series}」里已经有「{name}」了。", { series: activeSeries, name }), "warning", 4200);
         return;
       }
     }
@@ -551,20 +551,20 @@ export function DramaStudio({
         setDirty(false);
         setActiveTab("script");
         setView("detail");
-        toast(`分集「${name}」已创建。`, "success", 4200);
+        toast(t("分集「{name}」已创建。", { name }), "success", 4200);
       } else {
         // 新建短剧后先进入分集页面，由用户决定是否继续新建其他分集。
         setProject(null);
         projectRef.current = null;
         setView("episodes");
-        toast(`短剧「${name}」已创建，已自动生成第一集。`, "success", 4600);
+        toast(t("短剧「{name}」已创建，已自动生成第一集。", { name }), "success", 4600);
       }
     } catch (error) {
-      toast(error.message, "error", 6500);
+      toast(t(error.message), "error", 6500);
     } finally {
       setNewProjectBusy(false);
     }
-  }, [activeSeries, dirty, inheritAssets, inheritSource, models, newDialogMode, newProjectBusy, newProjectName, persistNow, projects, setNewProjectBusy, setNewProjectOpen]);
+  }, [activeSeries, dirty, inheritAssets, inheritSource, models, newDialogMode, newProjectBusy, newProjectName, persistNow, projects, setNewProjectBusy, setNewProjectOpen, t]);
 
   const generateAiDramaDraft = useCallback((payload) => (
     postJson("/api/drama/ai-draft", payload)
@@ -591,14 +591,14 @@ export function DramaStudio({
         setActiveTab(imported.tab);
         setView("detail");
         setWatchers((previous) => mergeWatchers(previous, projectWatchers(saved)));
-        toast("已导入短剧项目，可继续补充角色、场景与分镜。", "success", 5600);
+        toast(t("已导入短剧项目，可继续补充角色、场景与分镜。"), "success", 5600);
         onImportHandled?.();
       } catch (error) {
-        toast(error.message, "error", 6500);
+        toast(t(error.message), "error", 6500);
       }
     };
     importProject();
-  }, [initialImport, loading, models, onImportHandled, promptLanguage, setWatchers]);
+  }, [initialImport, loading, models, onImportHandled, promptLanguage, setWatchers, t]);
 
   const openSeries = useCallback((series) => {
     setActiveSeries(series);
@@ -642,9 +642,9 @@ export function DramaStudio({
       setWatchers((previous) => mergeWatchers(previous, projectWatchers(next)));
       setView("detail");
     } catch (error) {
-      toast(error.message, "error", 6500);
+      toast(t(error.message), "error", 6500);
     }
-  }, [dirty, persistNow, setWatchers, view]);
+  }, [dirty, persistNow, setWatchers, view, t]);
 
   // 角色与场景属于系列共享资产，切到对应页签时拉取最新数据；本地未保存内容先落盘，拉取期间有新输入则不覆盖。
   const handleTabChange = useCallback((nextTab) => {
@@ -721,10 +721,10 @@ export function DramaStudio({
           );
         }
       } catch (error) {
-        toast(error?.message || "拉取最新数据失败，请稍后重试。", "error", 5000);
+        toast(error?.message || t("拉取最新数据失败，请稍后重试。"), "error", 5000);
       }
     })();
-  }, [persistNow, setCurrentProject, syncSeriesFromProject]);
+  }, [persistNow, setCurrentProject, syncSeriesFromProject, t]);
 
   useEffect(() => {
     const projectId = String(initialTarget?.projectId || "").trim();
@@ -753,11 +753,11 @@ export function DramaStudio({
     const target = projectRef.current;
     if (!target) return;
     setConfirmDialog({
-      title: "删除分集",
-      message: `确定要删除「${target.title}」吗？`,
-      detail: "这一集的角色、场景、分镜、续写记录及关联文件（分镜片段、成片、上传素材等）会一并删除，此操作不可恢复。",
-      confirmLabel: "确认删除",
-      cancelLabel: "取消",
+      title: t("删除分集"),
+      message: t("确定要删除「{title}」吗？", { title: target.title }),
+      detail: t("这一集的角色、场景、分镜、续写记录及关联文件（分镜片段、成片、上传素材等）会一并删除，此操作不可恢复。"),
+      confirmLabel: t("确认删除"),
+      cancelLabel: t("取消"),
       tone: "danger",
       onConfirm: async () => {
         try {
@@ -775,19 +775,19 @@ export function DramaStudio({
           if (hasMore) {
             setActiveSeries(series);
             setView("episodes");
-            toast("分集已删除。", "success", 3600);
+            toast(t("分集已删除。"), "success", 3600);
           } else {
             setView("list");
-            toast("分集已删除，该短剧已没有分集。", "success", 4200);
+            toast(t("分集已删除，该短剧已没有分集。"), "success", 4200);
           }
         } catch (error) {
-          toast(error.message, "error", 6500);
+          toast(t(error.message), "error", 6500);
         } finally {
           setConfirmDialog(null);
         }
       },
     });
-  }, [projects, setWatchers, setConfirmDialog]);
+  }, [projects, setWatchers, setConfirmDialog, t]);
 
 
   const uploadFile = useCallback(async (file) => {
@@ -796,9 +796,9 @@ export function DramaStudio({
       { method: "POST", body: file }
     );
     const payload = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(payload?.error || "上传失败");
+    if (!response.ok) throw new Error(payload?.error || t("上传失败"));
     return payload;
-  }, []);
+  }, [t]);
 
   const updateAsset = useCallback((kind, id, patch) => {
     const current = projectRef.current;
@@ -837,7 +837,7 @@ export function DramaStudio({
   const uploadAssetImage = useCallback((kind, id, file) => {
     runBusy(`asset-upload-${id}`, async () => {
       const uploaded = await uploadFile(file);
-      if (uploaded.kind !== "image") throw new Error("角色与场景参考只支持图片。");
+      if (uploaded.kind !== "image") throw new Error(t("角色与场景参考只支持图片。"));
       updateAsset(kind, id, {
         ref_path: uploaded.path,
         ref_url: uploaded.url,
@@ -845,16 +845,16 @@ export function DramaStudio({
         status: "ready",
       });
       await persistNow(projectRef.current, { quiet: true });
-      toast(`${assetName(kind)}参考图已上传。`, "success", 3600);
+      toast(t("{kind}参考图已上传。", { kind: t(assetName(kind)) }), "success", 3600);
     });
-  }, [persistNow, runBusy, updateAsset, uploadFile]);
+  }, [persistNow, runBusy, t, updateAsset, uploadFile]);
 
   const generateAssetImage = useCallback((kind, id) => {
     runBusy(`asset-generate-${id}`, async () => {
       const current = projectRef.current;
       const key = kind === "scene" ? "scenes" : "characters";
       const asset = current[key].find((item) => item.id === id);
-      if (!asset) throw new Error("没有找到要生成的素材。");
+      if (!asset) throw new Error(t("没有找到要生成的素材。"));
       const payload = buildAssetImagePayload(current, asset, kind, models);
       const progressKey = assetProgressKey(current.id, id);
       setAssetProgress((previous) => ({
@@ -898,9 +898,9 @@ export function DramaStudio({
         targetId: id,
       }]);
       await persistNow(next, { quiet: true });
-      toast(`${assetName(kind)}图已加入生成队列。`, "success", 4200);
+      toast(t("{kind}图已加入生成队列。", { kind: t(assetName(kind)) }), "success", 4200);
     });
-  }, [addWatchers, models, persistNow, runBusy, setAssetProgress, setCurrentProject]);
+  }, [addWatchers, models, persistNow, runBusy, setAssetProgress, setCurrentProject, t]);
 
   const adoptLibraryAsset = useCallback(async (items) => {
     const target = assetLibraryTarget;
@@ -939,9 +939,9 @@ export function DramaStudio({
     try {
       await persistNow(projectRef.current, { quiet: true });
     } catch (error) {
-      toast(`作品图片已采用，但保存失败：${error.message}`, "error", 6500);
+      toast(t("作品图片已采用，但保存失败：{error}", { error: error.message }), "error", 6500);
     }
-  }, [assetLibraryTarget, persistNow, setAssetProgress, setWatchers, updateAsset, watchersRef]);
+  }, [assetLibraryTarget, persistNow, setAssetProgress, setWatchers, t, updateAsset, watchersRef]);
 
   const updateShot = useCallback((id, patch) => {
     const current = projectRef.current;
@@ -976,9 +976,9 @@ export function DramaStudio({
     const shots = current?.shots || [];
     const shotIndex = shots.findIndex((item) => item.id === shotId);
     const shot = shotIndex >= 0 ? shots[shotIndex] : null;
-    if (!shot) throw new Error("找不到该镜头。");
+    if (!shot) throw new Error(t("找不到该镜头。"));
     const source = String(shot.prompt || "").trim();
-    if (!source) throw new Error("请先填写本镜描述或一句话创意。");
+    if (!source) throw new Error(t("请先填写本镜描述或一句话创意。"));
     const characters = (current.characters || [])
       .filter((item) => (shot.character_ids || []).includes(item.id))
       .map((item) => item.name);
@@ -1005,7 +1005,7 @@ export function DramaStudio({
       },
     });
     return data.prompt;
-  }, []);
+  }, [t]);
 
   const moveShot = useCallback((id, direction) => {
     const current = projectRef.current;
@@ -1067,7 +1067,7 @@ export function DramaStudio({
   const uploadExtensionSource = useCallback((id, file) => {
     runBusy(`extension-upload-${id}`, async () => {
       const uploaded = await uploadFile(file);
-      if (uploaded.kind !== "video") throw new Error("续写源素材必须是视频。");
+      if (uploaded.kind !== "video") throw new Error(t("续写源素材必须是视频。"));
       updateExtension(id, {
         source_path: uploaded.path,
         source_name: file.name,
@@ -1078,19 +1078,21 @@ export function DramaStudio({
         output_name: "",
       });
       await persistNow(projectRef.current, { quiet: true });
-      toast("已添加续写源视频。", "success", 3600);
+      toast(t("已添加续写源视频。"), "success", 3600);
     });
-  }, [persistNow, runBusy, updateExtension, uploadFile]);
+  }, [persistNow, runBusy, t, updateExtension, uploadFile]);
 
   const submitExtension = useCallback((id) => {
     runBusy(`extension-render-${id}`, async () => {
       const current = projectRef.current;
-      if (!settings?.tela_exists) throw new Error("找不到 Tela 可执行文件，请先检查模型路径设置。");
+      if (!settings?.tela_exists) throw new Error(t("找不到 Tela 可执行文件，请先检查模型路径设置。"));
       const extension = current.extensions.find((item) => item.id === id);
-      if (!extension) throw new Error("没有找到续写片段。");
+      if (!extension) throw new Error(t("没有找到续写片段。"));
       const finalCheck = await checkProject(current);
       if (finalCheck && !finalCheck.ok) {
-        throw new Error(`提交前检查未通过：${(finalCheck.errors || []).slice(0, 3).join(" ")}`);
+        throw new Error(t("提交前检查未通过：{errors}", {
+          errors: (finalCheck.errors || []).slice(0, 3).join(" "),
+        }));
       }
       const payload = buildExtensionPayload(current, extension);
       const job = await postJson("/api/jobs", payload);
@@ -1112,9 +1114,9 @@ export function DramaStudio({
         targetId: id,
       }]);
       await persistNow(next, { quiet: true });
-      toast(`续写任务 ${job.id} 已加入队列。`, "success", 5200);
+      toast(t("续写任务 {id} 已加入队列。", { id: job.id }), "success", 5200);
     });
-  }, [addWatchers, checkProject, persistNow, runBusy, settings?.tela_exists, setCurrentProject]);
+  }, [addWatchers, checkProject, persistNow, runBusy, settings?.tela_exists, setCurrentProject, t]);
 
   const continueExtension = useCallback((extension) => {
     const current = projectRef.current;
@@ -1129,8 +1131,8 @@ export function DramaStudio({
       ...current,
       extensions: [...current.extensions, next],
     });
-    toast("已新建续写段，源视频使用上一段成片。", "success", 3600);
-  }, [setCurrentProject]);
+    toast(t("已新建续写段，源视频使用上一段成片。"), "success", 3600);
+  }, [setCurrentProject, t]);
 
   const applyVideoPreset = useCallback((steps) => {
     const current = projectRef.current;
@@ -1187,13 +1189,13 @@ export function DramaStudio({
 
   const confirmDeleteProject = (target, totalEpisodes = 1) => {
     setConfirmDialog({
-      title: "删除分集",
-      message: `确定要删除「${target.title}」吗？`,
+      title: t("删除分集"),
+      message: t("确定要删除「{title}」吗？", { title: target.title }),
       detail: totalEpisodes <= 1
-        ? "这一集的角色、场景、分镜、续写记录及关联文件会一并删除；它是这部短剧的最后一集，删除后整部短剧及其共享素材也会一并删除。此操作不可恢复。"
-        : "这一集的角色、场景、分镜、续写记录及关联文件（分镜片段、成片、上传素材等）会一并删除，此操作不可恢复。",
-      confirmLabel: "确认删除",
-      cancelLabel: "取消",
+        ? t("这一集的角色、场景、分镜、续写记录及关联文件会一并删除；它是这部短剧的最后一集，删除后整部短剧及其共享素材也会一并删除。此操作不可恢复。")
+        : t("这一集的角色、场景、分镜、续写记录及关联文件（分镜片段、成片、上传素材等）会一并删除，此操作不可恢复。"),
+      confirmLabel: t("确认删除"),
+      cancelLabel: t("取消"),
       tone: "danger",
       onConfirm: async () => {
         try {
@@ -1208,12 +1210,12 @@ export function DramaStudio({
           }
           if (totalEpisodes <= 1) {
             setView("list");
-            toast("分集已删除，该短剧已没有分集。", "success", 4200);
+            toast(t("分集已删除，该短剧已没有分集。"), "success", 4200);
           } else {
-            toast("分集已删除。", "success", 3600);
+            toast(t("分集已删除。"), "success", 3600);
           }
         } catch (error) {
-          toast(error.message, "error", 6500);
+          toast(t(error.message), "error", 6500);
         } finally {
           setConfirmDialog(null);
         }
@@ -1236,16 +1238,19 @@ export function DramaStudio({
       ))
     ));
     if (busyEpisode) {
-      toast("该短剧还有任务在排队或运行，请先等待完成或到任务日志停止后再删除。", "warning", 6500);
+      toast(t("该短剧还有任务在排队或运行，请先等待完成或到任务日志停止后再删除。"), "warning", 6500);
       return;
     }
     const names = episodes.map((item) => item.episodeLabel).join("、");
     setConfirmDialog({
-      title: "删除短剧",
-      message: `确定要删除短剧「${series.name}」吗？`,
-      detail: `会一并删除这部短剧的全部 ${episodes.length} 集（${names}），包含各集的角色、场景、分镜、续写记录及关联文件（分镜片段、成片、上传素材等），此操作不可恢复。`,
-      confirmLabel: "确认删除",
-      cancelLabel: "取消",
+      title: t("删除短剧"),
+      message: t("确定要删除短剧「{name}」吗？", { name: series.name }),
+      detail: t("会一并删除这部短剧的全部 {count} 集（{names}），包含各集的角色、场景、分镜、续写记录及关联文件（分镜片段、成片、上传素材等），此操作不可恢复。", {
+        count: episodes.length,
+        names,
+      }),
+      confirmLabel: t("确认删除"),
+      cancelLabel: t("取消"),
       tone: "danger",
       onConfirm: async () => {
         let seriesCleanupFailed = false;
@@ -1279,15 +1284,15 @@ export function DramaStudio({
           }
           if (seriesCleanupFailed) {
             toast(
-              `短剧「${series.name}」的分集已删除，但短剧分组清理失败，请刷新后重试。`,
+              t("短剧「{name}」的分集已删除，但短剧分组清理失败，请刷新后重试。", { name: series.name }),
               "warning",
               6500
             );
           } else {
-            toast(`短剧「${series.name}」已删除。`, "success", 3600);
+            toast(t("短剧「{name}」已删除。", { name: series.name }), "success", 3600);
           }
         } catch (error) {
-          toast(error.message, "error", 6500);
+          toast(t(error.message), "error", 6500);
         } finally {
           setConfirmDialog(null);
         }
@@ -1310,19 +1315,19 @@ export function DramaStudio({
         />
         <NamePromptDialog
           open={newProjectOpen}
-          title="新建短剧"
+          title={t("新建短剧")}
           eyebrow="DRAMA STUDIO"
-          label="短剧名称"
-          placeholder="例如：雨夜追凶"
-          lead="新建后会进入分集页面，并自动生成第一集，可继续添加其他分集。"
+          label={t("短剧名称")}
+          placeholder={t("例如：雨夜追凶")}
+          lead={t("新建后会进入分集页面，并自动生成第一集，可继续添加其他分集。")}
           value={newProjectName}
           onChange={setNewProjectName}
           validate={(value) => (
-            value && seriesList.some((item) => item.name === value) ? "已存在同名短剧，请换一个名称。" : ""
+            value && seriesList.some((item) => item.name === value) ? t("已存在同名短剧，请换一个名称。") : ""
           )}
           onConfirm={submitNewProject}
           onCancel={() => setNewProjectOpen(false)}
-          confirmLabel="创建短剧"
+          confirmLabel={t("创建短剧")}
           busy={newProjectBusy}
         />
         <AiDramaDraftDialog
@@ -1331,7 +1336,7 @@ export function DramaStudio({
           onGenerate={generateAiDramaDraft}
           onCreate={createAiDramaDraft}
           validateTitle={(value) => (
-            seriesList.some((item) => item.name === value) ? "已存在同名短剧，请换一个名称。" : ""
+            seriesList.some((item) => item.name === value) ? t("已存在同名短剧，请换一个名称。") : ""
           )}
         />
         <ConfirmDialog
@@ -1366,29 +1371,29 @@ export function DramaStudio({
         />
         <NamePromptDialog
           open={newProjectOpen}
-          title={`新建分集 · ${activeSeries}`}
+          title={t("新建分集 · {series}", { series: activeSeries })}
           eyebrow="EPISODES"
-          label="分集名称"
-          placeholder="例如：第二集"
-          lead="新建后会直接进入这一集的创作详情，可继续添加角色、场景与分镜。"
+          label={t("分集名称")}
+          placeholder={t("例如：第二集")}
+          lead={t("新建后会直接进入这一集的创作详情，可继续添加角色、场景与分镜。")}
           value={newProjectName}
           onChange={setNewProjectName}
           validate={(value) => {
             if (!value) return "";
             if (parseDramaTitle(`${activeSeries}·${value}`).series !== activeSeries) {
-              return "分集名称请写成「第二集」这样的格式。";
+              return t("分集名称请写成「第二集」这样的格式。");
             }
             const taken = episodes.some((item) => item.episodeLabel === value);
-            return taken ? "已存在同名分集，请换一个名称。" : "";
+            return taken ? t("已存在同名分集，请换一个名称。") : "";
           }}
           onConfirm={submitNewProject}
           onCancel={() => setNewProjectOpen(false)}
-          confirmLabel="创建分集"
+          confirmLabel={t("创建分集")}
           busy={newProjectBusy}
           inherit={inheritAssets}
           onInheritChange={setInheritAssets}
           inheritLabel={newDialogMode === "episode" && inheritSource
-            ? `将复制「${inheritSource.title}」的角色、场景、风格与模型配置，分镜从空开始。`
+            ? t("将复制「{title}」的角色、场景、风格与模型配置，分镜从空开始。", { title: inheritSource.title })
             : ""}
         />
         <ConfirmDialog
@@ -1418,7 +1423,7 @@ export function DramaStudio({
   const addShot = () => {
     const current = projectRef.current;
     if (!current || dramaStoryboardBusy(current)) {
-      toast("分镜任务正在生成，请等待当前任务结束后再添加镜头。", "warning", 4600);
+      toast(t("分镜任务正在生成，请等待当前任务结束后再添加镜头。"), "warning", 4600);
       return;
     }
     const last = current.shots[current.shots.length - 1];
@@ -1469,33 +1474,35 @@ export function DramaStudio({
         jobs={jobs}
         kinds={["image"]}
         multiple={false}
-        title={`从作品库选择${assetLibraryTarget ? assetName(assetLibraryTarget.kind) : "角色"}参考图`}
+        title={t("从作品库选择{kind}参考图", {
+          kind: assetLibraryTarget ? t(assetName(assetLibraryTarget.kind)) : t("角色"),
+        })}
         eyebrow="DRAMA ASSET LIBRARY"
-        description="选择已完成的图片作品，采用后会保存为当前角色或场景的参考图。"
-        emptyTitle="作品库里还没有可用图片"
-        emptyHint="先完成一次图片生成，再回来选择。"
-        footHint="选中的图片将用作当前参考图，不会从作品库移除。"
-        confirmLabel="用作参考图"
-        successMessage="作品图片已设置为参考图。"
+        description={t("选择已完成的图片作品，采用后会保存为当前角色或场景的参考图。")}
+        emptyTitle={t("作品库里还没有可用图片")}
+        emptyHint={t("先完成一次图片生成，再回来选择。")}
+        footHint={t("选中的图片将用作当前参考图，不会从作品库移除。")}
+        confirmLabel={t("用作参考图")}
+        successMessage={t("作品图片已设置为参考图。")}
         onClose={() => setAssetLibraryTarget(null)}
         onAdopted={adoptLibraryAsset}
       />
       <NamePromptDialog
         open={newProjectOpen}
-        title={newDialogMode === "episode" ? `新建分集 · ${activeSeries}` : "新建短剧"}
+        title={newDialogMode === "episode" ? t("新建分集 · {series}", { series: activeSeries }) : t("新建短剧")}
         eyebrow={newDialogMode === "episode" ? "EPISODES" : "DRAMA STUDIO"}
-        label={newDialogMode === "episode" ? "分集名称" : "短剧名称"}
-        placeholder={newDialogMode === "episode" ? "例如：第二集" : "例如：雨夜追凶"}
+        label={newDialogMode === "episode" ? t("分集名称") : t("短剧名称")}
+        placeholder={newDialogMode === "episode" ? t("例如：第二集") : t("例如：雨夜追凶")}
         value={newProjectName}
         onChange={setNewProjectName}
         onConfirm={submitNewProject}
         onCancel={() => setNewProjectOpen(false)}
-        confirmLabel={newDialogMode === "episode" ? "创建分集" : "创建短剧"}
+        confirmLabel={newDialogMode === "episode" ? t("创建分集") : t("创建短剧")}
         busy={newProjectBusy}
         inherit={inheritAssets}
         onInheritChange={setInheritAssets}
         inheritLabel={newDialogMode === "episode" && inheritSource
-          ? `将复制「${inheritSource.title}」的角色、场景、风格与模型配置，分镜从空开始。`
+          ? t("将复制「{title}」的角色、场景、风格与模型配置，分镜从空开始。", { title: inheritSource.title })
           : ""}
       />
       <ConfirmDialog

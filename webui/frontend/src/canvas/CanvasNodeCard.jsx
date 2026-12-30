@@ -96,7 +96,7 @@ export const CanvasNodeCard = React.memo(function CanvasNodeCard({
               aria-label={t("查看提示词")}
               onClick={(event) => { event.stopPropagation(); act().viewPrompt?.(node.id); }}
             >
-              文
+              {t("文")}
             </button>
           ) : null}
           {canUpscale ? (
@@ -228,8 +228,8 @@ export const CanvasNodeCard = React.memo(function CanvasNodeCard({
           </div>
         ) : null}
         {!running && isFailed ? (
-          <div className="canvas-node-status" data-state="error" title={node.error || t("生成失败")}>
-            <strong>{node.error || t("生成失败")}</strong>
+          <div className="canvas-node-status" data-state="error" title={t(node.error || "生成失败")}>
+            <strong>{t(node.error || "生成失败")}</strong>
             <button
               type="button"
               className="mini-button"

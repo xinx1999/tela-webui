@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
 import { basename, normalizeMegapixels, toast, uploadPreviewUrl } from "../shared/api.js";
+import { useI18n } from "../i18n/i18n.jsx";
 import { getWorkflow } from "../shared/workflows.js";
 import { readRecipes, writeRecipes } from "./RecipeManager.jsx";
 
@@ -19,14 +20,15 @@ export function useCreatorRecipes({
   setStep,
   setView,
 }) {
+  const { t } = useI18n();
   const [recipes, setRecipes] = useState(() => readRecipes());
 
   const persistRecipes = useCallback((next) => {
     setRecipes(next);
     if (!writeRecipes(next)) {
-      toast("浏览器存储不可用，配方仅保留到本次会话结束。", "warning", 5000);
+      toast(t("浏览器存储不可用，配方仅保留到本次会话结束。"), "warning", 5000);
     }
-  }, []);
+  }, [t]);
 
   const saveRecipe = useCallback((label) => {
     const flow = getWorkflow(creative.workflow || "text");
@@ -55,8 +57,8 @@ export function useCreatorRecipes({
       } : null,
     };
     persistRecipes([recipe, ...recipes].slice(0, 30));
-    toast(`已保存配方「${recipe.name}」。`, "success", 4200);
-  }, [creative, firstFrame, lastFrame, persistRecipes, recipes, refs, selectedLoras]);
+    toast(t("已保存配方「{name}」。", { name: recipe.name }), "success", 4200);
+  }, [creative, firstFrame, lastFrame, persistRecipes, recipes, refs, selectedLoras, t]);
 
   const applyRecipe = useCallback((recipe) => {
     if (!recipe?.creative) return;
@@ -96,13 +98,13 @@ export function useCreatorRecipes({
     setView("create");
     toast(
       missing
-        ? `已套用配方「${recipe.name}」，但有 ${missing} 个 LoRA 不在当前目录，已跳过。`
-        : `已套用配方「${recipe.name}」。`,
+        ? t("已套用配方「{name}」，但有 {missing} 个 LoRA 不在当前目录，已跳过。", { name: recipe.name, missing })
+        : t("已套用配方「{name}」。", { name: recipe.name }),
       missing ? "warning" : "success",
       5200
     );
     document.querySelector(".creator-panel")?.scrollTo({ top: 0, behavior: "smooth" });
-  }, [defaults, modelLoras, setCreative, setFirstFrame, setLastFrame, setLoras, setRefs, setStep, setView]);
+  }, [defaults, modelLoras, setCreative, setFirstFrame, setLastFrame, setLoras, setRefs, setStep, setView, t]);
 
   const importRecipes = useCallback((incoming) => {
     const valid = (Array.isArray(incoming) ? incoming : []).filter(
@@ -131,8 +133,8 @@ export function useCreatorRecipes({
 
   const deleteRecipe = useCallback((id) => {
     persistRecipes(recipes.filter((recipe) => recipe.id !== id));
-    toast("配方已删除。", "success", 3200);
-  }, [persistRecipes, recipes]);
+    toast(t("配方已删除。"), "success", 3200);
+  }, [persistRecipes, recipes, t]);
 
   return { recipes, saveRecipe, applyRecipe, importRecipes, deleteRecipe };
 }

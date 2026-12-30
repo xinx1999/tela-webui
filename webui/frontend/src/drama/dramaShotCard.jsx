@@ -1,6 +1,7 @@
 // Storyboard shot card
 
 import { useId, useState } from "react";
+import { useI18n } from "../i18n/i18n.jsx";
 
 import { Select } from "../ui/Select.jsx";
 
@@ -14,6 +15,7 @@ export function ShotCard({
   index, total, shot, characters, scenes, onChange, onOptimize, onMove, onDelete, onRender, onClearOutput, busy,
   selectable = false, checked = false, onToggleSelect, locked = false,
 }) {
+  const { t } = useI18n();
   const shotStatus = effectiveShotStatus(shot);
   const selectId = useId();
   const secondsId = useId();
@@ -29,7 +31,7 @@ export function ShotCard({
       const result = await onOptimize(shot.id, mode);
       setAiState({ busy: false, draft: String(result || "").trim(), error: "" });
     } catch (error) {
-      setAiState({ busy: false, draft: "", error: error?.message || "AI 优化失败" });
+      setAiState({ busy: false, draft: "", error: error?.message || t("AI 优化失败") });
     }
   };
   const selectedAssets = [
@@ -49,13 +51,13 @@ export function ShotCard({
     >
       <header className="drama-shot-head">
         {selectable ? (
-          <label className="drama-shot-select" title={`选择镜头 ${index + 1}`} htmlFor={selectId}>
+          <label className="drama-shot-select" title={t("选择镜头 {n}", { n: index + 1 })} htmlFor={selectId}>
             <input
               type="checkbox"
               checked={checked}
               disabled={locked}
               onChange={() => onToggleSelect?.()}
-              aria-label={`选择镜头 ${index + 1}`}
+              aria-label={t("选择镜头 {n}", { n: index + 1 })}
               id={selectId} />
           </label>
         ) : null}
@@ -80,25 +82,25 @@ export function ShotCard({
               <video className="drama-shot-thumb" src={shot.output_url} muted playsInline preload="metadata" />
             )
           ) : shot.keyframe_url ? (
-            <img className="drama-shot-thumb" src={shot.keyframe_url} alt="关键帧预览" />
+            <img className="drama-shot-thumb" src={shot.keyframe_url} alt={t("关键帧预览")} />
           ) : shot.keyframe_status === "generating" ? (
-            <span className="drama-shot-thumb drama-keyframe-loading">试拍中…</span>
+            <span className="drama-shot-thumb drama-keyframe-loading">{t("试拍中…")}</span>
           ) : null}
-          <strong>镜头 {index + 1}</strong>
-          <span className="drama-shot-seconds">{Number(shot.seconds || 5).toFixed(1)} 秒</span>
+          <strong>{t("镜头 {n}", { n: index + 1 })}</strong>
+          <span className="drama-shot-seconds">{t("{seconds} 秒", { seconds: Number(shot.seconds || 5).toFixed(1) })}</span>
           {shotStatus.text !== "草稿" ? (
-            <span className={`drama-status ${shotStatus.tone}`}>{shotStatus.text}</span>
+            <span className={`drama-status ${shotStatus.tone}`}>{t(shotStatus.text)}</span>
           ) : null}
           {!expanded ? (
             <span className="drama-shot-summary" title={shot.prompt || ""}>
-              {promptLine || "未填写提示词"}
+              {promptLine || t("未填写提示词")}
             </span>
           ) : null}
         </button>
         <div className="drama-shot-head-actions">
-          <button type="button" className="icon-button" disabled={locked || index === 0} onClick={() => onMove(-1)} title="上移">↑</button>
-          <button type="button" className="icon-button" disabled={locked || index === total - 1} onClick={() => onMove(1)} title="下移">↓</button>
-          <button type="button" className="icon-button danger-text" onClick={onDelete} disabled={locked} title="删除镜头">✕</button>
+          <button type="button" className="icon-button" disabled={locked || index === 0} onClick={() => onMove(-1)} title={t("上移")}>↑</button>
+          <button type="button" className="icon-button" disabled={locked || index === total - 1} onClick={() => onMove(1)} title={t("下移")}>↓</button>
+          <button type="button" className="icon-button danger-text" onClick={onDelete} disabled={locked} title={t("删除镜头")}>✕</button>
         </div>
       </header>
 
@@ -119,7 +121,7 @@ export function ShotCard({
         rows="4"
         value={shot.prompt || ""}
         disabled={locked}
-        placeholder={`镜头 ${index + 1}：主体动作、景别、机位、光线、环境与同步声音…`}
+        placeholder={t("镜头 {n}：主体动作、景别、机位、光线、环境与同步声音…", { n: index + 1 })}
         onChange={(event) => onChange({ prompt: event.target.value })}
       />
 
@@ -130,18 +132,18 @@ export function ShotCard({
             className="mini-button"
             disabled={locked || aiState.busy || !String(shot.prompt || "").trim()}
             onClick={() => runAi("optimize")}
-            title="结合角色、场景与前后镜优化本镜手写描述"
+            title={t("结合角色、场景与前后镜优化本镜手写描述")}
           >
-            {aiState.busy ? "AI 处理中…" : "AI 优化本镜"}
+            {aiState.busy ? t("AI 处理中…") : t("AI 优化本镜")}
           </button>
           <button
             type="button"
             className="mini-button"
             disabled={locked || aiState.busy || !String(shot.prompt || "").trim()}
             onClick={() => runAi("generate")}
-            title="把本镜的一句话扩写成标准单镜描述"
+            title={t("把本镜的一句话扩写成标准单镜描述")}
           >
-            AI 一句话生成
+            {t("AI 一句话生成")}
           </button>
           {aiState.error ? <span className="drama-shot-ai-error">{aiState.error}</span> : null}
         </div>
@@ -149,7 +151,7 @@ export function ShotCard({
 
       {aiState.draft ? (
         <div className="drama-shot-ai-preview">
-          <div className="drama-shot-ai-head">AI 建议（仅替换本镜描述，角色/场景/风格仍自动拼装）</div>
+          <div className="drama-shot-ai-head">{t("AI 建议（仅替换本镜描述，角色/场景/风格仍自动拼装）")}</div>
           <pre>{aiState.draft}</pre>
           <div className="drama-shot-ai-actions">
             <button
@@ -161,21 +163,21 @@ export function ShotCard({
                 setAiState({ busy: false, draft: "", error: "" });
               }}
             >
-              应用建议
+              {t("应用建议")}
             </button>
             <button
               type="button"
               className="mini-button"
               onClick={() => setAiState({ busy: false, draft: "", error: "" })}
             >
-              放弃
+              {t("放弃")}
             </button>
           </div>
         </div>
       ) : null}
 
       <details className="drama-shot-advanced">
-        <summary>本镜提示词预览</summary>
+        <summary>{t("本镜提示词预览")}</summary>
         <pre className="drama-shot-prompt-preview">{preview}</pre>
       </details>
 
@@ -186,21 +188,21 @@ export function ShotCard({
           disabled={locked || busy || !shot.prompt}
           onClick={onRender}
         >
-          {busy ? "试拍中…" : "试拍本镜"}
+          {busy ? t("试拍中…") : t("试拍本镜")}
         </button>
         {shot.output_url ? (
           <>
             <a className="mini-button" href={shot.output_url} download target="_blank" rel="noreferrer">
-              下载本镜
+              {t("下载本镜")}
             </a>
             <button
               type="button"
               className="mini-button danger-text"
               disabled={locked || busy}
               onClick={onClearOutput}
-              title="只清除本镜在项目里的成片引用（磁盘文件保留），下次生成短剧成片会重新生成这一镜"
+              title={t("只清除本镜在项目里的成片引用（磁盘文件保留），下次生成短剧成片会重新生成这一镜")}
             >
-              移除本镜成片
+              {t("移除本镜成片")}
             </button>
           </>
         ) : null}
@@ -209,7 +211,7 @@ export function ShotCard({
           className="mini-button drama-shot-collapse"
           onClick={() => setExpanded(false)}
         >
-          收起本镜 ▴
+          {t("收起本镜 ▴")}
         </button>
       </div>
 
@@ -224,7 +226,7 @@ export function ShotCard({
               disabled={locked}
               onClick={() => onChange({ review: shot.review === "approved" ? "" : "approved" })}
             >
-              通过
+              {t("通过")}
             </button>
             <button
               type="button"
@@ -232,7 +234,7 @@ export function ShotCard({
               disabled={locked}
               onClick={() => onChange({ review: shot.review === "needs_fix" ? "" : "needs_fix" })}
             >
-              需修改
+              {t("需修改")}
             </button>
           </div>
         </div>
@@ -240,7 +242,7 @@ export function ShotCard({
 
       <div className="drama-shot-meta">
         <label htmlFor={secondsId}>
-          <span>时长</span>
+          <span>{t("时长")}</span>
           <input
             type="number"
             min="0.2"
@@ -254,7 +256,7 @@ export function ShotCard({
               if (Number(shot.seconds) !== seconds) onChange({ seconds });
             }}
             id={secondsId} />
-          <em>秒</em>
+          <em>{t("秒")}</em>
         </label>
         <label className="drama-check" htmlFor={chainId}>
           <input
@@ -263,7 +265,7 @@ export function ShotCard({
             disabled={locked || index === 0}
             onChange={(event) => onChange({ chain: event.target.checked })}
             id={chainId} />
-          <span>{index === 0 ? "首镜独立起拍" : "承接上一镜尾帧"}</span>
+          <span>{index === 0 ? t("首镜独立起拍") : t("承接上一镜尾帧")}</span>
         </label>
         {shot.keyframe_url ? (
           <label className="drama-check" htmlFor={keyframeFirstId}>
@@ -273,14 +275,14 @@ export function ShotCard({
               disabled={locked}
               onChange={(event) => onChange({ keyframe_first: event.target.checked })}
               id={keyframeFirstId} />
-            <span>用本镜关键帧作首帧</span>
+            <span>{t("用本镜关键帧作首帧")}</span>
           </label>
         ) : null}
       </div>
 
       <div className="drama-shot-casting">
         <div>
-          <span className="drama-mini-label">出场角色</span>
+          <span className="drama-mini-label">{t("出场角色")}</span>
           <div className="drama-chip-grid">
             {characters.length ? characters.map((character) => {
               const checked = (shot.character_ids || []).includes(character.id);
@@ -303,13 +305,13 @@ export function ShotCard({
                   {character.name}
                 </label>
               );
-            }) : <small>先到「角色」页添加角色。</small>}
+            }) : <small>{t("先到「角色」页添加角色。")}</small>}
           </div>
         </div>
         <label>
-          <span className="drama-mini-label">所在场景</span>
+          <span className="drama-mini-label">{t("所在场景")}</span>
           <Select size="sm" value={shot.scene_id || ""} disabled={locked} onChange={(event) => onChange({ scene_id: event.target.value })}>
-            <option value="">不指定场景</option>
+            <option value="">{t("不指定场景")}</option>
             {scenes.map((scene) => <option key={scene.id} value={scene.id}>{scene.name}</option>)}
           </Select>
         </label>
@@ -327,7 +329,7 @@ export function ShotCard({
       ) : null}
 
       <details className="drama-shot-advanced">
-        <summary>本镜高级设置</summary>
+        <summary>{t("本镜高级设置")}</summary>
         <div>
           <input
             type="number"
@@ -360,10 +362,10 @@ export function ShotCard({
           rows="2"
           value={shot.negative_prompt || ""}
           disabled={locked}
-          placeholder="本镜负向提示词（可选）"
+          placeholder={t("本镜负向提示词（可选）")}
           onChange={(event) => onChange({ negative_prompt: event.target.value })}
         />
-        <small title={preview}>提交时会自动拼接统一风格、角色外观与场景设定。</small>
+        <small title={preview}>{t("提交时会自动拼接统一风格、角色外观与场景设定。")}</small>
       </details>
       </div>
       ) : null}

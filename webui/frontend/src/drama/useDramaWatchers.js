@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, postJson, toast } from "../shared/api.js";
+import { useI18n } from "../i18n/i18n.jsx";
 import { jobStore } from "../shared/jobStore.js";
 import { saveSnapshotWithMerge } from "../shared/optimisticSave.js";
 import { patchDramaProjectForJob, planDramaRender } from "./dramaHelpers.js";
@@ -29,6 +30,7 @@ export function useDramaWatchers({
   continueQueueRef,
   syncSeriesFromProject,
 }) {
+  const { t } = useI18n();
   const [watchers, setWatchers] = useState([]);
   const [assetProgress, setAssetProgress] = useState({});
   const watchersRef = useRef([]);
@@ -105,7 +107,7 @@ export function useDramaWatchers({
       savedProjectSnapshotsRef?.current?.set(saved.id, saved);
       if (saveResult.conflicts.length) {
         toast(
-          `任务结果写回时发现项目也在其他窗口被修改，已合并 ${saveResult.conflicts.length} 处冲突。`,
+          t("任务结果写回时发现项目也在其他窗口被修改，已合并 {n} 处冲突。", { n: saveResult.conflicts.length }),
           "warning",
           7600,
         );
@@ -152,11 +154,13 @@ export function useDramaWatchers({
           ? projectRef.current?.shots.findIndex((item) => item.id === watch.targetId) + 1
           : 0;
         const label = watch.type === "asset"
-          ? `${assetName(watch.assetKind)}参考图已生成。`
-          : watch.type === "keyframe" ? `镜头 ${projectRef.current?.shots.findIndex((item) => item.id === watch.targetId) + 1} 关键帧已生成。`
-          : watch.type === "extension" ? "续写片段已完成。"
-          : watch.type === "shot" ? `镜头 ${shotIndex} 试拍片段已完成。`
-          : "短剧成片已生成。";
+          ? t("{kind}参考图已生成。", { kind: t(assetName(watch.assetKind)) })
+          : watch.type === "keyframe" ? t("镜头 {n} 关键帧已生成。", {
+            n: projectRef.current?.shots.findIndex((item) => item.id === watch.targetId) + 1,
+          })
+          : watch.type === "extension" ? t("续写片段已完成。")
+          : watch.type === "shot" ? t("镜头 {n} 试拍片段已完成。", { n: shotIndex })
+          : t("短剧成片已生成。");
         toast(label, "success", 5200);
       } else {
         const stage2Failed = job.status === "failed"
@@ -164,12 +168,17 @@ export function useDramaWatchers({
           && job.stage2_retry_available;
         if (stage2Failed) {
           toast(
-            `第二阶段超分失败，第一阶段成片已保留；可在任务日志里点「只重跑阶段 2」。${job.error ? `（${job.error}）` : ""}`,
+            t("第二阶段超分失败，第一阶段成片已保留；可在任务日志里点「只重跑阶段 2」。{error}", {
+              error: job.error ? t("（{error}）", { error: job.error }) : "",
+            }),
             "error",
             9000
           );
         } else {
-          toast(`短剧任务${statusText(job.status)}：${job.error || job.id}`, "error", 7000);
+          toast(t("短剧任务{status}：{detail}", {
+            status: t(statusText(job.status)),
+            detail: job.error || job.id,
+          }), "error", 7000);
         }
       }
       if (advance || auditionReady) {
@@ -232,7 +241,7 @@ export function useDramaWatchers({
         }
       }
       setWatchers((previous) => previous.filter((item) => item.key !== watch.key));
-      toast(error.message, "error", 6500);
+      toast(t(error.message), "error", 6500);
     } finally {
       handlingRef.current.delete(watch.key);
     }
@@ -246,6 +255,7 @@ export function useDramaWatchers({
     setProject,
     setProjects,
     syncSeriesFromProject,
+    t,
   ]);
 
   const jobById = useMemo(() => {
@@ -281,7 +291,7 @@ export function useDramaWatchers({
                 id: watch.jobId,
                 status: "interrupted",
                 progress: 0,
-                error: "生成任务记录已不存在，请重新生成或从作品库选择图片。",
+                error: t("生成任务记录已不存在，请重新生成或从作品库选择图片。"),
               };
             }
           }
@@ -329,7 +339,7 @@ export function useDramaWatchers({
       stopped = true;
       unsubscribeProgress();
     };
-  }, [jobById, watchers.length, finishWatcher]);
+  }, [jobById, watchers.length, finishWatcher, t]);
 
   useEffect(() => {
     const finishedKeys = Object.entries(assetProgress)

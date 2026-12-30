@@ -1,5 +1,6 @@
 import { useCallback, useEffect } from "react";
 import { api, basename, postJson, toast } from "../shared/api.js";
+import { useI18n } from "../i18n/i18n.jsx";
 import { saveSnapshotWithMerge } from "../shared/optimisticSave.js";
 import {
   buildExtensionPayload,
@@ -46,6 +47,7 @@ export function useDramaPersistence({
   dirtyRef,
   savedProjectSnapshotsRef,
 }) {
+  const { t } = useI18n();
   const syncSeriesFromProject = useCallback(async (saved, { quiet = true } = {}) => {
     if (!saved?.series_id) {
       seriesSyncErrorRef.current = "";
@@ -77,7 +79,7 @@ export function useDramaPersistence({
       const updatedSeries = seriesResult.saved;
       if (seriesResult.conflicts.length) {
         toast(
-          `系列资产也已被其他窗口修改，已合并 ${seriesResult.conflicts.length} 处同字段冲突。`,
+          t("系列资产也已被其他窗口修改，已合并 {n} 处同字段冲突。", { n: seriesResult.conflicts.length }),
           "warning",
           7200,
         );
@@ -92,20 +94,20 @@ export function useDramaPersistence({
       return updatedSeries;
     } catch (error) {
       // 本集已落盘，但系列级资产没更新；必须告诉用户，否则其他分集看起来“改了没生效”。
-      const message = error?.message || "未知错误";
+      const message = error?.message || t("未知错误");
       seriesSyncErrorRef.current = message;
       setSeriesSyncError(message);
       if (!quiet || lastSeriesSyncAlertRef.current !== message) {
         lastSeriesSyncAlertRef.current = message;
         toast(
-          `本集已保存，但系列资产同步失败：${message}。其他分集暂时看不到本次修改，请再次保存重试。`,
+          t("本集已保存，但系列资产同步失败：{message}。其他分集暂时看不到本次修改，请再次保存重试。", { message }),
           "error",
           8000
         );
       }
       return null;
     }
-  }, [lastSeriesSyncAlertRef, seriesLibraryRef, seriesSyncErrorRef, setSeriesLibrary, setSeriesSyncError]);
+  }, [lastSeriesSyncAlertRef, seriesLibraryRef, seriesSyncErrorRef, setSeriesLibrary, setSeriesSyncError, t]);
 
   useEffect(() => {
     dirtyRef.current = dirty;
@@ -213,7 +215,7 @@ export function useDramaPersistence({
       savedProjectSnapshotsRef.current.set(saved.id, saved);
       if (projectResult.conflicts.length) {
         toast(
-          `检测到另一窗口也修改了这个项目，已合并 ${projectResult.conflicts.length} 处同字段冲突并保存当前修改。`,
+          t("检测到另一窗口也修改了这个项目，已合并 {n} 处同字段冲突并保存当前修改。", { n: projectResult.conflicts.length }),
           "warning",
           7600,
         );
@@ -248,32 +250,32 @@ export function useDramaPersistence({
       checkProjectRef.current?.(saved);
       return saved;
     } catch (error) {
-      setSaveError(error?.message || "保存失败，请重试。");
-      if (!quiet) toast(error.message, "error", 6500);
+      setSaveError(error?.message || t("保存失败，请重试。"));
+      if (!quiet) toast(t(error.message), "error", 6500);
       throw error;
     } finally {
       saveCountRef.current = Math.max(0, saveCountRef.current - 1);
       if (saveCountRef.current === 0) setSaving(false);
     }
-  }, [checkProjectRef, lastAutosaveAlertRef, projectRef, revisionRef, saveCountRef, savedProjectSnapshotsRef, seriesLibraryRef, seriesSyncErrorRef, setDirty, setProject, setProjects, setSaveError, setSaving, syncSeriesFromProject]);
+  }, [checkProjectRef, lastAutosaveAlertRef, projectRef, revisionRef, saveCountRef, savedProjectSnapshotsRef, seriesLibraryRef, seriesSyncErrorRef, setDirty, setProject, setProjects, setSaveError, setSaving, syncSeriesFromProject, t]);
 
   useEffect(() => {
     if (!dirty || !project) return undefined;
     const timer = window.setTimeout(() => {
       persistNow(projectRef.current, { quiet: true }).catch((error) => {
-        const message = error?.message || "未知错误";
+        const message = error?.message || t("未知错误");
         // 相同错误连续出现时只提示一次，避免持续故障下每 900ms 刷屏；chip 失败态始终可见。
         if (lastAutosaveAlertRef.current === message) return;
         lastAutosaveAlertRef.current = message;
         toast(
-          `自动保存失败，修改尚未落盘：${message}。请点击「保存」重试，勿直接关闭页面。`,
+          t("自动保存失败，修改尚未落盘：{message}。请点击「保存」重试，勿直接关闭页面。", { message }),
           "error",
           8000
         );
       });
     }, 900);
     return () => window.clearTimeout(timer);
-  }, [dirty, lastAutosaveAlertRef, persistNow, project, projectRef]);
+  }, [dirty, lastAutosaveAlertRef, persistNow, project, projectRef, t]);
 
   const loadProjects = useCallback(async () => {
     setLoading(true);
@@ -290,11 +292,11 @@ export function useDramaPersistence({
       for (const item of items) savedProjectSnapshotsRef.current.set(item.id, item);
       setProjects(items);
     } catch (error) {
-      toast(error.message, "error", 6500);
+      toast(t(error.message), "error", 6500);
     } finally {
       setLoading(false);
     }
-  }, [savedProjectSnapshotsRef, seriesLibraryRef, setLoading, setProjects, setSeriesLibrary]);
+  }, [savedProjectSnapshotsRef, seriesLibraryRef, setLoading, setProjects, setSeriesLibrary, t]);
 
   // 每次进入短剧页重新拉项目与系列数据；作品库任务由 SSE jobs 直接提供。
   useEffect(() => {
@@ -317,7 +319,7 @@ export function useDramaPersistence({
       if (Array.isArray(snapshot.shots) && snapshot.shots.length) {
         if (snapshot.shots.length <= 12) {
           for (const shot of snapshot.shots) {
-            const name = shot.title || shot.name || `分镜 ${shot.number || snapshot.shots.indexOf(shot) + 1}`;
+            const name = shot.title || shot.name || t("分镜 {n}", { n: shot.number || snapshot.shots.indexOf(shot) + 1 });
             try {
               checks.push({ label: name, payload: buildSingleShotPayload(snapshot, shot) });
             } catch (error) {
@@ -327,7 +329,7 @@ export function useDramaPersistence({
         }
       }
       for (const extension of snapshot.extensions || []) {
-        const name = extension.title || extension.name || "视频续写";
+        const name = extension.title || extension.name || t("视频续写");
         try {
           checks.push({ label: name, payload: buildExtensionPayload(snapshot, extension) });
         } catch (error) {
@@ -355,7 +357,7 @@ export function useDramaPersistence({
           const key = `${item.label}:${item.error}`;
           if (!seen.has(key)) {
             seen.add(key);
-            issues.push({ label: item.label, severity: "warning", message: `提交前检查失败：${item.error}` });
+            issues.push({ label: item.label, severity: "warning", message: t("提交前检查失败：{error}", { error: item.error }) });
           }
           continue;
         }
@@ -377,7 +379,7 @@ export function useDramaPersistence({
       setRenderCheck({ loading: false, issues: [] });
       return null;
     }
-  }, [projectRef, setPreflight, setRenderCheck]);
+  }, [projectRef, setPreflight, setRenderCheck, t]);
 
   // 完整检查（含渲染 payload 预检）：手动"重新检查"和切换项目时用。
   const runPreflight = useCallback(

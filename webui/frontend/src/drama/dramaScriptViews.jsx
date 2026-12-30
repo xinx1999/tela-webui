@@ -55,14 +55,18 @@ export function ScriptPanel({
           />
           {edited ? (
             <div className="drama-ai-shot-diff">
-              <span className="drama-ai-shot-diff-label">已修改</span>
-              {promptEdited ? <p title={originalPrompt}>原始提示：{originalPrompt.length > 90 ? `${originalPrompt.slice(0, 90)}…` : originalPrompt}</p> : null}
-              {secondsEdited ? <p>原始时长：{dramaShotSeconds(original).toFixed(1)} 秒</p> : null}
+              <span className="drama-ai-shot-diff-label">{t("已修改")}</span>
+              {promptEdited ? (
+                <p title={originalPrompt}>
+                  {t("原始提示：{text}", { text: originalPrompt.length > 90 ? `${originalPrompt.slice(0, 90)}…` : originalPrompt })}
+                </p>
+              ) : null}
+              {secondsEdited ? <p>{t("原始时长：{seconds} 秒", { seconds: dramaShotSeconds(original).toFixed(1) })}</p> : null}
             </div>
           ) : null}
           <div className="drama-ai-shot-meta">
             <label className="drama-ai-shot-seconds">
-              <span>时长</span>
+              <span>{t("时长")}</span>
               <input
                 type="number"
                 min="0.5"
@@ -71,7 +75,7 @@ export function ScriptPanel({
                 value={Number(dramaShotSeconds(shot)) || 0}
                 onChange={(event) => onUpdateAiPreviewShot?.(mode, index, { seconds: Number(event.target.value) || 0 })}
               />
-              <span>秒</span>
+              <span>{t("秒")}</span>
             </label>
             {(shot.character_ids || []).map((characterId) => (
               characterNames.get(characterId) ? (
@@ -89,15 +93,15 @@ export function ScriptPanel({
       <header className="drama-section-head">
         <div>
           <span className="eyebrow">SCRIPT</span>
-          <h2>剧本</h2>
-          <p>粘贴完整剧本，或用分隔符（空行加 --- / ===）划分场次，一键拆成分镜；也可手动维护分镜台。</p>
+          <h2>{t("剧本")}</h2>
+          <p>{t("粘贴完整剧本，或用分隔符（空行加 --- / ===）划分场次，一键拆成分镜；也可手动维护分镜台。")}</p>
         </div>
         <div className="drama-section-actions">
           <label
             className={`drama-split-count${locked ? " is-disabled" : ""}`}
             htmlFor={splitCountId}
           >
-            <span className="drama-split-count-label">镜头数</span>
+            <span className="drama-split-count-label">{t("镜头数")}</span>
             <input
               type="number"
               min="1"
@@ -108,19 +112,19 @@ export function ScriptPanel({
               disabled={locked}
               onChange={(event) => onChangeSplitCount(Number(event.target.value) || 1)}
               id={splitCountId} />
-            <span className="drama-split-count-unit" aria-hidden="true">镜</span>
+            <span className="drama-split-count-unit" aria-hidden="true">{t("镜")}</span>
           </label>
           <button type="button" className="mini-button accent-outline" onClick={onSplit} disabled={locked || !script.trim()}>
-            拆分为分镜
+            {t("拆分为分镜")}
           </button>
           <button
             type="button"
             className="mini-button accent-outline"
             onClick={onAiSplit}
             disabled={locked || !script.trim() || aiSplitting}
-            title="调用已配置的 AI 模型，按角色和场景智能拆解为结构化分镜"
+            title={t("调用已配置的 AI 模型，按角色和场景智能拆解为结构化分镜")}
           >
-            {aiSplitting ? "AI 拆解中…" : "AI 智能拆解"}
+            {aiSplitting ? t("AI 拆解中…") : t("AI 智能拆解")}
           </button>
           <button
             type="button"
@@ -129,23 +133,23 @@ export function ScriptPanel({
             disabled={locked || !canExpandEpisode || aiEpisodeExpanding}
             title={
               canExpandEpisode
-                ? "根据系列规划、上一集钩子和剧情状态，先生成本集剧本与分镜预览"
-                : "当前短剧没有可用的分集规划，请先使用 AI 帮我起稿"
+                ? t("根据系列规划、上一集钩子和剧情状态，先生成本集剧本与分镜预览")
+                : t("当前短剧没有可用的分集规划，请先使用 AI 帮我起稿")
             }
           >
-            {aiEpisodeExpanding ? "AI 扩写中…" : "AI 扩写本集"}
+            {aiEpisodeExpanding ? t("AI 扩写中…") : t("AI 扩写本集")}
           </button>
           <button
             type="button"
             className="mini-button"
             onClick={onPreviewKeyframes}
             disabled={locked || busy || keyframing || !script.trim()}
-            title="先为每个分镜出一张静帧，确认角色与风格一致后再渲染视频"
+            title={t("先为每个分镜出一张静帧，确认角色与风格一致后再渲染视频")}
           >
-            {keyframing ? "试拍中…" : "批量试拍关键帧"}
+            {keyframing ? t("试拍中…") : t("批量试拍关键帧")}
           </button>
           <button type="button" className="button model-path-button" onClick={onRenderAll} disabled={locked || busy || !canRender}>
-            {busy ? "提交中…" : "生成短剧成片"}
+            {busy ? t("提交中…") : t("生成短剧成片")}
           </button>
         </div>
       </header>
@@ -155,22 +159,22 @@ export function ScriptPanel({
           rows="16"
           value={script}
           disabled={locked}
-          placeholder={"例如：\n场景一 · 雨夜街道\n林默撑伞走来，镜头从背后跟入，街灯在湿地面上拉出长影……\n\n---\n\n场景二 · 屋内\n林默放下伞，抬头，暖光从窗侧打在脸上。"}
+          placeholder={t("例如：\n场景一 · 雨夜街道\n林默撑伞走来，镜头从背后跟入，街灯在湿地面上拉出长影……\n\n---\n\n场景二 · 屋内\n林默放下伞，抬头，暖光从窗侧打在脸上。")}
           onChange={(event) => onChangeScript(event.target.value)}
         />
       </div>
       <p className="drama-script-hint">
-        已写入 {script.length} 字。手动拆分和确认后的 AI 拆解都会追加到分镜台末尾；AI 结果会先展示预览，不会直接改动现有镜头。
+        {t("已写入 {n} 字。手动拆分和确认后的 AI 拆解都会追加到分镜台末尾；AI 结果会先展示预览，不会直接改动现有镜头。", { n: script.length })}
       </p>
       {previewShots.length ? (
-        <section className="drama-ai-split-preview" aria-label="AI 分镜拆解预览">
+        <section className="drama-ai-split-preview" aria-label={t("AI 分镜拆解预览")}>
           <header>
             <div>
               <span className="eyebrow">AI STORYBOARD PREVIEW</span>
-              <strong>AI 拆解预览 · {previewShots.length} 镜</strong>
+              <strong>{t("AI 拆解预览 · {n} 镜", { n: previewShots.length })}</strong>
               <p>
-                约 {previewSeconds.toFixed(1)} 秒，确认前不会修改现有分镜。
-                {aiPreview?.model ? ` 模型：${aiPreview.model}` : ""}
+                {t("约 {seconds} 秒，确认前不会修改现有分镜。", { seconds: previewSeconds.toFixed(1) })}
+                {aiPreview?.model ? t(" 模型：{model}", { model: aiPreview.model }) : ""}
               </p>
             </div>
             <button
@@ -178,17 +182,17 @@ export function ScriptPanel({
               className="icon-button"
               onClick={() => onCancelAiSplit?.()}
               disabled={locked || busy}
-              aria-label="放弃 AI 拆解预览"
+              aria-label={t("放弃 AI 拆解预览")}
             >
               ×
             </button>
           </header>
           {splitMissingCount ? (
             <div className="drama-ai-missing-assets">
-              <strong>待创建资产</strong>
+              <strong>{t("待创建资产")}</strong>
               <div>
-                {splitMissingAssets.characters.map((name) => <span key={name}>角色 · {name}</span>)}
-                {splitMissingAssets.scenes.map((name) => <span key={name}>场景 · {name}</span>)}
+                {splitMissingAssets.characters.map((name) => <span key={name}>{t("角色 · {name}", { name })}</span>)}
+                {splitMissingAssets.scenes.map((name) => <span key={name}>{t("场景 · {name}", { name })}</span>)}
               </div>
               <button
                 type="button"
@@ -196,7 +200,7 @@ export function ScriptPanel({
                 onClick={() => onCreateMissingAssets?.("split")}
                 disabled={locked || busy}
               >
-                创建并绑定缺失资产
+                {t("创建并绑定缺失资产")}
               </button>
             </div>
           ) : null}
@@ -210,7 +214,7 @@ export function ScriptPanel({
               onClick={() => onCancelAiSplit?.()}
               disabled={locked || busy}
             >
-              放弃预览
+              {t("放弃预览")}
             </button>
             {onReplaceAiSplit ? (
               <button
@@ -219,7 +223,7 @@ export function ScriptPanel({
                 onClick={() => onReplaceAiSplit?.()}
                 disabled={locked || busy}
               >
-                替换现有分镜
+                {t("替换现有分镜")}
               </button>
             ) : null}
             <button
@@ -228,7 +232,7 @@ export function ScriptPanel({
               onClick={() => onApplyAiSplit?.()}
               disabled={locked || busy}
             >
-              确认追加到分镜
+              {t("确认追加到分镜")}
             </button>
           </footer>
         </section>
@@ -239,13 +243,16 @@ export function ScriptPanel({
             <div>
               <span className="eyebrow">AI EPISODE PREVIEW</span>
               <strong>
-                第 {aiEpisodePreview.episodeNumber || 1} 集扩写预览
+                {t("第 {n} 集扩写预览", { n: aiEpisodePreview.episodeNumber || 1 })}
                 {aiEpisodePreview.title ? ` · ${aiEpisodePreview.title}` : ""}
               </strong>
               <p>
-                {String(aiEpisodePreview.script || "").length} 字剧本，{episodePreviewShots.length} 个分镜，
-                约 {episodePreviewSeconds.toFixed(1)} 秒；确认前不会修改本集。
-                {aiEpisodePreview.model ? ` 模型：${aiEpisodePreview.model}` : ""}
+                {t("{chars} 字剧本，{shots} 个分镜，约 {seconds} 秒；确认前不会修改本集。", {
+                  chars: String(aiEpisodePreview.script || "").length,
+                  shots: episodePreviewShots.length,
+                  seconds: episodePreviewSeconds.toFixed(1),
+                })}
+                {aiEpisodePreview.model ? t(" 模型：{model}", { model: aiEpisodePreview.model }) : ""}
               </p>
             </div>
             <button
@@ -261,10 +268,10 @@ export function ScriptPanel({
           {(aiEpisodePreview?.missingAssets?.characters.length
             + aiEpisodePreview?.missingAssets?.scenes.length) ? (
             <div className="drama-ai-missing-assets">
-              <strong>待创建资产</strong>
+              <strong>{t("待创建资产")}</strong>
               <div>
-                {(aiEpisodePreview?.missingAssets?.characters || []).map((name) => <span key={name}>角色 · {name}</span>)}
-                {(aiEpisodePreview?.missingAssets?.scenes || []).map((name) => <span key={name}>场景 · {name}</span>)}
+                {(aiEpisodePreview?.missingAssets?.characters || []).map((name) => <span key={name}>{t("角色 · {name}", { name })}</span>)}
+                {(aiEpisodePreview?.missingAssets?.scenes || []).map((name) => <span key={name}>{t("场景 · {name}", { name })}</span>)}
               </div>
               <button
                 type="button"
@@ -272,12 +279,12 @@ export function ScriptPanel({
                 onClick={() => onCreateMissingAssets?.("episode")}
                 disabled={locked || busy}
               >
-                创建并绑定缺失资产
+                {t("创建并绑定缺失资产")}
               </button>
             </div>
           ) : null}
           <div className="drama-ai-episode-script">
-            <span>剧本预览</span>
+            <span>{t("剧本预览")}</span>
             <pre>{aiEpisodePreview.script}</pre>
           </div>
           <ol className="drama-ai-split-list">
@@ -290,7 +297,7 @@ export function ScriptPanel({
               onClick={() => onCancelAiEpisode?.()}
               disabled={locked || busy}
             >
-              放弃预览
+              {t("放弃预览")}
             </button>
             <button
               type="button"
@@ -298,25 +305,25 @@ export function ScriptPanel({
               onClick={() => onApplyAiEpisode?.()}
               disabled={locked || busy}
             >
-              确认应用到本集
+              {t("确认应用到本集")}
             </button>
           </footer>
         </section>
       ) : null}
       <div className="drama-state-carry">
         <label className="drama-wide-field" htmlFor="drama-state-carry-input">
-          <span>剧情状态承接（全剧共享，自动注入每集每镜）</span>
+          <span>{t("剧情状态承接（全剧共享，自动注入每集每镜）")}</span>
           <textarea
             id="drama-state-carry-input"
             className="drama-state-carry-input"
             rows="3"
             value={stateCarry || ""}
             disabled={locked}
-            placeholder={"例如：从第三集起凌霜左肩受伤、改穿黑色风衣；时间是深夜；苏屿已知道她的真实身份。"}
+            placeholder={t("例如：从第三集起凌霜左肩受伤、改穿黑色风衣；时间是深夜；苏屿已知道她的真实身份。")}
             onChange={(event) => onChangeStateCarry?.(event.target.value)}
           />
         </label>
-        <p className="drama-script-hint">填写跨集要延续的状态（伤势、服装、时间、关系进展），所有分镜和续写会自动带上，避免剧情凭空跳跃。</p>
+        <p className="drama-script-hint">{t("填写跨集要延续的状态（伤势、服装、时间、关系进展），所有分镜和续写会自动带上，避免剧情凭空跳跃。")}</p>
       </div>
     </section>
   );
@@ -394,15 +401,15 @@ export function AiDramaDraftDialog({
     ? String(customStyle || "").trim()
     : stylePreset;
   const titleError = !cleanTitle
-    ? "请输入短剧名称。"
+    ? t("请输入短剧名称。")
     : (cleanTitle.length > 60
-      ? "名称请控制在 60 字以内。"
+      ? t("名称请控制在 60 字以内。")
       : String(typeof validateTitle === "function" ? validateTitle(cleanTitle) || "" : ""));
 
   const generateDraft = async () => {
     const cleanIdea = String(idea || "").trim();
     if (!cleanIdea || working) {
-      if (!cleanIdea) setError("请先写一句故事创意。");
+      if (!cleanIdea) setError(t("请先写一句故事创意。"));
       return;
     }
     setBusy(true);
@@ -420,13 +427,13 @@ export function AiDramaDraftDialog({
       });
       const nextDraft = result?.draft;
       if (!nextDraft || !Array.isArray(nextDraft.shots) || !nextDraft.shots.length) {
-        throw new Error("AI 没有返回可用的短剧草稿，请重试。");
+        throw new Error(t("AI 没有返回可用的短剧草稿，请重试。"));
       }
       setDraft(nextDraft);
       setTitle(String(nextDraft.title || "").slice(0, 60));
       setModel(String(result.model || ""));
     } catch (generateError) {
-      setError(generateError?.message || "AI 起稿失败，请重试。");
+      setError(generateError?.message || t("AI 起稿失败，请重试。"));
     } finally {
       setBusy(false);
     }
@@ -439,7 +446,7 @@ export function AiDramaDraftDialog({
     try {
       await onCreate({ title: cleanTitle, draft });
     } catch (createError) {
-      setError(createError?.message || "创建短剧失败，请重试。");
+      setError(createError?.message || t("创建短剧失败，请重试。"));
     } finally {
       setCreating(false);
     }
@@ -478,8 +485,8 @@ export function AiDramaDraftDialog({
         <header className="modal-header">
           <div>
             <span className="eyebrow">DRAMA STUDIO · AI DRAFT</span>
-            <h2>AI 帮我起稿</h2>
-            <p>先规划整部短剧和第一集详细分镜；确认后才会创建系列与分集项目。</p>
+            <h2>{t("AI 帮我起稿")}</h2>
+            <p>{t("先规划整部短剧和第一集详细分镜；确认后才会创建系列与分集项目。")}</p>
           </div>
           <button type="button" className="icon-button" onClick={() => onClose?.()} disabled={working} aria-label={t("关闭")}>
             ×
@@ -496,10 +503,10 @@ export function AiDramaDraftDialog({
           >
             <div className="drama-prompt-lead">
               <span className="drama-prompt-mark" aria-hidden="true">✦</span>
-              <span>只需写故事想法，不需要写模型提示词。角色名和场景会由 AI 统一整理。</span>
+              <span>{t("只需写故事想法，不需要写模型提示词。角色名和场景会由 AI 统一整理。")}</span>
             </div>
             <label className="form-field drama-ai-text-field" htmlFor={ideaId}>
-              <span>故事创意</span>
+              <span>{t("故事创意")}</span>
               <textarea
                 id={ideaId}
                 ref={ideaRef}
@@ -514,7 +521,7 @@ export function AiDramaDraftDialog({
             </label>
             <div className="drama-ai-draft-options drama-ai-draft-options-plan">
               <label htmlFor={episodeCountId}>
-                <span>集数</span>
+                <span>{t("集数")}</span>
                 <input
                   id={episodeCountId}
                   type="number"
@@ -529,7 +536,7 @@ export function AiDramaDraftDialog({
                 />
               </label>
               <label htmlFor={durationId}>
-                <span>每集时长</span>
+                <span>{t("每集时长")}</span>
                 <Select
                   id={durationId}
                   size="sm"
@@ -538,12 +545,12 @@ export function AiDramaDraftDialog({
                   onChange={(event) => setEpisodeSeconds(Number(event.target.value) || 60)}
                 >
                   {EPISODE_DURATION_OPTIONS.map((option) => (
-                    <option key={option.seconds} value={option.seconds}>{option.label}</option>
+                    <option key={option.seconds} value={option.seconds}>{t(option.label)}</option>
                   ))}
                 </Select>
               </label>
               <label htmlFor={aspectId}>
-                <span>画面比例</span>
+                <span>{t("画面比例")}</span>
                 <Select
                   id={aspectId}
                   size="sm"
@@ -552,12 +559,12 @@ export function AiDramaDraftDialog({
                   onChange={(event) => setAspect(event.target.value)}
                 >
                   {ASPECTS.map(([value, label]) => (
-                    <option key={value} value={value}>{label}</option>
+                    <option key={value} value={value}>{t(label)}</option>
                   ))}
                 </Select>
               </label>
               <label htmlFor={styleId}>
-                <span>视觉风格</span>
+                <span>{t("视觉风格")}</span>
                 <Select
                   id={styleId}
                   size="sm"
@@ -566,12 +573,12 @@ export function AiDramaDraftDialog({
                   onChange={(event) => setStylePreset(event.target.value)}
                 >
                   {stylePresets.map(([value, label]) => (
-                    <option key={value} value={value}>{label}</option>
+                    <option key={value} value={value}>{t(label)}</option>
                   ))}
                 </Select>
               </label>
               <label className="drama-ai-draft-genre-field" htmlFor={genreId}>
-                <span>题材与时代（可选）</span>
+                <span>{t("题材与时代（可选）")}</span>
                 <input
                   id={genreId}
                   value={genre}
@@ -583,7 +590,7 @@ export function AiDramaDraftDialog({
               </label>
               {stylePreset === "custom" ? (
                 <label className="drama-ai-draft-custom-style" htmlFor={customStyleId}>
-                  <span>自定义风格</span>
+                  <span>{t("自定义风格")}</span>
                   <input
                     id={customStyleId}
                     value={customStyle}
@@ -596,9 +603,16 @@ export function AiDramaDraftDialog({
               ) : null}
             </div>
             <p className="drama-ai-draft-scale">
-              {plannedEpisodeCount} 集 × 约 {durationPreset.seconds} 秒 ≈ {plannedTotalMinutes} 分钟；每集约 {durationPreset.shots} 镜（单镜 {durationPreset.minSeconds}–{durationPreset.maxSeconds} 秒）；本次先生成第一集详细分镜。
+              {t("{episodes} 集 × 约 {seconds} 秒 ≈ {minutes} 分钟；每集约 {shots} 镜（单镜 {min}–{max} 秒）；本次先生成第一集详细分镜。", {
+                episodes: plannedEpisodeCount,
+                seconds: durationPreset.seconds,
+                minutes: plannedTotalMinutes,
+                shots: durationPreset.shots,
+                min: durationPreset.minSeconds,
+                max: durationPreset.maxSeconds,
+              })}
             </p>
-            <p className="drama-script-hint">AI 只负责起稿，不会直接生成视频，也不会改动已有短剧。</p>
+            <p className="drama-script-hint">{t("AI 只负责起稿，不会直接生成视频，也不会改动已有短剧。")}</p>
             {error ? <div className="drama-ai-draft-error" role="alert">{error}</div> : null}
           </form>
         ) : (
@@ -606,7 +620,7 @@ export function AiDramaDraftDialog({
             <div className="drama-ai-draft-summary">
               <div>
                 <span className="eyebrow">PREVIEW</span>
-                <strong>{draft.logline || "已生成短剧草稿"}</strong>
+                <strong>{draft.logline || t("已生成短剧草稿")}</strong>
                 <div className="drama-ai-draft-plan-meta">
                   {draft.genre ? <span>{draft.genre}</span> : null}
                   {draft.style ? <span>{draft.style}</span> : null}
@@ -614,17 +628,17 @@ export function AiDramaDraftDialog({
                 </div>
               </div>
               <div className="drama-ai-draft-stats">
-                <span>{episodes.length} 集</span>
-                <span>{characters.length} 个角色</span>
-                <span>{scenes.length} 个场景</span>
-                <span>首集 {shots.length} 个镜头</span>
-                <span>首集约 {totalSeconds.toFixed(1)} 秒</span>
-                {targetEpisodeSeconds ? <span>目标 {targetEpisodeSeconds} 秒/集</span> : null}
+                <span>{t("{n} 集", { n: episodes.length })}</span>
+                <span>{t("{n} 个角色", { n: characters.length })}</span>
+                <span>{t("{n} 个场景", { n: scenes.length })}</span>
+                <span>{t("首集 {n} 个镜头", { n: shots.length })}</span>
+                <span>{t("首集约 {seconds} 秒", { seconds: totalSeconds.toFixed(1) })}</span>
+                {targetEpisodeSeconds ? <span>{t("目标 {n} 秒/集", { n: targetEpisodeSeconds })}</span> : null}
               </div>
             </div>
 
             <label className="form-field drama-ai-text-field" htmlFor={titleId}>
-              <span>短剧名称</span>
+              <span>{t("短剧名称")}</span>
               <input
                 id={titleId}
                 value={title}
@@ -634,15 +648,15 @@ export function AiDramaDraftDialog({
                 onChange={(event) => setTitle(event.target.value)}
               />
             </label>
-            {titleError ? <small className="drama-prompt-error">{titleError}</small> : null}
+            {titleError ? <small className="drama-prompt-error">{t(titleError)}</small> : null}
 
             <section className="drama-ai-draft-episodes" aria-label={t("分集规划")}>
               <div className="drama-ai-draft-section-head">
                 <div>
-                  <strong>分集规划</strong>
-                  <span>共 {episodes.length} 集，后续分集先保留剧情梗概与结尾钩子</span>
+                  <strong>{t("分集规划")}</strong>
+                  <span>{t("共 {n} 集，后续分集先保留剧情梗概与结尾钩子", { n: episodes.length })}</span>
                 </div>
-                <span>本次只生成第一集详细分镜</span>
+                <span>{t("本次只生成第一集详细分镜")}</span>
               </div>
               <div className="drama-ai-draft-episode-list">
                 {episodes.map((episode, index) => (
@@ -651,16 +665,16 @@ export function AiDramaDraftDialog({
                     className={`drama-ai-draft-episode${index === 0 ? " is-current" : ""}`}
                   >
                     <header>
-                      <strong>第 {episode.number} 集</strong>
-                      <span>{index === 0 ? `首集 · ${shots.length} 镜` : "已规划梗概"}</span>
+                      <strong>{t("第 {n} 集", { n: episode.number })}</strong>
+                      <span>{index === 0 ? t("首集 · {n} 镜", { n: shots.length }) : t("已规划梗概")}</span>
                     </header>
                     {episode.title && episode.title !== `第${episode.number}集` ? (
                       <h4>{episode.title}</h4>
                     ) : null}
-                    <p>{episode.synopsis || "暂无分集梗概，进入项目后可以继续补全。"}</p>
+                    <p>{episode.synopsis || t("暂无分集梗概，进入项目后可以继续补全。")}</p>
                     {episode.hook ? (
                       <div className="drama-ai-draft-hook">
-                        <span>结尾钩子</span>
+                        <span>{t("结尾钩子")}</span>
                         <p>{episode.hook}</p>
                       </div>
                     ) : null}
@@ -673,14 +687,14 @@ export function AiDramaDraftDialog({
               <div className="drama-ai-draft-assets">
                 {characters.length ? (
                   <div>
-                    <span>角色</span>
-                    <p>{characters.map((item) => item.name).join("、")}</p>
+                    <span>{t("角色")}</span>
+                    <p>{characters.map((item) => item.name).join(t("、"))}</p>
                   </div>
                 ) : null}
                 {scenes.length ? (
                   <div>
-                    <span>场景</span>
-                    <p>{scenes.map((item) => item.name).join("、")}</p>
+                    <span>{t("场景")}</span>
+                    <p>{scenes.map((item) => item.name).join(t("、"))}</p>
                   </div>
                 ) : null}
               </div>
@@ -689,20 +703,20 @@ export function AiDramaDraftDialog({
             <section className="drama-ai-draft-shots">
               <div className="drama-ai-draft-section-head">
                 <div>
-                  <strong>第一集分镜</strong>
-                  <span>进入项目后可直接修改提示词、台词、角色和场景</span>
+                  <strong>{t("第一集分镜")}</strong>
+                  <span>{t("进入项目后可直接修改提示词、台词、角色和场景")}</span>
                 </div>
                 <span>
-                  {shots.length} 镜 · 约 {totalSeconds.toFixed(1)} 秒
-                  {targetEpisodeSeconds ? ` / 目标 ${targetEpisodeSeconds} 秒` : ""}
+                  {t("{n} 镜 · 约 {seconds} 秒", { n: shots.length, seconds: totalSeconds.toFixed(1) })}
+                  {targetEpisodeSeconds ? t(" / 目标 {n} 秒", { n: targetEpisodeSeconds }) : ""}
                 </span>
               </div>
               <div className="drama-ai-draft-shot-list" aria-label={t("AI 分镜预览")}>
                 {shots.map((shot, index) => (
                   <article key={shot.id || index} className="drama-ai-draft-shot">
                     <header>
-                      <strong>镜头 {index + 1}</strong>
-                      <span>{dramaShotSeconds(shot).toFixed(1)} 秒</span>
+                      <strong>{t("镜头 {n}", { n: index + 1 })}</strong>
+                      <span>{t("{n} 秒", { n: dramaShotSeconds(shot).toFixed(1) })}</span>
                     </header>
                     <p>{shot.prompt}</p>
                     <div>
@@ -717,7 +731,7 @@ export function AiDramaDraftDialog({
                 ))}
               </div>
             </section>
-            {model ? <p className="drama-ai-draft-model">生成模型：{model}</p> : null}
+            {model ? <p className="drama-ai-draft-model">{t("生成模型：{model}", { model })}</p> : null}
             {error ? <div className="drama-ai-draft-error" role="alert">{error}</div> : null}
           </div>
         )}
@@ -726,24 +740,24 @@ export function AiDramaDraftDialog({
           {!draft ? (
             <>
               <button type="button" className="button secondary-button" onClick={() => onClose?.()} disabled={working}>
-                取消
+                {t("取消")}
               </button>
               <button type="button" className="button model-path-button" onClick={generateDraft} disabled={working || !idea.trim()}>
-                {busy ? "AI 正在起稿…" : "生成短剧草稿"}
+                {busy ? t("AI 正在起稿…") : t("生成短剧草稿")}
               </button>
             </>
           ) : (
             <>
               <button type="button" className="button secondary-button" onClick={() => setDraft(null)} disabled={working}>
-                返回修改
+                {t("返回修改")}
               </button>
               <button type="button" className="button secondary-button" onClick={generateDraft} disabled={working}>
-                {busy ? "重新生成中…" : "重新生成"}
+                {busy ? t("重新生成中…") : t("重新生成")}
               </button>
               <button type="button" className="button model-path-button" onClick={createDraft} disabled={working || Boolean(titleError)}>
                 {creating
-                  ? "正在创建…"
-                  : (episodes.length > 1 ? `创建 ${episodes.length} 集短剧` : "创建并查看分镜")}
+                  ? t("正在创建…")
+                  : (episodes.length > 1 ? t("创建 {n} 集短剧", { n: episodes.length }) : t("创建并查看分镜"))}
               </button>
             </>
           )}
