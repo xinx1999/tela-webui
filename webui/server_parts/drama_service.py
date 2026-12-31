@@ -81,6 +81,43 @@ def _clear_asset_reference(item: dict[str, Any]) -> None:
     item["status"] = "draft"
 
 
+def _look_matches_job(look: dict[str, Any], job_id: str, marker: str) -> bool:
+    refs = " ".join(str(look.get(key) or "") for key in ("ref_path", "ref_url"))
+    return (
+        job_id == str(look.get("generation_job_id") or "")
+        or job_id == str(look.get("source_job_id") or "")
+        or marker in refs
+    )
+
+
+def _detach_looks_refs(item: dict[str, Any], job_id: str, marker: str) -> bool:
+    """Clear matched extra-look references from a character (keeps look definition)."""
+    looks = item.get("looks")
+    if not isinstance(looks, list):
+        return False
+    changed = False
+    cleaned_looks: list[Any] = []
+    for raw in looks:
+        if not isinstance(raw, dict):
+            cleaned_looks.append(raw)
+            continue
+        look = dict(raw)
+        if _look_matches_job(look, job_id, marker):
+            changed = True
+            for key in ("ref_path", "ref_url"):
+                if key in look:
+                    look[key] = ""
+            if job_id == str(look.get("generation_job_id") or ""):
+                look["generation_job_id"] = ""
+            if job_id == str(look.get("source_job_id") or ""):
+                look["source_job_id"] = ""
+            look["status"] = "draft"
+        cleaned_looks.append(look)
+    if changed:
+        item["looks"] = cleaned_looks
+    return changed
+
+
 class DramaService:
     """短剧/画布与任务之间的引用维护、级联删除。"""
 
@@ -170,6 +207,8 @@ class DramaService:
                     item["generation_job_id"] = ""
                 if job_id == str(item.get("source_job_id") or ""):
                     item["source_job_id"] = ""
+            if _detach_looks_refs(item, job_id, marker):
+                item_changed = True
             if item_changed:
                 if not item.get("ref_path") and not (kept_views.get("front") or {}).get("path"):
                     item["status"] = "draft"
@@ -339,6 +378,32 @@ class DramaService:
                         if field in item:
                             item[field] = ""
                     item["status"] = "draft"
+                raw_looks = item.get("looks")
+                if isinstance(raw_looks, list):
+                    kept_looks: list[Any] = []
+                    for raw_look in raw_looks:
+                        if not isinstance(raw_look, dict):
+                            kept_looks.append(raw_look)
+                            continue
+                        look = dict(raw_look)
+                        look_job_ids = [
+                            str(look.get(field) or "").strip()
+                            for field in ("generation_job_id", "source_job_id")
+                        ]
+                        look_path = str(look.get("ref_path") or "").strip()
+                        look_dead = (
+                            any(job and job not in known_jobs for job in look_job_ids)
+                            or (bool(look_path) and not Path(look_path).is_file())
+                        )
+                        if look_dead:
+                            item_changed = True
+                            for field in ("ref_path", "ref_url", "generation_job_id", "source_job_id"):
+                                if field in look:
+                                    look[field] = ""
+                            look["status"] = "draft"
+                        kept_looks.append(look)
+                    if item_changed:
+                        item["looks"] = kept_looks
                 if item_changed:
                     views = item.get("ref_views") if isinstance(item.get("ref_views"), dict) else {}
                     has_view_image = any(
@@ -395,6 +460,9 @@ class DramaService:
                     for view in views.values():
                         if isinstance(view, dict):
                             add(view.get("job_id"))
+                for look in asset.get("looks") or []:
+                    if isinstance(look, dict):
+                        add(look.get("generation_job_id"))
         for shot in record.get("shots") or []:
             if isinstance(shot, dict):
                 add(shot.get("job_id"))
@@ -436,6 +504,9 @@ class DramaService:
                         for view in views.values():
                             if isinstance(view, dict):
                                 add(view.get("job_id"))
+                    for look in asset.get("looks") or []:
+                        if isinstance(look, dict):
+                            add(look.get("source_job_id"))
             for shot in record.get("shots") or []:
                 if isinstance(shot, dict):
                     add(shot.get("source_job_id"))

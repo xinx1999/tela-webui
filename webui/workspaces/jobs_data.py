@@ -230,6 +230,9 @@ def collect_drama_job_ids(
                 for view in views.values():
                     if isinstance(view, dict):
                         add(view.get("job_id"))
+            for look in asset.get("looks") or []:
+                if isinstance(look, dict):
+                    add(look.get("generation_job_id"))
 
     if isinstance(projects, list):
         for project in projects:

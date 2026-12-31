@@ -32,9 +32,11 @@ import {
   projectFromExample,
   projectFromJob,
   dramaReviewStats,
+  patchLookOnCharacter,
   quickVideoModel,
   recommendedDramaProfile,
   recomputeShotChain,
+  resolveCharacterLook,
   splitScriptToShots,
 } from "./dramaHelpers.js";
 
@@ -661,18 +663,14 @@ export function DramaStudio({
     }
   }, [dirty, persistNow, setWatchers, view, t]);
 
-  // 角色与场景属于系列共享资产，切到对应页签时拉取最新数据；本地未保存内容先落盘，拉取期间有新输入则不覆盖。
-  const handleTabChange = useCallback((nextTab) => {
-    setActiveTab(nextTab);
-  }, []);
-
+  // 系列资产是详情页的第一个页签；切入时拉取最新系列角色与场景，本地未保存内容先落盘，拉取期间有新输入则不覆盖。
   const openAssets = useCallback(() => {
     const current = projectRef.current;
     if (!current?.id) return;
     const projectId = current.id;
     const seq = tabSyncSeqRef.current + 1;
     tabSyncSeqRef.current = seq;
-    setView("assets");
+    setActiveTab("assets");
     (async () => {
       try {
         if (dirtyRef.current) {
@@ -740,6 +738,15 @@ export function DramaStudio({
       }
     })();
   }, [persistNow, setCurrentProject, syncSeriesFromProject, t]);
+
+  const handleTabChange = useCallback((nextTab) => {
+    if (nextTab === "assets") {
+      openAssets();
+      return;
+    }
+    tabSyncSeqRef.current += 1;
+    setActiveTab(nextTab);
+  }, [openAssets]);
 
   useEffect(() => {
     const projectId = String(initialTarget?.projectId || "").trim();
@@ -825,18 +832,10 @@ export function DramaStudio({
       ...current,
       [key]: current[key].map((item) => {
         if (item.id !== id) return item;
+        // 角色参考统一为单张图（定妆设定图或手动上传的单图）：主参考只存 ref_path/ref_url，
+        // 换图时清空旧 ref_views，避免旧的三视图继续被卡片或分镜引用。
         const merged = kind === "character" && Object.prototype.hasOwnProperty.call(patch, "ref_path")
-          ? {
-              ...patch,
-              ref_views: {
-                ...(item.ref_views || {}),
-                front: {
-                  path: patch.ref_path || "",
-                  url: patch.ref_url || "",
-                  job_id: "",
-                },
-              },
-            }
+          ? { ...patch, ref_views: {} }
           : patch;
         return { ...item, ...merged };
       }),
@@ -859,48 +858,98 @@ export function DramaStudio({
       setCurrentProject({
         ...current,
         characters: current.characters.filter((item) => item.id !== id),
-        shots: current.shots.map((shot) => ({
-          ...shot,
-          character_ids: (shot.character_ids || []).filter((item) => item !== id),
-        })),
+        shots: current.shots.map((shot) => {
+          const looks = { ...(shot.looks || {}) };
+          delete looks[id];
+          return {
+            ...shot,
+            character_ids: (shot.character_ids || []).filter((item) => item !== id),
+            ...(Object.keys(looks).length || shot.looks ? { looks } : {}),
+          };
+        }),
       });
     }
   }, [setCurrentProject]);
 
-  const uploadAssetImage = useCallback((kind, id, file) => {
+  // 删除角色/场景前先确认，避免误触直接丢失设定与参考图。
+  const requestDeleteAsset = useCallback((kind, id) => {
+    const current = projectRef.current;
+    if (!current) return;
+    const pool = kind === "scene" ? (current.scenes || []) : (current.characters || []);
+    const asset = pool.find((item) => item.id === id);
+    if (!asset) return;
+    const kindLabel = kind === "scene" ? "场景" : "角色";
+    const name = String(asset.name || "").trim() || t(kindLabel);
+    const usedBy = (current.shots || []).filter((shot) => (
+      kind === "scene" ? shot.scene_id === id : (shot.character_ids || []).includes(id)
+    )).length;
+    setConfirmDialog({
+      title: kind === "scene" ? t("删除场景") : t("删除角色"),
+      message: t("确定删除「{name}」吗？", { name }),
+      detail: usedBy
+        ? t("有 {n} 个分镜正在使用它，删除后这些分镜会解除引用（已生成的成片不受影响）。", { n: usedBy })
+        : t("删除后需要重新添加并生成参考图。"),
+      confirmLabel: t("确认删除"),
+      cancelLabel: t("取消"),
+      tone: "danger",
+      onConfirm: () => {
+        setConfirmDialog(null);
+        deleteAsset(kind, id);
+      },
+    });
+  }, [deleteAsset, setConfirmDialog, t]);
+
+  const uploadAssetImage = useCallback((kind, id, file, lookId = "", target = "") => {
     runBusy(`asset-upload-${id}`, async () => {
       const uploaded = await uploadFile(file);
       if (uploaded.kind !== "image") throw new Error(t("角色与场景参考只支持图片。"));
-      updateAsset(kind, id, {
+      // target="wardrobe" 上传服装参考图；target="identity" 上传形象参考图。
+      // 两者都只作为生成参考，不影响造型参考图状态。
+      const refPatch = target === "wardrobe"
+        ? { wardrobe_ref_path: uploaded.path, wardrobe_ref_url: uploaded.url }
+        : target === "identity"
+          ? { identity_ref_path: uploaded.path, identity_ref_url: uploaded.url }
+          : null;
+      const patch = refPatch || {
         ref_path: uploaded.path,
         ref_url: uploaded.url,
         source_job_id: "",
         status: "ready",
-      });
+      };
+      if (kind === "character" && lookId) {
+        const character = projectRef.current?.characters?.find((item) => item.id === id);
+        updateAsset(kind, id, patchLookOnCharacter(character, lookId, patch));
+      } else {
+        updateAsset(kind, id, patch);
+      }
       await persistNow(projectRef.current, { quiet: true });
-      toast(t("{kind}参考图已上传。", { kind: t(assetName(kind)) }), "success", 3600);
+      toast(target === "wardrobe"
+        ? t("服装参考图已上传。")
+        : target === "identity"
+          ? t("形象参考图已上传。")
+          : t("{kind}参考图已上传。", { kind: t(assetName(kind)) }), "success", 3600);
     });
   }, [persistNow, runBusy, t, updateAsset, uploadFile]);
 
-  const generateAssetImage = useCallback((kind, id) => {
+  const generateAssetImage = useCallback((kind, id, lookId = "") => {
     runBusy(`asset-generate-${id}`, async () => {
       const current = projectRef.current;
       const key = kind === "scene" ? "scenes" : "characters";
       const asset = current[key].find((item) => item.id === id);
       if (!asset) throw new Error(t("没有找到要生成的素材。"));
-      // 角色一次补齐三视角定妆：正面全身 + 45° 侧面 + 背面；场景仍是单张空镜。
-      const views = kind === "character" ? ["front", "three_quarter", "back"] : ["front"];
-      const progressKey = assetProgressKey(current.id, id);
+      const look = kind === "character" && lookId ? resolveCharacterLook(asset, lookId) : null;
+      if (kind === "character" && lookId && look?.id !== lookId) {
+        throw new Error(t("没有找到要生成的造型。"));
+      }
+      // 角色默认造型与每套额外造型各生成一张定妆设定图（面部特写 + 三视图）；场景仍是单张空镜。
+      const progressKey = assetProgressKey(current.id, id, lookId || "");
       setAssetProgress((previous) => ({
         ...previous,
         [progressKey]: { progress: 0, status: "submitting" },
       }));
-      const jobs = [];
+      let job;
       try {
-        for (const view of views) {
-          const payload = buildAssetImagePayload(current, asset, kind, models, view);
-          jobs.push({ view, job: await postJson("/api/jobs", payload) });
-        }
+        job = await postJson("/api/jobs", buildAssetImagePayload(current, asset, kind, models, lookId || ""));
       } catch (error) {
         setAssetProgress((previous) => {
           const next = { ...previous };
@@ -910,49 +959,52 @@ export function DramaStudio({
         throw error;
       }
       const latest = projectRef.current;
-      const existing = latest[key].find((item) => item.id === id);
-      const refViews = { ...(existing?.ref_views || {}) };
-      for (const { view, job } of jobs) {
-        refViews[view] = {
-          path: refViews[view]?.path || "",
-          url: refViews[view]?.url || "",
-          job_id: job.id,
-        };
-      }
-      const frontJob = jobs.find((item) => item.view === "front")?.job;
       setAssetProgress((previous) => ({
         ...previous,
-        [progressKey]: {
-          progress: 0,
-          status: jobs.at(-1)?.job.status || "queued",
-        },
+        [progressKey]: { progress: 0, status: job.status || "queued" },
       }));
       const next = {
         ...latest,
-        [key]: latest[key].map((item) => (
-          item.id === id
-            ? {
-                ...item,
-                status: "generating",
-                generation_job_id: frontJob?.id || item.generation_job_id,
-                ...(kind === "character" ? { ref_views: refViews } : {}),
-              }
-            : item
-        )),
+        [key]: latest[key].map((item) => {
+          if (item.id !== id) return item;
+          // 额外造型：只把该造型置为生成中，旧图保留到新图完成后再覆盖。
+          if (kind === "character" && lookId) {
+            return {
+              ...item,
+              looks: (Array.isArray(item.looks) ? item.looks : []).map((entry) => (
+                entry && entry.id === lookId
+                  ? { ...entry, status: "generating", generation_job_id: job.id }
+                  : entry
+              )),
+            };
+          }
+          return {
+            ...item,
+            status: "generating",
+            generation_job_id: job.id,
+            // 新设定图是单张多视图合图，清空旧的多视图引用，避免旧的侧/背面继续被分镜引用。
+            ...(kind === "character" ? { ref_views: {} } : {}),
+          };
+        }),
       };
       setCurrentProject(next);
-      addWatchers(jobs.map(({ view, job }) => ({
-        key: `${job.id}:asset:${id}:${view}`,
+      addWatchers([{
+        key: kind === "character" && lookId
+          ? `${job.id}:asset:${id}:look:${lookId}`
+          : `${job.id}:asset:${id}:front`,
         jobId: job.id,
         projectId: latest.id,
         type: "asset",
         assetKind: kind,
-        assetView: view,
+        assetView: "front",
+        ...(lookId ? { lookId } : {}),
         targetId: id,
-      })));
+      }]);
       await persistNow(next, { quiet: true });
       toast(kind === "character"
-        ? t("角色三视图定妆已加入生成队列（正面 + 45° 侧面 + 背面）。")
+        ? (lookId
+          ? t("造型「{name}」定妆设定图已加入生成队列。", { name: look?.name || "" })
+          : t("角色定妆设定图已加入生成队列（单张：面部特写 + 三视图）。"))
         : t("{kind}图已加入生成队列。", { kind: t(assetName(kind)) }), "success", 4200);
     });
   }, [addWatchers, models, persistNow, runBusy, setAssetProgress, setCurrentProject, t]);
@@ -967,6 +1019,7 @@ export function DramaStudio({
       && watch.projectId === projectRef.current?.id
       && watch.assetKind === target.kind
       && watch.targetId === target.id
+      && (watch.lookId || "") === (target.lookId || "")
     ));
     if (activeWatchers.length) {
       const activeKeys = new Set(activeWatchers.map((watch) => watch.key));
@@ -978,14 +1031,26 @@ export function DramaStudio({
       )));
     }
 
-    updateAsset(target.kind, target.id, {
-      ref_path: adopted.path,
-      ref_url: adopted.url,
-      source_job_id: adopted.source_job_id || "",
-      generation_job_id: "",
-      status: "ready",
-    });
-    const progressKey = assetProgressKey(projectRef.current?.id, target.id);
+    // field="wardrobe" 选中的图片作为服装参考图；field="identity" 作为形象参考图；
+    // 两者都不动造型参考图与状态。
+    const patch = target.field === "wardrobe"
+      ? { wardrobe_ref_path: adopted.path, wardrobe_ref_url: adopted.url }
+      : target.field === "identity"
+        ? { identity_ref_path: adopted.path, identity_ref_url: adopted.url }
+        : {
+          ref_path: adopted.path,
+          ref_url: adopted.url,
+          source_job_id: adopted.source_job_id || "",
+          generation_job_id: "",
+          status: "ready",
+        };
+    if (target.kind === "character" && target.lookId) {
+      const character = projectRef.current?.characters?.find((item) => item.id === target.id);
+      updateAsset(target.kind, target.id, patchLookOnCharacter(character, target.lookId, patch));
+    } else {
+      updateAsset(target.kind, target.id, patch);
+    }
+    const progressKey = assetProgressKey(projectRef.current?.id, target.id, target.lookId || "");
     setAssetProgress((previous) => {
       const next = { ...previous };
       delete next[progressKey];
@@ -1001,7 +1066,7 @@ export function DramaStudio({
   const updateShot = useCallback((id, patch) => {
     const current = projectRef.current;
     if (!current || dramaStoryboardBusy(current)) return;
-    const clearKeyframe = ["prompt", "character_ids", "scene_id", "seed", "wardrobe"].some((key) => (
+    const clearKeyframe = ["prompt", "character_ids", "scene_id", "seed", "wardrobe", "looks"].some((key) => (
       Object.prototype.hasOwnProperty.call(patch, key)
     ));
     const shots = current.shots.map((shot) => (
@@ -1022,6 +1087,7 @@ export function DramaStudio({
     setCurrentProject(invalidateDramaFilm({
       ...current,
       shots: Object.prototype.hasOwnProperty.call(patch, "wardrobe")
+        || Object.prototype.hasOwnProperty.call(patch, "looks")
         ? recomputeShotChain(shots)
         : shots,
     }));
@@ -1524,28 +1590,27 @@ export function DramaStudio({
 
   return (
     <div className="drama-page" ref={pageRef} onScroll={handlePageScroll}>
-      {view === "assets" ? (
-        <DramaAssetsPage
-          project={project}
-          setCurrentProject={setCurrentProject}
-          characterPager={characterPager}
-          scenePager={scenePager}
-          refmods={refmods}
-          busy={busy}
-          assetProgress={assetProgress}
-          updateAsset={updateAsset}
-          deleteAsset={deleteAsset}
-          uploadAssetImage={uploadAssetImage}
-          generateAssetImage={generateAssetImage}
-          setAssetPreview={setAssetPreview}
-          setAssetLibraryTarget={setAssetLibraryTarget}
-          onBack={() => setView("detail")}
-        />
-      ) : (
       <DramaDetailPage
-        {...{ activeSeries, activeTab, onOpenAssets: openAssets, addShot, aiEpisodeExpanding, aiEpisodePreview, aiExpandEpisode, aiSplitPreview, aiSplitScript, aiSplitting, applyAiEpisode, applyAiSplit, applyBatchShotCharacters, applyBatchShotKeyframeFirst, applyBatchShotChain, applyBatchShotReview, applyBatchShotScene, applyBatchShotSeconds, applyVideoPreset, applyRecommendedProfile, backToEpisodes, batchShotCharacterIds, batchShotCharacterMode, batchShotChain, batchShotKeyframeFirst, batchShotSceneId, batchShotSeconds, busy, canExpandEpisode, cancelAiEpisode, cancelAiSplit, changePrecision, clearRenderOutput, clearShotOutput, continueExtension, createMissingAiAssets, deleteProject, deleteShot, dirty, extensionPager, jumpToShot, jumpToShotIndex, keyframing, modelLabel, models, moveShot, onOpenJob, onUpdateAiPreviewShot: updateAiPreviewShot, openNewEpisodeDialog, preflight, previewKeyframes, project, projectRef, projects, readiness, redrawAllShots, rerunNeedsFixShots, renderCheck, renderShot, retryFailedShots, skipFailedShots, unskipShot, replaceWithAiSplit, requestApplyAiEpisode, requestBatchDeleteShots, runBusy, runPreflight, saveError, saveProjectNow, saving, selectedShotIds, seriesSyncError, setActiveTab: handleTabChange, setBatchShotCharacterIds, setBatchShotCharacterMode, setBatchShotChain, setBatchShotKeyframeFirst, setBatchShotSceneId, setBatchShotSeconds, setCurrentProject, setSelectedShotIds, setSettingsOpen, setShotFilter, setShotJumpValue, setShotSelectMode, settingsOpen, shotEntries, shotFilter, shotJumpValue, shotPager, shotSelectMode, shotFilterCounts, shotStats, splitCount, splitScript, submitExtension, submitStoryboard, switchProject, toggleSelectCurrentPage, toggleSelectShot, totalFrames, optimizeShotPrompt, updateExtension, updateScript, updateShot, updateSplitCount, updateStateCarry, uploadExtensionSource }}
+        assetsSlot={(
+          <DramaAssetsPage
+            embedded
+            project={project}
+            setCurrentProject={setCurrentProject}
+            characterPager={characterPager}
+            scenePager={scenePager}
+            refmods={refmods}
+            busy={busy}
+            assetProgress={assetProgress}
+            updateAsset={updateAsset}
+            deleteAsset={requestDeleteAsset}
+            uploadAssetImage={uploadAssetImage}
+            generateAssetImage={generateAssetImage}
+            setAssetPreview={setAssetPreview}
+            setAssetLibraryTarget={setAssetLibraryTarget}
+          />
+        )}
+        {...{ activeSeries, activeTab, addShot, aiEpisodeExpanding, aiEpisodePreview, aiExpandEpisode, aiSplitPreview, aiSplitScript, aiSplitting, applyAiEpisode, applyAiSplit, applyBatchShotCharacters, applyBatchShotKeyframeFirst, applyBatchShotChain, applyBatchShotReview, applyBatchShotScene, applyBatchShotSeconds, applyVideoPreset, applyRecommendedProfile, backToEpisodes, batchShotCharacterIds, batchShotCharacterMode, batchShotChain, batchShotKeyframeFirst, batchShotSceneId, batchShotSeconds, busy, canExpandEpisode, cancelAiEpisode, cancelAiSplit, changePrecision, clearRenderOutput, clearShotOutput, continueExtension, createMissingAiAssets, deleteProject, deleteShot, dirty, extensionPager, jumpToShot, jumpToShotIndex, keyframing, modelLabel, models, moveShot, onOpenJob, onUpdateAiPreviewShot: updateAiPreviewShot, openNewEpisodeDialog, preflight, previewKeyframes, project, projectRef, projects, readiness, redrawAllShots, rerunNeedsFixShots, renderCheck, renderShot, retryFailedShots, skipFailedShots, unskipShot, replaceWithAiSplit, requestApplyAiEpisode, requestBatchDeleteShots, runBusy, runPreflight, saveError, saveProjectNow, saving, selectedShotIds, seriesSyncError, setActiveTab: handleTabChange, setBatchShotCharacterIds, setBatchShotCharacterMode, setBatchShotChain, setBatchShotKeyframeFirst, setBatchShotSceneId, setBatchShotSeconds, setCurrentProject, setSelectedShotIds, setSettingsOpen, setShotFilter, setShotJumpValue, setShotSelectMode, settingsOpen, shotEntries, shotFilter, shotJumpValue, shotPager, shotSelectMode, shotFilterCounts, shotStats, splitCount, splitScript, submitExtension, submitStoryboard, switchProject, toggleSelectCurrentPage, toggleSelectShot, totalFrames, optimizeShotPrompt, updateExtension, updateScript, updateShot, updateSplitCount, updateStateCarry, uploadExtensionSource }}
       />
-      )}
       {assetPreview ? (
         <AssetPreviewModal preview={assetPreview} onClose={closeAssetPreview} />
       ) : null}

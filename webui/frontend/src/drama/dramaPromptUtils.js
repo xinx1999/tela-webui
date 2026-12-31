@@ -4,6 +4,8 @@ import { buildChainedUpscalePayload } from "../shared/appPayload.js";
 
 import { text } from "./dramaModelUtils.js";
 
+import { resolveCharacterLook } from "./dramaLooks.js";
+
 // Scene-safe text and shot/extension prompt composition
 
 export function videoBasePayload(project) {
@@ -55,13 +57,17 @@ export function compact(value, limit) {
   return text(value, limit);
 }
 
+const DEFAULT_FLEX_FIELDS = "表情、手势、姿态、发丝散落程度";
+
 function characterLine(character) {
+  const flex = String(character.flex_fields || "").trim() || DEFAULT_FLEX_FIELDS;
   return [
     character.appearance,
+    character.hairstyle ? `发型与妆容：${character.hairstyle}` : "",
     character.description,
     character.wardrobe ? `当前造型：${character.wardrobe}` : "",
     character.lock_fields ? `禁改项（必须保持一致）：${character.lock_fields}` : "",
-    character.flex_fields ? `可变项（允许随剧情变化）：${character.flex_fields}` : "",
+    flex ? `可变项（允许随剧情变化）：${flex}` : "",
     character.voice ? `声音：${character.voice}` : "",
   ].filter(Boolean).join("；");
 }
@@ -207,10 +213,13 @@ export function composeShotPrompt(project, shot) {
     project.style ? `统一风格：${compact(project.style, 600)}` : "",
     project.state_carry ? `剧情状态承接：${compact(project.state_carry, 400)}` : "",
     ...characters.map((item) => {
-      const wardrobe = String(shot?.wardrobe || "").trim()
-        ? String(shot.wardrobe).trim()
-        : item.wardrobe;
-      return `角色「${item.name}」：${compact(characterLine({ ...item, wardrobe }) || "保持参考图中的同一人物身份与外观", 900)}`;
+      // 镜头可按角色绑定造型：绑定了就用该造型的发型与服装；否则沿用默认造型，
+      // 并兼容历史的本镜换装文本覆盖（shot.wardrobe）。
+      const boundLookId = String((shot?.looks || {})[item.id] || "").trim();
+      const look = resolveCharacterLook(item, boundLookId);
+      const legacyWardrobe = String(shot?.wardrobe || "").trim();
+      const wardrobe = boundLookId ? look.wardrobe : (legacyWardrobe || look.wardrobe);
+      return `角色「${item.name}」：${compact(characterLine({ ...item, wardrobe, hairstyle: look.hairstyle }) || "保持参考图中的同一人物身份与外观", 900)}`;
     }),
     scene
       ? `场景「${scene.name}」：${compact(sceneLine(scene) || "保持参考图中的同一空间与光线", 520)}`
@@ -231,9 +240,13 @@ export function composeExtensionPrompt(project, extension) {
     project.style ? `统一风格：${compact(project.style, 1200)}` : "",
     project.state_carry ? `剧情状态承接：${compact(project.state_carry, 600)}` : "",
     "从上一段视频的结尾继续，保持人物、服装、场景、光线和动作方向连续，不重新交代已经发生的剧情。",
-    ...characters.map((item) => (
-      `角色「${item.name}」：${compact(characterLine(item) || "保持参考图中的同一人物身份与外观", 900)}`
-    )),
+    ...characters.map((item) => {
+      const boundLookId = String((extension?.looks || {})[item.id] || "").trim();
+      const look = resolveCharacterLook(item, boundLookId);
+      return (
+        `角色「${item.name}」：${compact(characterLine({ ...item, wardrobe: look.wardrobe, hairstyle: look.hairstyle }) || "保持参考图中的同一人物身份与外观", 900)}`
+      );
+    }),
     scene ? `场景「${scene.name}」：${compact(sceneLine(scene) || "保持参考图中的同一空间与光线", 520)}` : "",
     normalizeDramaDialogue(compact(extension.prompt, 2600), project.characters),
   ].filter(Boolean).join("\n");

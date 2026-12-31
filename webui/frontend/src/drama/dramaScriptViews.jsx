@@ -87,7 +87,7 @@ const AI_DRAFT_IDEA_STARTERS = [
 ];
 
 export function ScriptPanel({
-  script, onChangeScript, onSplit, onAiSplit, aiSplitting, splitCount, onChangeSplitCount, onRenderAll, busy, locked = false, canRender = true,
+  script, onChangeScript, onSplit, onAiSplit, aiSplitting, splitCount, onChangeSplitCount, onOpenStoryboard, busy, locked = false,
   onPreviewKeyframes, keyframing, stateCarry, onChangeStateCarry,
   aiPreview, onApplyAiSplit, onReplaceAiSplit, onCancelAiSplit, onCreateMissingAssets = null, onUpdateAiPreviewShot = null, characters = [], scenes = [],
   onAiExpandEpisode, aiEpisodeExpanding = false, canExpandEpisode = false,
@@ -228,8 +228,13 @@ export function ScriptPanel({
           >
             {keyframing ? t("试拍中…") : t("批量试拍关键帧")}
           </button>
-          <button type="button" className="button model-path-button" onClick={onRenderAll} disabled={locked || busy || !canRender}>
-            {busy ? t("提交中…") : t("生成短剧成片")}
+          <button
+            type="button"
+            className="button model-path-button"
+            onClick={onOpenStoryboard}
+            title={t("到分镜台逐镜确认角色、场景与衔接，再点「生成短剧成片」")}
+          >
+            {t("去分镜台生成 ›")}
           </button>
         </div>
       </header>

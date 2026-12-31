@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { Pagination } from "../ui/Pagination.jsx";
-import { AssetCard, assetProgressKey } from "./dramaParts.jsx";
+import { AssetCard } from "./dramaParts.jsx";
 import { createCharacter, createScene } from "./dramaHelpers.js";
 import { useI18n } from "../i18n/i18n.jsx";
 
@@ -25,22 +25,26 @@ export function DramaAssetsPage({
   setAssetPreview,
   setAssetLibraryTarget,
   onBack,
+  embedded = false,
 }) {
   const { t } = useI18n();
   const [tab, setTab] = useState("characters");
   const isCharacters = tab === "characters";
+  const Root = embedded ? "section" : "div";
   return (
-    <div className="drama-assets-page">
-      <header className="drama-list-head">
-        <div>
-          <span className="eyebrow">SERIES ASSETS</span>
-          <h1>{t("系列资产")}</h1>
-          <p>{t("角色与场景在整个短剧系列内共享，修改一次后各分集自动沿用。")}</p>
-        </div>
-        <div className="drama-list-actions">
-          <button type="button" className="button secondary-button" onClick={onBack}>{t("返回本集")}</button>
-        </div>
-      </header>
+    <Root className={`drama-assets-page${embedded ? " is-embedded" : ""}`}>
+      {embedded ? null : (
+        <header className="drama-list-head">
+          <div>
+            <span className="eyebrow">SERIES ASSETS</span>
+            <h1>{t("系列资产")}</h1>
+            <p>{t("角色与场景在整个短剧系列内共享，修改一次后各分集自动沿用。")}</p>
+          </div>
+          <div className="drama-list-actions">
+            <button type="button" className="button secondary-button" onClick={onBack}>{t("返回本集")}</button>
+          </div>
+        </header>
+      )}
       <nav className="drama-tabs drama-asset-tabs" aria-label={t("系列资产")}>
         <button
           type="button"
@@ -67,7 +71,7 @@ export function DramaAssetsPage({
             <div>
               <span className="eyebrow">CAST</span>
               <h2>{t("角色库")}</h2>
-              <p>{t("每个角色只维护一次外观与 RefMod，分镜里勾选即可复用，并自动作为该镜的人物参考。")}</p>
+              <p>{t("每个角色维护一张默认定妆设定图，可按需添加多套造型（发型 / 服装）各存一张设定图；分镜里勾选角色并选择造型即可作为该镜的人物参考。")}</p>
             </div>
             <button
               type="button"
@@ -89,15 +93,20 @@ export function DramaAssetsPage({
                     key={character.id}
                     kind="character"
                     asset={character}
+                    projectId={project.id}
                     refmods={refmods}
                     busy={Boolean(busy[`asset-upload-${character.id}`] || busy[`asset-generate-${character.id}`])}
-                    progress={assetProgress[assetProgressKey(project.id, character.id)]}
+                    assetProgress={assetProgress}
                     onChange={(patch) => updateAsset("character", character.id, patch)}
                     onDelete={() => deleteAsset("character", character.id)}
-                    onUpload={(file) => uploadAssetImage("character", character.id, file)}
-                    onGenerate={() => generateAssetImage("character", character.id)}
+                    onUpload={(file, lookId) => uploadAssetImage("character", character.id, file, lookId || "")}
+                    onUploadWardrobe={(file, lookId) => uploadAssetImage("character", character.id, file, lookId || "", "wardrobe")}
+                    onUploadIdentity={(file) => uploadAssetImage("character", character.id, file, "", "identity")}
+                    onGenerate={(lookId) => generateAssetImage("character", character.id, lookId || "")}
                     onPreview={setAssetPreview}
-                    onSelectLibrary={() => setAssetLibraryTarget({ kind: "character", id: character.id })}
+                    onSelectLibrary={(lookId) => setAssetLibraryTarget({ kind: "character", id: character.id, lookId: lookId || "" })}
+                    onSelectWardrobeLibrary={(lookId) => setAssetLibraryTarget({ kind: "character", id: character.id, lookId: lookId || "", field: "wardrobe" })}
+                    onSelectIdentityLibrary={() => setAssetLibraryTarget({ kind: "character", id: character.id, field: "identity" })}
                   />
                 ))}
               </div>
@@ -148,9 +157,10 @@ export function DramaAssetsPage({
                     key={scene.id}
                     kind="scene"
                     asset={scene}
+                    projectId={project.id}
                     refmods={refmods}
                     busy={Boolean(busy[`asset-upload-${scene.id}`] || busy[`asset-generate-${scene.id}`])}
-                    progress={assetProgress[assetProgressKey(project.id, scene.id)]}
+                    assetProgress={assetProgress}
                     onChange={(patch) => updateAsset("scene", scene.id, patch)}
                     onDelete={() => deleteAsset("scene", scene.id)}
                     onUpload={(file) => uploadAssetImage("scene", scene.id, file)}
@@ -180,6 +190,6 @@ export function DramaAssetsPage({
           )}
         </section>
       )}
-    </div>
+    </Root>
   );
 }

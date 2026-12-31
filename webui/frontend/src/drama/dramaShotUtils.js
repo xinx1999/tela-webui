@@ -2,6 +2,8 @@ import { DEFAULT_CHAINED_UPSCALE } from "../creator/UpscalePanel.jsx";
 
 import { alignFramesUp, basename } from "../shared/api.js";
 
+import { characterLooks, resolveCharacterLook } from "./dramaLooks.js";
+
 // Shot state, batch editing, continuity and chain recomputation
 
 export const DRAMA_TABS = [
@@ -220,7 +222,7 @@ export function dramaQcGate(project) {
     errors.push(`第 ${needsFix.join("、")} 镜标记为「需修改」尚未修复，请先重跑并通过审片。`);
   }
   if (keyframePending.length) {
-    errors.push(`第 ${keyframePending.join("、")} 镜需先通过关键帧核验（试拍关键帧并点「通过」）才能生成整集。`);
+    errors.push(`第 ${keyframePending.join("、")} 镜需先试拍关键帧并点「通过」，才能生成整集。`);
   }
   return { ok: errors.length === 0, errors, needsFix, keyframePending, gate, strict };
 }
@@ -265,7 +267,13 @@ export function dramaShotContinuityKey(shot) {
     .filter(Boolean)
     .sort();
   const wardrobe = String(shot?.wardrobe || "").trim();
-  return `${scene}|${characters.join(",")}|${wardrobe}`;
+  // 每个镜头可给角色绑定不同造型（look）：造型变化与换装一样是自然断点，需要回锚。
+  const looks = (shot?.looks && typeof shot.looks === "object" ? Object.entries(shot.looks) : [])
+    .map(([characterId, lookId]) => `${String(characterId).trim()}=${String(lookId || "").trim()}`)
+    .filter((entry) => !entry.endsWith("="))
+    .sort()
+    .join(",");
+  return `${scene}|${characters.join(",")}|${wardrobe}|${looks}`;
 }
 
 /** 按镜头姿态与锚点状态挑选参考图：锚镜带正面 + 对应视角，普通链镜只带正面。 */
@@ -281,6 +289,15 @@ export function dramaShotRefPaths(project, shot) {
     : ["front", "three_quarter"];
   const paths = [];
   for (const character of characters) {
+    const boundLookId = String((shot?.looks || {})[character.id] || "").trim();
+    const look = resolveCharacterLook(character, boundLookId);
+    if (boundLookId) {
+      // 额外造型各有一张单图设定图；还没生成时退回默认造型，至少保住人物身份参考。
+      const lookPath = look.ref_path || characterLooks(character)[0]?.ref_path || "";
+      if (lookPath && !paths.includes(lookPath)) paths.push(lookPath);
+      continue;
+    }
+    // 默认造型兼容历史三视图（ref_views）与单张设定图。
     const views = anchor ? poseViews : ["front"];
     for (const view of views) {
       const path = view === "front"

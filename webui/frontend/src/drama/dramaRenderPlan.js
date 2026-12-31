@@ -1,8 +1,6 @@
 import { alignFramesUp, alignedResolution, basename } from "../shared/api.js";
 
-import { resolveQuickPreset } from "../shared/modelPresets.js";
-
-import { dramaModelText, isDramaImageModel, pickDramaImageModel } from "./dramaModelUtils.js";
+import { resolveDramaImageSettings } from "./dramaModelUtils.js";
 
 import { buildSingleShotPayload, dramaJobLabel } from "./dramaPayloads.js";
 
@@ -213,12 +211,8 @@ export function dramaStoryboardInputChanged(previous, next) {
 
 /** Build a low-cost still-frame job for a shot, used as a pre-render consistency check. */
 export function buildKeyframePayload(project, shot, models) {
-  const preset = resolveQuickPreset("image", 6, models, project.precision || "int8");
-  const presetBase = preset.base && isDramaImageModel(preset.base) && !/ideogram/i.test(dramaModelText(preset.base))
-    ? preset.base
-    : null;
-  const fallback = pickDramaImageModel(models);
-  const checkpoint = presetBase?.path || fallback?.path || "";
+  const image = resolveDramaImageSettings(project, models);
+  const checkpoint = image?.checkpoint || "";
   if (!checkpoint) {
     throw new Error("没有找到可用的 H3-Image 主模型，无法试拍关键帧。");
   }
@@ -229,25 +223,25 @@ export function buildKeyframePayload(project, shot, models) {
     mode: "image",
     origin: "drama",
     drama_project_id: project?.id || "",
-    precision: preset.precision,
+    precision: image.precision,
     prompt: composeShotPrompt(project, shot),
     negative_prompt: "低清晰度，畸形，多余肢体，错误手指，文字，字幕，标志，水印，模糊",
     checkpoint,
     preset: "",
-    text_encoder: preset.textEncoder?.path || "",
+    text_encoder: image.textEncoder,
     image_vae: "",
     width,
     height,
     frames: 1,
-    sampler: preset.recipe?.sampler || "euler",
-    steps: Math.round(Number(preset.steps) || 6),
-    cfg: Number(preset.recipe?.cfg) || 1,
+    sampler: image.sampler,
+    steps: image.steps,
+    cfg: image.cfg,
     seed: shot.seed ?? -1,
     spark: true,
     audio: "none",
     refs,
     loras: [],
-    quant: String(preset.quant || "").split(/\s+/).filter(Boolean),
+    quant: String(image.quant || "").split(/\s+/).filter(Boolean),
   };
 }
 
@@ -347,12 +341,35 @@ export function patchDramaProjectForJob(project, watch, job, adopted = null) {
   }
   if (watch.type === "asset") {
     const key = watch.assetKind === "scene" ? "scenes" : "characters";
-    const view = watch.assetKind === "character" ? (watch.assetView || "front") : "";
-    const isFront = !view || view === "front";
     return {
       ...project,
       [key]: project[key].map((item) => {
         if (item.id !== watch.targetId) return item;
+        // 角色额外造型：任务结果只回写到对应的 look 条目，不动默认造型与其它造型。
+        if (watch.assetKind === "character" && watch.lookId) {
+          const lookId = String(watch.lookId);
+          const looks = (Array.isArray(item.looks) ? item.looks : []).map((look) => (
+            look && String(look.id || "") === lookId
+              ? {
+                  ...look,
+                  status: status === "ready" ? "ready" : status,
+                  generation_job_id: job.id,
+                  ...(adopted ? {
+                    ref_path: adopted.path,
+                    ref_url: adopted.url,
+                    source_job_id: job.id,
+                  } : {}),
+                }
+              : look
+          ));
+          return { ...item, looks };
+        }
+        const existingViews = item.ref_views && typeof item.ref_views === "object" ? item.ref_views : {};
+        // 新角色定妆是单张设定图（没有 ref_views）：任务回写只覆盖主参考图，不再写多视图；
+        // 历史三视图项目仍保留逐视图回写（front / three_quarter / back）。
+        const sheetMode = watch.assetKind === "character" && !Object.keys(existingViews).length;
+        const view = watch.assetKind === "character" && !sheetMode ? (watch.assetView || "front") : "";
+        const isFront = !view || view === "front";
         const next = {
           ...item,
           status: status === "ready" ? "ready" : status,
@@ -365,10 +382,10 @@ export function patchDramaProjectForJob(project, watch, job, adopted = null) {
         };
         if (view) {
           next.ref_views = {
-            ...(item.ref_views || {}),
+            ...existingViews,
             [view]: {
-              path: adopted?.path || item.ref_views?.[view]?.path || "",
-              url: adopted?.url || item.ref_views?.[view]?.url || "",
+              path: adopted?.path || existingViews[view]?.path || "",
+              url: adopted?.url || existingViews[view]?.url || "",
               job_id: job.id,
             },
           };

@@ -5,6 +5,7 @@ import {
   buildSingleShotPayload,
   collectNeedsFixShots,
   dramaJobLabel,
+  dramaQcGate,
   dramaRerunImpact,
   dramaStoryboardBusy,
   invalidateDramaFilm,
@@ -233,6 +234,15 @@ export function useDramaRenderQueue({
         toast(t("分镜任务正在生成，请等待当前任务结束后再提交。"), "warning", 4800);
         return;
       }
+      const qcGate = dramaQcGate(current);
+      if (!qcGate.ok) {
+        const reasons = [
+          ...(qcGate.needsFix.length ? [t("第 {list} 镜标记为「需修改」，请先重跑并通过审片。", { list: qcGate.needsFix.join("、") })] : []),
+          ...(qcGate.keyframePending.length ? [t("第 {list} 镜还没试拍关键帧，请先试拍并点「通过」。", { list: qcGate.keyframePending.join("、") })] : []),
+        ];
+        toast(t("还不能生成整集：{reason}", { reason: reasons.join(" ") }), "warning", 7200);
+        return;
+      }
       if (!settings?.tela_exists) throw new Error(t("找不到 Tela 可执行文件，请先检查模型路径设置。"));
       const finalCheck = await checkProject(current);
       if (finalCheck && !finalCheck.ok) {
@@ -440,7 +450,7 @@ export function useDramaRenderQueue({
     setConfirmDialog({
       title: t("移除本镜成片"),
       message: t("确定要移除镜头 {n} 的成片引用吗？", { n: index + 1 }),
-      detail: t("只清除项目里的引用与生成指纹，磁盘上的视频文件保留；后续衔接镜头会因此失效并在下次生成时自动补跑。"),
+      detail: t("只清除项目里的成片引用与生成记录，磁盘上的视频文件保留；后续衔接镜头会在下次生成时自动补跑。"),
       confirmLabel: t("确认移除"),
       cancelLabel: t("取消"),
       tone: "danger",

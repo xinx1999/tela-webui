@@ -35,13 +35,13 @@ export function PreflightPanel({ preflight, renderCheck = null, rerunImpact = nu
           </div>
           {qc ? (
             <div className="drama-qc-summary">
-              <strong>{t("QC 关卡 · {mode}", {
-                mode: qc.gate ? (qc.strict ? t("全镜关键帧必检") : t("高风险关键帧必检")) : t("已关闭"),
+              <strong>{t("生成前检查 · {mode}", {
+                mode: qc.gate ? (qc.strict ? t("所有镜头先试拍关键帧") : t("高风险镜头先试拍关键帧")) : t("已关闭"),
               })}</strong>
               <span>{t("已通过 {n}", { n: qc.approved })}</span>
-              <span>{t("待关键帧核验 {n}", { n: qc.keyframe_pending })}</span>
+              <span>{t("待试拍关键帧 {n}", { n: qc.keyframe_pending })}</span>
               <span>{t("需修改 {n}", { n: qc.needs_fix })}</span>
-              <span>{t("累计重抽 {n}", { n: qc.reruns })}</span>
+              <span>{t("累计重跑 {n}", { n: qc.reruns })}</span>
               {qc.reason_counts && Object.keys(qc.reason_counts).length ? (
                 <span>{t("原因分布：{detail}", {
                   detail: Object.entries(qc.reason_counts)
@@ -73,7 +73,7 @@ export function PreflightPanel({ preflight, renderCheck = null, rerunImpact = nu
                   <li>{t("衔接镜头的首帧来自上一镜尾帧，上游改动会连带使下游镜头失效。")}</li>
                 </ul>
               ) : (
-                <p className="drama-rerun-ok">{t("全部镜头指纹一致，无需重跑。")}</p>
+                <p className="drama-rerun-ok">{t("所有镜头参数未变，无需重跑。")}</p>
               )}
             </div>
           ) : null}

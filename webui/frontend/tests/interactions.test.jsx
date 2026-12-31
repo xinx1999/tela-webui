@@ -1,5 +1,5 @@
 import React from "react";
-import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../src/shared/api.js", async (importOriginal) => {
@@ -481,12 +481,101 @@ describe("DramaStudio", () => {
     fireEvent.click(await screen.findByRole("button", { name: /进入 第一集/ }));
     await waitFor(() => expect(screen.getByRole("button", { name: /^剧本/ }).classList.contains("active")).toBe(true));
     const tabLabels = Array.from(document.querySelector(".drama-tabs").querySelectorAll("button")).map((button) => button.textContent);
-    expect(tabLabels[0]).toMatch(/^剧本/);
-    expect(tabLabels[1]).toMatch(/^系列资产/);
+    expect(tabLabels[0]).toMatch(/^系列资产/);
+    expect(tabLabels[1]).toMatch(/^剧本/);
     expect(tabLabels[2]).toMatch(/^分镜/);
 
-    fireEvent.click(screen.getByRole("button", { name: /系列资产/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^系列资产/ }));
     expect(await screen.findByDisplayValue("服务端最新角色名")).toBeTruthy();
+    // 系列资产是详情页内的第一个页签：切入后主步骤条仍在，不整页跳走，也能直接切到其它页签。
+    expect(screen.getByRole("button", { name: /^系列资产/ }).classList.contains("active")).toBe(true);
+    expect(screen.getByRole("button", { name: /^剧本/ }).classList.contains("active")).toBe(false);
+    expect(document.querySelector(".drama-workspace .drama-assets-page.is-embedded")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "返回本集" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^分镜/ }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /^分镜/ }).classList.contains("active")).toBe(true));
+    expect(document.querySelector(".drama-assets-page.is-embedded")).toBeNull();
+  });
+
+  it("生成入口只留在分镜台：剧本页改为跳转分镜", async () => {
+    mockDramaApi();
+    render(<DramaStudio settings={{}} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: /打开短剧 系列A/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /进入 第一集/ }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /^剧本/ }).classList.contains("active")).toBe(true));
+    expect(screen.queryByRole("button", { name: "生成短剧成片" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "去分镜台生成 ›" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /^分镜/ }).classList.contains("active")).toBe(true));
+    expect(screen.getByRole("button", { name: "生成短剧成片" })).toBeTruthy();
+  });
+
+  it("高风险镜头未通过关键帧核验时，点生成只提示缺哪一步，不提交任务", async () => {
+    const gated = {
+      ...PROJECT,
+      model: { ...PROJECT.model, checkpoint: "C:/models/minimax.safetensors" },
+      shots: [{ id: "shot-1", prompt: "雨夜街头对峙", seconds: 5, chain: false, status: "draft", risk_flags: ["多人同框"] }],
+    };
+    mockDramaApi({
+      api: (path) => {
+        if (path === "/api/drama/projects") return Promise.resolve({ projects: [gated] });
+        if (path === "/api/drama/series") return Promise.resolve({ series: [SERIES] });
+        if (path === `/api/drama/projects/${gated.id}`) return Promise.resolve({ ...gated });
+        return undefined;
+      },
+    });
+    render(<DramaStudio settings={{ tela_exists: true }} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: /打开短剧 系列A/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /进入 第一集/ }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /^剧本/ }).classList.contains("active")).toBe(true));
+    fireEvent.click(screen.getByRole("button", { name: /^分镜/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "生成短剧成片" }));
+
+    await waitFor(() => {
+      expect(toast).toHaveBeenCalledWith(
+        "还不能生成整集：第 1 镜还没试拍关键帧，请先试拍并点「通过」。",
+        "warning",
+        7200
+      );
+    });
+    expect(postJson.mock.calls.filter(([path]) => path === "/api/jobs")).toEqual([]);
+  });
+
+  it("删除角色/场景前先弹确认：取消不删，确认后才删除", async () => {
+    const withAssets = {
+      ...PROJECT,
+      characters: [{ id: "c1", name: "林夏" }],
+      scenes: [{ id: "s1", name: "咖啡馆" }],
+    };
+    mockDramaApi({
+      api: (path) => {
+        if (path === "/api/drama/projects") return Promise.resolve({ projects: [withAssets] });
+        if (path === `/api/drama/projects/${withAssets.id}`) return Promise.resolve({ ...withAssets });
+        if (path === "/api/drama/series/s1") {
+          return Promise.resolve({ ...SERIES, characters: withAssets.characters, scenes: withAssets.scenes });
+        }
+        return undefined;
+      },
+    });
+    render(<DramaStudio settings={{}} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: /打开短剧 系列A/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /进入 第一集/ }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /^剧本/ }).classList.contains("active")).toBe(true));
+    fireEvent.click(screen.getByRole("button", { name: /^系列资产/ }));
+    expect(await screen.findByDisplayValue("林夏")).toBeTruthy();
+
+    fireEvent.click(screen.getByTitle("删除角色"));
+    const dialog = screen.getByRole("alertdialog");
+    expect(within(dialog).getByText("确定删除「林夏」吗？")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(screen.getByDisplayValue("林夏")).toBeTruthy();
+
+    fireEvent.click(screen.getByTitle("删除角色"));
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "确认删除" }));
+    await waitFor(() => expect(screen.queryByDisplayValue("林夏")).toBeNull());
   });
 
   it("系列资产页不会被仍停留在生成中的旧系列资产覆盖，并把已就绪参考图回写修复系列", async () => {

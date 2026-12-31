@@ -104,7 +104,204 @@ describe("scene reference image stays an empty set", () => {
     expect(payload.negative_prompt).toContain("群像");
   });
 
-  it("角色定妆图仍保留人物描述与视角要求", () => {
+  it("服装参考图作为第二张参考图进入设定图任务，提示词要求款式照搬", () => {
+    const character = {
+      id: "char-suwan",
+      name: "苏晚",
+      appearance: "25 岁黑长直女性",
+      ref_path: "output/sheet.png",
+      wardrobe: "香槟色露肩礼服",
+      wardrobe_ref_path: "uploads/gown.png",
+    };
+    const payload = buildAssetImagePayload(project, character, "character", models);
+    expect(payload.refs.map((item) => item.path)).toEqual(["output/sheet.png", "uploads/gown.png"]);
+    expect(payload.prompt).toContain("严格按照服装参考图执行");
+    expect(payload.prompt).toContain("完全照搬");
+    expect(payload.prompt).toContain("忽略服装参考图中的人体姿态");
+  });
+
+  it("没有服装参考图时行为不变：单参考图，提示词不出现服装参考图要求", () => {
+    const character = {
+      id: "char-lu",
+      name: "陆沉",
+      appearance: "30 岁男性",
+      ref_path: "output/sheet.png",
+    };
+    const payload = buildAssetImagePayload(project, character, "character", models);
+    expect(payload.refs.map((item) => item.path)).toEqual(["output/sheet.png"]);
+    expect(payload.prompt).not.toContain("服装参考图");
+  });
+
+  it("额外造型带服装参考图：脸取第 1 张身份参考，服装照搬服装图", () => {
+    const character = {
+      id: "char-suwan",
+      name: "苏晚",
+      appearance: "25 岁黑长直女性",
+      ref_path: "output/sheet.png",
+      looks: [{
+        id: "look-gown",
+        name: "礼服",
+        wardrobe: "香槟色露肩礼服",
+        wardrobe_ref_path: "uploads/gown.png",
+      }],
+    };
+    const payload = buildAssetImagePayload(project, character, "character", models, "look-gown");
+    expect(payload.refs.map((item) => item.path)).toEqual(["output/sheet.png", "uploads/gown.png"]);
+    expect(payload.prompt).toContain("与第 1 张参考图为同一角色");
+    expect(payload.prompt).toContain("严格按照服装参考图执行");
+    expect(payload.prompt).not.toContain("彻底更换为新的发型、妆容、服装与配饰");
+  });
+
+  it("形象参考图进入 refs 并要求五官脸型体型照搬，服装跟随形象图", () => {
+    const character = {
+      id: "char-persona",
+      name: "艾莎",
+      appearance: "金色高马尾女性",
+      identity_ref_path: "uploads/persona.jpg",
+    };
+    const payload = buildAssetImagePayload(project, character, "character", models);
+    expect(payload.refs.map((item) => item.path)).toEqual(["uploads/persona.jpg"]);
+    expect(payload.prompt).toContain("人物形象严格参照形象参考图");
+    expect(payload.prompt).toContain("服装与配饰按形象参考图执行");
+    expect(payload.prompt).not.toContain("严格按照服装参考图执行");
+  });
+
+  it("形象参考图与服装参考图叠加：形象图管人、服装图管衣", () => {
+    const character = {
+      id: "char-persona",
+      name: "艾莎",
+      appearance: "金色高马尾女性",
+      identity_ref_path: "uploads/persona.jpg",
+      wardrobe_ref_path: "uploads/gown.png",
+    };
+    const payload = buildAssetImagePayload(project, character, "character", models);
+    expect(payload.refs.map((item) => item.path)).toEqual(["uploads/persona.jpg", "uploads/gown.png"]);
+    expect(payload.prompt).toContain("人物形象严格参照形象参考图");
+    expect(payload.prompt).toContain("严格按照服装参考图执行");
+    expect(payload.prompt).not.toContain("服装与配饰按形象参考图执行");
+  });
+
+  it("额外造型没有默认设定图时，用形象参考图做身份锚，不重复传图", () => {
+    const character = {
+      id: "char-persona",
+      name: "艾莎",
+      appearance: "金色高马尾女性",
+      identity_ref_path: "uploads/persona.jpg",
+      looks: [{ id: "look-gown", name: "礼服", wardrobe: "香槟色礼服" }],
+    };
+    const payload = buildAssetImagePayload(project, character, "character", models, "look-gown");
+    expect(payload.refs.map((item) => item.path)).toEqual(["uploads/persona.jpg"]);
+  });
+
+  it("图优先：传服装图不再拼造型文字；传形象图时外观降级为补充、发型文字跳过", () => {
+    const character = {
+      id: "char-img-first",
+      name: "林夏",
+      appearance: "22 岁年轻女性，气质清新",
+      hairstyle: "黑色长直发",
+      wardrobe: "粉色粗花呢套装",
+      identity_ref_path: "uploads/persona.jpg",
+      wardrobe_ref_path: "uploads/gown.png",
+    };
+    const payload = buildAssetImagePayload(project, character, "character", models);
+    expect(payload.prompt).toContain("形象补充（与形象参考图冲突时以形象参考图为准）");
+    expect(payload.prompt).not.toContain("外观：22 岁年轻女性");
+    expect(payload.prompt).not.toContain("发型与妆容：黑色长直发");
+    expect(payload.prompt).not.toContain("当前造型：粉色粗花呢套装");
+    expect(payload.prompt).not.toContain("默认形象");
+    // 参考图与指令仍在
+    expect(payload.prompt).toContain("人物形象严格参照形象参考图");
+    expect(payload.prompt).toContain("严格按照服装参考图执行");
+  });
+
+  it("无图时文字行为不变：外观/发型/造型照拼，全空才用默认形象", () => {
+    const character = {
+      id: "char-text",
+      name: "林夏",
+      appearance: "22 岁年轻女性",
+      hairstyle: "黑色长直发",
+      wardrobe: "浅灰风衣",
+    };
+    const payload = buildAssetImagePayload(project, character, "character", models);
+    expect(payload.prompt).toContain("外观：22 岁年轻女性");
+    expect(payload.prompt).toContain("发型与妆容：黑色长直发");
+    expect(payload.prompt).toContain("当前造型：浅灰风衣");
+    expect(payload.prompt).not.toContain("默认形象");
+  });
+
+  it("画质三档：draft 降到 1.0mp、hd 提到 2.5mp，非法值按 standard", () => {
+    const character = { id: "char-q", name: "林夏", appearance: "22 岁女性" };
+    // 标准 1.5mp（与项目设置默认一致）；fixture 项目本身是 1mp，避免与 draft 档重合。
+    const standard = buildAssetImagePayload({ ...project, megapixels: "1.5" }, character, "character", models);
+    const draft = buildAssetImagePayload(
+      { ...project, megapixels: "1.5", sheet_quality: "draft" }, character, "character", models);
+    const hd = buildAssetImagePayload(
+      { ...project, megapixels: "1.5", sheet_quality: "hd" }, character, "character", models);
+    const invalid = buildAssetImagePayload(
+      { ...project, megapixels: "1.5", sheet_quality: "ultra" }, character, "character", models);
+    const area = (payload) => payload.width * payload.height;
+    expect(area(draft)).toBeLessThan(area(standard));
+    expect(area(hd)).toBeGreaterThan(area(standard));
+    // H3-Image 是固定 6 步配方，画质档只调分辨率、不动步数。
+    expect(hd.steps).toBe(standard.steps);
+    expect(draft.steps).toBe(6);
+    expect(invalid.width).toBe(standard.width);
+    expect(invalid.steps).toBe(standard.steps);
+    // 场景图不受设定图画质影响
+    const sceneHd = buildAssetImagePayload({ ...project, sheet_quality: "hd" }, scene, "scene", models);
+    const sceneStandard = buildAssetImagePayload(project, scene, "scene", models);
+    expect(sceneHd.width).toBe(sceneStandard.width);
+    expect(sceneHd.steps).toBe(sceneStandard.steps);
+  });
+
+  it("图片设置：项目选择的图片模型、步数、采样器与 CFG 对角色/场景/关键帧生效，留空沿用推荐配方", () => {
+    const character = { id: "char-i", name: "林夏", appearance: "22 岁女性" };
+    const defaults = buildAssetImagePayload(project, character, "character", models);
+    expect(defaults.checkpoint).toBe(models.checkpoints[0].path);
+    expect(defaults.steps).toBe(6);
+    expect(defaults.sampler).toBe("euler");
+    expect(defaults.cfg).toBe(1);
+
+    const custom = buildAssetImagePayload(
+      { ...project, image_model: { checkpoint: models.checkpoints[0].path, sampler: "lcm", steps: "12", cfg: "2.5" } },
+      character,
+      "character",
+      models
+    );
+    expect(custom.checkpoint).toBe(models.checkpoints[0].path);
+    expect(custom.steps).toBe(12);
+    expect(custom.sampler).toBe("lcm");
+    expect(custom.cfg).toBe(2.5);
+
+    // 场景图与分镜关键帧共用同一套图片设置
+    const sceneCustom = buildAssetImagePayload(
+      { ...project, image_model: { steps: "9" } },
+      scene,
+      "scene",
+      models
+    );
+    expect(sceneCustom.steps).toBe(9);
+    const shot = { id: "shot-1", prompt: "雨夜街道", seconds: 5, chain: false, status: "draft" };
+    const keyframe = buildKeyframePayload(
+      { ...project, shots: [shot], image_model: { steps: "8", sampler: "lcm", cfg: "1.5" } },
+      shot,
+      models
+    );
+    expect(keyframe.steps).toBe(8);
+    expect(keyframe.sampler).toBe("lcm");
+    expect(keyframe.cfg).toBe(1.5);
+
+    // 不存在的图片模型回落到推荐 H3-Image，不传非法 checkpoint
+    const fallback = buildAssetImagePayload(
+      { ...project, image_model: { checkpoint: "C:/not-there.safetensors" } },
+      character,
+      "character",
+      models
+    );
+    expect(fallback.checkpoint).toBe(models.checkpoints[0].path);
+  });
+
+  it("单张定妆设定图保留人物描述，并要求面部特写与三视图同画布", () => {
     const character = {
       id: "char-suwan",
       name: "苏晚",
@@ -114,13 +311,15 @@ describe("scene reference image stays an empty set", () => {
       ref_path: "",
     };
     const payload = buildAssetImagePayload(project, character, "character", models);
-    expect(payload.prompt).toContain("角色定妆参考图");
+    expect(payload.prompt).toContain("角色定妆设定图");
     expect(payload.prompt).toContain("银白色长发");
-    expect(payload.prompt).toContain("单人清晰可见");
-    expect(payload.prompt).toContain("全身构图");
-    expect(payload.prompt).toContain("从头顶到脚底");
-    expect(payload.negative_prompt).toContain("半身");
-    expect(payload.negative_prompt).toContain("裁切");
+    expect(payload.prompt).toContain("左侧栏");
+    expect(payload.prompt).toContain("面部大特写");
+    expect(payload.prompt).toContain("正面全身");
+    expect(payload.prompt).toContain("45° 侧面全身");
+    expect(payload.prompt).toContain("背面全身");
+    expect(payload.prompt).toContain("同一角色");
+    expect(payload.negative_prompt).toContain("不同人物");
     expect(payload.negative_prompt).not.toContain("人影");
   });
 });
@@ -261,7 +460,7 @@ describe("短剧默认精度与模型自动识别", () => {
     expect(payload.negative_prompt).toContain("家具");
   });
 
-  it("角色定妆图强制全身入镜，并在负面词排除半身与裁切", () => {
+  it("三视图全身完整入镜，负面词不再排斥面部特写", () => {
     const character = {
       id: "char-1",
       name: "林小凡",
@@ -273,8 +472,12 @@ describe("短剧默认精度与模型自动识别", () => {
     expect(payload.prompt).toContain("全身构图");
     expect(payload.prompt).toContain("从头顶到脚底");
     expect(payload.prompt).toContain("双脚鞋子");
-    for (const cue of ["半身", "胸像", "头像", "裁切", "腿部缺失", "脚部缺失"]) {
+    expect(payload.prompt).toContain("左侧面部特写只取胸部以上");
+    for (const cue of ["腿部缺失", "脚部缺失", "不完整身体"]) {
       expect(payload.negative_prompt).toContain(cue);
+    }
+    for (const cue of ["半身", "胸像", "头像", "特写"]) {
+      expect(payload.negative_prompt).not.toContain(cue);
     }
   });
 
@@ -290,20 +493,20 @@ describe("短剧默认精度与模型自动识别", () => {
     }
   });
 
-  it("角色定妆图固定竖版 3:4，场景图仍跟随项目画幅", () => {
+  it("角色定妆设定图固定横版 4:3，场景图仍跟随项目画幅", () => {
     const character = { id: "char-1", name: "林小凡", appearance: "", description: "", ref_path: "" };
     const charPayload = buildAssetImagePayload(project, character, "character", mixedModels);
     const scenePayload = buildAssetImagePayload(project, scene, "scene", mixedModels);
-    expect(charPayload.height).toBeGreaterThan(charPayload.width);
-    expect(Math.abs(charPayload.width / charPayload.height - 3 / 4)).toBeLessThan(0.02);
+    expect(charPayload.width).toBeGreaterThan(charPayload.height);
+    expect(Math.abs(charPayload.width / charPayload.height - 4 / 3)).toBeLessThan(0.02);
     expect(scenePayload.height).toBeGreaterThan(scenePayload.width);
     expect(Math.abs(scenePayload.width / scenePayload.height - 9 / 16)).toBeLessThan(0.02);
   });
 
-  it("角色定妆图固定正面站姿，排除场景道具但保留随身配件", () => {
+  it("角色定妆设定图要求自然站姿，排除场景道具但保留随身配件", () => {
     const character = { id: "char-1", name: "林小凡", appearance: "", description: "", ref_path: "" };
     const payload = buildAssetImagePayload(project, character, "character", mixedModels);
-    expect(payload.prompt).toContain("正面平视视角");
+    expect(payload.prompt).toContain("正面平视镜头");
     expect(payload.prompt).toContain("双臂自然垂于身体两侧");
     expect(payload.prompt).toContain("场景道具");
     expect(payload.prompt).toContain("保留角色自身服装配饰与标志性随身物件");
@@ -380,23 +583,17 @@ describe("角色多视图资产与禁改项", () => {
   };
   const charProject = { ...project, characters: [character], scenes: [scene] };
 
-  it("三视图各自带视角姿态与正面参考，并写入作品库标题", () => {
-    expect(DRAMA_REF_VIEWS.map((view) => view.id)).toEqual(["front", "three_quarter", "back"]);
-    const front = buildAssetImagePayload(charProject, character, "character", models, "front");
-    const side = buildAssetImagePayload(charProject, character, "character", models, "three_quarter");
-    const back = buildAssetImagePayload(charProject, character, "character", models, "back");
-    expect(front.prompt).toContain("正面平视视角");
-    expect(side.prompt).toContain("向右转 45°");
-    expect(back.prompt).toContain("背对镜头");
-    expect(side.prompt).toContain("固定禁改项（各视图必须完全一致）：左耳银耳钉；右膝绷带");
-    for (const payload of [front, side, back]) {
-      expect(payload.prompt).toContain("当前造型：浅灰风衣");
-      expect(payload.drama_label).toContain("林小凡");
-    }
-    expect(side.drama_label).toContain("45° 侧面全身");
-    expect(back.drama_label).toContain("背面全身");
-    expect(side.refs).toEqual([{ path: "C:/uploads/front.png", name: "front.png", kind: "image" }]);
-    expect(back.refs).toEqual([{ path: "C:/uploads/front.png", name: "front.png", kind: "image" }]);
+  it("角色定妆只生成一张设定图，并写入作品库标题", () => {
+    const payload = buildAssetImagePayload(charProject, character, "character", models);
+    expect(payload.prompt).toContain("电影短剧角色定妆设定图");
+    expect(payload.prompt).toContain("左侧栏");
+    expect(payload.prompt).toContain("右侧栏");
+    expect(payload.prompt).toContain("固定禁改项（四栏必须完全一致）：左耳银耳钉；右膝绷带");
+    expect(payload.prompt).toContain("当前造型：浅灰风衣");
+    expect(payload.drama_label).toContain("林小凡");
+    expect(payload.drama_label).toContain("定妆设定图");
+    // 重新生成时以已有主参考图为参考，不再拆出侧/背面单独任务。
+    expect(payload.refs).toEqual([{ path: "C:/uploads/front.png", name: "front.png", kind: "image" }]);
   });
 
   it("每镜拼接原样带上禁改项、可变项与当前造型，并支持本镜换装覆盖", () => {
@@ -411,7 +608,8 @@ describe("角色多视图资产与禁改项", () => {
     expect(changed).not.toContain("当前造型：浅灰风衣");
   });
 
-  it("按视图回写参考图，只有正面视图覆盖主参考路径", () => {
+  it("历史三视图项目仍按视图回写参考图，只有正面视图覆盖主参考路径", () => {
+    expect(DRAMA_REF_VIEWS.map((view) => view.id)).toEqual(["front", "three_quarter", "back"]);
     const adopted = { path: "C:/uploads/side.png", url: "/api/uploads/side.png", name: "side.png" };
     const patched = patchDramaProjectForJob(
       charProject,
@@ -425,6 +623,29 @@ describe("角色多视图资产与禁改项", () => {
       url: "/api/uploads/side.png",
       job_id: "job-side",
     });
+  });
+
+  it("单张设定图回写只覆盖主参考图，不写入 ref_views", () => {
+    const sheetChar = {
+      id: "char-1",
+      name: "林小凡",
+      ref_path: "",
+      ref_url: "",
+      ref_views: {},
+      status: "generating",
+      generation_job_id: "job-sheet",
+    };
+    const patched = patchDramaProjectForJob(
+      { ...project, characters: [sheetChar], scenes: [scene] },
+      { type: "asset", assetKind: "character", assetView: "front", targetId: "char-1" },
+      { id: "job-sheet", status: "completed" },
+      { path: "C:/output/asset-sheet.png", url: "/api/output/drama/asset-sheet.png", name: "asset-sheet.png" },
+    );
+    expect(patched.characters[0].status).toBe("ready");
+    expect(patched.characters[0].ref_path).toBe("C:/output/asset-sheet.png");
+    expect(patched.characters[0].ref_url).toBe("/api/output/drama/asset-sheet.png");
+    expect(patched.characters[0].generation_job_id).toBe("job-sheet");
+    expect(patched.characters[0].ref_views).toEqual({});
   });
 
   it("AI 分镜蓝图转换保留进入/结束状态、衔接、风险与换装字段", () => {
@@ -467,25 +688,23 @@ describe("P2 参考图统一中性色温与布光", () => {
       lock_fields: "左耳银耳钉；右膝绷带",
       ref_path: "",
     };
-    const front = buildAssetImagePayload(project, character, "character", models, "front");
-    const side = buildAssetImagePayload(project, character, "character", models, "three_quarter");
-    const back = buildAssetImagePayload(project, character, "character", models, "back");
+    const sheetPayload = buildAssetImagePayload(project, character, "character", models);
     const scenePayload = buildAssetImagePayload(project, scene, "scene", models);
 
-    for (const payload of [front, side, back, scenePayload]) {
+    for (const payload of [sheetPayload, scenePayload]) {
       expect(payload.prompt).toContain(DRAMA_REF_NEUTRAL_LIGHTING);
       expect(payload.negative_prompt).toContain(DRAMA_REF_NEUTRAL_LIGHTING_NEGATIVE);
       expect(payload.negative_prompt).toContain("冷暖色偏");
       expect(payload.negative_prompt).toContain("彩色氛围光");
     }
-    expect(front.prompt).toContain("外观：18 岁黑色短碎发");
-    expect(front.prompt).toContain("人物设定：落魄少年");
-    expect(front.prompt).toContain("造型风格：银白低挽发髻");
-    expect(front.prompt).toContain("当前造型：浅灰风衣");
-    expect(front.prompt).toContain("固定禁改项（各视图必须完全一致）：左耳银耳钉；右膝绷带");
-    expect(front.prompt).not.toContain("暖黄侧光");
-    expect(front.prompt).not.toContain("雨夜中站在巷口");
-    expect(front.prompt).not.toContain("冷蓝调肤色");
+    expect(sheetPayload.prompt).toContain("外观：18 岁黑色短碎发");
+    expect(sheetPayload.prompt).toContain("人物设定：落魄少年");
+    expect(sheetPayload.prompt).toContain("造型风格：银白低挽发髻");
+    expect(sheetPayload.prompt).toContain("当前造型：浅灰风衣");
+    expect(sheetPayload.prompt).toContain("固定禁改项（四栏必须完全一致）：左耳银耳钉；右膝绷带");
+    expect(sheetPayload.prompt).not.toContain("暖黄侧光");
+    expect(sheetPayload.prompt).not.toContain("雨夜中站在巷口");
+    expect(sheetPayload.prompt).not.toContain("冷蓝调肤色");
     expect(scenePayload.prompt).toContain("空间与陈设：老洋房客厅与长餐桌，瓷器与酒杯");
     expect(scenePayload.prompt).not.toContain("暖色吊灯");
     expect(scenePayload.prompt).not.toContain("雨夜庭院");
@@ -553,5 +772,84 @@ describe("QC 关键帧关卡与重抽统计", () => {
     expect(patched.shots[0].qc_code).toBe("hand_artifact");
     expect(patched.shots[0].qc_note).toBe("右手多指");
     expect(patched.shots[0].rerun_count).toBe(2);
+  });
+});
+
+describe("角色多造型（looks）", () => {
+  const character = {
+    id: "char-gown",
+    name: "苏晚",
+    appearance: "25 岁年轻女性，鹅蛋脸，肤色白皙",
+    hairstyle: "黑色长直发配空气刘海",
+    wardrobe: "粉色衬衫 + 黑色百褶短裙",
+    lock_fields: "左耳珍珠耳坠",
+    ref_path: "C:/output/default-sheet.png",
+    looks: [{
+      id: "look-gown",
+      name: "礼服",
+      hairstyle: "黑色大波浪卷发",
+      wardrobe: "香槟色露肩缎面礼服",
+      ref_path: "",
+      ref_url: "",
+      status: "draft",
+      generation_job_id: "",
+      source_job_id: "",
+    }],
+  };
+  const lookProject = { ...project, characters: [character], scenes: [scene] };
+
+  it("额外造型设定图以默认造型为参考，提示词换发型服装并保持身份", () => {
+    const payload = buildAssetImagePayload(lookProject, character, "character", models, "look-gown");
+    expect(payload.prompt).toContain("造型「礼服」");
+    expect(payload.prompt).toContain("发型与妆容：黑色大波浪卷发");
+    expect(payload.prompt).toContain("当前造型：香槟色露肩缎面礼服");
+    expect(payload.prompt).not.toContain("粉色衬衫 + 黑色百褶短裙");
+    expect(payload.prompt).toContain("与参考图为同一角色");
+    expect(payload.prompt).toContain("固定禁改项（四栏必须完全一致）：左耳珍珠耳坠");
+    expect(payload.drama_label).toContain("苏晚 · 礼服造型");
+    expect(payload.refs).toEqual([{ path: "C:/output/default-sheet.png", name: "default-sheet.png", kind: "image" }]);
+  });
+
+  it("默认造型设定图使用自身发型服装，不带额外造型提示", () => {
+    const payload = buildAssetImagePayload(lookProject, character, "character", models);
+    expect(payload.prompt).toContain("发型与妆容：黑色长直发配空气刘海");
+    expect(payload.prompt).toContain("当前造型：粉色衬衫 + 黑色百褶短裙");
+    expect(payload.prompt).not.toContain("与参考图为同一角色");
+    expect(payload.drama_label).toContain("定妆设定图");
+  });
+
+  it("镜头绑定造型后提示词改用该造型的发型与服装", () => {
+    const shot = {
+      id: "s1", prompt: "她转身微笑", seconds: 5, character_ids: ["char-gown"], scene_id: scene.id,
+      looks: { "char-gown": "look-gown" },
+    };
+    const bound = composeShotPrompt(lookProject, shot);
+    expect(bound).toContain("发型与妆容：黑色大波浪卷发");
+    expect(bound).toContain("当前造型：香槟色露肩缎面礼服");
+    expect(bound).not.toContain("粉色衬衫 + 黑色百褶短裙");
+    expect(bound).toContain("禁改项（必须保持一致）：左耳珍珠耳坠");
+    const fallback = composeShotPrompt(lookProject, { ...shot, looks: {} });
+    expect(fallback).toContain("发型与妆容：黑色长直发配空气刘海");
+    expect(fallback).toContain("当前造型：粉色衬衫 + 黑色百褶短裙");
+  });
+
+  it("未填写可变项时使用内置默认值", () => {
+    const shot = { id: "s1", prompt: "她转身", seconds: 5, character_ids: ["char-gown"], scene_id: "" };
+    expect(composeShotPrompt(lookProject, shot)).toContain("可变项（允许随剧情变化）：表情、手势、姿态、发丝散落程度");
+  });
+
+  it("额外造型任务回写只更新对应造型，不动默认造型", () => {
+    const patched = patchDramaProjectForJob(
+      lookProject,
+      { type: "asset", assetKind: "character", targetId: "char-gown", lookId: "look-gown" },
+      { id: "job-gown", status: "completed" },
+      { path: "C:/output/gown-sheet.png", url: "/api/output/gown-sheet.png", name: "gown-sheet.png" },
+    );
+    const patchedChar = patched.characters[0];
+    expect(patchedChar.ref_path).toBe("C:/output/default-sheet.png");
+    expect(patchedChar.looks[0].ref_path).toBe("C:/output/gown-sheet.png");
+    expect(patchedChar.looks[0].status).toBe("ready");
+    expect(patchedChar.looks[0].generation_job_id).toBe("job-gown");
+    expect(patchedChar.looks[0].source_job_id).toBe("job-gown");
   });
 });

@@ -54,6 +54,25 @@ def _drama_ref_views(raw: Any) -> dict[str, dict[str, str]]:
             views[view] = {"path": path, "url": url, "job_id": job_id}
     return views
 
+def _drama_look(raw: Any, index: int) -> dict[str, Any] | None:
+    """Normalize one extra costume/hair look of a character (default look stays inline)."""
+    if not isinstance(raw, dict):
+        return None
+    return {
+        "id": _drama_id(raw.get("id"), f"look-{index + 1}"),
+        "name": _drama_text(raw.get("name"), 60) or f"造型 {index + 1}",
+        "hairstyle": _drama_text(raw.get("hairstyle"), 1000),
+        "wardrobe": _drama_text(raw.get("wardrobe"), 1000),
+        "wardrobe_ref_path": _drama_text(raw.get("wardrobe_ref_path"), 2000),
+        "wardrobe_ref_url": _drama_text(raw.get("wardrobe_ref_url"), 2000),
+        "ref_path": _drama_text(raw.get("ref_path"), 2000),
+        "ref_url": _drama_text(raw.get("ref_url"), 2000),
+        "generation_job_id": _drama_text(raw.get("generation_job_id"), 120),
+        "source_job_id": _drama_text(raw.get("source_job_id"), 120),
+        "status": _drama_text(raw.get("status"), 40) or "draft",
+    }
+
+
 def _drama_asset(raw: Any, kind: str) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
@@ -72,11 +91,27 @@ def _drama_asset(raw: Any, kind: str) -> dict[str, Any] | None:
     }
     if kind == "character":
         asset["appearance"] = _drama_text(raw.get("appearance"), 3000)
+        asset["hairstyle"] = _drama_text(raw.get("hairstyle"), 1000)
         asset["voice"] = _drama_text(raw.get("voice"), 1000)
         asset["lock_fields"] = _drama_text(raw.get("lock_fields"), 1500)
         asset["flex_fields"] = _drama_text(raw.get("flex_fields"), 1500)
         asset["wardrobe"] = _drama_text(raw.get("wardrobe"), 300)
+        # 形象参考图（角色级、跨造型不变）：设定图生成时五官/脸型/体型照搬此图。
+        asset["identity_ref_path"] = _drama_text(raw.get("identity_ref_path"), 2000)
+        asset["identity_ref_url"] = _drama_text(raw.get("identity_ref_url"), 2000)
+        # 默认造型的服装参考图（换装设定图生成时照搬款式），与 looks[] 内同名字段对应。
+        asset["wardrobe_ref_path"] = _drama_text(raw.get("wardrobe_ref_path"), 2000)
+        asset["wardrobe_ref_url"] = _drama_text(raw.get("wardrobe_ref_url"), 2000)
         asset["ref_views"] = _drama_ref_views(raw.get("ref_views"))
+        raw_looks = raw.get("looks")
+        asset["looks"] = [
+            item
+            for item in (
+                _drama_look(entry, index)
+                for index, entry in enumerate((raw_looks if isinstance(raw_looks, list) else [])[:12])
+            )
+            if item
+        ]
     return asset
 
 def _drama_risk_flags(raw: Any) -> list[str]:
@@ -108,6 +143,14 @@ def _drama_shot(raw: Any, index: int) -> dict[str, Any] | None:
         value = _drama_text(item, 80)
         if value and value not in cleaned_ids:
             cleaned_ids.append(value)
+    raw_looks = raw.get("looks")
+    looks: dict[str, str] = {}
+    if isinstance(raw_looks, dict):
+        for char_id, look_id in list(raw_looks.items())[:32]:
+            char_key = _drama_text(char_id, 80)
+            look_val = _drama_text(look_id, 120)
+            if char_key and look_val:
+                looks[char_key] = look_val
     raw_chain = raw.get("chain")
     chain: bool | None = raw_chain if isinstance(raw_chain, bool) or raw_chain is None else None
     if index == 0:
@@ -128,6 +171,7 @@ def _drama_shot(raw: Any, index: int) -> dict[str, Any] | None:
         "anchor": bool(raw.get("anchor")),
         "keyframe_first": bool(raw_keyframe_first),
         "character_ids": cleaned_ids,
+        "looks": looks,
         "scene_id": _drama_text(raw.get("scene_id"), 80),
         "wardrobe": _drama_text(raw.get("wardrobe"), 300),
         "entry_state": _drama_text(raw.get("entry_state"), 600),
@@ -227,6 +271,16 @@ def _normalize_drama_model(model: Any) -> dict[str, Any]:
         "loras": model_loras,
     }
 
+def _normalize_drama_image_model(raw: Any) -> dict[str, str]:
+    """项目级图片生成设置（图片主模型 / 采样器 / 步数 / CFG）；空值表示用推荐 H3-Image 配方。"""
+    raw = raw if isinstance(raw, dict) else {}
+    return {
+        "checkpoint": _drama_text(raw.get("checkpoint"), 2000),
+        "sampler": _drama_text(raw.get("sampler"), 60),
+        "steps": _drama_text(raw.get("steps"), 20),
+        "cfg": _drama_text(raw.get("cfg"), 20),
+    }
+
 def _normalize_drama_chained_upscale(raw: Any) -> dict[str, Any]:
     """Normalize the project-level stage-2 upscale config (same shape as render payloads)."""
     raw = raw if isinstance(raw, dict) else {}
@@ -319,6 +373,9 @@ def _normalize_drama_project(payload: dict[str, Any], project_id: str = "") -> d
     shots = payload.get("shots")
     extensions = payload.get("extensions")
     model = payload.get("model")
+    sheet_quality = _drama_text(payload.get("sheet_quality"), 20) or "standard"
+    if sheet_quality not in {"draft", "standard", "hd"}:
+        sheet_quality = "standard"
     project = {
         "id": _drama_id(project_id or payload.get("id"), "drama"),
         "series_id": _drama_id(payload.get("series_id"), "series") if payload.get("series_id") else "",
@@ -329,9 +386,12 @@ def _normalize_drama_project(payload: dict[str, Any], project_id: str = "") -> d
         "state_carry": _drama_text(payload.get("state_carry"), 4000),
         "aspect": _drama_text(payload.get("aspect"), 20) or "16:9",
         "megapixels": _drama_text(payload.get("megapixels"), 20) or "1.5",
+        # 角色设定图画质三档：draft（1.0mp 试稿）/ standard（项目设置）/ hd（2.5mp）。
+        "sheet_quality": sheet_quality,
         "precision": _drama_text(payload.get("precision"), 20) or "int8",
         "audio": _drama_text(payload.get("audio"), 40) or "generate",
         "model": _normalize_drama_model(model),
+        "image_model": _normalize_drama_image_model(payload.get("image_model")),
         "chained_upscale": _normalize_drama_chained_upscale(payload.get("chained_upscale")),
         "qc_gate": bool(payload.get("qc_gate", True)),
         "require_keyframe_all": bool(payload.get("require_keyframe_all", False)),
@@ -433,6 +493,7 @@ def validate_drama_project(project: dict[str, Any]) -> dict[str, Any]:
         if not project.get("style"):
             warnings.append("未填写统一影像风格，各镜头的视觉一致性可能不足。")
         missing_characters: list[str] = []
+        missing_looks: list[str] = []
         missing_scenes: list[str] = []
         promptless_shots: list[int] = []
         state_missing_shots: list[int] = []
@@ -455,6 +516,20 @@ def validate_drama_project(project: dict[str, Any]) -> dict[str, Any]:
                     name = character.get("name") or "未命名角色"
                     if name not in missing_characters:
                         missing_characters.append(name)
+                bound_look_id = str((shot.get("looks") or {}).get(character_id) or "").strip()
+                if character and bound_look_id:
+                    look = next(
+                        (
+                            entry
+                            for entry in (character.get("looks") or [])
+                            if isinstance(entry, dict) and entry.get("id") == bound_look_id
+                        ),
+                        None,
+                    )
+                    if look and not look.get("ref_path"):
+                        label = f"{character.get('name') or '未命名角色'}·{look.get('name') or '未命名造型'}"
+                        if label not in missing_looks:
+                            missing_looks.append(label)
             if shot.get("scene_id"):
                 scene = next(
                     (item for item in scenes if item.get("id") == shot.get("scene_id")),
@@ -487,6 +562,8 @@ def validate_drama_project(project: dict[str, Any]) -> dict[str, Any]:
             errors.append(f"{preview}{more}缺少提示词。")
         if missing_characters:
             errors.append(f"以下角色还没有参考图：{'、'.join(missing_characters)}。请在「角色」页补齐。")
+        if missing_looks:
+            errors.append(f"以下造型还没有定妆设定图：{'、'.join(missing_looks)}。请在「角色」页选中对应造型后生成或上传。")
         if missing_scenes:
             errors.append(f"以下场景还没有参考图：{'、'.join(missing_scenes)}。请在「场景」页补齐。")
         if not characters:
@@ -500,7 +577,7 @@ def validate_drama_project(project: dict[str, Any]) -> dict[str, Any]:
         ):
             preview = "、".join(f"第 {i} 镜" for i in state_missing_shots[:6])
             more = f" 等 {len(state_missing_shots)} 镜" if len(state_missing_shots) > 6 else ""
-            warnings.append(f"{preview}{more}缺少进入/结束状态，建议补齐施工图字段以保证跨镜承接。")
+            warnings.append(f"{preview}{more}缺少进入/结束状态，建议补齐镜头交接信息以保证跨镜承接。")
         if needs_fix_shots:
             preview = "、".join(f"第 {i} 镜" for i in needs_fix_shots[:6])
             more = f" 等 {len(needs_fix_shots)} 镜" if len(needs_fix_shots) > 6 else ""
@@ -508,9 +585,9 @@ def validate_drama_project(project: dict[str, Any]) -> dict[str, Any]:
         if keyframe_pending:
             preview = "、".join(f"第 {i} 镜" for i in keyframe_pending[:6])
             more = f" 等 {len(keyframe_pending)} 镜" if len(keyframe_pending) > 6 else ""
-            errors.append(f"{preview}{more}未通过关键帧核验（需先试拍关键帧并点「通过」）才能生成整集。")
+            errors.append(f"{preview}{more}还没试拍关键帧并点「通过」，才能生成整集。")
         if chain_overrun:
-            warnings.append(f"存在连续超过 {DRAMA_ANCHOR_INTERVAL} 镜的尾帧链，建议在第 {DRAMA_ANCHOR_INTERVAL + 1} 镜断链回锚定妆图，避免身份与色温漂移。")
+            warnings.append(f"存在连续超过 {DRAMA_ANCHOR_INTERVAL} 镜的尾帧衔接，建议在第 {DRAMA_ANCHOR_INTERVAL + 1} 镜改用定妆图重新开始，避免人物与色调漂移。")
 
     for index, extension in enumerate(extensions, 1):
         if not extension.get("source_path"):

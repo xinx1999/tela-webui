@@ -148,7 +148,7 @@ describe("drama asset ids stay unique per card", () => {
     expect(screen.queryAllByText("上传前续视频")).toHaveLength(2);
   });
 
-  it("角色卡展示三视图与禁改项/可变项，并提供一键生成三视图定妆", () => {
+  it("角色卡默认只露外观一个输入框，展开更多设定后再编辑造型字段与人物设定、禁改项", () => {
     const { container } = render(
       <AssetCard
         kind="character"
@@ -170,12 +170,202 @@ describe("drama asset ids stay unique per card", () => {
         onGenerate={() => {}}
       />
     );
-    expect(screen.getByDisplayValue("左耳银耳钉")).toBeTruthy();
-    expect(screen.getByDisplayValue("表情")).toBeTruthy();
-    expect(screen.getByDisplayValue("浅灰风衣")).toBeTruthy();
+    expect(screen.getByDisplayValue("苏晚")).toBeTruthy();
+    expect(screen.queryByDisplayValue("浅灰风衣")).toBeNull();
+    expect(screen.queryByDisplayValue("左耳银耳钉")).toBeNull();
     expect(container.querySelectorAll(".drama-asset-view")).toHaveLength(3);
     expect(container.querySelectorAll(".drama-asset-view.ready")).toHaveLength(2);
-    expect(screen.getByRole("button", { name: "生成三视图定妆" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "生成定妆设定图" })).toBeTruthy();
+
+    const more = screen.getByRole("button", { name: /更多设定（2）/ });
+    expect(more.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(more);
+    expect(more.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByDisplayValue("浅灰风衣")).toBeTruthy();
+    expect(screen.getByDisplayValue("左耳银耳钉")).toBeTruthy();
+    // 可变项与造型风格不再作为输入项出现（内置默认）。
+    expect(screen.queryByDisplayValue("表情")).toBeNull();
+  });
+
+  it("服装参考图收在更多设定里：可更换、可从作品库选择、可移除", () => {
+    const onChange = vi.fn();
+    const onSelectWardrobeLibrary = vi.fn();
+    render(
+      <AssetCard
+        kind="character"
+        asset={{
+          ...asset("char-a", "苏晚"),
+          wardrobe_ref_path: "uploads/gown.png",
+          wardrobe_ref_url: "/api/uploads/gown.png",
+        }}
+        refmods={[]}
+        busy={false}
+        onChange={onChange}
+        onDelete={() => {}}
+        onUpload={() => {}}
+        onSelectWardrobeLibrary={onSelectWardrobeLibrary}
+        onGenerate={() => {}}
+      />
+    );
+    // 未展开时服装参考图入口不出现。
+    expect(screen.queryByText("更换服装图")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /更多设定/ }));
+    expect(screen.getByAltText("服装参考图").getAttribute("src")).toBe("/api/uploads/gown.png");
+    expect(screen.getByText("更换服装图")).toBeTruthy();
+
+    fireEvent.click(screen.getByTitle("从作品库选择服装参考图"));
+    expect(onSelectWardrobeLibrary).toHaveBeenCalledWith("");
+
+    fireEvent.click(screen.getByTitle("移除服装参考图"));
+    expect(onChange).toHaveBeenCalledWith({ wardrobe_ref_path: "", wardrobe_ref_url: "" });
+  });
+
+  it("形象参考图收在外观下方：可上传、从作品库选择与移除", () => {
+    const onChange = vi.fn();
+    const onUploadIdentity = vi.fn();
+    const onSelectIdentityLibrary = vi.fn();
+    render(
+      <AssetCard
+        kind="character"
+        asset={{
+          ...asset("char-a", "苏晚"),
+          identity_ref_path: "uploads/person.png",
+          identity_ref_url: "/api/uploads/person.png",
+        }}
+        refmods={[]}
+        busy={false}
+        onChange={onChange}
+        onDelete={() => {}}
+        onUpload={() => {}}
+        onUploadIdentity={onUploadIdentity}
+        onSelectIdentityLibrary={onSelectIdentityLibrary}
+        onGenerate={() => {}}
+      />
+    );
+    expect(screen.getByAltText("形象参考图").getAttribute("src")).toBe("/api/uploads/person.png");
+    expect(screen.getByText("更换形象图")).toBeTruthy();
+    fireEvent.click(screen.getByTitle("从作品库选择形象参考图"));
+    expect(onSelectIdentityLibrary).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByTitle("移除形象参考图"));
+    expect(onChange).toHaveBeenCalledWith({ identity_ref_path: "", identity_ref_url: "" });
+  });
+
+  it("角色卡不再内置画质下拉，画质统一在项目设定里设置", () => {
+    render(
+      <AssetCard
+        kind="character"
+        asset={asset("char-a", "苏晚")}
+        refmods={[]}
+        busy={false}
+        onChange={() => {}}
+        onDelete={() => {}}
+        onUpload={() => {}}
+        onGenerate={() => {}}
+      />
+    );
+    expect(screen.queryByRole("combobox", { name: "设定图画质" })).toBeNull();
+  });
+
+  it("角色卡支持新增造型，切到额外造型后编辑写入该造型并带上 lookId 回调", () => {
+    const onChange = vi.fn();
+    const onGenerate = vi.fn();
+    const withLooks = {
+      ...asset("char-a", "苏晚"),
+      wardrobe: "浅灰风衣",
+      hairstyle: "黑色长直发",
+      looks: [{
+        id: "look-gown",
+        name: "礼服",
+        hairstyle: "黑色大波浪",
+        wardrobe: "香槟色露肩礼服",
+        ref_path: "",
+        ref_url: "",
+        status: "draft",
+        generation_job_id: "",
+        source_job_id: "",
+      }],
+    };
+    render(
+      <AssetCard
+        kind="character"
+        asset={withLooks}
+        refmods={[]}
+        busy={false}
+        onChange={onChange}
+        onDelete={() => {}}
+        onUpload={() => {}}
+        onGenerate={onGenerate}
+      />
+    );
+    expect(screen.getByRole("button", { name: "默认造型" })).toBeTruthy();
+    // 造型级字段（发型/服装）收进了「更多设定」，展开后再验证切换造型时的读写。
+    fireEvent.click(screen.getByRole("button", { name: /更多设定/ }));
+    fireEvent.click(screen.getByRole("button", { name: "礼服" }));
+    expect(screen.getByDisplayValue("香槟色露肩礼服")).toBeTruthy();
+    expect(screen.getByDisplayValue("黑色大波浪")).toBeTruthy();
+    expect(screen.queryByDisplayValue("浅灰风衣")).toBeNull();
+
+    fireEvent.change(screen.getByDisplayValue("香槟色露肩礼服"), { target: { value: "香槟色鱼尾礼服" } });
+    const lookPatch = onChange.mock.calls.at(-1)[0];
+    expect(lookPatch.looks).toHaveLength(1);
+    expect(lookPatch.looks[0].wardrobe).toBe("香槟色鱼尾礼服");
+    expect(lookPatch.looks[0].id).toBe("look-gown");
+
+    fireEvent.click(screen.getByRole("button", { name: "生成此造型设定图" }));
+    expect(onGenerate).toHaveBeenCalledWith("look-gown");
+
+    fireEvent.click(screen.getByRole("button", { name: "删除造型 礼服" }));
+    expect(onChange.mock.calls.at(-1)[0].looks).toEqual([]);
+  });
+
+  it("单张定妆设定图角色只显示一个状态徽标，不再有三视图占位格与重复说明", () => {
+    const { container } = render(
+      <AssetCard
+        kind="character"
+        asset={{
+          ...asset("char-b", "陆沉"),
+          status: "ready",
+          ref_path: "C:/output/sheet.png",
+          ref_url: "/api/output/sheet.png",
+          ref_views: {},
+        }}
+        refmods={[]}
+        busy={false}
+        onChange={() => {}}
+        onDelete={() => {}}
+        onUpload={() => {}}
+        onGenerate={() => {}}
+      />
+    );
+    expect(container.querySelectorAll(".drama-asset-view")).toHaveLength(0);
+    expect(container.querySelectorAll(".drama-asset-sheet-note")).toHaveLength(0);
+    expect(screen.getByText("已就绪")).toBeTruthy();
+    expect(screen.queryByText("缺参考")).toBeNull();
+    expect(screen.getByRole("button", { name: /更多设定（0）/ }).getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("换图菜单把上传图片与作品库收进次要入口", () => {
+    const onSelectLibrary = vi.fn();
+    const { container } = render(
+      <AssetCard
+        kind="character"
+        asset={asset("char-a", "苏晚")}
+        refmods={[]}
+        busy={false}
+        onChange={() => {}}
+        onDelete={() => {}}
+        onUpload={() => {}}
+        onGenerate={() => {}}
+        onSelectLibrary={onSelectLibrary}
+      />
+    );
+    expect(screen.getByText("换图")).toBeTruthy();
+    const swap = container.querySelector(".drama-asset-swap");
+    swap.setAttribute("open", "");
+    // 形象参考图行也有「从作品库选择」，换图菜单里的按钮用 title 精确定位。
+    fireEvent.click(screen.getByTitle("从作品库选择角色参考图"));
+    expect(onSelectLibrary).toHaveBeenCalledTimes(1);
+    expect(swap.hasAttribute("open")).toBe(false);
   });
 
   it("分镜卡展示可编辑的施工图字段与回锚/换装/风险徽标", () => {
@@ -211,9 +401,9 @@ describe("drama asset ids stay unique per card", () => {
     expect(screen.getByDisplayValue("动作接续")).toBeTruthy();
     expect(screen.getByDisplayValue("黑色雨衣")).toBeTruthy();
     expect(screen.getByDisplayValue("多人同框、换装")).toBeTruthy();
-    expect(screen.getByText("回锚")).toBeTruthy();
+    expect(screen.getByText("重新定妆")).toBeTruthy();
     expect(screen.getByText("换装")).toBeTruthy();
-    expect(screen.getByText("待核验")).toBeTruthy();
+    expect(screen.getByText("待试拍")).toBeTruthy();
     expect(container.querySelector(".drama-shot-blueprint")).toBeTruthy();
   });
 
@@ -246,10 +436,10 @@ describe("drama asset ids stay unique per card", () => {
       />
     );
     fireEvent.click(container.querySelector(".drama-shot-toggle"));
-    expect(screen.getByLabelText("镜头 2 QC 原因码")).toBeTruthy();
+    expect(screen.getByLabelText("镜头 2 需修改原因")).toBeTruthy();
     expect(screen.getByDisplayValue("右手多指")).toBeTruthy();
-    expect(screen.getByText("重抽 2")).toBeTruthy();
-    fireEvent.click(screen.getByLabelText("镜头 2 QC 原因码"));
+    expect(screen.getByText("重跑 2 次")).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("镜头 2 需修改原因"));
     fireEvent.click(screen.getByRole("option", { name: "人物身份漂移" }));
     expect(onChange).toHaveBeenCalledWith({ qc_code: "identity_drift" });
   });
@@ -270,8 +460,8 @@ describe("drama asset ids stay unique per card", () => {
         onRefresh={() => {}}
       />
     );
-    expect(screen.getByText("QC 关卡 · 高风险关键帧必检")).toBeTruthy();
-    expect(screen.getByText("累计重抽 3")).toBeTruthy();
+    expect(screen.getByText("生成前检查 · 高风险镜头先试拍关键帧")).toBeTruthy();
+    expect(screen.getByText("累计重跑 3")).toBeTruthy();
     expect(screen.getByText(/手部畸形 2/)).toBeTruthy();
   });
 });

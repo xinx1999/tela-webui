@@ -3,6 +3,7 @@ import { useI18n } from "../i18n/i18n.jsx";
 import { Pagination } from "../ui/Pagination.jsx";
 import { Select } from "../ui/Select.jsx";
 import { FilterChips, ShotCard } from "./dramaComponents.jsx";
+import { dramaQcGate } from "./dramaShotUtils.js";
 
 /**
  * 短剧「分镜台」页签：成片进度/审片进度、生成队列与成片面板、批量操作条、分镜列表。
@@ -31,6 +32,7 @@ export function DramaShotsTab({
   moveShot,
   onOpenJob,
   optimizeShotPrompt,
+  previewKeyframes,
   project,
   queueActive,
   queueLabel,
@@ -78,6 +80,7 @@ export function DramaShotsTab({
     .map((shot, index) => ({ shot, index }))
     .filter(({ shot }) => shot.skipped);
   const shotListText = (rows) => rows.map(({ index }) => index + 1).join("、");
+  const qcGate = dramaQcGate(project);
   return (
     <section>
       <header className="drama-section-head">
@@ -101,7 +104,7 @@ export function DramaShotsTab({
             <button
               type="button"
               className="mini-button"
-              title={t("清空所有镜头成片并全部重新生成（自动复用改为强制重抽）")}
+              title={t("清空所有镜头成片并全部重新生成（原本可复用的镜头也全部重新生成）")}
               disabled={storyboardLocked || Boolean(busy["storyboard-redraw"] || busy["storyboard-render"])}
               onClick={redrawAllShots}
             >
@@ -134,7 +137,7 @@ export function DramaShotsTab({
       </header>
 
       {project.shots.length ? (
-        <div className="drama-shot-overview">
+        <div className="drama-shot-summary">
           <div
             className="drama-shot-progress"
             role="img"
@@ -146,37 +149,49 @@ export function DramaShotsTab({
               }}
             />
           </div>
-          <div className="drama-shot-progress-meta">
+          <div className="drama-shot-summary-stats">
             <span className="ok">{t("已成片 {done}/{total}", { done: shotStats.done, total: shotStats.total })}</span>
             {shotStats.busy ? <span className="busy">{t("生成中 {n}", { n: shotStats.busy })}</span> : null}
             {shotStats.failed ? <span className="error">{t("失败 {n}", { n: shotStats.failed })}</span> : null}
             <span>{t("草稿 {n}", { n: shotStats.draft })}</span>
           </div>
+          {shotStats.total ? (
+            <div className="drama-shot-summary-review" aria-label={t("审片进度概览")}>
+              <strong>{t("审片进度")}</strong>
+              <span>{t("已通过 {approved}/{total} · 需修改 {needsFix} · 未审 {unreviewed}", {
+                approved: shotStats.approved,
+                total: shotStats.total,
+                needsFix: shotStats.needsFix,
+                unreviewed: shotStats.unreviewed,
+              })}</span>
+            </div>
+          ) : null}
         </div>
       ) : null}
-      {shotStats.total ? (
-        <div className="drama-review-progress" aria-label={t("审片进度概览")}>
-          <div className="drama-review-progress-head">
-            <strong>{t("审片进度")}</strong>
-            <span>{t("已通过 {approved}/{total} · 需修改 {needsFix} · 未审 {unreviewed}", {
-              approved: shotStats.approved,
-              total: shotStats.total,
-              needsFix: shotStats.needsFix,
-              unreviewed: shotStats.unreviewed,
-            })}</span>
+
+      {qcGate.needsFix.length || qcGate.keyframePending.length ? (
+        <div className="drama-qc-alert" role="status">
+          <div>
+            <strong>{t("生成前还差这几步")}</strong>
+            {qcGate.needsFix.length ? (
+              <span>{t("第 {list} 镜标记为「需修改」且已有成片：请先重跑并通过审片。", { list: qcGate.needsFix.join("、") })}</span>
+            ) : null}
+            {qcGate.keyframePending.length ? (
+              <span>{t("第 {list} 镜还没试拍关键帧：先试拍关键帧，再在该镜头卡点「通过」。", { list: qcGate.keyframePending.join("、") })}</span>
+            ) : null}
           </div>
-          <div className="drama-review-progress-bar">
-            <span
-              className="approved"
-              style={{ width: `${shotStats.total ? Math.round((shotStats.approved / shotStats.total) * 100) : 0}%` }}
-              title={t("已通过 {n} 镜", { n: shotStats.approved })}
-            />
-            <span
-              className="needs-fix"
-              style={{ width: `${shotStats.total ? Math.round((shotStats.needsFix / shotStats.total) * 100) : 0}%` }}
-              title={t("需修改 {n} 镜", { n: shotStats.needsFix })}
-            />
-          </div>
+          {qcGate.keyframePending.length && previewKeyframes ? (
+            <div className="drama-qc-actions">
+              <button
+                type="button"
+                className="mini-button accent-outline"
+                onClick={previewKeyframes}
+                disabled={storyboardLocked}
+              >
+                {t("批量试拍关键帧")}
+              </button>
+            </div>
+          ) : null}
         </div>
       ) : null}
 
@@ -220,11 +235,12 @@ export function DramaShotsTab({
       ) : null}
 
       {queueActive && queueRows.length ? (
-        <div className="drama-render-queue">
-          <div className="drama-render-queue-head">
+        <details className="drama-render-queue">
+          <summary className="drama-render-queue-head">
             <strong>{t("生成队列 · {label}", { label: queueLabel })}</strong>
             <span>{t("共 {n} 镜，已按镜头顺序一次性排好，服务端逐个执行", { n: queueRows.length })}</span>
-          </div>
+            <em className="drama-render-queue-toggle">{t("展开查看每镜进度")}</em>
+          </summary>
           <ol className="drama-render-queue-list">
             {queueRows.map((row) => (
               <li key={row.key} className="drama-render-queue-row">
@@ -241,51 +257,54 @@ export function DramaShotsTab({
               </li>
             ))}
           </ol>
-        </div>
+        </details>
       ) : null}
 
       {project.render_job_id || project.render_output_url ? (
-        <div className="drama-render-panel">
-          <div>
+        <details className="drama-render-panel">
+          <summary className="drama-render-panel-summary">
             <span className={`drama-status ${renderStatus.tone}`}>{renderStatus.text}</span>
             <strong>{t("项目成片")}</strong>
             <small>{project.render_job_id ? t("任务 {id}", { id: project.render_job_id }) : t("已生成稳定成片")}</small>
             {upscaleLabel ? <span className="drama-upscale-chip">{t("两阶段超分 · {label}", { label: upscaleLabel })}</span> : null}
-          </div>
-          {project.render_output_url ? (
-            <video src={project.render_output_url} controls preload="metadata" />
-          ) : ["submitting", "queued", "running", "assembling"].includes(project.render_status || "") ? (
-            <div className="drama-render-wait">
-              <span className="drama-spinner small" />
-              <p>{t("正在逐镜渲染并拼接，完成后会自动收进项目。")}</p>
-            </div>
-          ) : (
-            <div className="drama-render-wait failed">
-              <p>
-                {project.render_status === "failed"
-                  ? t("成片渲染失败；已完成的镜头会保留，重新点「生成短剧成片」只补缺失镜头。")
-                  : t("成片任务已停止；已完成的镜头会保留，重新点「生成短剧成片」只补缺失镜头。")}
-              </p>
-            </div>
-          )}
-          <div className="drama-render-actions">
-            {project.render_job_id && onOpenJob ? (
-              <button type="button" className="mini-button" onClick={() => onOpenJob(project.render_job_id)}>{t("查看任务与日志")}</button>
-            ) : null}
-            {project.render_output_url ? <a className="mini-button" href={project.render_output_url} download>{t("下载成片")}</a> : null}
+            <em>{project.render_output_url ? t("展开查看成片") : t("展开查看详情")}</em>
+          </summary>
+          <div className="drama-render-panel-body">
             {project.render_output_url ? (
-              <button
-                type="button"
-                className="mini-button danger-text"
-                onClick={clearRenderOutput}
-                disabled={storyboardLocked}
-                title={t("只清除项目里的成片引用（磁盘文件保留），各镜头片段不受影响，可重新拼接或重新生成")}
-              >
-                {t("移除成片")}
-              </button>
-            ) : null}
+              <video src={project.render_output_url} controls preload="metadata" />
+            ) : ["submitting", "queued", "running", "assembling"].includes(project.render_status || "") ? (
+              <div className="drama-render-wait">
+                <span className="drama-spinner small" />
+                <p>{t("正在逐镜渲染并拼接，完成后会自动收进项目。")}</p>
+              </div>
+            ) : (
+              <div className="drama-render-wait failed">
+                <p>
+                  {project.render_status === "failed"
+                    ? t("成片渲染失败；已完成的镜头会保留，重新点「生成短剧成片」只补缺失镜头。")
+                    : t("成片任务已停止；已完成的镜头会保留，重新点「生成短剧成片」只补缺失镜头。")}
+                </p>
+              </div>
+            )}
+            <div className="drama-render-actions">
+              {project.render_job_id && onOpenJob ? (
+                <button type="button" className="mini-button" onClick={() => onOpenJob(project.render_job_id)}>{t("查看任务与日志")}</button>
+              ) : null}
+              {project.render_output_url ? <a className="mini-button" href={project.render_output_url} download>{t("下载成片")}</a> : null}
+              {project.render_output_url ? (
+                <button
+                  type="button"
+                  className="mini-button danger-text"
+                  onClick={clearRenderOutput}
+                  disabled={storyboardLocked}
+                  title={t("只清除项目里的成片引用（磁盘文件保留），各镜头片段不受影响，可重新拼接或重新生成")}
+                >
+                  {t("移除成片")}
+                </button>
+              ) : null}
+            </div>
           </div>
-        </div>
+        </details>
       ) : null}
 
       {project.shots.length ? (

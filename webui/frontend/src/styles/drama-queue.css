@@ -26,13 +26,16 @@
 .drama-updated-at, .drama-episode-updated { color: var(--text-muted); font-family: var(--mono); font-size: var(--fs-caption); }
 
 
-.drama-shot-overview {
-  display: flex; flex-direction: column; gap: 6px; margin-top: 12px;
-  padding: 12px 12px; border: 1px solid var(--border-soft); border-radius: var(--r-md); background: var(--bg-soft);
+.drama-shot-summary {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; margin-top: 12px;
+  padding: 10px 12px; border: 1px solid var(--border-soft); border-radius: var(--r-md); background: var(--bg-soft);
 }
 
 
 .drama-shot-progress { height: 6px; border-radius: var(--r-lg); background: var(--panel-deep); overflow: hidden; }
+
+
+.drama-shot-summary .drama-shot-progress { flex: 1 1 120px; min-width: 80px; max-width: 280px; }
 
 
 .drama-shot-progress span {
@@ -42,42 +45,49 @@
 }
 
 
-.drama-shot-progress-meta {
+.drama-shot-summary-stats {
   display: flex; flex-wrap: wrap; gap: 6px 12px;
   color: var(--text-muted); font-size: var(--fs-caption); font-family: var(--mono);
-}.drama-review-progress {
-  margin: 10px 0;
-  padding: 8px 12px;
-  border: 1px solid var(--border-soft);
-  border-radius: var(--r-md);
-  background: var(--bg-soft);
 }
-.drama-review-progress-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-.drama-review-progress-head strong { color: var(--text); font-size: var(--fs-caption); }
-.drama-review-progress-head span { color: var(--text-muted); font-size: var(--fs-caption); }
-.drama-review-progress-bar { display: flex; height: 8px; margin-top: 6px; border-radius: var(--r-pill); overflow: hidden; background: var(--bg); }
-.drama-review-progress-bar .approved { background: var(--accent-45); height: 100%; }
-.drama-review-progress-bar .needs-fix { background: var(--error-45); height: 100%; }
 
 
-
-.drama-shot-progress-meta .ok { color: var(--accent); }
-
-
-.drama-shot-progress-meta .busy { color: var(--warn); }
+.drama-shot-summary-stats .ok { color: var(--accent); }
 
 
-.drama-shot-progress-meta .error { color: var(--error); }
+.drama-shot-summary-stats .busy { color: var(--warn); }
+
+
+.drama-shot-summary-stats .error { color: var(--error); }
+
+
+.drama-shot-summary-review {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-left: auto;
+  color: var(--text-muted); font-size: var(--fs-caption);
+}
+
+
+.drama-shot-summary-review strong { color: var(--text-soft); font-weight: 600; }
 
 
 /* Ordered shot queue for a whole-episode render (all jobs are submitted at once). */
 .drama-render-queue {
-  display: flex; flex-direction: column; gap: 8px; margin-top: 12px;
+  margin-top: 12px;
   padding: 12px 12px; border: 1px solid var(--border-soft); border-radius: var(--r-md); background: var(--bg);
 }
 
 
-.drama-render-queue-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.drama-render-queue-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; cursor: pointer; list-style: none; }
+
+
+.drama-render-queue-head::-webkit-details-marker { display: none; }
+
+
+.drama-render-queue-head::before {
+  content: "▸"; color: var(--accent); font-size: var(--fs-caption); transition: transform .15s ease;
+}
+
+
+.drama-render-queue[open] > .drama-render-queue-head::before { transform: rotate(90deg); }
 
 
 .drama-render-queue-head strong { color: var(--text); font-size: var(--fs-caption); }
@@ -86,8 +96,11 @@
 .drama-render-queue-head span { color: var(--text-muted); font-size: var(--fs-caption); }
 
 
+.drama-render-queue-toggle { margin-left: auto; color: var(--text-muted); font-size: var(--fs-caption); font-style: normal; }
+
+
 .drama-render-queue-list {
-  display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none;
+  display: flex; flex-direction: column; gap: 6px; margin: 10px 0 0; padding: 0; list-style: none;
   max-height: 230px; overflow-y: auto;
 }
 
@@ -396,3 +409,15 @@
 .drama-failure-recovery strong { color: var(--text); font-size: var(--fs-body); font-weight: 600; }
 .drama-failure-recovery span { color: var(--text-muted); font-size: var(--fs-caption); line-height: 1.55; }
 .drama-failure-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+/* 生成前 QC 门禁提示：说明还差哪一步，并提供批量试拍关键帧入口 */
+.drama-qc-alert {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  margin-top: 12px; padding: 10px 14px;
+  border: 1px solid var(--warn); border-radius: var(--r-md);
+  background: var(--bg-soft);
+}
+.drama-qc-alert > div:first-child { display: flex; flex-direction: column; gap: 4px; min-width: 220px; }
+.drama-qc-alert strong { color: var(--text); font-size: var(--fs-caption); font-weight: 600; }
+.drama-qc-alert span { color: var(--text-muted); font-size: var(--fs-caption); line-height: 1.55; }
+.drama-qc-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

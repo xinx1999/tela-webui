@@ -240,8 +240,8 @@ export function assetName(kind) {
   return kind === "character" ? "角色" : "场景";
 }
 
-export function assetProgressKey(projectId, assetId) {
-  return `${projectId}:${assetId}`;
+export function assetProgressKey(projectId, assetId, lookId = "") {
+  return lookId ? `${projectId}:${assetId}:${lookId}` : `${projectId}:${assetId}`;
 }
 
 export const PREFLIGHT_STATUS_TEXT = {
@@ -269,19 +269,35 @@ export function projectWatchers(project) {
   const result = [];
   const assetActive = (asset) => ["generating", "queued", "running", "submitting"].includes(asset.status);
   for (const asset of project.characters || []) {
-    if (!assetActive(asset)) continue;
-    const views = asset.ref_views || {};
-    for (const { id: view } of DRAMA_REF_VIEWS) {
-      const jobId = views[view]?.job_id
-        || (view === "front" && !Object.keys(views).length ? asset.generation_job_id : "");
-      if (!jobId) continue;
+    if (assetActive(asset)) {
+      const views = asset.ref_views || {};
+      for (const { id: view } of DRAMA_REF_VIEWS) {
+        const jobId = views[view]?.job_id
+          || (view === "front" && !Object.keys(views).length ? asset.generation_job_id : "");
+        if (!jobId) continue;
+        result.push({
+          key: `${jobId}:asset:${asset.id}:${view}`,
+          jobId,
+          projectId: project.id,
+          type: "asset",
+          assetKind: "character",
+          assetView: view,
+          targetId: asset.id,
+        });
+      }
+    }
+    // 额外造型各自一个生成任务，独立恢复监听。
+    for (const look of Array.isArray(asset.looks) ? asset.looks : []) {
+      if (!look?.id || !look.generation_job_id) continue;
+      if (!["generating", "queued", "running", "submitting"].includes(look.status || "")) continue;
       result.push({
-        key: `${jobId}:asset:${asset.id}:${view}`,
-        jobId,
+        key: `${look.generation_job_id}:asset:${asset.id}:look:${look.id}`,
+        jobId: look.generation_job_id,
         projectId: project.id,
         type: "asset",
         assetKind: "character",
-        assetView: view,
+        assetView: "",
+        lookId: look.id,
         targetId: asset.id,
       });
     }

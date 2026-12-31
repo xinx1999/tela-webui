@@ -44,7 +44,7 @@ export function useDramaWatchers({
     const finalStatus = FINAL_STATUSES.includes(job.status);
     if (!finalStatus || handlingRef.current.has(watch.key)) return;
     const progressKey = watch.type === "asset"
-      ? assetProgressKey(watch.projectId, watch.targetId)
+      ? assetProgressKey(watch.projectId, watch.targetId, watch.lookId || "")
       : "";
     handlingRef.current.add(watch.key);
     try {
@@ -56,11 +56,16 @@ export function useDramaWatchers({
         : await api(`/api/drama/projects/${encodeURIComponent(watch.projectId)}`);
       if (watch.type === "asset") {
         const key = watch.assetKind === "scene" ? "scenes" : "characters";
-        const view = watch.assetKind === "character" ? (watch.assetView || "front") : "";
+        const view = watch.assetKind === "character" && !watch.lookId ? (watch.assetView || "front") : "";
         const trackedAsset = base[key].find((item) => item.id === watch.targetId);
-        const trackedJobId = view
-          ? (trackedAsset?.ref_views?.[view]?.job_id || (view === "front" ? trackedAsset?.generation_job_id : ""))
-          : trackedAsset?.generation_job_id;
+        const trackedLook = watch.lookId
+          ? (trackedAsset?.looks || []).find((look) => look.id === watch.lookId)
+          : null;
+        const trackedJobId = trackedLook
+          ? trackedLook.generation_job_id
+          : view
+            ? (trackedAsset?.ref_views?.[view]?.job_id || (view === "front" ? trackedAsset?.generation_job_id : ""))
+            : trackedAsset?.generation_job_id;
         if (!trackedAsset || trackedJobId !== job.id) {
           setWatchers((previous) => previous.filter((item) => item.key !== watch.key));
           return;
@@ -208,13 +213,26 @@ export function useDramaWatchers({
             ? projectRef.current
             : await api(`/api/drama/projects/${encodeURIComponent(watch.projectId)}`);
           const key = watch.assetKind === "scene" ? "scenes" : "characters";
-          const view = watch.assetKind === "character" ? (watch.assetView || "front") : "";
+          const view = watch.assetKind === "character" && !watch.lookId ? (watch.assetView || "front") : "";
           const next = {
             ...base,
             [key]: base[key].map((item) => {
               if (item.id !== watch.targetId) return item;
+              // 额外造型失败：只回滚该造型的生成任务与状态，保留已有旧图。
+              if (watch.lookId) {
+                const looks = (Array.isArray(item.looks) ? item.looks : []).map((look) => {
+                  if (!look || look.id !== watch.lookId) return look;
+                  return {
+                    ...look,
+                    status: look.ref_path ? "ready" : "failed",
+                    generation_job_id: "",
+                  };
+                });
+                return { ...item, looks };
+              }
               const refViews = view ? { ...(item.ref_views || {}) } : null;
-              if (refViews) {
+              // 单张设定图没有 ref_views，失败时不要把空视图写回去。
+              if (refViews && refViews[view]) {
                 refViews[view] = { ...(refViews[view] || {}), job_id: "" };
               }
               const hasReadyImage = item.ref_path || Object.values(refViews || {})
@@ -311,7 +329,7 @@ export function useDramaWatchers({
           }
           if (stopped) return;
           if (watch.type === "asset") {
-            const key = assetProgressKey(watch.projectId, watch.targetId);
+            const key = assetProgressKey(watch.projectId, watch.targetId, watch.lookId || "");
             const nextProgress = Math.max(0, Math.min(100, Number(job.progress) || 0));
             const nextStatus = job.status || "running";
             setAssetProgress((previous) => {

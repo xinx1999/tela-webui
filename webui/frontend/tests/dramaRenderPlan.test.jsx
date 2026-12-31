@@ -28,7 +28,7 @@ import {
   prepareDramaMissingShotRetry,
   recomputeShotChain,
 } from "../src/drama/dramaHelpers.js";
-import { effectiveRenderStatus, effectiveShotStatus } from "../src/drama/dramaParts.jsx";
+import { assetProgressKey, effectiveRenderStatus, effectiveShotStatus, projectWatchers } from "../src/drama/dramaParts.jsx";
 
 const makeProject = (shots = []) => ({
   id: "drama-1",
@@ -478,6 +478,25 @@ describe("drama automatic continuity boundaries", () => {
     expect(dramaShotFingerprintMap(project).get("s1"))
       .not.toBe(dramaShotFingerprintMap({ ...project, shots: [{ ...project.shots[0], anchor: false }] }).get("s1"));
   });
+
+  it("单张设定图角色在锚镜与链镜里都只带这一张参考图", () => {
+    const character = {
+      id: "c1",
+      name: "苏晚",
+      ref_path: "C:/output/sheet.png",
+      ref_views: {},
+    };
+    const project = makeProject([
+      { id: "s1", prompt: "她回头看", seconds: 5, character_ids: ["c1"], scene_id: "sc1", anchor: true },
+      { id: "s2", prompt: "她继续往前走", seconds: 5, character_ids: ["c1"], scene_id: "sc1", chain: true },
+    ]);
+    project.characters = [character];
+    project.scenes = [{ id: "sc1", name: "走廊", ref_path: "C:/uploads/scene.png" }];
+    expect(dramaShotRefPaths(project, project.shots[0]))
+      .toEqual(["C:/output/sheet.png", "C:/uploads/scene.png"]);
+    expect(dramaShotRefPaths(project, project.shots[1]))
+      .toEqual(["C:/output/sheet.png", "C:/uploads/scene.png"]);
+  });
 });
 
 describe("drama keyframe anchoring and rerun impact", () => {
@@ -657,4 +676,75 @@ describe("drama batch shot operations", () => {
     expect(stats).toEqual({
       total: 5, approved: 2, needsFix: 1, unreviewed: 2, reruns: 0, reasonCounts: {},
     });
-  });});
+  });
+});
+
+describe("角色多造型：分镜参考图、断链与监听恢复", () => {
+  const character = {
+    id: "c1",
+    name: "苏晚",
+    ref_path: "C:/output/default-sheet.png",
+    hairstyle: "黑色长直发",
+    wardrobe: "常服",
+    looks: [{
+      id: "look-gown",
+      name: "礼服",
+      hairstyle: "黑色大波浪",
+      wardrobe: "香槟色礼服",
+      ref_path: "C:/output/gown-sheet.png",
+      ref_url: "/api/output/gown-sheet.png",
+      status: "ready",
+      generation_job_id: "",
+      source_job_id: "",
+    }],
+  };
+
+  it("绑定额外造型时参考图取该造型设定图，未绑定用默认造型", () => {
+    const project = makeProject([
+      { id: "s1", prompt: "她转身", seconds: 5, character_ids: ["c1"], scene_id: "", looks: { c1: "look-gown" } },
+      { id: "s2", prompt: "她微笑", seconds: 5, character_ids: ["c1"], scene_id: "" },
+    ]);
+    project.characters = [character];
+    project.scenes = [];
+    expect(dramaShotRefPaths(project, project.shots[0])).toEqual(["C:/output/gown-sheet.png"]);
+    expect(dramaShotRefPaths(project, project.shots[1])).toEqual(["C:/output/default-sheet.png"]);
+  });
+
+  it("切换造型会改变连续性并断开尾帧链、重新回锚", () => {
+    const chain = recomputeShotChain([
+      { id: "s1", scene_id: "sc1", character_ids: ["c1"], looks: { c1: "look-gown" } },
+      { id: "s2", scene_id: "sc1", character_ids: ["c1"], looks: { c1: "look-gown" } },
+      { id: "s3", scene_id: "sc1", character_ids: ["c1"], looks: {} },
+    ]);
+    expect(chain.map((item) => item.chain)).toEqual([false, true, false]);
+    expect(chain.map((item) => item.anchor)).toEqual([true, false, true]);
+  });
+
+  it("刷新后按造型任务恢复 watcher，进度 key 按造型区分", () => {
+    const project = {
+      id: "drama-1",
+      characters: [{
+        ...character,
+        looks: [{
+          ...character.looks[0],
+          status: "generating",
+          generation_job_id: "job-gown",
+        }],
+      }],
+      scenes: [],
+      shots: [],
+      extensions: [],
+    };
+    const watchers = projectWatchers(project);
+    expect(watchers).toHaveLength(1);
+    expect(watchers[0]).toMatchObject({
+      jobId: "job-gown",
+      type: "asset",
+      assetKind: "character",
+      lookId: "look-gown",
+      targetId: "c1",
+    });
+    expect(assetProgressKey("drama-1", "c1", "look-gown"))
+      .not.toBe(assetProgressKey("drama-1", "c1"));
+  });
+});

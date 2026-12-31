@@ -80,6 +80,64 @@ export function pickDramaImageModel(models) {
   )) || pool[0] || null;
 }
 
+/**
+ * 图片生成（角色/场景设定图、分镜关键帧）的项目级设置：模型、采样器、步数、CFG。
+ * 未配置时沿用推荐 H3-Image 6 步配方（与旧行为一致）；非默认模型按模型自身精度对齐量化。
+ */
+export function resolveDramaImageSettings(project, models) {
+  const raw = project?.image_model && typeof project.image_model === "object" ? project.image_model : {};
+  const preset = resolveQuickPreset("image", 6, models, project?.precision || "int8");
+  const presetBase = preset.base && isDramaImageModel(preset.base) && !/ideogram/i.test(dramaModelText(preset.base))
+    ? preset.base
+    : null;
+  const wantedPath = String(raw.checkpoint || "").trim();
+  const selected = wantedPath
+    ? (models?.checkpoints || []).find((item) => (
+      item?.path === wantedPath
+      && isDramaImageModel(item)
+      && !/ideogram/i.test(dramaModelText(item))
+    )) || null
+    : null;
+  const chosen = selected || presetBase || pickDramaImageModel(models);
+  if (!chosen) return null;
+  const usesPresetBase = Boolean(presetBase) && chosen === presetBase;
+  const precision = declaredPrecision(chosen) === "int4" ? "int4" : "int8";
+  const quant = usesPresetBase
+    ? preset.quant
+    : alignQuantForModel(preset.quant, chosen.path || "", chosen);
+  const stepsRaw = String(raw.steps ?? "").trim();
+  const stepsNumber = Number(stepsRaw);
+  const steps = stepsRaw !== "" && Number.isFinite(stepsNumber)
+    ? Math.round(Math.min(200, Math.max(1, stepsNumber)))
+    : Math.round(Number(preset.steps) || 6);
+  const cfgRaw = String(raw.cfg ?? "").trim();
+  const cfgNumber = Number(cfgRaw);
+  const cfg = cfgRaw !== "" && Number.isFinite(cfgNumber)
+    ? Math.min(30, Math.max(0, cfgNumber))
+    : (Number(preset.recipe?.cfg) || 1);
+  const sampler = String(raw.sampler || "").trim() || preset.recipe?.sampler || "euler";
+  return {
+    checkpoint: chosen.path || "",
+    textEncoder: preset.textEncoder?.path || "",
+    precision,
+    quant,
+    sampler,
+    steps,
+    cfg,
+  };
+}
+
+/** 新项目默认图片参数：按已扫描模型直接给出一套推荐值（H3-Image · euler · 6 步 · CFG 1）。 */
+export function quickImageModel(models) {
+  const resolved = resolveDramaImageSettings({ precision: "int8", image_model: {} }, models);
+  return {
+    checkpoint: resolved?.checkpoint || "",
+    sampler: resolved?.sampler || "euler",
+    steps: String(resolved?.steps || 6),
+    cfg: String(resolved?.cfg ?? 1),
+  };
+}
+
 /** 分镜/续写统一自动选用视频主模型（优先 INT8 Singularity Ref2VA，排除图片模型）。 */
 export function pickDramaVideoModel(models, precision = "int8") {
   const wanted = precision === "int4" ? "int4" : "int8";

@@ -2,7 +2,7 @@ import { DEFAULT_CHAINED_UPSCALE } from "../creator/UpscalePanel.jsx";
 
 import { DEFAULT_VIDEO_MEGAPIXELS, basename, normalizeMegapixels } from "../shared/api.js";
 
-import { numberText, quickVideoModel, text } from "./dramaModelUtils.js";
+import { numberText, quickImageModel, quickVideoModel, text } from "./dramaModelUtils.js";
 
 import { dramaId, dramaShotSeconds, recomputeShotChain } from "./dramaShotUtils.js";
 
@@ -23,6 +23,8 @@ export function createDramaProject({
     megapixels: DEFAULT_VIDEO_MEGAPIXELS,
     precision,
     audio: "generate",
+    sheet_quality: "standard",
+    image_model: quickImageModel(models),
     model: quickVideoModel(models, precision),
     chained_upscale: { ...DEFAULT_CHAINED_UPSCALE },
     qc_gate: true,
@@ -99,6 +101,10 @@ export function createEpisodeFromProject(source, title = "新分集") {
       source.megapixels || base.megapixels
     ),
     audio: String(source.audio || base.audio),
+    sheet_quality: ["draft", "standard", "hd"].includes(source.sheet_quality)
+      ? source.sheet_quality
+      : base.sheet_quality,
+    image_model: source.image_model ? clone(source.image_model) : { ...base.image_model },
     model: source.model ? clone(source.model) : base.model,
     chained_upscale: source.chained_upscale
       ? clone(source.chained_upscale)
@@ -123,11 +129,13 @@ export function createCharacter(name = "新角色") {
     name,
     description: "",
     appearance: "",
+    hairstyle: "",
     voice: "",
     style: "",
     lock_fields: "",
     flex_fields: "",
     wardrobe: "",
+    looks: [],
     ref_views: {},
     ref_path: "",
     ref_url: "",

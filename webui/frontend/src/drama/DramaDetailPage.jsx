@@ -4,10 +4,10 @@ import { DramaShotsTab } from "./DramaShotsTab.jsx";
 import { DramaOverviewSettings } from "./DramaOverviewSettings.jsx";
 import { Pagination } from "../ui/Pagination.jsx";
 import { Select } from "../ui/Select.jsx";
-import { DRAMA_TABS, createExtension, dramaChainedUpscale, dramaJobLabel, dramaRerunImpact, dramaStoryboardBusy, dramaUpscaleLabel, isDramaVideoModel } from "./dramaHelpers.js";
+import { DRAMA_TABS, createExtension, dramaChainedUpscale, dramaJobLabel, dramaRerunImpact, dramaStoryboardBusy, dramaUpscaleLabel, isDramaImageModel, isDramaVideoModel } from "./dramaHelpers.js";
 import { DramaHeadMoreMenu, DramaTimeline, ExtensionCard, PreflightPanel, ScriptPanel, effectiveRenderStatus, effectiveShotStatus, episodeNumber, parseDramaTitle } from "./dramaParts.jsx";
 
-export function DramaDetailPage({ activeSeries, activeTab, onOpenAssets, addShot, aiEpisodeExpanding, aiEpisodePreview, aiExpandEpisode, aiSplitPreview, aiSplitScript, aiSplitting, applyAiSplit, applyBatchShotCharacters, applyBatchShotChain, applyBatchShotKeyframeFirst, applyBatchShotReview, applyBatchShotScene, applyBatchShotSeconds, applyVideoPreset, applyRecommendedProfile, backToEpisodes, batchShotCharacterIds, setBatchShotCharacterIds, batchShotCharacterMode, setBatchShotCharacterMode, batchShotChain, setBatchShotChain, batchShotKeyframeFirst, setBatchShotKeyframeFirst, batchShotSceneId, setBatchShotSceneId, batchShotSeconds, busy, canExpandEpisode, cancelAiEpisode, cancelAiSplit, changePrecision, clearRenderOutput, clearShotOutput, continueExtension, createMissingAiAssets, deleteProject, deleteShot, dirty, extensionPager, jumpToShot, jumpToShotIndex, keyframing, modelLabel, models, moveShot, onOpenJob, optimizeShotPrompt, openNewEpisodeDialog, preflight, previewKeyframes, project, projectRef, projects, readiness, redrawAllShots, rerunNeedsFixShots, renderCheck, renderShot, retryFailedShots, skipFailedShots, unskipShot, replaceWithAiSplit, requestApplyAiEpisode, requestBatchDeleteShots, runBusy, runPreflight, saveError, saveProjectNow, saving, selectedShotIds, seriesSyncError, setActiveTab, setBatchShotSeconds, setCurrentProject, setSelectedShotIds, setSettingsOpen, setShotFilter, setShotJumpValue, setShotSelectMode, settingsOpen, shotEntries, shotFilter, shotJumpValue, shotFilterCounts, shotPager, shotSelectMode, shotStats, splitCount, splitScript, submitExtension, onUpdateAiPreviewShot, submitStoryboard, switchProject, toggleSelectCurrentPage, toggleSelectShot, totalFrames, updateExtension, updateScript, updateShot, updateSplitCount, updateStateCarry, uploadExtensionSource }) {
+export function DramaDetailPage({ activeSeries, activeTab, assetsSlot, addShot, aiEpisodeExpanding, aiEpisodePreview, aiExpandEpisode, aiSplitPreview, aiSplitScript, aiSplitting, applyAiSplit, applyBatchShotCharacters, applyBatchShotChain, applyBatchShotKeyframeFirst, applyBatchShotReview, applyBatchShotScene, applyBatchShotSeconds, applyVideoPreset, applyRecommendedProfile, backToEpisodes, batchShotCharacterIds, setBatchShotCharacterIds, batchShotCharacterMode, setBatchShotCharacterMode, batchShotChain, setBatchShotChain, batchShotKeyframeFirst, setBatchShotKeyframeFirst, batchShotSceneId, setBatchShotSceneId, batchShotSeconds, busy, canExpandEpisode, cancelAiEpisode, cancelAiSplit, changePrecision, clearRenderOutput, clearShotOutput, continueExtension, createMissingAiAssets, deleteProject, deleteShot, dirty, extensionPager, jumpToShot, jumpToShotIndex, keyframing, modelLabel, models, moveShot, onOpenJob, optimizeShotPrompt, openNewEpisodeDialog, preflight, previewKeyframes, project, projectRef, projects, readiness, redrawAllShots, rerunNeedsFixShots, renderCheck, renderShot, retryFailedShots, skipFailedShots, unskipShot, replaceWithAiSplit, requestApplyAiEpisode, requestBatchDeleteShots, runBusy, runPreflight, saveError, saveProjectNow, saving, selectedShotIds, seriesSyncError, setActiveTab, setBatchShotSeconds, setCurrentProject, setSelectedShotIds, setSettingsOpen, setShotFilter, setShotJumpValue, setShotSelectMode, settingsOpen, shotEntries, shotFilter, shotJumpValue, shotFilterCounts, shotPager, shotSelectMode, shotStats, splitCount, splitScript, submitExtension, onUpdateAiPreviewShot, submitStoryboard, switchProject, toggleSelectCurrentPage, toggleSelectShot, totalFrames, updateExtension, updateScript, updateShot, updateSplitCount, updateStateCarry, uploadExtensionSource }) {
   const { t } = useI18n();
   const chainedUpscale = dramaChainedUpscale(project);
   const upscaleLabel = dramaUpscaleLabel(project);
@@ -35,6 +35,9 @@ export function DramaDetailPage({ activeSeries, activeTab, onOpenAssets, addShot
     }));
   const queueLabel = dramaJobLabel(project).label;
   const videoCheckpoints = (models?.checkpoints || []).filter(isDramaVideoModel);
+  const imageCheckpoints = (models?.checkpoints || []).filter((item) => (
+    isDramaImageModel(item) && !/ideogram/i.test(item.name || item.path || "")
+  ));
   const upscaleModels = models?.upscalers || [];
   const upscalerText = String(chainedUpscale.upscaler || "").toLowerCase();
   const upscalerFamily = upscalerText.includes("seedvr2")
@@ -141,6 +144,7 @@ export function DramaDetailPage({ activeSeries, activeTab, onOpenAssets, addShot
           applyRecommendedProfile,
           models,
           videoCheckpoints,
+          imageCheckpoints,
           chainedUpscale,
           setChainedUpscale,
           upscaleModels,
@@ -149,36 +153,30 @@ export function DramaDetailPage({ activeSeries, activeTab, onOpenAssets, addShot
       />
 
       <nav className="drama-tabs" aria-label={t("短剧创作步骤")}>
-        {DRAMA_TABS.flatMap(([id, label]) => {
-          const items = [
-            <button
-              type="button"
-              key={id}
-              className={activeTab === id ? "active" : ""}
-              onClick={() => setActiveTab(id)}
-            >
-              {t(label)}
-              <span>{id === "script" ? (project.script ? project.script.length : 0) : id === "shots" || id === "timeline" ? project.shots.length : project.extensions.length}</span>
-            </button>,
-          ];
-          if (id === "script") {
-            items.push(
-              <button
-                type="button"
-                key="series-assets"
-                className="drama-tab-assets"
-                onClick={onOpenAssets}
-              >
-                {t("系列资产")}
-                <span>{project.characters.length + project.scenes.length}</span>
-              </button>,
-            );
-          }
-          return items;
-        })}
+        <button
+          type="button"
+          className={`drama-tab-assets${activeTab === "assets" ? " active" : ""}`}
+          onClick={() => setActiveTab("assets")}
+        >
+          {t("系列资产")}
+          <span>{project.characters.length + project.scenes.length}</span>
+        </button>
+        {DRAMA_TABS.map(([id, label]) => (
+          <button
+            type="button"
+            key={id}
+            className={activeTab === id ? "active" : ""}
+            onClick={() => setActiveTab(id)}
+          >
+            {t(label)}
+            <span>{id === "script" ? (project.script ? project.script.length : 0) : id === "shots" || id === "timeline" ? project.shots.length : project.extensions.length}</span>
+          </button>
+        ))}
       </nav>
 
       <main className="drama-workspace">
+        {activeTab === "assets" ? assetsSlot : null}
+
         {activeTab === "script" ? (
           <ScriptPanel
             script={project.script || ""}
@@ -191,10 +189,9 @@ export function DramaDetailPage({ activeSeries, activeTab, onOpenAssets, addShot
             canExpandEpisode={canExpandEpisode}
             splitCount={splitCount}
             onChangeSplitCount={updateSplitCount}
-            onRenderAll={submitStoryboard}
+            onOpenStoryboard={() => setActiveTab("shots")}
             busy={Boolean(busy["storyboard-render"])}
             locked={storyboardLocked}
-            canRender={project.shots.length > 0}
             onPreviewKeyframes={previewKeyframes}
             keyframing={keyframing}
             stateCarry={project.state_carry || ""}
@@ -237,6 +234,7 @@ export function DramaDetailPage({ activeSeries, activeTab, onOpenAssets, addShot
               moveShot,
               onOpenJob,
               optimizeShotPrompt,
+              previewKeyframes,
               project,
               queueActive,
               queueLabel,

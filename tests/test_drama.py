@@ -576,6 +576,17 @@ class ShotBlueprintAndConsistencyTests(unittest.TestCase):
             "lock_fields": "左耳银耳钉；右膝绷带",
             "flex_fields": "表情、发丝",
             "wardrobe": "浅灰风衣",
+            "identity_ref_path": "uploads/person.png",
+            "identity_ref_url": "/api/uploads/person.png",
+            "wardrobe_ref_path": "uploads/gown.png",
+            "wardrobe_ref_url": "/api/uploads/gown.png",
+            "looks": [{
+                "id": "look-gown",
+                "name": "礼服",
+                "wardrobe": "香槟色露肩礼服",
+                "wardrobe_ref_path": "uploads/gown2.png",
+                "wardrobe_ref_url": "/api/uploads/gown2.png",
+            }],
             "ref_views": {
                 "front": {"path": "a.png", "url": "/api/a.png", "job_id": "j1"},
                 "three_quarter": {"path": "b.png", "url": "/api/b.png", "job_id": "j2"},
@@ -585,6 +596,12 @@ class ShotBlueprintAndConsistencyTests(unittest.TestCase):
         self.assertEqual(character["lock_fields"], "左耳银耳钉；右膝绷带")
         self.assertEqual(character["flex_fields"], "表情、发丝")
         self.assertEqual(character["wardrobe"], "浅灰风衣")
+        self.assertEqual(character["identity_ref_path"], "uploads/person.png")
+        self.assertEqual(character["identity_ref_url"], "/api/uploads/person.png")
+        self.assertEqual(character["wardrobe_ref_path"], "uploads/gown.png")
+        self.assertEqual(character["wardrobe_ref_url"], "/api/uploads/gown.png")
+        self.assertEqual(character["looks"][0]["wardrobe_ref_path"], "uploads/gown2.png")
+        self.assertEqual(character["looks"][0]["wardrobe_ref_url"], "/api/uploads/gown2.png")
         self.assertEqual(set(character["ref_views"]), {"front", "three_quarter"})
         self.assertEqual(character["ref_views"]["front"]["job_id"], "j1")
 
@@ -603,6 +620,37 @@ class ShotBlueprintAndConsistencyTests(unittest.TestCase):
         self.assertEqual(shot["exit_state"], "走进客厅")
         self.assertEqual(shot["transition"], "动作接续")
         self.assertEqual(shot["risk_flags"], ["多人同框", "手部特写"])
+
+    def test_project_sheet_quality_normalization(self) -> None:
+        from webui.workspaces.drama import _normalize_drama_project
+
+        self.assertEqual(_normalize_drama_project({"title": "ep"})["sheet_quality"], "standard")
+        self.assertEqual(_normalize_drama_project({"title": "ep", "sheet_quality": "hd"})["sheet_quality"], "hd")
+        self.assertEqual(
+            _normalize_drama_project({"title": "ep", "sheet_quality": "draft"})["sheet_quality"], "draft")
+        self.assertEqual(
+            _normalize_drama_project({"title": "ep", "sheet_quality": "ultra"})["sheet_quality"], "standard")
+
+    def test_project_image_model_normalization(self) -> None:
+        from webui.workspaces.drama import _normalize_drama_project
+
+        self.assertEqual(
+            _normalize_drama_project({"title": "ep"})["image_model"],
+            {"checkpoint": "", "sampler": "", "steps": "", "cfg": ""},
+        )
+        normalized = _normalize_drama_project({
+            "title": "ep",
+            "image_model": {
+                "checkpoint": "C:/models/h3-image-int8.safetensors",
+                "sampler": "euler",
+                "steps": 10,
+                "cfg": 1.5,
+            },
+        })["image_model"]
+        self.assertEqual(normalized["checkpoint"], "C:/models/h3-image-int8.safetensors")
+        self.assertEqual(normalized["sampler"], "euler")
+        self.assertEqual(normalized["steps"], "10")
+        self.assertEqual(normalized["cfg"], "1.5")
 
     def test_ai_storyboard_normalization_keeps_blueprint_fields(self) -> None:
         from webui.workspaces.drama import _normalize_ai_storyboard
@@ -638,8 +686,8 @@ class ShotBlueprintAndConsistencyTests(unittest.TestCase):
             })
             result = store.preflight(saved["id"])
             self.assertFalse(result["ok"])
-            self.assertTrue(any("关键帧核验" in error for error in result["errors"]), result["errors"])
-            self.assertTrue(any("尾帧链" in warning for warning in result["warnings"]), result["warnings"])
+            self.assertTrue(any("试拍关键帧" in error for error in result["errors"]), result["errors"])
+            self.assertTrue(any("尾帧衔接" in warning for warning in result["warnings"]), result["warnings"])
             self.assertEqual(result["qc"]["keyframe_pending"], 1)
 
             verified = dict(saved)

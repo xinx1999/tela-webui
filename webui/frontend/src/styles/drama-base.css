@@ -308,6 +308,9 @@
 .drama-config-grid.model-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 
 
+.drama-config-grid.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+
 .drama-model-field,
 .drama-sampler-field { grid-column: span 2; }
 
@@ -315,13 +318,29 @@
 .drama-config-grid input[type="number"] { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 
 
-.drama-preset-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.drama-common-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 180px) minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+}
 
 
-.drama-preset-row > span { margin-right: 2px; color: var(--text-muted); font-size: var(--fs-caption); }
+.drama-quality-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
 
 
-.drama-preset-row small { flex: 1 1 200px; color: var(--text-muted); font-size: var(--fs-caption); }
+.drama-quality-field > span { color: var(--text-muted); font-size: var(--fs-caption); }
+
+
+.drama-quality-field .drama-preset-segment { align-self: flex-start; max-width: 100%; flex-wrap: wrap; }
+
+
+.drama-quality-field small { color: var(--text-muted); font-size: var(--fs-caption); line-height: var(--lh-tight); }
 
 
 .drama-preset-segment {
@@ -509,6 +528,134 @@
 
 
 .drama-upscale-note { display: block; margin-top: 8px; color: var(--text-muted); font-size: var(--fs-caption); }
+
+
+.drama-settings-advanced,
+.drama-image-settings {
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-sm);
+  background: var(--bg-soft);
+  overflow: hidden;
+}
+
+
+.drama-settings-advanced > summary,
+.drama-image-settings > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  cursor: pointer;
+  list-style: none;
+}
+
+
+.drama-settings-advanced > summary::-webkit-details-marker,
+.drama-image-settings > summary::-webkit-details-marker { display: none; }
+
+
+.drama-settings-advanced > summary span,
+.drama-image-settings > summary span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-soft);
+  font-size: var(--fs-caption);
+  font-weight: 600;
+}
+
+
+.drama-settings-advanced > summary span::before,
+.drama-image-settings > summary span::before {
+  content: "▸";
+  color: var(--accent);
+  font-size: var(--fs-caption);
+  transition: transform .15s ease;
+}
+
+
+.drama-settings-advanced[open] > summary span::before,
+.drama-image-settings[open] > summary span::before { transform: rotate(90deg); }
+
+
+.drama-settings-advanced > summary em,
+.drama-image-settings > summary em {
+  min-width: 0;
+  color: var(--text-muted);
+  font-family: var(--mono);
+  font-size: var(--fs-caption);
+  font-style: normal;
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+
+.drama-settings-advanced-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  border-top: 1px solid var(--border-soft);
+}
+
+
+.drama-settings-tabs {
+  display: inline-flex;
+  align-self: flex-start;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel-deep);
+}
+
+
+.drama-settings-tabs button {
+  padding: 6px 14px;
+  border: 1px solid transparent;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--text-soft);
+  font-size: var(--fs-caption);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+
+.drama-settings-tabs button:hover { color: var(--text); }
+
+
+.drama-settings-tabs button.active {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+
+.drama-settings-tab-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+
+.drama-image-quality-row {
+  display: grid;
+  grid-template-columns: minmax(0, 220px);
+  gap: 8px;
+}
+
+
+@media (max-width: 760px) {
+  .drama-common-grid { grid-template-columns: 1fr; }
+  .drama-config-grid,
+  .drama-config-grid.model-grid,
+  .drama-config-grid.cols-3,
+  .drama-upscale-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 
 
 .drama-upscale-chip {

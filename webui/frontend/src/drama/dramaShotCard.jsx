@@ -7,6 +7,8 @@ import { Select } from "../ui/Select.jsx";
 
 import { DRAMA_QC_REASONS, composeShotPrompt, dramaShotSeconds, shotRequiresKeyframe } from "./dramaHelpers.js";
 
+import { characterLooks, resolveCharacterLook } from "./dramaLooks.js";
+
 import { ThumbImage } from "../ui/ThumbImage.jsx";
 
 import { effectiveShotStatus } from "./dramaUtils.js";
@@ -35,10 +37,29 @@ export function ShotCard({
       setAiState({ busy: false, draft: "", error: error?.message || t("AI 优化失败") });
     }
   };
+  const boundLook = (character) => resolveCharacterLook(character, (shot.looks || {})[character.id]);
+  const previewRef = (character) => boundLook(character).ref_url || character.ref_url || "";
   const selectedAssets = [
     ...characters.filter((item) => (shot.character_ids || []).includes(item.id)),
     ...scenes.filter((item) => item.id === shot.scene_id),
   ];
+  // 只有角色存在额外造型时才显示造型下拉，普通单造型角色不增加任何控件。
+  const lookCharacters = (shot.character_ids || [])
+    .map((cid) => characters.find((item) => item.id === cid))
+    .filter((item) => item && characterLooks(item).length > 1);
+  // 分镜卡上的角色/场景缩略图跟随所绑定的造型（没绑定或造型无图时退回角色默认图）。
+  const selectedRefAssets = selectedAssets
+    .map((item) => {
+      const isChar = characters.some((c) => c.id === item.id);
+      const boundLookId = isChar ? String((shot.looks || {})[item.id] || "") : "";
+      return {
+        id: item.id,
+        name: item.name,
+        lookName: boundLookId ? resolveCharacterLook(item, boundLookId).name : "",
+        ref_url: isChar ? previewRef(item) : (item.ref_url || ""),
+      };
+    })
+    .filter((item) => item.ref_url);
   const promptLine = String(shot.prompt || "").trim().split(/\r?\n/)[0] || "";
   const preview = composeShotPrompt({
     style: "",
@@ -89,17 +110,17 @@ export function ShotCard({
           ) : null}
           <strong>{t("镜头 {n}", { n: index + 1 })}</strong>
           <span className="drama-shot-seconds">{t("{seconds} 秒", { seconds: Number(shot.seconds || 5).toFixed(1) })}</span>
-          {shot.anchor ? <span className="drama-status ok" title={t("断链回锚：以定妆图或关键帧重新起锚")}>{t("回锚")}</span> : null}
+          {shot.anchor ? <span className="drama-status ok" title={t("重新定妆：本镜不承接上一镜，改用定妆图或关键帧重新开始")}>{t("重新定妆")}</span> : null}
           {shot.wardrobe ? <span className="drama-status" title={t("本镜换装：{wardrobe}", { wardrobe: shot.wardrobe })}>{t("换装")}</span> : null}
           {(shot.risk_flags || []).length ? (
             <span className="drama-status busy" title={(shot.risk_flags || []).join("、")}>{t("风险 {n}", { n: (shot.risk_flags || []).length })}</span>
           ) : null}
           {qcGate && shotRequiresKeyframe(shot, requireKeyframeAll)
             && (!shot.keyframe_path || shot.review !== "approved") ? (
-            <span className="drama-status busy" title={t("需先试拍关键帧并点「通过」")}>{t("待核验")}</span>
+            <span className="drama-status busy" title={t("需先试拍关键帧并点「通过」")}>{t("待试拍")}</span>
           ) : null}
           {Number(shot.rerun_count) > 0 ? (
-            <span className="drama-status" title={t("累计重抽次数")}>{t("重抽 {n}", { n: shot.rerun_count })}</span>
+            <span className="drama-status" title={t("累计重新生成次数")}>{t("重跑 {n} 次", { n: shot.rerun_count })}</span>
           ) : null}
           {shotStatus.text !== "草稿" ? (
             <span className={`drama-status ${shotStatus.tone}`}>{t(shotStatus.text)}</span>
@@ -119,10 +140,10 @@ export function ShotCard({
 
       {!expanded && selectedAssets.length ? (
         <div className="drama-shot-cast-row">
-          {selectedAssets.map((item) => (
+          {selectedRefAssets.map((item) => (
             <span key={item.id} className="drama-shot-cast-chip">
-              {item.ref_url ? <img src={item.ref_url} alt="" /> : <i aria-hidden="true">◉</i>}
-              {item.name}
+              <img src={item.ref_url} alt="" />
+              {item.name}{item.lookName ? ` · ${item.lookName}` : ""}
             </span>
           ))}
         </div>
@@ -145,7 +166,7 @@ export function ShotCard({
           || shot.wardrobe || (shot.risk_flags || []).length
         )}
       >
-        <summary>{t("施工图：承接状态 · 衔接 · 风险标注")}</summary>
+        <summary>{t("镜头交接信息：状态 · 衔接 · 换装 · 风险")}</summary>
         <div className="drama-shot-blueprint-grid">
           <input
             value={shot.entry_state || ""}
@@ -172,7 +193,7 @@ export function ShotCard({
             value={shot.wardrobe || ""}
             disabled={locked}
             aria-label={t("镜头 {n} 本镜换装", { n: index + 1 })}
-            placeholder={t("本镜换装（改动即断链重起锚）")}
+            placeholder={t("本镜换装（填写后本镜不承接上一镜）")}
             onChange={(event) => onChange({ wardrobe: event.target.value })}
           />
           <input
@@ -309,7 +330,7 @@ export function ShotCard({
             <div className="drama-shot-qc">
               <Select
                 className="drama-shot-qc-select"
-                aria-label={t("镜头 {n} QC 原因码", { n: index + 1 })}
+                aria-label={t("镜头 {n} 需修改原因", { n: index + 1 })}
                 value={shot.qc_code || "other"}
                 disabled={locked}
                 onChange={(event) => onChange({ qc_code: event.target.value })}
@@ -319,10 +340,10 @@ export function ShotCard({
                 ))}
               </Select>
               <input
-                aria-label={t("镜头 {n} QC 备注", { n: index + 1 })}
+                aria-label={t("镜头 {n} 备注", { n: index + 1 })}
                 value={shot.qc_note || ""}
                 disabled={locked}
-                placeholder={t("QC 备注（可选）")}
+                placeholder={t("备注（可选）")}
                 onChange={(event) => onChange({ qc_note: event.target.value })}
               />
             </div>
@@ -397,6 +418,37 @@ export function ShotCard({
               );
             }) : <small>{t("先到「角色」页添加角色。")}</small>}
           </div>
+          {lookCharacters.length ? (
+            <div className="drama-shot-looks">
+              {lookCharacters.map((character) => {
+                const looks = characterLooks(character);
+                const current = (shot.looks || {})[character.id] || "";
+                return (
+                  <label key={character.id} className="drama-shot-look-select">
+                    <span className="drama-mini-label">{t("{name} · 造型", { name: character.name })}</span>
+                    <Select
+                      size="sm"
+                      value={current}
+                      disabled={locked}
+                      aria-label={t("{name}造型", { name: character.name })}
+                      onChange={(event) => {
+                        const next = { ...(shot.looks || {}) };
+                        if (event.target.value) next[character.id] = event.target.value;
+                        else delete next[character.id];
+                        onChange({ looks: next });
+                      }}
+                    >
+                      {looks.map((look) => (
+                        <option key={look.id || "default"} value={look.id}>
+                          {look.is_default ? t("默认造型") : look.name}
+                        </option>
+                      ))}
+                    </Select>
+                  </label>
+                );
+              })}
+            </div>
+          ) : null}
         </div>
         <label>
           <span className="drama-mini-label">{t("所在场景")}</span>
@@ -407,12 +459,12 @@ export function ShotCard({
         </label>
       </div>
 
-      {selectedAssets.some((item) => item.ref_url) ? (
+      {selectedRefAssets.length ? (
         <div className="drama-shot-refs">
-          {selectedAssets.filter((item) => item.ref_url).map((item) => (
+          {selectedRefAssets.map((item) => (
             <figure key={item.id}>
               <img src={item.ref_url} alt={item.name} />
-              <figcaption>{item.name}</figcaption>
+              <figcaption>{item.name}{item.lookName ? ` · ${item.lookName}` : ""}</figcaption>
             </figure>
           ))}
         </div>

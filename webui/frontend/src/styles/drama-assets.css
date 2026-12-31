@@ -49,15 +49,7 @@
 .drama-tabs button.active span { background: var(--accent-12); color: var(--accent); }
 
 
-.drama-tabs button.drama-tab-assets {
-  flex: 0 0 auto;
-  border: 1px solid var(--accent-border);
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
-
-.drama-tabs button.drama-tab-assets:hover { background: var(--accent-12); color: var(--accent); }
+.drama-assets-page.is-embedded > .drama-tabs:first-child { margin-top: 0; }
 
 
 
@@ -413,21 +405,150 @@
 .drama-status.refmod { margin-left: auto; color: var(--accent); }
 
 
-.drama-asset-body { display: flex; flex-direction: column; gap: 6px; padding: 12px; }
+.drama-asset-body { display: flex; flex-direction: column; gap: 8px; padding: 12px; }
 
 
 .drama-asset-title { display: flex; align-items: center; gap: 6px; }
 
 
-.drama-asset-title input { flex: 1; padding: 0; border: 0; background: transparent; color: var(--text); font-size: var(--fs-caption); font-weight: 600; }
+.drama-asset-title input { flex: 1; padding: 0; border: 0; background: transparent; color: var(--text); font-size: 15px; font-weight: 600; }
 
 
 .drama-asset-title input:focus { color: var(--accent); }
 
 
-.drama-asset-actions { display: flex; align-items: center; gap: 6px; padding-top: 2px; flex-wrap: wrap; }
+.drama-asset-delete { color: var(--text-muted); }
+.drama-asset-delete:hover { border-color: var(--error-45); color: var(--error); }
 
+
+.drama-asset-field { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.drama-asset-field > span { color: var(--text-muted); font-size: var(--fs-caption); line-height: 1.3; }
+/* 外观等长文本随内容自适应高度（不回退时仍用 rows=2），避免默认态露出半行截断文字 */
+.drama-asset-field textarea { field-sizing: content; max-height: 118px; }
+
+/* 服装参考图：缩略图 + 上传/作品库/移除 三个次要按钮，收在「服装与配饰」字段下方 */
+.drama-wardrobe-ref-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
+.drama-wardrobe-ref-row .mini-button { padding: 3px 8px; font-size: var(--fs-caption); }
+.drama-wardrobe-ref-thumb {
+  width: 44px;
+  height: 44px;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid var(--border-soft);
+  background: var(--bg-soft);
+}
+
+
+.drama-asset-more {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 2px 0;
+  border: 0;
+  border-top: 1px solid var(--border-soft);
+  background: transparent;
+  color: var(--text);
+  font-size: var(--fs-caption);
+  cursor: pointer;
+}
+.drama-asset-more:hover { color: var(--accent); }
+.drama-asset-more-caret { color: var(--text-muted); font-size: var(--fs-caption); }
+.drama-asset-more:hover .drama-asset-more-caret { color: inherit; }
+
+
+.drama-asset-advanced { display: flex; flex-direction: column; gap: 8px; }
+
+
+.drama-asset-actions { display: flex; align-items: center; gap: 6px; padding-top: 4px; flex-wrap: wrap; }
+
+
+.drama-asset-generate { flex: 1 1 auto; justify-content: center; }
+
+
+.drama-asset-swap { position: relative; }
+.drama-asset-swap > summary { list-style: none; cursor: pointer; }
+.drama-asset-swap > summary::-webkit-details-marker { display: none; }
+.drama-asset-swap-menu {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  z-index: 3;
+  display: flex;
+  min-width: 148px;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, .45);
+}
+.drama-asset-swap-menu .mini-button { justify-content: flex-start; width: 100%; border-color: transparent; background: transparent; color: var(--text); }
+.drama-asset-swap-menu .mini-button:hover { background: var(--accent-04); color: var(--accent); }
 
 
 /* RefMod picker in the drama character card uses the unified Select component. */
-.drama-asset-body .ui-select.drama-refmod-select { font-size: var(--fs-caption); }
+.drama-asset-body .ui-select.drama-refmod-select { width: 100%; font-size: var(--fs-caption); }
+
+
+/* Character look tabs: default look + extra hairstyle/outfit looks, each with its own sheet. */
+.drama-look-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 12px 0;
+}
+.drama-look-tab {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: var(--r-pill);
+  background: var(--bg-soft);
+  color: var(--text-muted);
+  font-size: var(--fs-caption);
+  overflow: hidden;
+}
+.drama-look-tab.active { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent); }
+.drama-look-tab-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: inherit;
+  cursor: pointer;
+}
+.drama-look-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--text-muted); }
+.drama-look-dot.is-ready { background: var(--accent); }
+.drama-look-dot.is-busy { background: var(--warn); }
+.drama-look-tab-remove {
+  padding: 4px 7px 4px 1px;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--fs-caption);
+  cursor: pointer;
+}
+.drama-look-tab-remove:hover { color: var(--error); }
+.drama-look-add {
+  padding: 4px 9px;
+  border: 1px dashed var(--border);
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--fs-caption);
+  cursor: pointer;
+}
+.drama-look-add:hover { border-color: var(--accent-border); color: var(--accent); }
+
+.drama-asset-title .ui-select.drama-asset-title-refmod {
+  flex: 0 0 auto;
+  width: auto;
+  max-width: 112px;
+  font-size: var(--fs-caption);
+}

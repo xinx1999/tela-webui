@@ -26,3 +26,6 @@ __pycache__/
 # 本地参考仓库与浏览器测试产物
 _repos/
 .playwright-cli/
+
+# WorkBuddy 会话任务文件
+*.miora
