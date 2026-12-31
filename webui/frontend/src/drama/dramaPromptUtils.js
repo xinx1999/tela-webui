@@ -33,6 +33,7 @@ export function videoBasePayload(project) {
     seed: -1,
     spark: model.spark !== false,
     audio: project.audio || "generate",
+    dual_pass_preview: Boolean(project.preview_refine),
     refs: [],
     first_frame: "",
     last_frame: "",

@@ -372,10 +372,46 @@ def _resolve_repro_flags(payload: dict[str, Any]) -> tuple[Any, ...]:
         _parse_required_path(payload.get("guides"), "提示词列表文件"),
     )
 
-def _resolve_dual_pass(
+class _PreviewDegrade(Exception):
+    """Raised when preview-mode dual pass must silently fall back to single pass."""
+
+
+def _empty_dual_info(enabled: bool, preview: bool = False) -> dict[str, Any]:
+    return {
+        "enabled": enabled,
+        "active": False,
+        "preview": preview,
+        "degraded_reason": "",
+        "split_step": 0,
+        "total_steps": 0,
+        "split_sigma": None,
+        "sampler": "",
+        "spark_mode": "",
+        "lora": "",
+        "lora_strength": 1.0,
+        "extra_loras": [],
+    }
+
+
+def _resolve_dual_pass(*args: Any, **kwargs: Any) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Resolve dual-pass, degrading to single pass instead of blocking in preview mode."""
+    preview_mode = bool(kwargs.get("preview_mode", False))
+    payload = args[0] if args else kwargs.get("payload", {})
+    enabled = preview_mode or _payload_bool(payload.get("dual_pass_enabled"), default=False)
+    try:
+        return _resolve_dual_pass_impl(*args, **kwargs)
+    except _PreviewDegrade as error:
+        # Degraded to a regular single pass: no preview latent, no refine handoff.
+        info = _empty_dual_info(enabled, preview=False)
+        info["degraded_reason"] = str(error)
+        return info, []
+
+
+def _resolve_dual_pass_impl(
     payload: dict[str, Any],
     *,
     mode: str,
+    preview_mode: bool = False,
     storyboard_active: bool,
     frames: int,
     canvas: str,
@@ -406,24 +442,15 @@ def _resolve_dual_pass(
     wrapper can compile into paired ``--stop-after-step`` / ``--resume-step``
     commands. Shared by precheck and command building so both agree.
     """
-    enabled = _payload_bool(payload.get("dual_pass_enabled"), default=False)
-    info: dict[str, Any] = {
-        "enabled": enabled,
-        "active": False,
-        "split_step": 0,
-        "total_steps": 0,
-        "split_sigma": None,
-        "sampler": "",
-        "spark_mode": "",
-        "lora": "",
-        "lora_strength": 1.0,
-        "extra_loras": [],
-    }
+    enabled = preview_mode or _payload_bool(payload.get("dual_pass_enabled"), default=False)
+    info: dict[str, Any] = _empty_dual_info(enabled, preview_mode)
     if not enabled:
         return info, []
     conflicts: list[dict[str, Any]] = []
 
     def add(code: str, message: str, fix_label: str = "", fix_patch: dict[str, Any] | None = None) -> None:
+        if preview_mode:
+            raise _PreviewDegrade(message)
         conflicts.append(_precheck_conflict(code, "error", message, fix_label, fix_patch))
 
     if isinstance(capabilities, dict) and capabilities.get("probed"):

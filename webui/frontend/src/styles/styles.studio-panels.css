@@ -299,6 +299,7 @@
 .library-status[data-status="completed"] { color: var(--accent); border-color: var(--accent-border); }
 .library-status[data-status="failed"] { color: var(--error); border-color: var(--error-45); }
 .library-status[data-status="running"] { color: var(--warn); border-color: var(--warn-45); }
+.library-status[data-status="preview"] { color: var(--warn-gold); border-color: var(--warn-45); }
 .library-play { position: absolute; right: 8px; bottom: 8px; width: 26px; height: 26px; display: grid; place-items: center; border-radius: 50%; background: rgba(6,10,13,.78); border: 1px solid var(--accent-border); color: var(--accent); font-size: var(--fs-caption); opacity: 0; transition: opacity .15s ease; }
 .library-thumb:hover .library-play { opacity: 1; }
 .library-info { display: flex; flex-direction: column; gap: 8px; padding: 12px 12px 12px; min-width: 0; }

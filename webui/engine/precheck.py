@@ -851,6 +851,7 @@ def _check_dual_pass_handoff(state: _PrecheckState) -> None:
     remake_pre = str(state.payload.get("remake") or "").strip().lower()
     _dual_info, dual_conflicts = _resolve_dual_pass(
         state.payload,
+        preview_mode=_payload_bool(state.payload.get("dual_pass_preview"), default=False),
         mode=state.mode,
         storyboard_active=state.storyboard_active,
         frames=state.frames_value,
@@ -878,6 +879,15 @@ def _check_dual_pass_handoff(state: _PrecheckState) -> None:
     )
     for item in dual_conflicts:
         (state.errors if item.get("severity") == "error" else state.warnings).append(item)
+    degraded_reason = str(_dual_info.get("degraded_reason") or "")
+    if degraded_reason:
+        state.warnings.append(
+            _precheck_conflict(
+                "dual_pass_preview_degraded",
+                "warning",
+                f"预览双采不可用，已自动改为常规单采：{degraded_reason}",
+            )
+        )
 
 
 

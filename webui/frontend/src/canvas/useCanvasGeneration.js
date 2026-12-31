@@ -255,6 +255,7 @@ export function useCanvasGeneration({
           seconds: target.options?.seconds || 5,
           checkpoint: target.options?.checkpoint || "",
           steps: target.options?.steps || CANVAS_DEFAULT_STEPS,
+          previewRefine: Boolean(target.options?.preview_refine),
         });
         mutateProject((previous) => (previous ? {
           ...previous,
@@ -265,6 +266,7 @@ export function useCanvasGeneration({
               ...(previous.nodes.find((item) => item.id === nodeId)?.options || {}),
               video_mode: payload.mode,
             },
+            auto_upscale_spawned: false,
           }),
         } : previous), { record: false });
         const job = await postJson("/api/jobs", payload);
@@ -333,6 +335,7 @@ export function useCanvasGeneration({
           job_id: job.id,
           job_status: job.status || "queued",
           error: "",
+          auto_upscale_spawned: false,
           gen_meta: { ...meta, job_id: job.id, submitted_at: new Date().toISOString() },
         }),
       } : previous), { record: false });
@@ -349,12 +352,12 @@ export function useCanvasGeneration({
     }
   };
 
-  const runUpscale = async (nodeId) => {
+  const runUpscale = async (nodeId, { allowAuto = false } = {}) => {
     const current = projectRef.current;
     const target = current?.nodes.find((node) => node.id === nodeId);
-    if (!current || !target || submittingRef.current) return;
+    if (!current || !target || (!allowAuto && submittingRef.current)) return;
     if (!canUpscaleAsset(target.asset)) {
-      toast(t("这张卡片还没有可超分的图片或视频。"), "warning", 3600);
+      if (!allowAuto) toast(t("这张卡片还没有可超分的图片或视频。"), "warning", 3600);
       return;
     }
     submittingRef.current = true;

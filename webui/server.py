@@ -372,6 +372,11 @@ class App(AppJobsMixin, AppUploadsMixin, AppModelsMixin, AppAiMixin, AppRefmodsM
     def create_job(self, payload: dict[str, Any]) -> dict[str, Any]:
         return self.jobs.create_job(payload, capabilities=self.capabilities())
 
+    def refine_preview_job(self, job_id: str, action: str = "refine") -> dict[str, Any]:
+        return self.jobs.refine_preview_job(
+            job_id, action, capabilities=self.capabilities()
+        )
+
     def _origin_media_dirs(self) -> list[Path]:
         return self.drama_service.origin_media_dirs()
 

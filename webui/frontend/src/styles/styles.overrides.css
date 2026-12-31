@@ -127,12 +127,14 @@
   border-radius: var(--r-md); background: var(--panel); box-shadow: var(--shadow-modal);
 }
 .reset-undo-banner,
-.stage-stopped-banner {
+.stage-stopped-banner,
+.stage-preview-banner {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
   padding: 8px 12px; border: 1px solid var(--warn-45);
   border-radius: var(--r-sm); background: var(--warn-12);
   color: var(--text-primary); font-size: var(--fs-caption);
 }
+.stage-preview-banner { border-color: var(--accent-border); background: var(--accent-12); }
 .stage-eta {
   color: var(--text-secondary); font-family: var(--mono); font-size: var(--fs-caption);
   font-variant-numeric: tabular-nums;

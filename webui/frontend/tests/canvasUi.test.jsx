@@ -1404,3 +1404,61 @@ describe("canvas drag-to-empty connect", () => {
   });
 });
 });
+
+describe("canvas auto-upscale after generation", () => {
+  it("视频节点开启生成后自动超分，成片完成时自动派生超分卡片并连线一次", async () => {
+    const jobId = "auto-up-vid";
+    const project = {
+      ...createCanvasProject("自动超分画布"),
+      id: "canvas-auto-upscale",
+      updated_at: "2026-12-31T10:00:00+08:00",
+      nodes: [
+        createCanvasNode("video", 100, 120, {
+          id: "auto-up-node",
+          prompt: "雨夜街道",
+          job_id: jobId,
+          job_status: "queued",
+          options: { auto_upscale: true },
+        }),
+      ],
+      edges: [],
+    };
+    const completed = {
+      id: jobId,
+      status: "completed",
+      title: "雨夜街道.mp4",
+      output_url: "/api/jobs/auto-up-vid/output",
+      output_extension: ".mp4",
+    };
+    api.mockImplementation(async (url) => (
+      url === "/api/canvas/projects" ? { projects: [project] } : {}
+    ));
+    postJson.mockImplementation(async (url) => {
+      if (url === "/api/jobs/auto-up-vid/adopt") {
+        return {
+          path: "C:/uploads/adopted.mp4",
+          url: "/api/uploads/adopted.mp4",
+          name: "adopted.mp4",
+        };
+      }
+      return { id: "auto-upscale-job", status: "queued" };
+    });
+    localStorage.setItem("tela.canvas.lastVisit", project.id);
+    const view = render(<CanvasPage models={MODELS} jobs={[]} active onReuseJob={() => {}} />);
+    await waitFor(() => {
+      expect(view.container.querySelector(".canvas-node-video")).toBeTruthy();
+    });
+    view.rerender(<CanvasPage models={MODELS} jobs={[completed]} active onReuseJob={() => {}} />);
+    await waitFor(() => {
+      expect(postJson).toHaveBeenCalledWith(
+        "/api/jobs",
+        expect.objectContaining({ kind: "upscale", origin: "canvas", upscaler: "relayvsr" }),
+      );
+    });
+    await waitFor(() => {
+      expect(view.container.querySelectorAll(".canvas-node-video").length).toBe(2);
+      expect(view.container.querySelectorAll(".canvas-edge-line").length).toBe(1);
+    });
+    expect(postJson.mock.calls.filter(([url]) => url === "/api/jobs").length).toBe(1);
+  });
+});

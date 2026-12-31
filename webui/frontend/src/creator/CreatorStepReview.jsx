@@ -190,7 +190,11 @@ export function CreatorStepReview({ activeWorkflow, alignedFrames, creative, eff
                       ) : null}
                       {previewMeta.effective.dual_pass?.active ? (
                         <div>
-                          <span>{t("双采接力")}</span>
+                          <span>
+                            {previewMeta.effective.dual_pass.preview
+                              ? t("一采二采（预览后精修）")
+                              : t("双采接力")}
+                          </span>
                           <strong>
                             {t("切分")} {previewMeta.effective.dual_pass.split_step}/{previewMeta.effective.dual_pass.total_steps} {t("步")}
                             {" · "}{previewMeta.effective.dual_pass.sampler || t("继承一采采样器")}

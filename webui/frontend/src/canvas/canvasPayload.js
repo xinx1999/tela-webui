@@ -470,6 +470,7 @@ export function buildCanvasVideoPayload({
   seconds = 5,
   checkpoint = "",
   steps = "",
+  previewRefine = false,
 }) {
   const text = String(prompt || "").trim();
   if (!text) throw new Error("请先填写视频提示词。");
@@ -506,6 +507,7 @@ export function buildCanvasVideoPayload({
     seed: -1,
     spark: true,
     audio: "generate",
+    dual_pass_preview: Boolean(previewRefine),
     refs: safeRefs,
     first_frame: safeFirst,
     last_frame: safeLast,

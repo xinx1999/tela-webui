@@ -221,6 +221,7 @@ POST_PATTERNS: tuple[tuple[str, str], ...] = (
     (r"/api/jobs/([^/]+)/cancel", "_post_job_cancel"),
     (r"/api/jobs/([^/]+)/retry-stage2", "_post_job_retry_stage2"),
     (r"/api/jobs/([^/]+)/retry", "_post_job_retry"),
+    (r"/api/jobs/([^/]+)/refine", "_post_job_refine"),
     (r"/api/model-downloads/([^/]+)/cancel", "_post_download_cancel"),
     (r"/api/jobs/([^/]+)/delete", "_post_job_delete"),
 )

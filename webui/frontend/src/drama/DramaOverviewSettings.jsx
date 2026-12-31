@@ -347,6 +347,21 @@ export function DramaOverviewSettings({
               </>
             ) : null}
           </div>
+          <div className="drama-upscale-card">
+            <label className="switch-row inline drama-upscale-toggle" htmlFor="drama-preview-refine">
+              <span>
+                <strong>{t("一采二采（预览后精修）")}</strong>
+                <small>{t("镜头先出少量步数的确认预览与潜变量，确认后再精修成片；不适配的工作流会自动改用常规单采。")}</small>
+              </span>
+              <input
+                type="checkbox"
+                id="drama-preview-refine"
+                checked={Boolean(project.preview_refine)}
+                onChange={(event) => setCurrentProject({ ...project, preview_refine: event.target.checked })}
+              />
+              <span className="switch-track" aria-hidden="true" />
+            </label>
+          </div>
           <div className="drama-qc-card">
             <label className="drama-upscale-check" htmlFor="drama-qc-gate">
               <input

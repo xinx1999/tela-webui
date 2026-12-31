@@ -238,6 +238,12 @@ class HttpPostMixin:
         job_id = urllib.parse.unquote(ctx.match.group(1))
         self._send_json(202, self.app.retry_stage2(job_id))
 
+    def _post_job_refine(self, ctx: _RequestContext) -> None:
+        body = self._read_json()
+        job_id = urllib.parse.unquote(ctx.match.group(1))
+        action = str(body.get("action") or "refine")
+        self._send_json(202, self.app.refine_preview_job(job_id, action))
+
     def _post_jobs(self, ctx: _RequestContext) -> None:
         self._send_json(202, self.app.create_job(self._read_json()))
 

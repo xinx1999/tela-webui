@@ -534,19 +534,43 @@ export function CanvasGenPanel({
         </select>
       </label>
       {genNode.type === "video" ? (
-        <label htmlFor="canvas-gen-seconds">
-          {t("时长")}
-          <select
-            id="canvas-gen-seconds"
-            value={genNode.options?.seconds || 5}
-            onChange={(event) => onUpdateOption(genNode.id, { seconds: Number(event.target.value) || 5 })}
-            aria-label={t("时长")}
+        <>
+          <label htmlFor="canvas-gen-seconds">
+            {t("时长")}
+            <select
+              id="canvas-gen-seconds"
+              value={genNode.options?.seconds || 5}
+              onChange={(event) => onUpdateOption(genNode.id, { seconds: Number(event.target.value) || 5 })}
+              aria-label={t("时长")}
+            >
+              {CANVAS_VIDEO_SECONDS.map((seconds) => (
+                <option key={seconds} value={seconds}>{t("{n} 秒", { n: seconds })}</option>
+              ))}
+            </select>
+          </label>
+          <label className="canvas-gen-switch" htmlFor="canvas-gen-preview-refine">
+            <input
+              type="checkbox"
+              id="canvas-gen-preview-refine"
+              checked={Boolean(genNode.options?.preview_refine)}
+              onChange={(event) => onUpdateOption(genNode.id, { preview_refine: event.target.checked })}
+            />
+            <span>{t("预览后精修")}</span>
+          </label>
+          <label
+            className="canvas-gen-switch"
+            htmlFor="canvas-gen-auto-upscale"
+            title={t("成片完成后自动派生一张超分 ×2 卡片并连线")}
           >
-            {CANVAS_VIDEO_SECONDS.map((seconds) => (
-              <option key={seconds} value={seconds}>{t("{n} 秒", { n: seconds })}</option>
-            ))}
-          </select>
-        </label>
+            <input
+              type="checkbox"
+              id="canvas-gen-auto-upscale"
+              checked={Boolean(genNode.options?.auto_upscale)}
+              onChange={(event) => onUpdateOption(genNode.id, { auto_upscale: event.target.checked })}
+            />
+            <span>{t("生成后自动超分")}</span>
+          </label>
+        </>
       ) : null}
       <span className="canvas-gen-spacer" />
       {genJobState ? (

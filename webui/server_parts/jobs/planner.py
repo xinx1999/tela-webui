@@ -472,8 +472,13 @@ class JobPlannerMixin:
         chained_enabled = isinstance(raw_chained, dict) and bool(
             _payload_bool(raw_chained.get("enabled"), default=False)
         )
+        preview_dual = bool(_payload_bool(payload.get("dual_pass_preview"), default=False))
+        # Preview dual pass writes the confirmation preview directly to output_path;
+        # chained upscale is deferred to the refine job, so skip the _stage1 target.
         stage1_output = (
-            output_dir / f"{job_id}_stage1{extension}" if chained_enabled else None
+            output_dir / f"{job_id}_stage1{extension}"
+            if chained_enabled and not preview_dual
+            else None
         )
         clean_payload, _ignored = normalize_payload("render", payload)
         compiled = compile_render_plan(
@@ -487,6 +492,17 @@ class JobPlannerMixin:
         command = compiled["command"]
         normalized = compiled["normalized"]
         assert command is not None and normalized is not None
+        if preview_dual and chained_enabled and not (normalized.get("dual_pass") or {}).get("preview"):
+            # Preview degraded to a single pass: chained upscale still applies to this job.
+            stage1_output = output_dir / f"{job_id}_stage1{extension}"
+            compiled = compile_render_plan(
+                clean_payload, settings, stage1_output, capabilities=capabilities
+            )
+            if not compiled["ok"]:
+                raise ApiError(compiled["errors"][0]["message"])
+            command = compiled["command"]
+            normalized = compiled["normalized"]
+            assert command is not None and normalized is not None
         latent_path: Path | None = None
         if settings.get("latent_chain_export") and latent_chain.supports_latent_chain(
             capabilities
@@ -554,6 +570,9 @@ class JobPlannerMixin:
             title = f"{batch_title} [{batch_index}/{batch_total} · seed={seed_tag}]"
         dual_info = normalized.get("dual_pass") if isinstance(normalized.get("dual_pass"), dict) else {}
         job_display = dual_info.get("command_display") or command_display(command)
+        if dual_info.get("preview") and dual_info.get("active"):
+            normalized["dual_pass_source_payload"] = clean_payload
+            normalized["preview_job_id"] = job_id
         job: dict[str, Any] = {
             "id": job_id,
             "kind": "render",
@@ -585,6 +604,9 @@ class JobPlannerMixin:
             "drama_shot_index": drama_shot_index,
             "drama_shot_total": drama_shot_total,
             "drama_first_frame_job": first_frame_from_job,
+            "preview_state": "pending" if dual_info.get("preview") and dual_info.get("active") else "",
+            "refined_from": str(clean_payload.get("refined_from") or "").strip(),
+            "refined_job_id": "",
         }
         log_lines = [
             f"[queued] {datetime.now().strftime('%H:%M:%S')} 任务已加入队列",
@@ -846,8 +868,7 @@ class JobPlannerMixin:
         if (
             isinstance(dual, dict)
             and dual.get("active")
-            and isinstance(dual_command, list)
-            and dual_command
+            and (dual.get("preview") or (isinstance(dual_command, list) and dual_command))
         ):
             latent_path = Path(
                 str(params.get("dual_pass_latent_path") or "")
@@ -866,6 +887,22 @@ class JobPlannerMixin:
             )
             split_step = dual.get("split_step")
             total_steps = dual.get("total_steps")
+            p1_stage = {
+                "kind": "tela",
+                "role": "dual_pass_p1",
+                "label": (
+                    f"一采预览（0→{split_step}/{total_steps} 步）"
+                    if dual.get("preview") else
+                    f"双采阶段 1/2 · 一采（0→{split_step}/{total_steps} 步）"
+                ),
+                "command": [tela, *job["command"]],
+                "output": latent_path,
+                "weight": 1.0,
+                "dual_pass_p1": True,
+                "missing_message": f"一采未生成潜空间文件：{latent_path.name}",
+            }
+            if dual.get("preview"):
+                return [p1_stage]
             p2_stage: dict[str, Any] = {
                 "kind": "tela",
                 "role": "generate",
@@ -876,19 +913,7 @@ class JobPlannerMixin:
             }
             if chained_enabled:
                 p2_stage["stage1"] = True
-            return [
-                {
-                    "kind": "tela",
-                    "role": "dual_pass_p1",
-                    "label": f"双采阶段 1/2 · 一采（0→{split_step}/{total_steps} 步）",
-                    "command": [tela, *job["command"]],
-                    "output": latent_path,
-                    "weight": 1.0,
-                    "dual_pass_p1": True,
-                    "missing_message": f"双采阶段 1/2 未生成潜空间文件：{latent_path.name}",
-                },
-                p2_stage,
-            ]
+            return [p1_stage, p2_stage]
         chained = params.get("chained_upscale")
         if isinstance(chained, dict) and chained.get("enabled"):
             raw_stage1 = str(params.get("stage1_output") or "")
@@ -967,15 +992,113 @@ class JobPlannerMixin:
             stage["span"] = (current, current + span)
             current += span
 
+    def refine_preview_job(
+        self,
+        job_id: str,
+        action: str = "refine",
+        capabilities: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Confirm a preview pass-1 job to submit pass 2, or discard its latent."""
+        normalized_action = str(action or "refine").strip().lower()
+        if normalized_action not in {"refine", "discard"}:
+            raise ApiError("操作仅支持 refine 或 discard。")
+        with self.lock:
+            job = self.jobs.get(str(job_id or ""))
+            if job is None:
+                raise ApiError("找不到该任务。", 404)
+            params = job.get("params") or {}
+            if not params.get("dual_pass_preview"):
+                raise ApiError("该任务不是预览双采任务。", 409)
+            if job.get("status") != "completed":
+                raise ApiError("预览任务尚未完成，无法精修或丢弃。", 409)
+            state = str(job.get("preview_state") or "pending")
+            if state == "discarded":
+                raise ApiError("该预览已丢弃，无法再次操作。", 409)
+            latent_path = str(params.get("dual_pass_latent_path") or "")
+            dual_info = params.get("dual_pass") or {}
+            source = dict(params.get("dual_pass_source_payload") or {})
+            if not latent_path or not Path(latent_path).is_file():
+                if normalized_action == "discard":
+                    job["preview_state"] = "discarded"
+                    self._persist()
+                    return {"status": "discarded", "id": str(job_id)}
+                raise ApiError("一采潜变量已不存在，请重新生成预览。", 409)
+            if normalized_action == "discard":
+                job["preview_state"] = "discarded"
+                self._persist()
+            else:
+                job["preview_state"] = "refined" if state == "refined" else "pending"
+
+        if normalized_action == "discard":
+            try:
+                Path(latent_path).unlink(missing_ok=True)
+            except OSError:
+                pass
+            return {"status": "discarded", "id": str(job_id)}
+
+        refine_payload = dict(source)
+        for key in (
+            "dual_pass_preview",
+            "dual_pass_enabled",
+            "dual_pass_split_step",
+            "dual_pass_sampler",
+            "dual_pass_spark_mode",
+            "dual_pass_lora",
+            "dual_pass_lora_strength",
+            "dual_pass_extra_loras",
+            "stop_after_step",
+            "stop_preview",
+            "resume_step",
+            "decode",
+            "refined_from",
+        ):
+            refine_payload.pop(key, None)
+        refine_payload.update(
+            {
+                "canvas": latent_path,
+                "resume_step": str(dual_info.get("split_step") or ""),
+                "refined_from": str(job_id),
+            }
+        )
+        if dual_info.get("sampler"):
+            refine_payload["sampler"] = dual_info["sampler"]
+        if dual_info.get("spark_mode") in {"on", "off"}:
+            refine_payload["spark"] = dual_info["spark_mode"] == "on"
+        new_job = self.create_job(refine_payload, capabilities=capabilities)
+        with self.lock:
+            job["preview_state"] = "refined"
+            job["refined_job_id"] = new_job["id"]
+            new_record = self.jobs.get(new_job["id"])
+            if new_record is not None:
+                new_params = new_record.setdefault("params", {})
+                new_params["preview_latent_path"] = latent_path
+                new_params["preview_job_id"] = str(job_id)
+            self._persist()
+        return new_job
+
     def _cleanup_dual_pass_latent(self, job: dict[str, Any]) -> None:
-        """Remove the intermediate pass-1 latent after a dual-pass job ends."""
-        raw = str((job.get("params") or {}).get("dual_pass_latent_path") or "")
-        if not raw:
+        """Remove pass-1 latents only after a successful completion.
+
+        Preview jobs keep their latent until the user confirms refinement (or
+        discards it); failed jobs keep it so pass 2 can be retried without
+        re-running pass 1.
+        """
+        if job.get("status") != "completed":
             return
-        try:
-            Path(raw).unlink(missing_ok=True)
-        except OSError:
-            pass
+        params = job.get("params") or {}
+        if params.get("dual_pass_preview"):
+            return
+        candidates = [
+            str(params.get("dual_pass_latent_path") or ""),
+            str(params.get("preview_latent_path") or ""),
+        ]
+        for raw in candidates:
+            if not raw:
+                continue
+            try:
+                Path(raw).unlink(missing_ok=True)
+            except OSError:
+                pass
 
     def _preserve_stage1(self, job: dict[str, Any]) -> None:
         params = job.setdefault("params", {})

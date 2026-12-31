@@ -178,6 +178,31 @@ export default function App() {
   });
   const jobsRevision = useJobsRevision();
 
+  const onRefinePreview = useCallback(async (job) => {
+    if (!job?.id) return null;
+    try {
+      const created = await postJson(`/api/jobs/${encodeURIComponent(job.id)}/refine`, { action: "refine" });
+      await refreshJobs();
+      toast(t("已提交二采精修任务。"), "success", 3200);
+      if (created?.id) selectJob(created.id);
+      return created;
+    } catch (error) {
+      toast(t(error.message), "error", 5000);
+      return null;
+    }
+  }, [refreshJobs, selectJob, t]);
+
+  const onDiscardPreview = useCallback(async (job) => {
+    if (!job?.id) return;
+    try {
+      await postJson(`/api/jobs/${encodeURIComponent(job.id)}/refine`, { action: "discard" });
+      await refreshJobs();
+      toast(t("已丢弃预览，一采潜变量已清理。"), "success", 3200);
+    } catch (error) {
+      toast(t(error.message), "error", 5000);
+    }
+  }, [refreshJobs, t]);
+
   useEffect(() => {
     selectJobRef.current = selectJob;
   }, [selectJob]);
@@ -459,6 +484,8 @@ export default function App() {
             onDelete={onDeleteJob}
             onCancel={onCancel}
             onRetry={onRetry}
+            onRefinePreview={onRefinePreview}
+            onDiscardPreview={onDiscardPreview}
             onRefresh={() => refreshJobs().catch(() => {})}
           />
           </Suspense>
@@ -563,7 +590,7 @@ export default function App() {
               logRef={logRef} onLogScroll={onLogScroll} stickLogsToBottom={stickLogsToBottom}
               selectedJob={selectedJob} sseConnected={sseConnected} setConfirmDialog={setConfirmDialog}
               onCancel={onCancel} onReuse={reuseJob} onOpenDrama={openDramaJob} onDelete={onDeleteJob} onRetry={onRetry}
-              onRetryStage2={onRetryStage2} />
+              onRetryStage2={onRetryStage2} onRefinePreview={onRefinePreview} onDiscardPreview={onDiscardPreview} />
             <RecentTasksPanel jobs={jobs} total={jobTotal} selectedJobId={selectedJobId} onSelect={selectJob} onNavigate={navigate}
               collapsed={recentCollapsed} onToggleCollapsed={() => setRecentCollapsed((value) => !value)} />
           </div>

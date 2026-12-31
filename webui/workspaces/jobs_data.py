@@ -112,6 +112,18 @@ def public_job(job: dict[str, Any], origin: str | None = None) -> dict[str, Any]
     value["latent_url"] = (
         f"/api/jobs/{job['id']}/latent" if latent_available else ""
     )
+    preview_state = str(job.get("preview_state") or "")
+    preview_latent = str(params.get("dual_pass_latent_path") or "")
+    value["preview_state"] = preview_state
+    value["preview_refine_available"] = bool(
+        preview_state in {"pending", "refined"}
+        and job.get("status") == "completed"
+        and params.get("dual_pass_preview")
+        and preview_latent
+        and Path(preview_latent).is_file()
+    )
+    value["refined_from"] = str(job.get("refined_from") or "")
+    value["refined_job_id"] = str(job.get("refined_job_id") or "")
     return value
 
 def _job_basename(value: Any) -> str:

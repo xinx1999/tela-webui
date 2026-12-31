@@ -470,11 +470,18 @@ def build_render_command(
     if metadata_warning:
         warnings.append(metadata_warning)
     chained_upscale = foundation.chained_upscale
+    dual_preview_active = bool(pipeline.dual_active and pipeline.dual_info.get("preview"))
     if chained_upscale:
-        warnings.append(
-            "两阶段超分：生成完成后将自动执行第二阶段超分（"
-            f"{chained_upscale['upscaler_base']} · x{chained_upscale['scale']}）。"
-        )
+        if dual_preview_active:
+            warnings.append(
+                "两阶段超分：一采预览不执行超分，确认二采精修后自动执行第二阶段超分（"
+                f"{chained_upscale['upscaler_base']} · x{chained_upscale['scale']}）。"
+            )
+        else:
+            warnings.append(
+                "两阶段超分：生成完成后将自动执行第二阶段超分（"
+                f"{chained_upscale['upscaler_base']} · x{chained_upscale['scale']}）。"
+            )
         chained_chunk = chained_upscale.get("chunking") or {}
         if (
             foundation.mode != "image"
@@ -494,6 +501,7 @@ def build_render_command(
         )
     dual_info = pipeline.dual_info
     if pipeline.dual_active:
+        preview_mode = bool(dual_info.get("preview"))
         latent_path = output_path.with_name(
             f"{output_path.stem}{DUAL_PASS_LATENT_SUFFIX}"
         )
@@ -507,7 +515,7 @@ def build_render_command(
                 "upscaler": "",
                 "canvas": "",
                 "stop_after_step": str(split_step),
-                "stop_preview": "",
+                "stop_preview": str(output_path) if preview_mode else "",
                 "resume_step": "",
                 "denoise": None,
             }
@@ -542,16 +550,6 @@ def build_render_command(
             latent_path,
         )
         command.extend(["-o", str(latent_path)])
-        dual_command = _assemble_render_command(
-            foundation.tela,
-            p2_norm,
-            capabilities,
-            warnings,
-            settings,
-            foundation.h3_ref2va_swap,
-            output_path,
-        )
-        dual_command.extend(["-o", str(output_path)])
         for key in (
             "vram_budget_effective",
             "vram_budget_source",
@@ -564,22 +562,46 @@ def build_render_command(
                 normalized[key] = p1_norm[key]
         sigma = dual_info.get("split_sigma")
         sigma_text = f" · σ={float(sigma):g}" if sigma is not None else ""
-        sampler_text = dual_info.get("sampler") or foundation.sampler
-        dual_display = (
-            f"# [阶段 1/2 · 同分辨率一采 (0→{split_step}/{dual_info['total_steps']} 步{sigma_text})]\n"
-            f"{command_display(command)}\n"
-            f"# [阶段 2/2 · 同分辨率二采 ({split_step}→{dual_info['total_steps']}/{dual_info['total_steps']} 步 · "
-            f"{sampler_text} · Spark={'on' if p2_spark else 'off'})]\n"
-            f"{command_display(dual_command)}"
-        )
+        if preview_mode:
+            dual_command: list[str] = []
+            dual_display = (
+                f"# [一采预览 (0→{split_step}/{dual_info['total_steps']} 步{sigma_text}，"
+                "产出确认预览与潜变量)]\n"
+                f"{command_display(command)}"
+            )
+            normalized["dual_pass_preview"] = True
+            normalized["dual_pass_preview_path"] = str(output_path)
+            warnings.append(
+                f"一采预览：采样 0→{split_step} 步，同时输出确认预览与潜变量；"
+                "确认后再单独提交二采精修。"
+            )
+        else:
+            dual_command = _assemble_render_command(
+                foundation.tela,
+                p2_norm,
+                capabilities,
+                warnings,
+                settings,
+                foundation.h3_ref2va_swap,
+                output_path,
+            )
+            dual_command.extend(["-o", str(output_path)])
+            sampler_text = dual_info.get("sampler") or foundation.sampler
+            dual_display = (
+                f"# [阶段 1/2 · 同分辨率一采 (0→{split_step}/{dual_info['total_steps']} 步{sigma_text})]\n"
+                f"{command_display(command)}\n"
+                f"# [阶段 2/2 · 同分辨率二采 ({split_step}→{dual_info['total_steps']}/{dual_info['total_steps']} 步 · "
+                f"{sampler_text} · Spark={'on' if p2_spark else 'off'})]\n"
+                f"{command_display(dual_command)}"
+            )
+            warnings.append(
+                f"同分辨率双采接力：阶段 1 采样 0→{split_step} 步转储潜变量，"
+                f"阶段 2 从第 {split_step} 步续采到 {dual_info['total_steps']} 步。"
+            )
         normalized["dual_pass_command"] = dual_command
         normalized["dual_pass_latent_path"] = str(latent_path)
         dual_info["latent_path"] = str(latent_path)
         dual_info["command_display"] = dual_display
-        warnings.append(
-            f"同分辨率双采接力：阶段 1 采样 0→{split_step} 步转储潜变量，"
-            f"阶段 2 从第 {split_step} 步续采到 {dual_info['total_steps']} 步。"
-        )
     else:
         command = _assemble_render_command(
             foundation.tela,

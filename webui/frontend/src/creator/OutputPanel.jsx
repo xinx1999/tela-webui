@@ -113,6 +113,7 @@ function useJobElapsed(job) {
 export function OutputPanel({
   selectedJobId, setSelectedJobId, logs = null, logRef, onLogScroll, stickLogsToBottom, selectedJob,
   onCancel, onReuse, onOpenDrama, onDelete, onRetry, onRetryStage2,
+  onRefinePreview, onDiscardPreview,
   sseConnected = true, setConfirmDialog = null, activeJobProgress = null,
 }) {
   const { t } = useI18n();
@@ -341,6 +342,13 @@ export function OutputPanel({
               </button>
             ) : null}
             <button type="button" className="mini-button" aria-label={t("关闭")} onClick={() => setStoppedJob(null)}><Icon name="close" size={14} /></button>
+          </div>
+        ) : null}
+        {selectedJob?.preview_refine_available && !isRunning ? (
+          <div className="stage-stopped-banner stage-preview-banner" role="status" aria-live="polite">
+            <span>{t("一采预览已完成。确认效果后提交二采精修，或丢弃预览释放潜变量。")}</span>
+            <button type="button" className="mini-button accent-outline" onClick={() => onRefinePreview?.(selectedJob)}>{t("精修此条")}</button>
+            <button type="button" className="mini-button danger-outline" onClick={() => onDiscardPreview?.(selectedJob)}>{t("丢弃预览")}</button>
           </div>
         ) : null}
         {(isRunning || comparePair || selectedJob?.stage1_output_available || selectedJob?.stage2_retry_available || selectedJob?.latent_available || canReuseJob || canOpenDrama || canRetryJob || (selectedJob && onDelete && !isRunning)) && (

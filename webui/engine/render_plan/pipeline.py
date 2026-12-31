@@ -10,6 +10,7 @@ from webui.engine.render_features import (
 )
 from webui.engine.render_flags import (
     _parse_extra_args,
+    _payload_bool,
     _validate_latent_upscaler,
 )
 from webui.engine.render_plan.foundation import RenderFoundation
@@ -52,6 +53,7 @@ def plan_render_pipeline(
     repro = plan_repro_options(payload)
     dual_info, dual_conflicts = _resolve_dual_pass(
         payload,
+        preview_mode=_payload_bool(payload.get("dual_pass_preview"), default=False),
         mode=foundation.mode,
         storyboard_active=bool(foundation.storyboard),
         frames=foundation.frames,
@@ -81,6 +83,7 @@ def plan_render_pipeline(
     if dual_errors:
         raise ApiError(str(dual_errors[0].get("message") or "双采接力参数无效。"))
     dual_active = bool(dual_info.get("active"))
+    dual_degraded_reason = str(dual_info.get("degraded_reason") or "")
     dual_pass_loras: list[dict[str, Any]] = []
     if dual_active:
         dual_pass_loras = _resolve_dual_pass_loras(dual_info, options.loras, settings)
@@ -199,7 +202,10 @@ def plan_render_pipeline(
         dual_info=dual_info,
         dual_active=dual_active,
         dual_pass_loras=dual_pass_loras,
-        structural_warnings=structural_warnings,
+        structural_warnings=(
+            [*structural_warnings, f"预览双采不可用，已自动改为常规单采：{dual_degraded_reason}"]
+            if dual_degraded_reason else structural_warnings
+        ),
         window_frames=window_frames,
         window_overlap=window_overlap,
         window_rope=window_rope,

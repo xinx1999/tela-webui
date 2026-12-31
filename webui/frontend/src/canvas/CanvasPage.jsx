@@ -330,6 +330,25 @@ export function CanvasPage({
     defaultNodeOptions,
   });
 
+  // 视频节点开启「生成后自动超分」且成片完成时，自动派生一张超分卡片并连线。
+  useEffect(() => {
+    const current = projectRef.current;
+    if (!current?.nodes?.length) return;
+    const target = current.nodes.find((node) => (
+      node.type === "video"
+      && node.options?.auto_upscale
+      && node.job_status === "completed"
+      && node.asset
+      && !node.auto_upscale_spawned
+    ));
+    if (!target) return;
+    mutateProject((previous) => (previous ? {
+      ...previous,
+      nodes: patchCanvasNode(previous.nodes, target.id, { auto_upscale_spawned: true }),
+    } : previous), { record: false });
+    runUpscale(target.id, { allowAuto: true });
+  }, [jobById, mutateProject, runUpscale]);
+
   const {
     deleteSelection,
     duplicateSelection,

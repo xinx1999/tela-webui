@@ -371,7 +371,7 @@ function SkeletonGrid() {
   );
 }
 
-export function LibraryPage({ jobs, jobsRevision: jobsRevisionProp, selectedJobId, onOpen, onReuse, onOpenDrama, onDelete, onCancel, onRetry, onRefresh }) {
+export function LibraryPage({ jobs, jobsRevision: jobsRevisionProp, selectedJobId, onOpen, onReuse, onOpenDrama, onDelete, onCancel, onRetry, onRefinePreview, onDiscardPreview, onRefresh }) {
   const { t } = useI18n();
   const storeRevision = useJobsRevision();
   const jobsRevision = jobsRevisionProp ?? storeRevision;
@@ -914,6 +914,9 @@ export function LibraryPage({ jobs, jobsRevision: jobsRevisionProp, selectedJobI
                       <span className="library-origin-badge" data-origin={origin} title={`${t("来源")}：${t(ORIGIN_META[origin].title)}`}>
                         {t(ORIGIN_META[origin].label)}
                       </span>
+                      {job.preview_state === "pending" && (
+                        <span className="library-status" data-status="preview">{t("待精修")}</span>
+                      )}
                       <span className="library-status" data-status={job.status}>
                         {t(STATUS_LABELS[job.status] || job.status)}
                       </span>
@@ -962,6 +965,16 @@ export function LibraryPage({ jobs, jobsRevision: jobsRevisionProp, selectedJobI
                         >
                           {selectMode ? (checked ? t("已选择") : t("选择")) : active ? t("查看进度") : t("预览")}
                         </button>
+                        {!selectMode && job.preview_refine_available && onRefinePreview && (
+                          <button
+                            type="button"
+                            className="mini-button accent-outline library-upscale-action"
+                            title={t("确认一采效果，提交全步数二采精修")}
+                            onClick={() => onRefinePreview(job)}
+                          >
+                            {t("精修")}
+                          </button>
+                        )}
                         {!selectMode && canQuickUpscale(job) && (
                           <button
                             type="button"
@@ -1019,6 +1032,15 @@ export function LibraryPage({ jobs, jobsRevision: jobsRevisionProp, selectedJobI
                             aria-label={t("重试")}
                             onClick={() => onRetry(job)}
                           >↻</button>
+                        )}
+                        {!selectMode && job.preview_refine_available && onDiscardPreview && (
+                          <button
+                            type="button"
+                            className="library-icon-button danger"
+                            title={t("丢弃预览并清理一采潜变量")}
+                            aria-label={t("丢弃预览并清理一采潜变量")}
+                            onClick={() => onDiscardPreview(job)}
+                          >⌫</button>
                         )}
                         {job.output_available && (
                           <a
@@ -1146,6 +1168,12 @@ export function LibraryPage({ jobs, jobsRevision: jobsRevisionProp, selectedJobI
                 )}
                 {previewJob.params && onRetry && !isDramaStoryboardJob(previewJob) && (
                   <button type="button" className="mini-button accent-outline" onClick={() => { setPreviewId(null); onRetry(previewJob); }}>{t("重试")}</button>
+                )}
+                {previewJob.preview_refine_available && onRefinePreview && (
+                  <button type="button" className="mini-button accent-outline" onClick={() => { setPreviewId(null); onRefinePreview(previewJob); }}>{t("精修此条")}</button>
+                )}
+                {previewJob.preview_refine_available && onDiscardPreview && (
+                  <button type="button" className="mini-button danger-outline" onClick={() => { setPreviewId(null); onDiscardPreview(previewJob); }}>{t("丢弃预览")}</button>
                 )}
                 {canQuickUpscale(previewJob) && (
                   <button

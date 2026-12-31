@@ -343,32 +343,29 @@ export function AdvancedPanel({ creative, set, system, workflow, models, loras =
           </Group>
         )}
 
-        {isVideo && !isStoryboard && flow.id !== "edit" && (
-          <Group title={t("同分辨率双采接力（dual-pass）")}>
+        {isVideo && (
+          <Group title={t("一采二采（预览后精修）")}>
             <div className="form-field compact">
-              <label>{t("双采接力")}</label>
+              <label>{t("一采二采")}</label>
               <label className="switch-row inline">
                 <span>
-                  <strong>{t("启用 dual_pass")}</strong>
-                  <small>{t("自动生成两段命令：一采 --stop-after-step 转储潜变量 → 二采 --canvas + --resume-step 续采到成片。")}</small>
+                  <strong>{t("先出预览，确认后再精修")}</strong>
+                  <small>{t("一采只跑少量步数，输出确认预览与潜变量；确认后点「精修此条」续跑二采，不喜欢的直接丢弃。不适配的工作流会自动改用常规单采。")}</small>
                 </span>
                 <input
                   type="checkbox"
-                  checked={Boolean(creative.dualPassEnabled)}
-                  disabled={!supportsFeature("stop_after_step") || !supportsFeature("resume_step")}
-                  onChange={(e) => set({ dualPassEnabled: e.target.checked })}
+                  checked={Boolean(creative.dualPassPreview)}
+                  disabled={!supportsFeature("stop_after_step") || !supportsFeature("stop_preview") || !supportsFeature("resume_step")}
+                  onChange={(e) => set({ dualPassPreview: e.target.checked })}
                 />
                 <span className="switch-track" />
               </label>
             </div>
-            <Field label="切分步数 split_step" value={creative.dualPassSplitStep ?? ""} onChange={(v) => set({ dualPassSplitStep: v })} type="number" placeholder={t("自动 = 总步数-3")} hint="1 ≤ 切分步数 < 总步数；留空自动推荐。" disabled={!creative.dualPassEnabled} />
-            <Choice label="二采采样器" value={creative.dualPassSampler || ""} onChange={(v) => set({ dualPassSampler: v })} emptyLabel="继承一采" options={enumOptions("samplers", [["euler", "euler"], ["lcm", "lcm"], ["piflow", "piflow"], ["res_multistep", "res_multistep"], ["dpmpp_2m", "dpmpp_2m"]])} disabled={!creative.dualPassEnabled} />
-            <Choice label="二采 Spark" value={creative.dualPassSparkMode || ""} onChange={(v) => set({ dualPassSparkMode: v })} emptyLabel="继承一采" options={enumOptions("dual_pass_spark_modes", [["on", "on"], ["off", "off"]])} disabled={!creative.dualPassEnabled} />
-            <Field label="二采 LoRA" value={creative.dualPassLora || ""} onChange={(v) => set({ dualPassLora: v })} placeholder={t("留空继承一采；none 不挂 LoRA")} hint="填模型文件名或完整路径；留空沿用一采 LoRA。" disabled={!creative.dualPassEnabled} />
-            <Field label="二采 LoRA 强度" value={creative.dualPassLoraStrength ?? ""} onChange={(v) => set({ dualPassLoraStrength: v })} type="number" step="0.05" placeholder="1.0" hint="仅当填写了二采 LoRA 时生效。" disabled={!creative.dualPassEnabled} />
-            <div className="form-field compact" style={{ gridColumn: "1 / -1" }}>
-              <small>{t("双采接力为单次直出，不支持图片、故事板、局部重绘/遮罩、配音、Spectral、潜空间超分、分窗或长视频（超过约 22 秒），也不能与手动早停/续跑参数同时使用。")}</small>
-            </div>
+            <Field label={t("一采切分步数")} value={creative.dualPassSplitStep ?? ""} onChange={(v) => set({ dualPassSplitStep: v })} type="number" placeholder={t("自动 = 总步数-3")} hint={t("1 ≤ 切分步数 < 总步数；留空自动推荐。")} disabled={!creative.dualPassPreview} />
+            <Choice label={t("二采采样器")} value={creative.dualPassSampler || ""} onChange={(v) => set({ dualPassSampler: v })} emptyLabel={t("继承一采")} options={enumOptions("samplers", [["euler", "euler"], ["lcm", "lcm"], ["piflow", "piflow"], ["res_multistep", "res_multistep"], ["dpmpp_2m", "dpmpp_2m"]])} disabled={!creative.dualPassPreview} />
+            <Choice label={t("二采 Spark")} value={creative.dualPassSparkMode || ""} onChange={(v) => set({ dualPassSparkMode: v })} emptyLabel={t("继承一采")} options={enumOptions("dual_pass_spark_modes", [["on", "on"], ["off", "off"]])} disabled={!creative.dualPassPreview} />
+            <Field label={t("二采 LoRA")} value={creative.dualPassLora || ""} onChange={(v) => set({ dualPassLora: v })} placeholder={t("留空继承一采；none 不挂 LoRA")} hint={t("填模型文件名或完整路径；留空沿用一采 LoRA。")} disabled={!creative.dualPassPreview} />
+            <Field label={t("二采 LoRA 强度")} value={creative.dualPassLoraStrength ?? ""} onChange={(v) => set({ dualPassLoraStrength: v })} type="number" step="0.05" placeholder="1.0" hint={t("仅当填写了二采 LoRA 时生效。")} disabled={!creative.dualPassPreview} />
           </Group>
         )}
 

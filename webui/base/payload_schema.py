@@ -109,6 +109,7 @@ RENDER_PAYLOAD_FIELDS = frozenset(
         "latent_upscaler_size",
         "latent_upscaler_steps",
         # same-resolution dual-pass handoff wrapper
+        "dual_pass_preview",
         "dual_pass_enabled",
         "dual_pass_split_step",
         "dual_pass_sampler",
@@ -179,6 +180,7 @@ RENDER_PAYLOAD_FIELDS = frozenset(
         "dwd_adapter",
         # post processing / server context
         "chained_upscale",
+        "refined_from",
         "drama_project_id",
         "origin",
     }
