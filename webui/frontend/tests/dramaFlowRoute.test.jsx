@@ -173,6 +173,11 @@ describe("dramaSettingChips（T1.4 摘要）", () => {
     expect(dramaSettingChips({ qc_gate: false }, { enabled: false }, tt))
       .toEqual([]);
   });
+
+  it("QC 默认档显示「QC 开」；超分未传 scale 时缺省 x2", () => {
+    expect(dramaSettingChips({ qc_gate: true }, null, tt)).toEqual(["QC 开"]);
+    expect(dramaSettingChips({ qc_gate: false }, { enabled: true }, tt)).toEqual(["超分 x2"]);
+  });
 });
 
 

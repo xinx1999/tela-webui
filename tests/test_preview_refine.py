@@ -9,6 +9,7 @@ import time
 import unittest
 from pathlib import Path
 
+from webui.base.core import ApiError
 from webui.base.payload_schema import normalize_payload
 from webui.engine.commands import (
     build_render_command,
@@ -246,6 +247,72 @@ class PreviewRefineTests(unittest.TestCase):
             retry_current = self._wait(manager, retry["id"])
             self.assertEqual(retry_current["status"], "completed", retry_current.get("error"))
             self.assertFalse(latent.is_file())
+        finally:
+            manager.shutdown()
+
+    def test_refine_rejects_invalid_action_and_double_discard(self) -> None:
+        fake = self._write_fake_tela()
+        settings = MemorySettings({**self.settings, "tela_path": str(fake)})
+        manager = JobManager(settings, jobs_file=self.root / "jobs.json")
+        try:
+            preview = manager.create_job(self._payload())
+            current = self._wait(manager, preview["id"])
+            self.assertEqual(current["status"], "completed", current.get("error"))
+
+            with self.assertRaises(ApiError):
+                manager.refine_preview_job(preview["id"], "restart")
+
+            discarded = manager.refine_preview_job(preview["id"], "discard")
+            self.assertEqual(discarded["status"], "discarded")
+            # 丢弃之后不允许任何进一步操作（幂等防护，避免误清或复活）
+            with self.assertRaises(ApiError):
+                manager.refine_preview_job(preview["id"], "refine")
+            with self.assertRaises(ApiError):
+                manager.refine_preview_job(preview["id"], "discard")
+        finally:
+            manager.shutdown()
+
+    def test_refine_without_latent_is_rejected_but_discard_succeeds(self) -> None:
+        fake = self._write_fake_tela()
+        settings = MemorySettings({**self.settings, "tela_path": str(fake)})
+        manager = JobManager(settings, jobs_file=self.root / "jobs.json")
+        try:
+            preview = manager.create_job(self._payload())
+            current = self._wait(manager, preview["id"])
+            self.assertEqual(current["status"], "completed", current.get("error"))
+            latent = Path(current["params"]["dual_pass_latent_path"])
+
+            # latent 被外部清掉后：refine 必须报错引导重新生成；discard 优雅降级为标记丢弃。
+            latent.unlink()
+            with self.assertRaises(ApiError):
+                manager.refine_preview_job(preview["id"], "refine")
+            result = manager.refine_preview_job(preview["id"], "discard")
+            self.assertEqual(result["status"], "discarded")
+            self.assertEqual(manager.get_job(preview["id"])["preview_state"], "discarded")
+        finally:
+            manager.shutdown()
+
+    def test_repeated_refine_creates_a_new_refine_job(self) -> None:
+        # 当前契约：已精修过的预览允许再次精修（重建 pass-2 任务），state 保持 refined。
+        fake = self._write_fake_tela()
+        settings = MemorySettings({**self.settings, "tela_path": str(fake)})
+        manager = JobManager(settings, jobs_file=self.root / "jobs.json")
+        try:
+            preview = manager.create_job(self._payload())
+            current = self._wait(manager, preview["id"])
+            self.assertEqual(current["status"], "completed", current.get("error"))
+
+            first = manager.refine_preview_job(preview["id"], "refine")
+            second = manager.refine_preview_job(preview["id"], "refine")
+            self.assertNotEqual(second["id"], first["id"])
+            self.assertEqual(manager.get_job(preview["id"])["preview_state"], "refined")
+
+            first_current = self._wait(manager, first["id"])
+            second_current = self._wait(manager, second["id"])
+            self.assertEqual(first_current["status"], "completed", first_current.get("error"))
+            self.assertEqual(second_current["status"], "completed", second_current.get("error"))
+            self.assertEqual(first_current["refined_from"], preview["id"])
+            self.assertEqual(second_current["refined_from"], preview["id"])
         finally:
             manager.shutdown()
 

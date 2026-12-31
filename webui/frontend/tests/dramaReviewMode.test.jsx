@@ -74,6 +74,106 @@ describe("DramaReviewMode（T2.1 审片模式）", () => {
     expect(onClose).toHaveBeenCalled();
   });
 
+  it("locked 模式：操作按钮禁用，快捷键不写回，Esc 仍可退出", () => {
+    const onUpdateShot = vi.fn();
+    const onRenderShot = vi.fn();
+    const onClose = vi.fn();
+    render(
+      <DramaReviewMode
+        shots={[mkShot("s1")]}
+        onClose={onClose}
+        onUpdateShot={onUpdateShot}
+        onRenderShot={onRenderShot}
+        locked={true}
+      />
+    );
+    expect(screen.getByRole("button", { name: "通过 (A)" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("button", { name: "需修改 (D)" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("button", { name: "重新生成本镜" }).hasAttribute("disabled")).toBe(true);
+
+    fireEvent.keyDown(window, { key: "a" });
+    fireEvent.keyDown(window, { key: "d" });
+    expect(onUpdateShot).not.toHaveBeenCalled();
+    expect(onRenderShot).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it("快捷键 D 需修改：无预设原因时写入默认 other，有预设时保留", () => {
+    const onUpdateShot = vi.fn();
+    // s1 无 qc_code → 默认 other；s2 已有 qc_code=blur → 保留不覆盖
+    render(
+      <DramaReviewMode
+        shots={[mkShot("s1"), mkShot("s2", { qc_code: "blur", qc_note: "已有的备注" })]}
+        onClose={vi.fn()}
+        onUpdateShot={onUpdateShot}
+      />
+    );
+
+    fireEvent.keyDown(window, { key: "d" });
+    expect(onUpdateShot).toHaveBeenCalledWith("s1", {
+      review: "needs_fix",
+      qc_code: "other",
+      qc_note: "",
+    });
+    expect(screen.getByText("镜头 2/2")).toBeTruthy();
+
+    fireEvent.keyDown(window, { key: "d" });
+    expect(onUpdateShot).toHaveBeenCalledWith("s2", {
+      review: "needs_fix",
+      qc_code: "blur",
+      qc_note: "已有的备注",
+    });
+  });
+
+  it("汇总页「回看需修改镜头」跳回第一个需修改镜头，退出汇总页", () => {
+    // s1 已通过、s2 需修改：逐镜过完进入汇总，再回看应定位到 s2。
+    render(
+      <DramaReviewMode
+        shots={[mkShot("s1", { review: "approved" }), mkShot("s2", { review: "needs_fix" })]}
+        onClose={vi.fn()}
+        onUpdateShot={vi.fn()}
+      />
+    );
+
+    fireEvent.keyDown(window, { key: "k" }); // → 镜头 2/2
+    fireEvent.keyDown(window, { key: "k" }); // 最后一镜再下一镜 → 汇总
+    expect(screen.getByText("本轮审片完成")).toBeTruthy();
+    expect(screen.getByText("通过 1 · 需修改 1 · 未审 0")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "回看需修改镜头" }));
+    expect(screen.queryByText("本轮审片完成")).toBeNull();
+    expect(screen.getByText("镜头 2/2")).toBeTruthy();
+  });
+
+  it("方向键 ←/→ 与 J/K 等效，且第一镜按 ← 不越界", () => {
+    render(
+      <DramaReviewMode
+        shots={[mkShot("s1"), mkShot("s2"), mkShot("s3")]}
+        onClose={vi.fn()}
+        onUpdateShot={vi.fn()}
+      />
+    );
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    expect(screen.getByText("镜头 2/3")).toBeTruthy();
+    fireEvent.keyDown(window, { key: "ArrowLeft" });
+    expect(screen.getByText("镜头 1/3")).toBeTruthy();
+    fireEvent.keyDown(window, { key: "ArrowLeft" });
+    expect(screen.getByText("镜头 1/3")).toBeTruthy();
+  });
+
+  it("QC 原因下拉与备注输入直接写回当前镜头", () => {
+    const onUpdateShot = vi.fn();
+    render(<DramaReviewMode shots={[mkShot("s1")]} onClose={vi.fn()} onUpdateShot={onUpdateShot} />);
+    fireEvent.click(screen.getByLabelText("需修改原因"));
+    fireEvent.click(screen.getByRole("option", { name: "手部畸形" }));
+    expect(onUpdateShot).toHaveBeenCalledWith("s1", { qc_code: "hand_artifact" });
+
+    fireEvent.change(screen.getByLabelText("审片备注"), { target: { value: "手指多了一根" } });
+    expect(onUpdateShot).toHaveBeenCalledWith("s1", { qc_note: "手指多了一根" });
+  });
+
   it("重新生成本镜需二次确认，确认后回调当前镜头", () => {
     const onRenderShot = vi.fn();
     render(<DramaReviewMode shots={[mkShot("s1")]} onClose={vi.fn()} onUpdateShot={vi.fn()} onRenderShot={onRenderShot} />);
