@@ -109,13 +109,15 @@ export function DramaOverviewSettings({
           <div>
             <span className="eyebrow">PROJECT SETTINGS</span>
             <h2>{t("项目设定")}</h2>
-            <p>{project.aspect} · {project.megapixels} MP · {modelLabel}</p>
+            <p className="drama-settings-meta">{project.aspect} · {project.megapixels} MP</p>
+            <p className="drama-settings-meta drama-settings-meta-model" title={modelLabel}>{modelLabel}</p>
           </div>
           <button type="button" className="icon-button" data-autofocus="true" onClick={closeSettings} aria-label={t("关闭")}>
             ×
           </button>
         </header>
-        <fieldset className="drama-settings-body drama-settings-lock" disabled={storyboardLocked}>
+        <div className="drama-settings-scroll">
+          <fieldset className="drama-settings-body drama-settings-lock" disabled={storyboardLocked}>
           <label className="drama-wide-field" htmlFor="drama-field-1">
             <span>{t("统一影像风格")}</span>
             <textarea
@@ -186,7 +188,7 @@ export function DramaOverviewSettings({
                 </div>
               </div>
               <div className="drama-config-grid model-grid">
-                <label><span>{t("声音")}</span>
+                <label className="drama-model-field"><span>{t("声音")}</span>
                   <Select size="sm" value={project.audio} onChange={(event) => setCurrentProject({ ...project, audio: event.target.value })}>
                     <option value="generate">{t("自动生成")}</option>
                     <option value="forced">{t("强制生成对白/声音")}</option>
@@ -426,11 +428,13 @@ export function DramaOverviewSettings({
                   <span>{t("最严格：所有镜头都必须先试拍关键帧并点「通过」（适合一致性要求高的连载）。")}</span>
                 </label>
               </div>
-              <details className="drama-settings-advanced">
-                <summary>
-                  {t("高级参数")}
-                  {videoAdvancedModified ? <span className="drama-modified-dot" title={t("有与默认值不同的设置")} /> : null}
-                </summary>
+              <div className="drama-settings-advanced">
+                <div className="drama-settings-advanced-title">
+                  <span>
+                    {t("高级参数")}
+                    {videoAdvancedModified ? <span className="drama-modified-dot" title={t("有与默认值不同的设置")} /> : null}
+                  </span>
+                </div>
                 <div className="drama-config-grid cols-3">
                 <label><span>{t("像素")}</span>
                   <Select size="sm" value={project.megapixels} onChange={(event) => setCurrentProject({ ...project, megapixels: event.target.value })}>
@@ -502,7 +506,7 @@ export function DramaOverviewSettings({
                    id="drama-field-3" />
                 </label>
                 </div>
-              </details>
+              </div>
             </div>
           ) : (
             <div
@@ -536,7 +540,7 @@ export function DramaOverviewSettings({
                     {SAMPLERS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                   </Select>
                 </label>
-                <label htmlFor="drama-field-image-steps"><span>{t("采样步数")}</span>
+                <label className="drama-sampler-field" htmlFor="drama-field-image-steps"><span>{t("采样步数")}</span>
                   <input
                     type="number"
                     min="1"
@@ -545,7 +549,7 @@ export function DramaOverviewSettings({
                     onChange={(event) => setImageModel({ steps: event.target.value })}
                    id="drama-field-image-steps" />
                 </label>
-                <label htmlFor="drama-field-image-cfg"><span>CFG</span>
+                <label className="drama-sampler-field" htmlFor="drama-field-image-cfg"><span>CFG</span>
                   <input
                     type="number"
                     min="0"
@@ -580,7 +584,8 @@ export function DramaOverviewSettings({
               </div>
             </div>
           )}
-        </fieldset>
+          </fieldset>
+        </div>
       </section>
     </div>
   );

@@ -60,7 +60,7 @@ export function DramaAssetsPage({
           onClick={() => setTab("characters")}
         >
           {t("角色")}
-          <span>{project.characters.length}</span>
+          <span className="drama-tab-count">{project.characters.length}</span>
         </button>
         <button
           type="button"
@@ -69,7 +69,7 @@ export function DramaAssetsPage({
           onClick={() => setTab("scenes")}
         >
           {t("场景")}
-          <span>{project.scenes.length}</span>
+          <span className="drama-tab-count">{project.scenes.length}</span>
         </button>
         <button
           type="button"
@@ -78,7 +78,7 @@ export function DramaAssetsPage({
           onClick={() => setTab("carry")}
         >
           {t("剧情状态承接")}
-          <span>{(stateCarry || "").trim() ? t("{n} 字", { n: (stateCarry || "").length }) : t("未填写")}</span>
+          <span className="drama-tab-count">{(stateCarry || "").trim() ? t("{n} 字", { n: (stateCarry || "").length }) : t("未填写")}</span>
         </button>
       </nav>
       {tab === "characters" || tab === "scenes" ? (

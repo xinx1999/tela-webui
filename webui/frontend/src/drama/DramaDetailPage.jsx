@@ -198,7 +198,7 @@ export function DramaDetailPage({ activeSeries, activeTab, assetsSlot, addShot, 
           >
             <span className="drama-tab-line">
               {t("系列资产")}
-              <span>{project.characters.length + project.scenes.length}</span>
+              <span className="drama-tab-count">{project.characters.length + project.scenes.length}</span>
             </span>
             <span className="drama-tab-summary">{tabSummaries[0].summary}</span>
           </button>
@@ -216,7 +216,7 @@ export function DramaDetailPage({ activeSeries, activeTab, assetsSlot, addShot, 
               <span className="drama-tab-line">
                 {t(label)}
                 {id !== "timeline" ? (
-                  <span>{id === "script" ? (project.script ? project.script.length : 0) : id === "shots" ? project.shots.length : project.extensions.length}</span>
+                  <span className="drama-tab-count">{id === "script" ? (project.script ? project.script.length : 0) : id === "shots" ? project.shots.length : project.extensions.length}</span>
                 ) : null}
               </span>
               <span className="drama-tab-summary">{tabSummaries[index + 1].summary}</span>

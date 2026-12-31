@@ -32,7 +32,7 @@
 .drama-tabs button.active { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent); }
 
 
-.drama-tabs span {
+.drama-tabs .drama-tab-count {
   min-width: 17px;
   height: 17px;
   display: inline-grid;
@@ -46,7 +46,7 @@
 }
 
 
-.drama-tabs button.active span { background: var(--accent-12); color: var(--accent); }
+.drama-tabs button.active .drama-tab-count { background: var(--accent-12); color: var(--accent); }
 
 
 .drama-assets-page.is-embedded > .drama-tabs:first-child { margin-top: 0; }

@@ -555,8 +555,8 @@
 .drama-image-settings > summary::-webkit-details-marker { display: none; }
 
 
-.drama-settings-advanced > summary span,
-.drama-image-settings > summary span {
+.drama-settings-advanced > summary > span,
+.drama-image-settings > summary > span {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -566,8 +566,8 @@
 }
 
 
-.drama-settings-advanced > summary span::before,
-.drama-image-settings > summary span::before {
+.drama-settings-advanced > summary > span::before,
+.drama-image-settings > summary > span::before {
   content: "▸";
   color: var(--accent);
   font-size: var(--fs-caption);
@@ -575,8 +575,8 @@
 }
 
 
-.drama-settings-advanced[open] > summary span::before,
-.drama-image-settings[open] > summary span::before { transform: rotate(90deg); }
+.drama-settings-advanced[open] > summary > span::before,
+.drama-image-settings[open] > summary > span::before { transform: rotate(90deg); }
 
 
 .drama-settings-advanced > summary em,
@@ -715,14 +715,28 @@
   max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   color: var(--text-muted); font-weight: 400; font-size: var(--fs-caption); line-height: 1.35;
 }
-.drama-settings-backdrop { align-items: flex-start; padding: 6vh 16px; }
-.drama-settings-drawer { width: min(720px, 94vw); max-height: calc(100vh - 12vh); }
+/* 抽屉滚动：头部固定，弹框限高，滚动区是普通 div（fieldset 在 Chromium 里
+   不能作为 flex 子项收缩、滚轮也滚不动，所以 fieldset 整个放在滚动区内） */
+.modal-backdrop.drama-settings-backdrop { align-items: flex-start; padding: 6vh 16px; }
+.modal-card.drama-settings-drawer { width: min(720px, 94vw); max-height: calc(100vh - 12vh); }
+.drama-settings-drawer > .drama-settings-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
 .drama-settings-drawer-head {
   flex: none; display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
   padding: 14px 16px 12px; border-bottom: 1px solid var(--border);
 }
 .drama-settings-drawer-head h2 { margin: 2px 0 4px; font-size: var(--fs-h2); letter-spacing: -.01em; }
 .drama-settings-drawer-head p { margin: 0; color: var(--text-muted); font-size: var(--fs-caption); }
+.drama-settings-meta-model {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .drama-settings-drawer .drama-settings-body { flex: 1; overflow-y: auto; }
 
 /* T1.3 三步上手清单 */
@@ -744,11 +758,13 @@
 .drama-start-checklist li.done .drama-start-step-mark { color: var(--accent); border-color: var(--accent-border); }
 .drama-start-checklist .mini-button { margin-left: auto; }
 
-/* T3.3 项目设定抽屉「高级参数」折叠区 */
-.drama-settings-advanced { margin-top: 10px; border-top: 1px solid var(--border-soft); padding-top: 8px; }
-.drama-settings-advanced > summary {
-  display: flex; align-items: center; gap: 6px;
-  color: var(--text-muted); font-size: var(--fs-caption); cursor: pointer;
+/* T3.3 项目设定「高级参数」区：直接平铺，不再折叠 */
+.drama-settings-advanced { margin-top: 2px; padding: 12px; }
+.drama-settings-advanced > .drama-settings-advanced-title {
+  color: var(--text-muted); font-size: var(--fs-caption); font-weight: 600;
+}
+.drama-settings-advanced > .drama-settings-advanced-title > span {
+  display: inline-flex; align-items: center; gap: 6px;
 }
 .drama-settings-advanced .drama-config-grid { margin-top: 8px; }
 .drama-modified-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
