@@ -14,6 +14,8 @@ export function DramaTimeline({ project, characters = [], scenes = [], jobMap = 
   // T3.4：拖拽调序与拖时长——仅在未锁定且提供回调时启用。
   const [orderDrag, setOrderDrag] = useState(null);
   const [durationPreview, setDurationPreview] = useState(null);
+  // T3.6 同口径：时间线的秒数输入也用本地草稿，允许清空/非法不写回。
+  const [secondsDrafts, setSecondsDrafts] = useState({});
   const orderDragRef = useRef(null);
   const durationDragRef = useRef(null);
   const listRef = useRef(null);
@@ -265,9 +267,24 @@ export function DramaTimeline({ project, characters = [], scenes = [], jobMap = 
                       min="0.2"
                       max="120"
                       step="0.5"
-                      value={Number(shot.seconds) || 0}
+                      value={secondsDrafts[shot.id] ?? String(dramaShotSeconds(shot))}
                       disabled={!onUpdateShot}
-                      onChange={(event) => onUpdateShot?.(shot.id, { seconds: Number(event.target.value) || 0.2 })}
+                      onChange={(event) => {
+                        const raw = event.target.value;
+                        setSecondsDrafts((previous) => ({ ...previous, [shot.id]: raw }));
+                        const parsed = Number(raw);
+                        if (String(raw).trim() !== "" && Number.isFinite(parsed) && parsed >= 0.2 && parsed <= 120) {
+                          onUpdateShot?.(shot.id, { seconds: parsed });
+                        }
+                      }}
+                      onBlur={() => {
+                        setSecondsDrafts((previous) => {
+                          if (!(shot.id in previous)) return previous;
+                          const next = { ...previous };
+                          delete next[shot.id];
+                          return next;
+                        });
+                      }}
                       id={`${secondsIdPrefix}-${index}`}
                     />
                     <span>{t("秒")}</span>

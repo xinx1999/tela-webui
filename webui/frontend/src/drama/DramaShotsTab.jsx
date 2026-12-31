@@ -271,7 +271,7 @@ export function DramaShotsTab({
             </span>
           ) : null}
           {upscaleLabel ? (
-            <span className="drama-upscale-chip" title={t("启用两阶段超分：生成短剧成片与单镜试拍完成后会自动超分")}>
+            <span className="drama-upscale-chip" title={t("启用两阶段超分：生成短剧成片与单镜生成完成后会自动超分")}>
               {t("生成后自动超分 · {label}", { label: upscaleLabel })}
             </span>
           ) : null}

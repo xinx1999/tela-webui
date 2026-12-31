@@ -578,12 +578,12 @@ export function useDramaRenderQueue({
     runBusy(`shot-render-${shotId}`, async () => {
       const current = projectRef.current;
       if (dramaStoryboardBusy(current)) {
-        toast(t("分镜任务正在生成，请等待当前任务结束后再试拍。"), "warning", 4600);
+        toast(t("分镜任务正在生成，请等待当前任务结束后再生成。"), "warning", 4600);
         return;
       }
       if (!settings?.tela_exists) throw new Error(t("找不到 Tela 可执行文件，请先检查模型路径设置。"));
       const shot = current.shots.find((item) => item.id === shotId);
-      if (!shot) throw new Error(t("没有找到要试拍的镜头。"));
+      if (!shot) throw new Error(t("没有找到要生成的镜头。"));
       const finalCheck = await checkProject(current);
       if (finalCheck && !finalCheck.ok) {
         throw new Error(t("提交前检查未通过：{errors}", {

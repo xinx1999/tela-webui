@@ -24,6 +24,8 @@ export default function Thumb({
 
   const hasImage = Boolean(resolved) && !failed;
   const ratioAttr = ratio === "auto" ? "auto" : ratio;
+  // 视频直链（成片封面等）用 <video> 帧预览，避免 <img src=".mp4"> 坏图。
+  const isVideoSrc = /\.(mp4|webm|mov)([?#]|$)/i.test(resolved);
 
   return (
     <div
@@ -32,7 +34,9 @@ export default function Thumb({
       data-ratio={ratioAttr}
       aria-label={hasImage ? alt : placeholderText}
     >
-      {hasImage ? (
+      {hasImage && isVideoSrc ? (
+        <video src={resolved} muted playsInline preload="metadata" aria-label={alt || placeholderText} />
+      ) : hasImage ? (
         <img
           src={resolved}
           alt={alt || placeholderText}

@@ -288,6 +288,21 @@ describe("T3.4 时间线拖拽", () => {
     expect(onUpdateShot).toHaveBeenCalledTimes(1);
   });
 
+
+  it("T3.6 同口径：时间线秒数输入清空/越界不写回，失焦回显", () => {
+    const onUpdateShot = vi.fn();
+    const view = render(<DramaTimeline project={{ shots: timelineShots }} onUpdateShot={onUpdateShot} />);
+    const input = view.getAllByLabelText(/时长/)[0];
+    fireEvent.change(input, { target: { value: "" } });
+    expect(onUpdateShot).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: "7" } });
+    expect(onUpdateShot).toHaveBeenLastCalledWith("s1", { seconds: 7 });
+    fireEvent.change(input, { target: { value: "0" } });
+    expect(onUpdateShot).toHaveBeenCalledTimes(1);
+    fireEvent.blur(input);
+    expect(input.value).toBe("5");
+  });
+
   it("locked 或无回调时不出现拖拽把手与时长手柄", () => {
     const view = render(<DramaTimeline project={{ shots: timelineShots }} locked />);
     expect(view.container.querySelector(".drama-timeline-handle").disabled).toBe(true);

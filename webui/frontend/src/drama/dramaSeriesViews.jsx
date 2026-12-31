@@ -360,7 +360,7 @@ export function DramaEpisodes({ seriesName, episodes, onOpen, onBack, onCreateEp
         <div className="drama-empty-state drama-list-empty drama-episodes-empty">
           <span className="drama-empty-mark" aria-hidden="true">＋</span>
           <strong>{t("还没有分集")}</strong>
-          <span>{t("创建第一集后就可以添加角色、场景与分镜，并开始试拍。")}</span>
+          <span>{t("创建第一集后就可以添加角色、场景与分镜，并开始生成。")}</span>
           <button type="button" className="button model-path-button" onClick={onCreateEpisode}>{t("＋ 新建第一集")}</button>
         </div>
       )}

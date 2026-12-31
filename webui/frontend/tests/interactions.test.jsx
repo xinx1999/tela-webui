@@ -1090,7 +1090,7 @@ describe("DramaStudio", () => {
     expect(postJson).not.toHaveBeenCalledWith("/api/drama/projects", expect.anything());
   });
 
-  it("names 试拍本镜 jobs with the episode and shot label", async () => {
+  it("names 生成本镜 jobs with the episode and shot label", async () => {
     const auditionProject = {
       ...PROJECT,
       model: { ...PROJECT.model, checkpoint: "C:/models/minimax.safetensors" },

@@ -369,6 +369,23 @@ describe("短剧分集卡缩略图与状态 (B8)", () => {
     expect(view.container.querySelector(".drama-episode-thumb")).toBeNull();
   });
 
+
+  it("T4.1 复查：有整集成片时封面渲染视频帧预览（Thumb 视频 URL）", () => {
+    const view = render(
+      <EpisodeCard
+        project={{
+          id: "ep-film", episodeLabel: "第五集", status: "rendered",
+          characters: [{ id: "c1", name: "林夏", ref_url: "/c.png" }],
+          shots: [{ id: "s1", seconds: 5, status: "draft" }],
+          render_output_url: "/api/output/drama/final-5.mp4",
+        }}
+        onOpen={() => {}}
+      />
+    );
+    expect(view.container.querySelector(".drama-episode-thumb video")).toBeTruthy();
+    expect(view.container.querySelector(".drama-episode-thumb video")?.getAttribute("src"))
+      .toBe("/api/output/drama/final-5.mp4");
+  });
   it("T4.1 有关键帧无成片时封面回退关键帧，卡片带阶段标签", () => {
     const view = render(
       <EpisodeCard
