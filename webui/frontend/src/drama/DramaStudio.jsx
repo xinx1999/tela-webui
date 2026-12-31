@@ -33,6 +33,7 @@ import {
   projectFromJob,
   dramaReviewStats,
   quickVideoModel,
+  recommendedDramaProfile,
   recomputeShotChain,
   splitScriptToShots,
 } from "./dramaHelpers.js";
@@ -1094,6 +1095,9 @@ export function DramaStudio({
     clearRenderOutput,
     clearShotOutput,
     renderShot,
+    retryFailedShots,
+    skipFailedShots,
+    unskipShot,
   } = useDramaRenderQueue({
     projectRef,
     project,
@@ -1205,6 +1209,25 @@ export function DramaStudio({
       },
     });
   }, [models, setCurrentProject]);
+
+  const applyRecommendedProfile = useCallback(() => {
+    const current = projectRef.current;
+    if (!current) return;
+    const next = recommendedDramaProfile(current, models);
+    if (next === current) {
+      toast(t("尚未扫描到可用的视频主模型，请先在设置里检查模型路径。"), "warning", 6000);
+      return;
+    }
+    setCurrentProject(next);
+    toast(
+      t("已套用推荐档：6 步均衡 · {model} · {precision}，画幅与超分设置保持不变。", {
+        model: basename(next.model?.checkpoint || "") || t("推荐模型"),
+        precision: next.precision === "int4" ? "INT4" : "INT8",
+      }),
+      "success",
+      6200
+    );
+  }, [models, setCurrentProject, t]);
 
   const changePrecision = useCallback((precision) => {
     const current = projectRef.current;
@@ -1520,7 +1543,7 @@ export function DramaStudio({
         />
       ) : (
       <DramaDetailPage
-        {...{ activeSeries, activeTab, onOpenAssets: openAssets, addShot, aiEpisodeExpanding, aiEpisodePreview, aiExpandEpisode, aiSplitPreview, aiSplitScript, aiSplitting, applyAiEpisode, applyAiSplit, applyBatchShotCharacters, applyBatchShotKeyframeFirst, applyBatchShotChain, applyBatchShotReview, applyBatchShotScene, applyBatchShotSeconds, applyVideoPreset, backToEpisodes, batchShotCharacterIds, batchShotCharacterMode, batchShotChain, batchShotKeyframeFirst, batchShotSceneId, batchShotSeconds, busy, canExpandEpisode, cancelAiEpisode, cancelAiSplit, changePrecision, clearRenderOutput, clearShotOutput, continueExtension, createMissingAiAssets, deleteProject, deleteShot, dirty, extensionPager, jumpToShot, jumpToShotIndex, keyframing, modelLabel, models, moveShot, onOpenJob, onUpdateAiPreviewShot: updateAiPreviewShot, openNewEpisodeDialog, preflight, previewKeyframes, project, projectRef, projects, readiness, redrawAllShots, rerunNeedsFixShots, renderCheck, renderShot, replaceWithAiSplit, requestApplyAiEpisode, requestBatchDeleteShots, runBusy, runPreflight, saveError, saveProjectNow, saving, selectedShotIds, seriesSyncError, setActiveTab: handleTabChange, setBatchShotCharacterIds, setBatchShotCharacterMode, setBatchShotChain, setBatchShotKeyframeFirst, setBatchShotSceneId, setBatchShotSeconds, setCurrentProject, setSelectedShotIds, setSettingsOpen, setShotFilter, setShotJumpValue, setShotSelectMode, settingsOpen, shotEntries, shotFilter, shotJumpValue, shotPager, shotSelectMode, shotFilterCounts, shotStats, splitCount, splitScript, submitExtension, submitStoryboard, switchProject, toggleSelectCurrentPage, toggleSelectShot, totalFrames, optimizeShotPrompt, updateExtension, updateScript, updateShot, updateSplitCount, updateStateCarry, uploadExtensionSource }}
+        {...{ activeSeries, activeTab, onOpenAssets: openAssets, addShot, aiEpisodeExpanding, aiEpisodePreview, aiExpandEpisode, aiSplitPreview, aiSplitScript, aiSplitting, applyAiEpisode, applyAiSplit, applyBatchShotCharacters, applyBatchShotKeyframeFirst, applyBatchShotChain, applyBatchShotReview, applyBatchShotScene, applyBatchShotSeconds, applyVideoPreset, applyRecommendedProfile, backToEpisodes, batchShotCharacterIds, batchShotCharacterMode, batchShotChain, batchShotKeyframeFirst, batchShotSceneId, batchShotSeconds, busy, canExpandEpisode, cancelAiEpisode, cancelAiSplit, changePrecision, clearRenderOutput, clearShotOutput, continueExtension, createMissingAiAssets, deleteProject, deleteShot, dirty, extensionPager, jumpToShot, jumpToShotIndex, keyframing, modelLabel, models, moveShot, onOpenJob, onUpdateAiPreviewShot: updateAiPreviewShot, openNewEpisodeDialog, preflight, previewKeyframes, project, projectRef, projects, readiness, redrawAllShots, rerunNeedsFixShots, renderCheck, renderShot, retryFailedShots, skipFailedShots, unskipShot, replaceWithAiSplit, requestApplyAiEpisode, requestBatchDeleteShots, runBusy, runPreflight, saveError, saveProjectNow, saving, selectedShotIds, seriesSyncError, setActiveTab: handleTabChange, setBatchShotCharacterIds, setBatchShotCharacterMode, setBatchShotChain, setBatchShotKeyframeFirst, setBatchShotSceneId, setBatchShotSeconds, setCurrentProject, setSelectedShotIds, setSettingsOpen, setShotFilter, setShotJumpValue, setShotSelectMode, settingsOpen, shotEntries, shotFilter, shotJumpValue, shotPager, shotSelectMode, shotFilterCounts, shotStats, splitCount, splitScript, submitExtension, submitStoryboard, switchProject, toggleSelectCurrentPage, toggleSelectShot, totalFrames, optimizeShotPrompt, updateExtension, updateScript, updateShot, updateSplitCount, updateStateCarry, uploadExtensionSource }}
       />
       )}
       {assetPreview ? (

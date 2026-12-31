@@ -383,3 +383,16 @@
 .drama-status-dot[data-state="generating"] { background: var(--warn); }
 .drama-status-dot[data-state="error"],
 .drama-status-dot[data-state="failed"] { background: var(--error); }
+
+/* 失败镜恢复条：重试失败镜 / 跳过并继续；跳过镜在此提供恢复入口 */
+.drama-failure-recovery {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  margin-top: 12px; padding: 12px 14px;
+  border: 1px solid var(--error); border-radius: var(--r-md);
+  background: var(--bg-soft);
+}
+.drama-failure-recovery.skipped { border-color: var(--border); }
+.drama-failure-recovery > div:first-child { display: flex; flex-direction: column; gap: 4px; min-width: 220px; }
+.drama-failure-recovery strong { color: var(--text); font-size: var(--fs-body); font-weight: 600; }
+.drama-failure-recovery span { color: var(--text-muted); font-size: var(--fs-caption); line-height: 1.55; }
+.drama-failure-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

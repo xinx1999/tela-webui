@@ -27,7 +27,8 @@ export function planDramaJobBatch(project, plan = planDramaRender(project)) {
     const shot = index >= 0 ? shots[index] : null;
     const previous = index > 0 ? shots[index - 1] : null;
     let chainFrom = null;
-    if (shot?.chain !== false && previous && !shot?.keyframe_first) {
+    // 上游被跳过（没有成片可抽尾帧）时，本镜必须独立生成，不能指向它的任务。
+    if (shot?.chain !== false && previous && !previous.skipped && !shot?.keyframe_first) {
       chainFrom = pendingSet.has(previous.id)
         ? { pendingShotId: previous.id }
         : { jobId: String(previous.source_job_id || "") };
@@ -123,19 +124,24 @@ export function planDramaRender(project) {
   const entries = [];
   let upstream = "";
   let upstreamPending = false;
+  let upstreamSkipped = false;
   for (const shot of shots) {
-    const chain = entries.length > 0 && shot.chain !== false && !shot.keyframe_first;
+    const skipped = Boolean(shot?.skipped);
+    // 上一镜被跳过时没有可用尾帧，本镜只能独立生成（不再承接链）。
+    const chain = !skipped && entries.length > 0 && shot.chain !== false
+      && !shot.keyframe_first && !upstreamSkipped;
     const fingerprint = dramaShotFingerprint(project, shot, chain ? upstream : "", chain);
-    const reusable = Boolean(
+    const reusable = skipped || Boolean(
       !(chain && upstreamPending)
       && shot.output_path
       && shot.output_fingerprint
       && shot.output_fingerprint === fingerprint
       && !["failed", "canceled", "interrupted", "stale"].includes(shot.status)
     );
-    entries.push({ shot, index: entries.length, fingerprint, reusable, chain });
+    entries.push({ shot, index: entries.length, fingerprint, reusable, chain, skipped });
     upstream = fingerprint;
     upstreamPending = !reusable;
+    upstreamSkipped = skipped;
   }
   return {
     entries,

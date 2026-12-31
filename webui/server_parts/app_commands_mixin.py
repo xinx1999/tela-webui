@@ -93,11 +93,16 @@ class AppCommandsMixin:
     ) -> dict[str, Any]:
         return self.drama.preflight(project_id, payload)
 
-    def assemble_drama_video(self, project_id: str) -> dict[str, Any]:
+    def assemble_drama_video(
+        self,
+        project_id: str,
+        payload: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         """B 方案收尾：把所有已完成的单镜片段无损拼成整集成片。
 
         单镜片段由 /api/jobs/<id>/adopt 收进 uploads 目录，编码参数一致，
         因此可用 concat demuxer 直接 -c copy 拼接，不再二次编码损失画质。
+        传入 skip_shot_ids 时，这些被用户主动跳过的镜头不参与拼接。
         """
         project = self.drama.get(project_id)
         if not project:
@@ -105,16 +110,25 @@ class AppCommandsMixin:
         shots = project.get("shots") or []
         if not shots:
             raise ApiError("项目没有可拼接的分镜。", 409)
+        raw_skip = (payload or {}).get("skip_shot_ids")
+        skip_set = {
+            str(item) for item in (raw_skip if isinstance(raw_skip, list) else []) if str(item)
+        }
         drama_root = origin_output_dir(settings_output_root(self.settings.snapshot()), JOB_ORIGIN_DRAMA)
         chunks: list[Path] = []
         missing: list[str] = []
         missing_ids: list[str] = []
+        skipped = 0
         for index, shot in enumerate(shots, 1):
+            shot_id = str(shot.get("id") or "")
+            if shot_id in skip_set:
+                skipped += 1
+                continue
             raw = str(shot.get("output_path") or "").strip()
             path = Path(raw).resolve() if raw else None
             if not path or not path.is_file() or path.stat().st_size <= 0:
                 missing.append(f"第 {index} 镜")
-                missing_ids.append(str(shot.get("id") or ""))
+                missing_ids.append(shot_id)
                 continue
             if drama_root.resolve() not in path.parents:
                 raise ApiError(f"第 {index} 镜成片不在短剧输出目录内，无法拼接。", 409)
@@ -128,6 +142,8 @@ class AppCommandsMixin:
                 "missing": [item for item in missing_ids if item],
                 "detail": "以下镜头的单镜成片缺失，将自动补齐：" + "、".join(missing[:8]),
             }
+        if not chunks:
+            raise ApiError("没有可拼接的镜头成片（所有镜头都被跳过或缺失）。", 409)
         drama_root.mkdir(parents=True, exist_ok=True)
         safe_id = re.sub(r"[^A-Za-z0-9_-]+", "_", project_id)[:80] or "project"
         target = drama_root / f"asset-drama-{safe_id}-final.mp4"
@@ -142,4 +158,5 @@ class AppCommandsMixin:
             "kind": "video",
             "size": target.stat().st_size,
             "shots": len(chunks),
+            "skipped": skipped,
         }

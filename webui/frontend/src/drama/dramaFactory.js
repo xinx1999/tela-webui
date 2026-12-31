@@ -27,6 +27,7 @@ export function createDramaProject({
     chained_upscale: { ...DEFAULT_CHAINED_UPSCALE },
     qc_gate: true,
     require_keyframe_all: false,
+    preview_refine: false,
     characters: [],
     scenes: [],
     shots: [],

@@ -179,10 +179,13 @@ export function useDramaWatchers({
             9000
           );
         } else {
+          const recovery = watch.type === "shot"
+            ? t("可在分镜页点「重试失败镜」或「跳过并继续」。")
+            : "";
           toast(t("短剧任务{status}：{detail}", {
             status: t(statusText(job.status)),
             detail: job.error || job.id,
-          }), "error", 7000);
+          }) + recovery, "error", 7000);
         }
       }
       if (advance || auditionReady) {

@@ -45,6 +45,8 @@ export function prepareDramaMissingShotRetry(project, missingIds = []) {
   const retryIds = new Set();
   let upstreamNeedsRetry = false;
   for (const [index, shot] of (project?.shots || []).entries()) {
+    // 主动跳过的镜头不补跑；它也没有尾帧可承接，下游按独立镜处理。
+    if (shot.skipped) { upstreamNeedsRetry = false; continue; }
     const chained = index > 0 && shot.chain !== false && !shot.keyframe_first;
     const retry = missing.has(shot.id) || (chained && upstreamNeedsRetry);
     if (retry) retryIds.add(shot.id);

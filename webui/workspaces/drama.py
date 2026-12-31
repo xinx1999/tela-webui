@@ -153,6 +153,8 @@ def _drama_shot(raw: Any, index: int) -> dict[str, Any] | None:
         "qc_code": qc_code,
         "qc_note": _drama_text(raw.get("qc_note"), 500),
         "rerun_count": rerun_count,
+        # 用户主动跳过的失败镜：不参与生成与拼接，可随时恢复。
+        "skipped": bool(raw.get("skipped")),
     }
 
 def _drama_extension(raw: Any, index: int) -> dict[str, Any] | None:
@@ -333,6 +335,8 @@ def _normalize_drama_project(payload: dict[str, Any], project_id: str = "") -> d
         "chained_upscale": _normalize_drama_chained_upscale(payload.get("chained_upscale")),
         "qc_gate": bool(payload.get("qc_gate", True)),
         "require_keyframe_all": bool(payload.get("require_keyframe_all", False)),
+        # 一采预览后精修开关；必须随项目持久化，否则刷新后设置丢失。
+        "preview_refine": bool(payload.get("preview_refine")),
         "characters": [
             item
             for item in (
@@ -435,6 +439,11 @@ def validate_drama_project(project: dict[str, Any]) -> dict[str, Any]:
         chain_run = 0
         chain_overrun = False
         for index, shot in enumerate(shots, 1):
+            # 用户主动跳过的镜头不参与生成与拼接，也不应阻塞预检；
+            # 同时它打断了尾帧链，后续镜头按独立镜重新起算。
+            if shot.get("skipped"):
+                chain_run = 0
+                continue
             if not shot.get("prompt"):
                 promptless_shots.append(index)
             for character_id in shot.get("character_ids") or []:

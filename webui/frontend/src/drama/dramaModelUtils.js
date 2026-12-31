@@ -150,3 +150,21 @@ export function quickVideoModel(models, precision = "int8", steps = 6) {
     }] : [],
   };
 }
+
+/**
+ * 一键推荐档：把最容易配错的核心渲染参数配成已验证的 6 步均衡档。
+ * 只改主模型、文本编码器、采样配方、精度与逐镜预览开关；
+ * 画幅、像素、声音、统一风格、超分与 QC 关卡均保留用户当前设定。
+ * 模型尚未扫描到时原样返回，避免清空用户手动指定的主模型。
+ */
+export function recommendedDramaProfile(project, models) {
+  const model = quickVideoModel(models, "int8", 6);
+  if (!model.checkpoint) return project;
+  const prequant = /int4|w4a4|nvfp4/i.test(basename(model.checkpoint));
+  return {
+    ...project,
+    precision: prequant ? "int4" : "int8",
+    preview_refine: false,
+    model: { ...(project?.model || {}), ...model },
+  };
+}

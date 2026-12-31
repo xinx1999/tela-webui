@@ -168,9 +168,9 @@ class HttpPostMixin:
         )
 
     def _post_drama_assemble(self, ctx: _RequestContext) -> None:
-        self._drain_body()
+        incoming = self._read_json() if self._content_length() > 0 else {}
         project_id = urllib.parse.unquote(ctx.match.group(1))
-        self._send_json(201, self.app.assemble_drama_video(project_id))
+        self._send_json(201, self.app.assemble_drama_video(project_id, incoming))
 
     def _post_drama_preflight(self, ctx: _RequestContext) -> None:
         incoming = self._read_json() if self._content_length() > 0 else {}

@@ -12,6 +12,7 @@ import {
   prepareDramaJobBatch,
   prepareDramaMissingShotRetry,
 } from "./dramaHelpers.js";
+import { SHOT_FAILED_STATUSES } from "./dramaUtils.js";
 
 /**
  * 短剧渲染队列：逐镜提交、队空后拼接成片、刷新/中断续跑、整集/单镜重绘与成片引用清理。
@@ -66,9 +67,14 @@ export function useDramaRenderQueue({
       commitDramaSnapshot(finished, { markDirty: false });
       try {
         await persistNow(finished, { quiet: true });
+        // 主动跳过的镜头不参与拼接：在后端 assemble 里按 id 排除，
+        // 但缺少其它镜头成片时仍会返回 missing 触发自动补齐。
+        const skipShotIds = (current.shots || [])
+          .filter((shot) => shot.skipped)
+          .map((shot) => shot.id);
         const result = await postJson(
           `/api/drama/projects/${encodeURIComponent(current.id)}/assemble`,
-          {}
+          skipShotIds.length ? { skip_shot_ids: skipShotIds } : {}
         );
         if (result.status === "missing" && Array.isArray(result.missing) && result.missing.length) {
           // 成片文件被清理或 adopt 产物丢失：只把缺失镜头重新入队，不重跑已存在的片段。
@@ -561,6 +567,123 @@ export function useDramaRenderQueue({
     });
   }, [addWatchers, checkProject, commitDramaSnapshot, persistNow, projectRef, runBusy, settings?.tela_exists, t]);
 
+  /**
+   * 失败镜单点重试：只清掉失败/中断镜头的状态，其余已成片镜头按指纹复用，
+   * 受上游影响的衔接镜会由指纹规划自动一并补跑（不重跑无关的镜头）。
+   */
+  const retryFailedShots = useCallback(() => {
+    runBusy("storyboard-redraw", async () => {
+      const current = projectRef.current;
+      if (!current?.shots?.length) throw new Error(t("没有可重试的镜头。"));
+      if (dramaStoryboardBusy(current)) {
+        toast(t("分镜任务正在生成，请等任务结束后再重试。"), "warning", 4800);
+        return;
+      }
+      if (!settings?.tela_exists) throw new Error(t("找不到 Tela 可执行文件，请先检查模型路径设置。"));
+      const failedIds = new Set(
+        current.shots
+          .filter((shot) => SHOT_FAILED_STATUSES.includes(shot.status || ""))
+          .map((shot) => shot.id)
+      );
+      if (!failedIds.size) {
+        toast(t("没有失败或中断的镜头需要重试。"), "warning", 4200);
+        return;
+      }
+      const next = {
+        ...invalidateDramaFilm(current),
+        shots: current.shots.map((shot) => (
+          failedIds.has(shot.id)
+            ? { ...shot, status: "draft", job_id: "", review: "" }
+            : shot
+        )),
+      };
+      prepareDramaJobBatch(next);
+      const finalCheck = await checkProject(next);
+      if (finalCheck && !finalCheck.ok) {
+        throw new Error(t("提交前检查未通过：{errors}", {
+          errors: (finalCheck.errors || []).slice(0, 3).join(" "),
+        }));
+      }
+      commitDramaSnapshot(next, { markDirty: false });
+      await persistNow(next, { quiet: true });
+      toast(t("将重试 {n} 个失败镜头；已完成的镜头自动复用，受影响的衔接镜会一并补跑。", {
+        n: failedIds.size,
+      }), "success", 6200);
+      await submitStoryboard(next);
+    });
+  }, [checkProject, commitDramaSnapshot, persistNow, projectRef, runBusy, settings?.tela_exists, submitStoryboard, t]);
+
+  /**
+   * 跳过失败镜并继续：把失败/中断镜头标记为「已跳过」，随后按现有规划重新入队，
+   * 生成剩余镜头；跳过镜不参与拼接，它后面的衔接镜自动改为独立生成。
+   */
+  const skipFailedShots = useCallback(() => {
+    runBusy("storyboard-redraw", async () => {
+      const current = projectRef.current;
+      if (!current?.shots?.length) throw new Error(t("没有可操作的镜头。"));
+      if (dramaStoryboardBusy(current)) {
+        toast(t("分镜任务正在生成，请等任务结束后再跳过。"), "warning", 4800);
+        return;
+      }
+      if (!settings?.tela_exists) throw new Error(t("找不到 Tela 可执行文件，请先检查模型路径设置。"));
+      const failed = current.shots
+        .map((shot, index) => ({ shot, index }))
+        .filter(({ shot }) => SHOT_FAILED_STATUSES.includes(shot.status || ""));
+      if (!failed.length) {
+        toast(t("没有失败或中断的镜头可跳过。"), "warning", 4200);
+        return;
+      }
+      const failedIds = new Set(failed.map(({ shot }) => shot.id));
+      const next = {
+        ...invalidateDramaFilm(current),
+        shots: current.shots.map((shot) => (
+          failedIds.has(shot.id)
+            ? {
+                ...shot,
+                skipped: true,
+                status: "skipped",
+                job_id: "",
+                output_url: "",
+                output_path: "",
+                output_name: "",
+                output_fingerprint: "",
+                source_job_id: "",
+                review: "",
+              }
+            : shot
+        )),
+      };
+      prepareDramaJobBatch(next);
+      const finalCheck = await checkProject(next);
+      if (finalCheck && !finalCheck.ok) {
+        throw new Error(t("提交前检查未通过：{errors}", {
+          errors: (finalCheck.errors || []).slice(0, 3).join(" "),
+        }));
+      }
+      commitDramaSnapshot(next, { markDirty: false });
+      await persistNow(next, { quiet: true });
+      toast(t("已跳过第 {list} 镜继续生成：跳过镜不进入成片，其后衔接镜改为独立生成，之后可在分镜里恢复。", {
+        list: failed.map(({ index }) => index + 1).join("、"),
+      }), "warning", 8200);
+      await submitStoryboard(next);
+    });
+  }, [checkProject, commitDramaSnapshot, persistNow, projectRef, runBusy, settings?.tela_exists, submitStoryboard, t]);
+
+  /** 取消某一镜的「已跳过」标记，恢复成待生成；不会自动提交。 */
+  const unskipShot = useCallback((shotId) => {
+    const current = projectRef.current;
+    const index = current?.shots?.findIndex((shot) => shot.id === shotId) ?? -1;
+    if (!current || index < 0 || !current.shots[index].skipped) return;
+    const next = {
+      ...invalidateDramaFilm(current),
+      shots: current.shots.map((shot) => (
+        shot.id === shotId ? { ...shot, skipped: false, status: "draft" } : shot
+      )),
+    };
+    commitDramaSnapshot(next);
+    toast(t("已恢复第 {n} 镜；点「生成短剧成片」即可补生成。", { n: index + 1 }), "success", 5600);
+  }, [commitDramaSnapshot, projectRef, t]);
+
   return {
     continueDramaQueue,
     submitStoryboard,
@@ -569,5 +692,8 @@ export function useDramaRenderQueue({
     clearRenderOutput,
     clearShotOutput,
     renderShot,
+    retryFailedShots,
+    skipFailedShots,
+    unskipShot,
   };
 }

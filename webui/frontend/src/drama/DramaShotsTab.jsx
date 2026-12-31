@@ -40,6 +40,9 @@ export function DramaShotsTab({
   renderStatus,
   requestBatchDeleteShots,
   rerunNeedsFixShots,
+  retryFailedShots,
+  skipFailedShots,
+  unskipShot,
   selectedShotIds,
   setBatchShotChain,
   setBatchShotCharacterIds,
@@ -68,6 +71,13 @@ export function DramaShotsTab({
   upscaleLabel,
 }) {
   const { t } = useI18n();
+  const failedShots = (project.shots || [])
+    .map((shot, index) => ({ shot, index }))
+    .filter(({ shot }) => ["failed", "canceled", "interrupted"].includes(shot.status || ""));
+  const skippedShots = (project.shots || [])
+    .map((shot, index) => ({ shot, index }))
+    .filter(({ shot }) => shot.skipped);
+  const shotListText = (rows) => rows.map(({ index }) => index + 1).join("、");
   return (
     <section>
       <header className="drama-section-head">
@@ -166,6 +176,45 @@ export function DramaShotsTab({
               style={{ width: `${shotStats.total ? Math.round((shotStats.needsFix / shotStats.total) * 100) : 0}%` }}
               title={t("需修改 {n} 镜", { n: shotStats.needsFix })}
             />
+          </div>
+        </div>
+      ) : null}
+
+      {failedShots.length > 0 && !storyboardLocked ? (
+        <div className="drama-failure-recovery" role="status">
+          <div>
+            <strong>{t("{n} 个镜头未完成", { n: failedShots.length })}</strong>
+            <span>{t("第 {list} 镜生成失败或被中断；已完成的镜头会保留。可以只重试这些镜头，或直接跳过它们继续生成剩余镜头。", { list: shotListText(failedShots) })}</span>
+          </div>
+          <div className="drama-failure-actions">
+            <button type="button" className="mini-button accent-outline" onClick={retryFailedShots} disabled={storyboardBusy}>
+              {t("重试失败镜")}
+            </button>
+            <button type="button" className="mini-button" onClick={skipFailedShots} disabled={storyboardBusy}>
+              {t("跳过并继续")}
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {skippedShots.length > 0 ? (
+        <div className="drama-failure-recovery skipped" role="status">
+          <div>
+            <strong>{t("已跳过 {n} 个镜头", { n: skippedShots.length })}</strong>
+            <span>{t("第 {list} 镜不进入成片拼接；其后衔接镜已改为独立生成。", { list: shotListText(skippedShots) })}</span>
+          </div>
+          <div className="drama-failure-actions">
+            {skippedShots.map(({ shot, index }) => (
+              <button
+                key={shot.id}
+                type="button"
+                className="mini-button"
+                onClick={() => unskipShot(shot.id)}
+                disabled={storyboardLocked}
+              >
+                {t("恢复第 {n} 镜", { n: index + 1 })}
+              </button>
+            ))}
           </div>
         </div>
       ) : null}

@@ -434,6 +434,103 @@ class PerShotRenderFieldTests(unittest.TestCase):
             self.assertEqual(result["url"], "/api/output/drama/" + result["name"])
             self.assertTrue((drama_out / result["name"]).is_file())
 
+    def test_assemble_excludes_skipped_shots(self) -> None:
+        from types import SimpleNamespace
+
+        from webui.server import App
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            drama_out = root / "output" / "drama"
+            drama_out.mkdir(parents=True)
+            clip = drama_out / "asset-1.mp4"
+            clip.write_bytes(b"fake-mp4")
+            store = DramaProjectStore(root)
+            created = store.create({
+                "title": "跳过拼接",
+                "model": {"checkpoint": "m.safetensors"},
+                "shots": [
+                    {"prompt": "镜一", "output_path": str(clip)},
+                    {"prompt": "镜二", "skipped": True},
+                ],
+            })
+            skipped_id = created["shots"][1]["id"]
+            self.assertTrue(created["shots"][1]["skipped"])
+            fake = SimpleNamespace(
+                drama=store,
+                settings=SimpleNamespace(snapshot=lambda: {"output_dir": str(root / "output")}),
+            )
+
+            def fake_concat(chunks, output_path, settings, **kwargs):
+                self.assertEqual(len(chunks), 1)
+                output_path.write_bytes(b"joined")
+
+            with patch(
+                "webui.server.concat_video_chunks", side_effect=fake_concat
+            ):
+                result = App.assemble_drama_video(
+                    fake, created["id"], {"skip_shot_ids": [skipped_id]}
+                )
+            self.assertEqual(result["status"], "completed")
+            self.assertEqual(result["shots"], 1)
+            self.assertEqual(result["skipped"], 1)
+
+    def test_assemble_rejects_when_every_shot_is_skipped(self) -> None:
+        from types import SimpleNamespace
+
+        from webui.server import App
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            store = DramaProjectStore(root)
+            created = store.create({
+                "title": "全部跳过",
+                "model": {"checkpoint": "m.safetensors"},
+                "shots": [{"prompt": "镜一", "skipped": True}],
+            })
+            fake = SimpleNamespace(
+                drama=store,
+                settings=SimpleNamespace(snapshot=lambda: {"output_dir": str(root / "output")}),
+            )
+            with self.assertRaises(ApiError) as error:
+                App.assemble_drama_video(
+                    fake, created["id"], {"skip_shot_ids": [created["shots"][0]["id"]]}
+                )
+            self.assertEqual(error.exception.status, 409)
+
+    def test_preflight_ignores_skipped_shot(self) -> None:
+        from webui.workspaces.drama import validate_drama_project
+
+        project = {
+            "model": {"checkpoint": "m.safetensors"},
+            "style": "冷色",
+            "characters": [{"id": "c1", "name": "凌霜", "ref_path": ""}],
+            "scenes": [],
+            "shots": [
+                {"id": "s1", "prompt": "正常镜", "character_ids": [], "status": "draft"},
+                {"id": "s2", "prompt": "", "character_ids": ["c1"], "skipped": True, "status": "skipped"},
+            ],
+            "extensions": [],
+        }
+        result = validate_drama_project(project)
+        self.assertTrue(result["ok"], result["errors"])
+
+    def test_project_persists_skipped_and_preview_refine(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            store = DramaProjectStore(Path(temporary))
+            created = store.create({
+                "title": "持久化",
+                "model": {"checkpoint": "m.safetensors"},
+                "preview_refine": True,
+                "shots": [{"prompt": "镜一"}, {"prompt": "镜二", "skipped": True}],
+            })
+            self.assertTrue(created["preview_refine"])
+            self.assertFalse(created["shots"][0]["skipped"])
+            self.assertTrue(created["shots"][1]["skipped"])
+            loaded = store.get(created["id"])
+            self.assertTrue(loaded["preview_refine"])
+            self.assertTrue(loaded["shots"][1]["skipped"])
+
 
 class KeyframeFieldTests(unittest.TestCase):
     def test_project_store_keeps_keyframe_fields(self) -> None:

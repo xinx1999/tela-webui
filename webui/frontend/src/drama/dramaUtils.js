@@ -22,6 +22,7 @@ export const STATUS_TEXT = {
   failed: "失败",
   canceled: "已取消",
   interrupted: "已中断",
+  skipped: "已跳过",
 };
 
 export function parseDramaTitle(title) {
@@ -127,6 +128,7 @@ export const SHOT_FAILED_STATUSES = ["failed", "canceled", "interrupted"];
 
 export function shotStage(shot) {
   if (!shot) return "draft";
+  if (shot.skipped) return "draft";
   if (SHOT_BUSY_STATUSES.includes(shot.status)) return "busy";
   if (["draft", "stale"].includes(shot.status)) return "draft";
   if (shot.output_url || shot.status === "completed" || shot.status === "rendered") return "done";
@@ -221,6 +223,7 @@ export function statusTone(status) {
  * 卡片标签若继续用原始 status，就会出现已有片段却仍标「已中断/失败」的矛盾。
  */
 export function effectiveShotStatus(shot) {
+  if (shot?.skipped) return { text: "已跳过", tone: "idle" };
   if (shotStage(shot) === "done") return { text: "已成片", tone: "ok" };
   const status = shot?.status || "";
   return { text: statusText(status), tone: statusTone(status) };

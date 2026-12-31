@@ -19,6 +19,7 @@ export function DramaOverviewSettings({
   setCurrentProject,
   changePrecision,
   applyVideoPreset,
+  applyRecommendedProfile,
   models,
   videoCheckpoints,
   chainedUpscale,
@@ -76,6 +77,18 @@ export function DramaOverviewSettings({
                 <option value="none">{t("静音")}</option>
               </Select>
             </label>
+          </div>
+          <div className="drama-preset-row drama-recommend-row">
+            <button
+              type="button"
+              className="mini-button accent-outline"
+              onClick={applyRecommendedProfile}
+              disabled={storyboardLocked}
+              title={t("一键套用 6 步均衡模型与匹配精度，并关闭逐镜预览确认；画幅、像素、风格与超分设置保持不变")}
+            >
+              {t("✦ 一键推荐档")}
+            </button>
+            <small>{t("按已扫描模型自动配好主模型、文本编码器、采样配方与精度，免去逐项设置；画幅、像素、声音、风格与超分保持你当前的选择。")}</small>
           </div>
           <div className="drama-preset-row">
             <span>{t("快速预设")}</span>
