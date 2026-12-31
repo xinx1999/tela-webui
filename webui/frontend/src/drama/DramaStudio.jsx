@@ -14,6 +14,7 @@ import { useDramaRenderQueue } from "./useDramaRenderQueue.js";
 import { useDramaPersistence } from "./useDramaPersistence.js";
 import { useDramaShotSelection } from "./useDramaShotSelection.js";
 import { useDramaDialogs } from "./useDramaDialogs.js";
+import { defaultDramaTab, formatDramaRoute, isValidDramaTab, parseDramaRoute } from "../shared/dramaRoute.js";
 import { usePagination } from "../ui/Pagination.jsx";
 import { LibraryAssetPicker } from "../library/LibraryAssetPicker.jsx";
 import {
@@ -32,10 +33,12 @@ import {
   projectFromExample,
   projectFromJob,
   dramaReviewStats,
+  keyframeMissingShots,
   patchLookOnCharacter,
   quickVideoModel,
   recommendedDramaProfile,
   recomputeShotChain,
+  reorderShot,
   resolveCharacterLook,
   splitScriptToShots,
 } from "./dramaHelpers.js";
@@ -69,6 +72,7 @@ export function DramaStudio({
   promptLanguage = "zh",
   initialImport = null,
   initialTarget = null,
+  route = null,
   onImportHandled,
   onOpenJob,
 }) {
@@ -77,7 +81,6 @@ export function DramaStudio({
   const [seriesLibrary, setSeriesLibrary] = useState([]);
   const seriesLibraryRef = useRef([]);
   const [project, setProject] = useState(null);
-  const [activeTab, setActiveTab] = useState("script");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -91,8 +94,18 @@ export function DramaStudio({
   const [renderCheck, setRenderCheck] = useState({ loading: false, issues: [] });
   const [splitCount, setSplitCount] = useState(4);
   const [keyframing, setKeyframing] = useState(false);
-  const [view, setView] = useState("list");
-  const [activeSeries, setActiveSeries] = useState("");
+  // T0.4：单镜删除后的 8 秒撤销缓冲区（仅内存，不持久化）。
+  const [undoDelete, setUndoDelete] = useState(null);
+  const undoDeleteTimerRef = useRef(null);
+  // T1.2：初始视图/页签来自 #hash 路由（#/drama?series=… / #/drama?project=…&tab=…）。
+  const initialRoute = route || {};
+  const [view, setView] = useState(() => (
+    initialRoute.project ? "detail" : initialRoute.series ? "episodes" : "list"
+  ));
+  const [activeSeries, setActiveSeries] = useState(initialRoute.series || "");
+  const [activeTab, setActiveTab] = useState(() => (isValidDramaTab(initialRoute.tab) ? initialRoute.tab : "script"));
+  // T3.7：剧本页「去编辑」跳到 系列资产·剧情状态 子页的令牌。
+  const [assetsJump, setAssetsJump] = useState({ sub: "", seq: 0 });
   const projectRef = useRef(null);
   const busyRef = useRef({});
   const revisionRef = useRef(0);
@@ -237,7 +250,7 @@ export function DramaStudio({
   });
   const {
     shotFilter, setShotFilter, shotSelectMode, setShotSelectMode,
-    selectedShotIds, setSelectedShotIds, batchShotSeconds, setBatchShotSeconds,
+    selectedShotIds, setSelectedShotIds, batchShotSeconds, batchShotSecondsValid, setBatchShotSeconds,
     shotJumpValue, setShotJumpValue, pendingShotJumpRef,
     shotEntries, shotPager, shotFilterCounts, toggleSelectShot, toggleSelectCurrentPage,
     jumpToShot, jumpToShotIndex, applyBatchShotSeconds, requestBatchDeleteShots,
@@ -313,16 +326,8 @@ export function DramaStudio({
     setSplitCount(plannedShots);
   }, [project?.id, seriesLibrary, setAiEpisodePreview, setAiSplitPreview]);
 
-  // 每次进入短剧页重新拉项目与系列数据，并统一回到「剧本」页签；
-  // 作品库任务由 SSE jobs 直接提供。
-  useEffect(() => {
-    setActiveTab("script");
-  }, [loadProjects, refreshKey]);
-
-  // 无论从列表、分集页、任务胶囊还是切换分集进入剧集，都先落在「剧本」页签。
-  useEffect(() => {
-    if (view === "detail") setActiveTab("script");
-  }, [view]);
+  // T1.2：进入短剧页仍由 useDramaPersistence 按 refreshKey 重新拉项目与系列数据；
+  // 页签改由路由与项目状态决定，不再强制回到「剧本」页（刷新/后退/软刷新都保留当前页签）。
 
   const updateScript = useCallback((script) => {
     const current = projectRef.current;
@@ -365,14 +370,19 @@ export function DramaStudio({
   }, [pendingShotJumpRef, setCurrentProject, setShotFilter, t]);
 
 
-  const previewKeyframes = useCallback(async () => {
+  /**
+   * T0.2：关键帧试拍只提交传入的镜头，且提交时不先清空已有 keyframe_url；
+   * 新图成功采纳后才替换旧图，失败也会保留旧图（见 patchDramaProjectForJob）。
+   */
+  const submitKeyframePreview = useCallback(async (shotsToPreview) => {
     const current = projectRef.current;
     if (!current || keyframing) return;
     if (dramaStoryboardBusy(current)) {
       toast(t("分镜正在生成，请等待当前任务结束后再试拍关键帧。"), "warning", 4600);
       return;
     }
-    const shots = (current.shots || []).filter((shot) => String(shot.prompt || "").trim());
+    const shots = (Array.isArray(shotsToPreview) ? shotsToPreview : [])
+      .filter((shot) => String(shot.prompt || "").trim());
     if (!shots.length) {
       toast(t("请先拆分或填写分镜提示词。"), "warning", 4200);
       return;
@@ -399,8 +409,6 @@ export function DramaStudio({
           item.id === shot.id
             ? {
                 ...item,
-                keyframe_url: "",
-                keyframe_path: "",
                 keyframe_status: "generating",
                 keyframe_job_id: job.id,
               }
@@ -427,7 +435,55 @@ export function DramaStudio({
     } finally {
       setKeyframing(false);
     }
-  }, [addWatchers, commitDramaSnapshot, keyframing, models, persistNow, t]);
+  }, [addWatchers, commitDramaSnapshot, keyframing, models, persistNow, projectRef, t]);
+
+  /** 默认入口：只给还没有关键帧（且非生成中）的分镜补拍。 */
+  const previewMissingKeyframes = useCallback(() => {
+    const current = projectRef.current;
+    if (!current || keyframing) return;
+    if (dramaStoryboardBusy(current)) {
+      toast(t("分镜正在生成，请等待当前任务结束后再试拍关键帧。"), "warning", 4600);
+      return;
+    }
+    const missing = keyframeMissingShots(current.shots);
+    if (!missing.length) {
+      toast(t("所有分镜都有关键帧，无需补拍；如需重拍请用「重拍全部关键帧」。"), "info", 4200);
+      return;
+    }
+    return submitKeyframePreview(missing);
+  }, [keyframing, projectRef, submitKeyframePreview, t]);
+
+  /** 全量重拍：已有任何关键帧时先确认；新图成功前不替换旧图。 */
+  const requestPreviewAllKeyframes = useCallback(() => {
+    const current = projectRef.current;
+    if (!current || keyframing) return;
+    if (dramaStoryboardBusy(current)) {
+      toast(t("分镜正在生成，请等待当前任务结束后再试拍关键帧。"), "warning", 4600);
+      return;
+    }
+    const shots = (current.shots || []).filter((shot) => String(shot.prompt || "").trim());
+    if (!shots.length) {
+      toast(t("请先拆分或填写分镜提示词。"), "warning", 4200);
+      return;
+    }
+    const existing = shots.filter((shot) => Boolean(shot.keyframe_url)).length;
+    if (!existing) {
+      submitKeyframePreview(shots);
+      return;
+    }
+    setConfirmDialog({
+      title: t("重拍全部关键帧"),
+      message: t("将重新试拍全部 {n} 个镜头的关键帧。", { n: shots.length }),
+      detail: t("其中 {m} 镜已有关键帧：新图生成成功前不会替换旧图，失败也会保留旧图。", { m: existing }),
+      confirmLabel: t("全部重拍"),
+      cancelLabel: t("取消"),
+      tone: "danger",
+      onConfirm: () => {
+        setConfirmDialog(null);
+        submitKeyframePreview(shots);
+      },
+    });
+  }, [keyframing, projectRef, setConfirmDialog, submitKeyframePreview, t]);
 
   const updateSplitCount = useCallback((count) => {
     setSplitCount(Math.max(1, Math.min(12, Math.round(count) || 1)));
@@ -570,11 +626,13 @@ export function DramaStudio({
         setView("detail");
         toast(t("分集「{name}」已创建。", { name }), "success", 4200);
       } else {
-        // 新建短剧后先进入分集页面，由用户决定是否继续新建其他分集。
-        setProject(null);
-        projectRef.current = null;
-        setView("episodes");
-        toast(t("短剧「{name}」已创建，已自动生成第一集。", { name }), "success", 4600);
+        // T1.3：新建空白短剧直接进入第一集开始创作，不再停在分集页。
+        projectRef.current = saved;
+        setProject(saved);
+        setDirty(false);
+        setActiveTab("script");
+        setView("detail");
+        toast(t("短剧「{name}」已创建，已进入第一集。", { name }), "success", 4600);
       }
     } catch (error) {
       toast(t(error.message), "error", 6500);
@@ -622,7 +680,7 @@ export function DramaStudio({
     setView("episodes");
   }, []);
 
-  const switchProject = useCallback(async (projectId) => {
+  const switchProject = useCallback(async (projectId, { tab = "" } = {}) => {
     if (!projectId) return;
     if (view === "detail" && projectId === projectRef.current?.id) return;
     try {
@@ -655,11 +713,14 @@ export function DramaStudio({
       )));
       setActiveSeries(parseDramaTitle(next.title).series);
       setDirty(false);
-      setActiveTab("script");
+      // T1.2：进入分集的默认页签按项目状态决定（有分镜 → 分镜台，否则剧本页）。
+      setActiveTab(isValidDramaTab(tab) ? tab : defaultDramaTab(next));
       setWatchers((previous) => mergeWatchers(previous, projectWatchers(next)));
       setView("detail");
     } catch (error) {
       toast(t(error.message), "error", 6500);
+      // 路由指向的分集不存在时回到列表，避免停在加载不出来的详情页。
+      if (!projectRef.current) setView("list");
     }
   }, [dirty, persistNow, setWatchers, view, t]);
 
@@ -748,13 +809,69 @@ export function DramaStudio({
     setActiveTab(nextTab);
   }, [openAssets]);
 
+  // T3.7：剧本页「去编辑」→ 系列资产 · 剧情状态子页。
+  const goAssetsCarry = useCallback(() => {
+    setAssetsJump((previous) => ({ sub: "carry", seq: previous.seq + 1 }));
+    openAssets();
+  }, [openAssets]);
+  const seriesEpisodeCount = projects.filter((item) => parseDramaTitle(item.title).series === activeSeries).length;
+
+  // T1.2：外部路由（浏览器后退 / 直接粘贴链接）驱动内部视图；project 优先，其次 series，最后回列表。
+  useEffect(() => {
+    if (!route) return;
+    if (route.project) {
+      if (projectRef.current?.id === route.project) {
+        if (isValidDramaTab(route.tab) && route.tab !== activeTab) {
+          handleTabChange(route.tab);
+        }
+        return;
+      }
+      switchProject(route.project, { tab: route.tab });
+      return;
+    }
+    if (route.series) {
+      if (view !== "episodes") setView("episodes");
+      if (route.series !== activeSeries) setActiveSeries(route.series);
+      return;
+    }
+    if (view !== "list") setView("list");
+    // 依赖仅 route：activeSeries/activeTab/view 取当次渲染值即可，route 变化才响应。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [route]);
+
+  // T1.2：内部状态变化回写 hash；仅同一分集内切页签用 replaceState，视图切换保留后退栈。
+  const lastRouteHashRef = useRef(typeof window !== "undefined" ? window.location.hash : "");
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.history) return;
+    if (view === "detail" && !project?.id) return;
+    const next = formatDramaRoute(
+      view === "episodes"
+        ? { series: activeSeries }
+        : view === "detail"
+          ? { project: project.id, tab: activeTab }
+          : {}
+    );
+    const previous = lastRouteHashRef.current;
+    lastRouteHashRef.current = next;
+    if (window.location.hash === next) return;
+    const prevRoute = parseDramaRoute(previous) || { series: "", project: "", tab: "" };
+    const nextRoute = parseDramaRoute(next) || { series: "", project: "", tab: "" };
+    const onlyTabChanged = Boolean(prevRoute.project)
+      && prevRoute.project === nextRoute.project
+      && prevRoute.series === nextRoute.series;
+    if (onlyTabChanged || (!previous && next === "#/drama")) {
+      window.history.replaceState(null, "", next);
+      return;
+    }
+    window.location.hash = next;
+  }, [view, activeSeries, activeTab, project?.id]);
+
   useEffect(() => {
     const projectId = String(initialTarget?.projectId || "").trim();
     if (!projectId) return;
     const token = String(initialTarget?.token || projectId);
     if (processedTargetRef.current === token) return;
     processedTargetRef.current = token;
-    setActiveTab("script");
     setView("detail");
     switchProject(projectId);
   }, [initialTarget, switchProject]);
@@ -1145,18 +1262,86 @@ export function DramaStudio({
     }));
   }, [setCurrentProject]);
 
+  // T3.4：时间线拖拽调序——移动到目标位置并重算衔接，成片引用失效。
+  const reorderShotTo = useCallback((id, toIndex) => {
+    const current = projectRef.current;
+    if (!current || dramaStoryboardBusy(current)) return;
+    const from = current.shots.findIndex((shot) => shot.id === id);
+    if (from < 0 || toIndex < 0 || toIndex >= current.shots.length || from === toIndex) return;
+    const shots = reorderShot(current.shots, from, toIndex);
+    if (shots === current.shots) return;
+    setCurrentProject(invalidateDramaFilm({
+      ...current,
+      shots: recomputeShotChain(shots),
+    }));
+  }, [setCurrentProject]);
+
+  const clearUndoDelete = useCallback(() => {
+    if (undoDeleteTimerRef.current) {
+      window.clearTimeout(undoDeleteTimerRef.current);
+      undoDeleteTimerRef.current = null;
+    }
+    setUndoDelete(null);
+  }, []);
+
+  // 切换项目 / 视图 / 页签后，旧的删除撤销机会作废；卸载时清掉定时器。
+  useEffect(() => {
+    clearUndoDelete();
+  }, [project?.id, view, activeTab, clearUndoDelete]);
+
+  useEffect(() => () => {
+    if (undoDeleteTimerRef.current) {
+      window.clearTimeout(undoDeleteTimerRef.current);
+      undoDeleteTimerRef.current = null;
+    }
+  }, []);
+
   const deleteShot = useCallback((id) => {
     const current = projectRef.current;
     if (!current || dramaStoryboardBusy(current)) return;
+    const index = current.shots.findIndex((shot) => shot.id === id);
+    if (index < 0) return;
+    const removed = current.shots[index];
     setCurrentProject(invalidateDramaFilm({
       ...current,
       shots: recomputeShotChain(current.shots.filter((shot) => shot.id !== id)),
     }));
+    if (undoDeleteTimerRef.current) window.clearTimeout(undoDeleteTimerRef.current);
+    setUndoDelete({ shot: removed, index, projectId: current.id });
+    undoDeleteTimerRef.current = window.setTimeout(() => {
+      undoDeleteTimerRef.current = null;
+      setUndoDelete(null);
+    }, 8000);
   }, [setCurrentProject]);
+
+  /** 撤销单镜删除：只把被删镜头按原位置插回并重算衔接，不整表回滚其它编辑。 */
+  const undoDeleteShot = useCallback(() => {
+    const pending = undoDelete;
+    if (!pending) return;
+    const current = projectRef.current;
+    if (!current || pending.projectId !== current.id) {
+      clearUndoDelete();
+      return;
+    }
+    if (dramaStoryboardBusy(current)) {
+      toast(t("分镜正在生成，请等待当前任务结束后再撤销。"), "warning", 4600);
+      return;
+    }
+    clearUndoDelete();
+    if ((current.shots || []).some((shot) => shot.id === pending.shot.id)) return;
+    const shots = [...(current.shots || [])];
+    const index = Math.max(0, Math.min(Number(pending.index) || 0, shots.length));
+    shots.splice(index, 0, pending.shot);
+    setCurrentProject(invalidateDramaFilm({
+      ...current,
+      shots: recomputeShotChain(shots),
+    }));
+  }, [clearUndoDelete, projectRef, setCurrentProject, t, undoDelete]);
 
   const {
     submitStoryboard,
-    redrawAllShots,
+    requestRedrawAllShots,
+    requestStopDramaQueue,
     rerunNeedsFixShots,
     clearRenderOutput,
     clearShotOutput,
@@ -1607,9 +1792,13 @@ export function DramaStudio({
             generateAssetImage={generateAssetImage}
             setAssetPreview={setAssetPreview}
             setAssetLibraryTarget={setAssetLibraryTarget}
+            stateCarry={project.state_carry || ""}
+            onChangeStateCarry={updateStateCarry}
+            seriesEpisodeCount={seriesEpisodeCount}
+            jumpSub={assetsJump}
           />
         )}
-        {...{ activeSeries, activeTab, addShot, aiEpisodeExpanding, aiEpisodePreview, aiExpandEpisode, aiSplitPreview, aiSplitScript, aiSplitting, applyAiEpisode, applyAiSplit, applyBatchShotCharacters, applyBatchShotKeyframeFirst, applyBatchShotChain, applyBatchShotReview, applyBatchShotScene, applyBatchShotSeconds, applyVideoPreset, applyRecommendedProfile, backToEpisodes, batchShotCharacterIds, batchShotCharacterMode, batchShotChain, batchShotKeyframeFirst, batchShotSceneId, batchShotSeconds, busy, canExpandEpisode, cancelAiEpisode, cancelAiSplit, changePrecision, clearRenderOutput, clearShotOutput, continueExtension, createMissingAiAssets, deleteProject, deleteShot, dirty, extensionPager, jumpToShot, jumpToShotIndex, keyframing, modelLabel, models, moveShot, onOpenJob, onUpdateAiPreviewShot: updateAiPreviewShot, openNewEpisodeDialog, preflight, previewKeyframes, project, projectRef, projects, readiness, redrawAllShots, rerunNeedsFixShots, renderCheck, renderShot, retryFailedShots, skipFailedShots, unskipShot, replaceWithAiSplit, requestApplyAiEpisode, requestBatchDeleteShots, runBusy, runPreflight, saveError, saveProjectNow, saving, selectedShotIds, seriesSyncError, setActiveTab: handleTabChange, setBatchShotCharacterIds, setBatchShotCharacterMode, setBatchShotChain, setBatchShotKeyframeFirst, setBatchShotSceneId, setBatchShotSeconds, setCurrentProject, setSelectedShotIds, setSettingsOpen, setShotFilter, setShotJumpValue, setShotSelectMode, settingsOpen, shotEntries, shotFilter, shotJumpValue, shotPager, shotSelectMode, shotFilterCounts, shotStats, splitCount, splitScript, submitExtension, submitStoryboard, switchProject, toggleSelectCurrentPage, toggleSelectShot, totalFrames, optimizeShotPrompt, updateExtension, updateScript, updateShot, updateSplitCount, updateStateCarry, uploadExtensionSource }}
+        {...{ activeSeries, activeTab, addShot, aiEpisodeExpanding, aiEpisodePreview, aiExpandEpisode, aiSplitPreview, aiSplitScript, aiSplitting, applyAiEpisode, applyAiSplit, applyBatchShotCharacters, applyBatchShotKeyframeFirst, applyBatchShotChain, applyBatchShotReview, applyBatchShotScene, applyBatchShotSeconds, batchShotSecondsValid, applyVideoPreset, applyRecommendedProfile, backToEpisodes, batchShotCharacterIds, batchShotCharacterMode, batchShotChain, batchShotKeyframeFirst, batchShotSceneId, batchShotSeconds, busy, canExpandEpisode, cancelAiEpisode, cancelAiSplit, changePrecision, clearRenderOutput, clearShotOutput, continueExtension, createMissingAiAssets, deleteProject, deleteShot, dirty, extensionPager, jumpToShot, jumpToShotIndex, keyframing, modelLabel, models, moveShot, onOpenJob, onUpdateAiPreviewShot: updateAiPreviewShot, reorderShotTo, openNewEpisodeDialog, preflight, previewMissingKeyframes, requestPreviewAllKeyframes, project, projectRef, projects, readiness, requestRedrawAllShots, requestStopDramaQueue, rerunNeedsFixShots, renderCheck, renderShot, retryFailedShots, skipFailedShots, unskipShot, replaceWithAiSplit, requestApplyAiEpisode, requestBatchDeleteShots, runBusy, runPreflight, saveError, saveProjectNow, saving, selectedShotIds, seriesSyncError, setActiveTab: handleTabChange, setBatchShotCharacterIds, setBatchShotCharacterMode, setBatchShotChain, setBatchShotKeyframeFirst, setBatchShotSceneId, setBatchShotSeconds, setCurrentProject, setSelectedShotIds, setSettingsOpen, setShotFilter, setShotJumpValue, setShotSelectMode, settingsOpen, shotEntries, shotFilter, shotJumpValue, shotPager, shotSelectMode, shotFilterCounts, shotStats, splitCount, splitScript, submitExtension, submitStoryboard, switchProject, toggleSelectCurrentPage, toggleSelectShot, totalFrames, optimizeShotPrompt, updateExtension, updateScript, updateShot, updateSplitCount, onEditStateCarry: goAssetsCarry, uploadExtensionSource, undoDelete, onUndoDelete: undoDeleteShot, onDismissUndoDelete: clearUndoDelete }}
       />
       {assetPreview ? (
         <AssetPreviewModal preview={assetPreview} onClose={closeAssetPreview} />

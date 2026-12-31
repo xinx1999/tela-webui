@@ -164,10 +164,13 @@
 .drama-batch-seconds input:focus { outline: none; border-color: var(--accent-border); }
 
 
+/* T2.3 批量操作条吸底：滚动长列表时无需回顶即可操作已选镜头 */
 .drama-shot-batch {
+  position: sticky; bottom: 12px; z-index: 10;
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
   margin-top: 10px; padding: 8px 12px;
   border: 1px solid var(--accent-border); border-radius: var(--r-md); background: var(--accent-soft);
+  box-shadow: var(--shadow-hover);
 }
 
 
@@ -421,3 +424,14 @@
 .drama-qc-alert strong { color: var(--text); font-size: var(--fs-caption); font-weight: 600; }
 .drama-qc-alert span { color: var(--text-muted); font-size: var(--fs-caption); line-height: 1.55; }
 .drama-qc-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+/* T0.4 删除撤销条：单镜删除后 8 秒内可把镜头按原位置插回 */
+.drama-undo-bar {
+  display: flex; align-items: center; gap: 8px;
+  margin-top: 12px; padding: 8px 12px;
+  border: 1px solid var(--accent-border); border-radius: var(--r-md);
+  background: var(--accent-soft); color: var(--text);
+  font-size: var(--fs-caption);
+}
+.drama-undo-bar > span { flex: 1; min-width: 0; }
+.drama-undo-bar .drama-undo-dismiss { width: 24px; height: 24px; flex: none; }

@@ -1,9 +1,12 @@
-import React from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n/i18n.jsx";
 import { Pagination } from "../ui/Pagination.jsx";
 import { Select } from "../ui/Select.jsx";
 import { FilterChips, ShotCard } from "./dramaComponents.jsx";
-import { dramaQcGate } from "./dramaShotUtils.js";
+import { DramaReviewMode } from "./DramaReviewMode.jsx";
+import { IssueList } from "./dramaCommon.jsx";
+import { DRAMA_QC_REASONS, dramaQcGate, keyframeMissingShots } from "./dramaShotUtils.js";
+import { parseDramaTitle } from "./dramaUtils.js";
 
 /**
  * 短剧「分镜台」页签：成片进度/审片进度、生成队列与成片面板、批量操作条、分镜列表。
@@ -18,6 +21,7 @@ export function DramaShotsTab({
   applyBatchShotReview,
   applyBatchShotScene,
   applyBatchShotSeconds,
+  batchShotSecondsValid = false,
   batchShotChain,
   batchShotCharacterIds,
   batchShotCharacterMode,
@@ -32,12 +36,15 @@ export function DramaShotsTab({
   moveShot,
   onOpenJob,
   optimizeShotPrompt,
-  previewKeyframes,
+  previewMissingKeyframes,
+  requestPreviewAllKeyframes,
   project,
   queueActive,
   queueLabel,
   queueRows,
-  redrawAllShots,
+  requestRedrawAllShots,
+  requestStopDramaQueue,
+  openNewEpisodeDialog,
   renderShot,
   renderStatus,
   requestBatchDeleteShots,
@@ -71,6 +78,15 @@ export function DramaShotsTab({
   totalFrames,
   updateShot,
   upscaleLabel,
+  keyframing = false,
+  undoDelete = null,
+  onUndoDelete,
+  onDismissUndoDelete,
+  preflight = null,
+  renderCheck = null,
+  rerunImpact = null,
+  onRefreshPreflight,
+  checklist = null,
 }) {
   const { t } = useI18n();
   const failedShots = (project.shots || [])
@@ -81,6 +97,84 @@ export function DramaShotsTab({
     .filter(({ shot }) => shot.skipped);
   const shotListText = (rows) => rows.map(({ index }) => index + 1).join("、");
   const qcGate = dramaQcGate(project);
+  const missingKeyframes = keyframeMissingShots(project.shots);
+  const hasKeyframes = (project.shots || []).some((shot) => Boolean(shot.keyframe_url));
+  const hasRenderedShot = (project.shots || []).some((shot) => Boolean(shot.output_url))
+    || Boolean(project.render_output_url);
+  const qcShowsKeyframeButton = qcGate.keyframePending.length > 0 && missingKeyframes.length > 0;
+
+  // T2.1 审片模式状态；入口按钮类名同时用于关闭后归还焦点。
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const reviewableShots = (project.shots || []).filter((shot) => Boolean(shot.output_url));
+  const closeReview = () => {
+    setReviewOpen(false);
+    window.requestAnimationFrame(() => {
+      document.querySelector(".drama-review-start")?.focus?.();
+    });
+  };
+
+  // T2.4 整集进度时钟：只在本次挂载内观察到「空闲 → 生成中」的转变才开始计时；
+  // 刷新后进入页面时无从得知开始时间，不显示已用/约剩。
+  const renderClockRef = useRef({ start: null, seenActive: false, seenInactive: !queueActive });
+  const [, setClockTick] = useState(0);
+  useEffect(() => {
+    const clock = renderClockRef.current;
+    if (queueActive) {
+      if (!clock.seenActive && clock.seenInactive && clock.start == null) {
+        clock.start = Date.now();
+      }
+      clock.seenActive = true;
+    } else if (clock.seenActive) {
+      clock.seenInactive = true;
+      clock.start = null;
+    }
+  }, [queueActive]);
+  useEffect(() => {
+    if (!queueActive) return undefined;
+    const timer = window.setInterval(() => setClockTick((value) => value + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, [queueActive]);
+  const isAssembling = project.render_status === "assembling";
+  const renderDone = Number(shotStats.done ?? 0);
+  const renderTotal = Number(shotStats.total ?? project.shots.length);
+  const formatClock = (seconds) => {
+    const mm = Math.floor(seconds / 60);
+    const ss = String(Math.floor(seconds % 60)).padStart(2, "0");
+    return `${mm}:${ss}`;
+  };
+  const renderElapsed = (() => {
+    const start = renderClockRef.current.start;
+    if (!start || !queueActive) return "";
+    return t("已用 {time}", { time: formatClock(Math.max(0, (Date.now() - start) / 1000)) });
+  })();
+  const renderEta = (() => {
+    const start = renderClockRef.current.start;
+    if (!start || !queueActive || isAssembling || renderDone <= 0 || renderDone >= renderTotal) return "";
+    const remain = Math.round((Date.now() - start) / renderDone * (renderTotal - renderDone) / 1000);
+    if (!Number.isFinite(remain) || remain <= 0) return "";
+    return t("约剩 {time}", { time: formatClock(remain) });
+  })();
+  // T2.6：成片就绪（有 URL 且不在生成/拼接中）时升位成片卡，替代「项目成片」折叠面板。
+  const filmReady = Boolean(project.render_output_url)
+    && !["submitting", "queued", "running", "assembling"].includes(project.render_status || "");
+
+  // T2.5：预检状态 chip——数据来自保存后的自动检查 + 渲染参数检查 + QC 关卡。
+  const [preflightOpen, setPreflightOpen] = useState(false);
+  const preflightErrors = Array.isArray(preflight?.errors) ? preflight.errors : [];
+  const preflightWarnings = Array.isArray(preflight?.warnings) ? preflight.warnings : [];
+  const renderIssues = Array.isArray(renderCheck?.issues) ? renderCheck.issues : [];
+  const renderErrorCount = renderIssues.filter((item) => item.severity === "error").length;
+  const blockerCount = preflightErrors.length + renderErrorCount;
+  const checkBusy = !preflight || Boolean(renderCheck?.loading);
+  const handleGenerateClick = () => {
+    if (blockerCount > 0) {
+      setPreflightOpen(true);
+      window.requestAnimationFrame(() => {
+        document.querySelector(".drama-preflight-pop")?.scrollIntoView?.({ block: "center" });
+      });
+    }
+    submitStoryboard();
+  };
   return (
     <section>
       <header className="drama-section-head">
@@ -94,21 +188,125 @@ export function DramaShotsTab({
           })}</p>
         </div>
         <div className="drama-section-actions">
+          {preflight ? (
+            <details
+              className="drama-preflight-pop"
+              open={preflightOpen}
+              onToggle={(event) => setPreflightOpen(event.currentTarget.open)}
+            >
+              <summary className={checkBusy ? "is-busy" : blockerCount ? "is-blocked" : "is-ok"}>
+                <span className={`drama-status ${checkBusy ? "busy" : blockerCount ? "error" : "ok"}`}>
+                  {checkBusy ? t("检查中…") : blockerCount ? t("× {n} 项待处理", { n: blockerCount }) : t("✓ 可生成")}
+                </span>
+                <strong>{t("提交前检查")}</strong>
+              </summary>
+              <div className="drama-preflight-pop-body">
+                {preflight.counts ? (
+                  <div className="drama-preflight-meta">
+                    <span>{t("{n} 角色", { n: preflight.counts.characters || 0 })}</span>
+                    <span>{t("{n} 场景", { n: preflight.counts.scenes || 0 })}</span>
+                    <span>{t("{n} 分镜", { n: preflight.counts.shots || 0 })}</span>
+                    <span>{t("{n} 续写", { n: preflight.counts.extensions || 0 })}</span>
+                  </div>
+                ) : null}
+                {preflight.qc ? (
+                  <div className="drama-qc-summary">
+                    <strong>{t("生成前检查 · {mode}", {
+                      mode: preflight.qc.gate ? (preflight.qc.strict ? t("所有镜头先试拍关键帧") : t("高风险镜头先试拍关键帧")) : t("已关闭"),
+                    })}</strong>
+                    <span>{t("已通过 {n}", { n: preflight.qc.approved })}</span>
+                    <span>{t("待试拍关键帧 {n}", { n: preflight.qc.keyframe_pending })}</span>
+                    <span>{t("需修改 {n}", { n: preflight.qc.needs_fix })}</span>
+                    <span>{t("累计重跑 {n}", { n: preflight.qc.reruns })}</span>
+                    {preflight.qc.reason_counts && Object.keys(preflight.qc.reason_counts).length ? (
+                      <span>{t("原因分布：{detail}", {
+                        detail: Object.entries(preflight.qc.reason_counts)
+                          .map(([code, count]) => t("{reason} {count}", {
+                            reason: DRAMA_QC_REASONS.find((item) => item.id === code)?.label || code,
+                            count,
+                          }))
+                          .join("、"),
+                      })}</span>
+                    ) : null}
+                  </div>
+                ) : null}
+                <IssueList title={t("必须修复")} items={preflightErrors} tone="error" />
+                <IssueList title={t("建议确认")} items={preflightWarnings} tone="warning" />
+                {renderIssues.length ? (
+                  <div className={`drama-issue-panel ${renderErrorCount ? "error" : "warning"}`}>
+                    <strong>
+                      {renderErrorCount
+                        ? t("渲染参数检查 · {n} 项阻塞", { n: renderErrorCount })
+                        : t("渲染参数检查 · {n} 项提示", { n: renderIssues.length })}
+                    </strong>
+                    <ul>
+                      {renderIssues.map((item, index) => (
+                        <li key={`${item.label}-${index}`}>
+                          {t("{label}：{message}", { label: t(item.label), message: t(item.message) })}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+                {!blockerCount && !preflightWarnings.length && !renderIssues.length ? (
+                  <p className="drama-preflight-ok">{t("项目已就绪，可以提交生成。")}</p>
+                ) : null}
+                <div className="drama-preflight-pop-actions">
+                  <button type="button" className="mini-button" onClick={() => onRefreshPreflight?.()}>
+                    {t("重新检查")}
+                  </button>
+                </div>
+              </div>
+            </details>
+          ) : null}
+          {rerunImpact && rerunImpact.pendingCount ? (
+            <span
+              className="drama-rerun-hint"
+              title={t("按当前衔接与关键帧设置，预计需要重新生成的镜头数")}
+            >
+              {t("本次重新生成 {pending}/{total} 镜", {
+                pending: rerunImpact.pendingCount,
+                total: rerunImpact.total,
+              })}
+            </span>
+          ) : null}
           {upscaleLabel ? (
             <span className="drama-upscale-chip" title={t("启用两阶段超分：生成短剧成片与单镜试拍完成后会自动超分")}>
               {t("生成后自动超分 · {label}", { label: upscaleLabel })}
             </span>
           ) : null}
           <button type="button" className="mini-button" onClick={addShot} disabled={storyboardLocked}>{t("＋ 添加镜头")}</button>
-          {redrawAllShots && project.shots.length ? (
+          {requestRedrawAllShots && hasRenderedShot ? (
             <button
               type="button"
               className="mini-button"
               title={t("清空所有镜头成片并全部重新生成（原本可复用的镜头也全部重新生成）")}
               disabled={storyboardLocked || Boolean(busy["storyboard-redraw"] || busy["storyboard-render"])}
-              onClick={redrawAllShots}
+              onClick={requestRedrawAllShots}
             >
-              {busy["storyboard-redraw"] ? t("清理中…") : t("全部重绘")}
+              {busy["storyboard-redraw"] ? t("清理中…") : t("全部重新生成")}
+            </button>
+          ) : null}
+          {previewMissingKeyframes && missingKeyframes.length && !qcShowsKeyframeButton ? (
+            <button
+              type="button"
+              className="mini-button accent-outline"
+              title={t("只为还没有关键帧的镜头补拍关键帧静帧")}
+              disabled={storyboardLocked || keyframing}
+              onClick={previewMissingKeyframes}
+            >
+              {keyframing ? t("试拍中…") : t("补拍缺失关键帧（{n}）", { n: missingKeyframes.length })}
+            </button>
+          ) : null}
+          {requestPreviewAllKeyframes && hasKeyframes ? (
+            <button
+              type="button"
+              className="mini-button"
+              title={t("把所有镜头（含已有关键帧）全部重拍，提交前需二次确认")}
+              disabled={storyboardLocked || keyframing}
+              onClick={requestPreviewAllKeyframes}
+            >
+              {t("重拍全部关键帧")}
             </button>
           ) : null}
           {(rerunNeedsFixShots
@@ -120,21 +318,52 @@ export function DramaShotsTab({
               disabled={storyboardLocked || Boolean(busy["storyboard-render"])}
               onClick={rerunNeedsFixShots}
             >
-              {busy["storyboard-render"] ? t("重跑中…") : t("重跑需修改镜头")}
+              {busy["storyboard-render"] ? t("生成中…") : t("重新生成需修改镜头")}
             </button>
           ) : null}
           <button
             type="button"
             className="button model-path-button"
             disabled={storyboardLocked || !project.shots.length || Boolean(busy["storyboard-render"])}
-            onClick={submitStoryboard}
+            onClick={handleGenerateClick}
           >
             {busy["storyboard-render"]
               ? t("提交中…")
               : storyboardBusy ? t("生成中…") : t("生成短剧成片")}
           </button>
+          {reviewableShots.length ? (
+            <button
+              type="button"
+              className="mini-button drama-review-start"
+              onClick={() => setReviewOpen(true)}
+              title={t("逐镜看片并标记通过/需修改（{n} 镜已有成片）", { n: reviewableShots.length })}
+            >
+              {t("开始审片")}
+            </button>
+          ) : null}
         </div>
       </header>
+
+      {undoDelete ? (
+        <div className="drama-undo-bar" role="status">
+          <span>{t("已删除镜头 {n}", { n: (Number(undoDelete.index) || 0) + 1 })}</span>
+          {onUndoDelete ? (
+            <button type="button" className="mini-button accent-outline" onClick={onUndoDelete}>
+              {t("撤销")}
+            </button>
+          ) : null}
+          {onDismissUndoDelete ? (
+            <button
+              type="button"
+              className="icon-button drama-undo-dismiss"
+              aria-label={t("关闭撤销提示")}
+              onClick={onDismissUndoDelete}
+            >
+              ×
+            </button>
+          ) : null}
+        </div>
+      ) : null}
 
       {project.shots.length ? (
         <div className="drama-shot-summary">
@@ -169,6 +398,53 @@ export function DramaShotsTab({
         </div>
       ) : null}
 
+      {queueActive && project.shots.length ? (
+        <div className="drama-render-live" role="status">
+          <span className="drama-render-live-text">
+            {/* T4.3：live 区域只含「生成中 N/M 镜」，每秒刷新的已用/约剩不反复播报。 */}
+            <span aria-live="polite">
+              {isAssembling
+                ? t("正在拼接成片…")
+                : t("生成中 {done}/{total} 镜", { done: renderDone, total: renderTotal })}
+            </span>
+            {renderElapsed ? ` · ${renderElapsed}` : ""}
+            {renderEta ? ` · ${renderEta}` : ""}
+          </span>
+          {requestStopDramaQueue ? (
+            <button type="button" className="mini-button danger-text" onClick={requestStopDramaQueue}>
+              {t("停止整集")}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {filmReady ? (
+        <section className="drama-film-card" aria-label={t("本集成片")}>
+          <video src={project.render_output_url} controls preload="metadata" />
+          <div className="drama-film-card-actions">
+            {openNewEpisodeDialog ? (
+              <button
+                type="button"
+                className="mini-button accent-outline"
+                onClick={() => openNewEpisodeDialog(parseDramaTitle(project.title).series)}
+              >
+                {t("＋ 新建下一集")}
+              </button>
+            ) : null}
+            <a className="mini-button" href={project.render_output_url} download>{t("下载成片")}</a>
+            <button
+              type="button"
+              className="mini-button danger-text"
+              onClick={clearRenderOutput}
+              disabled={storyboardLocked}
+              title={t("只清除项目里的成片引用（磁盘文件保留），各镜头片段不受影响，可重新拼接或重新生成")}
+            >
+              {t("移除成片")}
+            </button>
+          </div>
+        </section>
+      ) : null}
+
       {qcGate.needsFix.length || qcGate.keyframePending.length ? (
         <div className="drama-qc-alert" role="status">
           <div>
@@ -180,15 +456,15 @@ export function DramaShotsTab({
               <span>{t("第 {list} 镜还没试拍关键帧：先试拍关键帧，再在该镜头卡点「通过」。", { list: qcGate.keyframePending.join("、") })}</span>
             ) : null}
           </div>
-          {qcGate.keyframePending.length && previewKeyframes ? (
+          {qcShowsKeyframeButton && previewMissingKeyframes ? (
             <div className="drama-qc-actions">
               <button
                 type="button"
                 className="mini-button accent-outline"
-                onClick={previewKeyframes}
-                disabled={storyboardLocked}
+                onClick={previewMissingKeyframes}
+                disabled={storyboardLocked || keyframing}
               >
-                {t("批量试拍关键帧")}
+                {keyframing ? t("试拍中…") : t("补拍缺失关键帧（{n}）", { n: missingKeyframes.length })}
               </button>
             </div>
           ) : null}
@@ -239,6 +515,7 @@ export function DramaShotsTab({
           <summary className="drama-render-queue-head">
             <strong>{t("生成队列 · {label}", { label: queueLabel })}</strong>
             <span>{t("共 {n} 镜，已按镜头顺序一次性排好，服务端逐个执行", { n: queueRows.length })}</span>
+            <span className="drama-render-queue-progress">{t("已完成 {done}/{n} 镜", { done: renderDone, n: queueRows.length })}</span>
             <em className="drama-render-queue-toggle">{t("展开查看每镜进度")}</em>
           </summary>
           <ol className="drama-render-queue-list">
@@ -260,7 +537,7 @@ export function DramaShotsTab({
         </details>
       ) : null}
 
-      {project.render_job_id || project.render_output_url ? (
+      {!filmReady && (project.render_job_id || project.render_output_url) ? (
         <details className="drama-render-panel">
           <summary className="drama-render-panel-summary">
             <span className={`drama-status ${renderStatus.tone}`}>{renderStatus.text}</span>
@@ -364,11 +641,77 @@ export function DramaShotsTab({
             </div>
           </div>
 
+
+
+          {shotEntries.length ? (
+            <>
+              <div className="drama-shot-list">
+                {shotPager.pageItems.map((entry) => {
+                  const { shot, index } = entry;
+                  return (
+                    <ShotCard
+                      key={shot.id}
+                      index={index}
+                      total={project.shots.length}
+                      shot={shot}
+                      characters={project.characters}
+                      scenes={project.scenes}
+                      onChange={(patch) => updateShot(shot.id, patch)}
+                      onOptimize={optimizeShotPrompt}
+                      onMove={(direction) => {
+                        const destination = index + direction;
+                        moveShot(shot.id, direction);
+                        // 跨页移动时跟随镜头切换页码，避免它从当前页“消失”。
+                        if (shotFilter === "all" && destination >= 0 && destination < project.shots.length) {
+                          shotPager.setPage(Math.floor(destination / shotPager.pageSize) + 1);
+                        }
+                      }}
+                      onDelete={() => deleteShot(shot.id)}
+                      onRender={() => renderShot(shot.id)}
+                      onClearOutput={() => clearShotOutput(shot.id)}
+                      busy={Boolean(busy[`shot-render-${shot.id}`])}
+                      locked={storyboardLocked}
+                      selectable={shotSelectMode}
+                      checked={selectedShotIds.includes(shot.id)}
+                      onToggleSelect={() => toggleSelectShot(shot.id)}
+                      requireKeyframeAll={Boolean(project.require_keyframe_all)}
+                      qcGate={project.qc_gate !== false}
+                    />
+                  );
+                })}
+              </div>
+              {shotPager.total > shotPager.pageSize ? (
+                <Pagination
+                  className="drama-pager"
+                  page={shotPager.page}
+                  pageSize={shotPager.pageSize}
+                  total={shotPager.total}
+                  unit={t("个分镜")}
+                  onPageChange={shotPager.setPage}
+                  onPageSizeChange={shotPager.setPageSize}
+                />
+              ) : null}
           {shotSelectMode ? (
             <div className="drama-shot-batch">
               <span className="drama-batch-count">{t("已选 {n} 镜", { n: selectedShotIds.length })}</span>
               <button type="button" className="mini-button" onClick={toggleSelectCurrentPage} disabled={storyboardLocked}>
                 {t("本页全选/取消")}
+              </button>
+              <button
+                type="button"
+                className="mini-button accent-outline"
+                disabled={storyboardLocked || !selectedShotIds.length}
+                onClick={() => applyBatchShotReview?.("approved")}
+              >
+                {t("通过")}
+              </button>
+              <button
+                type="button"
+                className="mini-button danger-outline"
+                disabled={storyboardLocked || !selectedShotIds.length}
+                onClick={() => applyBatchShotReview?.("needs_fix")}
+              >
+                {t("需修改")}
               </button>
               <label className="drama-batch-seconds" htmlFor="drama-field-13">
                 <span>{t("时长")}</span>
@@ -378,16 +721,16 @@ export function DramaShotsTab({
                   max="120"
                   step="0.5"
                   value={batchShotSeconds}
+                  placeholder="5"
                   disabled={storyboardLocked}
-                  onChange={(event) => setBatchShotSeconds(Number(event.target.value) || 0.2)}
-                  onBlur={() => setBatchShotSeconds(Math.max(0.2, Math.min(120, Number(batchShotSeconds) || 5)))}
+                  onChange={(event) => setBatchShotSeconds(event.target.value)}
                  id="drama-field-13" />
                 <em>{t("秒")}</em>
               </label>
               <button
                 type="button"
                 className="mini-button"
-                disabled={storyboardLocked || !selectedShotIds.length}
+                disabled={storyboardLocked || !selectedShotIds.length || !batchShotSecondsValid}
                 onClick={applyBatchShotSeconds}
               >
                 {t("设为该时长")}
@@ -505,27 +848,6 @@ export function DramaShotsTab({
                       </button>
                     </div>
                   </div>
-                  <div className="drama-batch-group">
-                    <span className="drama-mini-label">{t("审片状态")}</span>
-                    <div className="drama-batch-row">
-                      <button
-                        type="button"
-                        className="mini-button"
-                        disabled={storyboardLocked || !selectedShotIds.length}
-                        onClick={() => applyBatchShotReview?.("approved")}
-                      >
-                        {t("批量通过")}
-                      </button>
-                      <button
-                        type="button"
-                        className="mini-button danger-outline"
-                        disabled={storyboardLocked || !selectedShotIds.length}
-                        onClick={() => applyBatchShotReview?.("needs_fix")}
-                      >
-                        {t("批量标记需修改")}
-                      </button>
-                    </div>
-                  </div>
                 </div>
               </details>
               <button
@@ -543,55 +865,6 @@ export function DramaShotsTab({
               ) : null}
             </div>
           ) : null}
-
-          {shotEntries.length ? (
-            <>
-              <div className="drama-shot-list">
-                {shotPager.pageItems.map((entry) => {
-                  const { shot, index } = entry;
-                  return (
-                    <ShotCard
-                      key={shot.id}
-                      index={index}
-                      total={project.shots.length}
-                      shot={shot}
-                      characters={project.characters}
-                      scenes={project.scenes}
-                      onChange={(patch) => updateShot(shot.id, patch)}
-                      onOptimize={optimizeShotPrompt}
-                      onMove={(direction) => {
-                        const destination = index + direction;
-                        moveShot(shot.id, direction);
-                        // 跨页移动时跟随镜头切换页码，避免它从当前页“消失”。
-                        if (shotFilter === "all" && destination >= 0 && destination < project.shots.length) {
-                          shotPager.setPage(Math.floor(destination / shotPager.pageSize) + 1);
-                        }
-                      }}
-                      onDelete={() => deleteShot(shot.id)}
-                      onRender={() => renderShot(shot.id)}
-                      onClearOutput={() => clearShotOutput(shot.id)}
-                      busy={Boolean(busy[`shot-render-${shot.id}`])}
-                      locked={storyboardLocked}
-                      selectable={shotSelectMode}
-                      checked={selectedShotIds.includes(shot.id)}
-                      onToggleSelect={() => toggleSelectShot(shot.id)}
-                      requireKeyframeAll={Boolean(project.require_keyframe_all)}
-                      qcGate={project.qc_gate !== false}
-                    />
-                  );
-                })}
-              </div>
-              {shotPager.total > shotPager.pageSize ? (
-                <Pagination
-                  className="drama-pager"
-                  page={shotPager.page}
-                  pageSize={shotPager.pageSize}
-                  total={shotPager.total}
-                  unit={t("个分镜")}
-                  onPageChange={shotPager.setPage}
-                  onPageSizeChange={shotPager.setPageSize}
-                />
-              ) : null}
             </>
           ) : (
             <div className="drama-empty-state">
@@ -604,14 +877,29 @@ export function DramaShotsTab({
           )}
         </>
       ) : (
-        <div className="drama-empty-state">
-          <strong>{t("分镜台还是空的")}</strong>
+        <>
+          {checklist}
+          <div className="drama-empty-state">
+            <strong>{t("分镜台还是空的")}</strong>
           <span>{t("添加第一镜，写清主体动作、景别、镜头运动、光线与声音。")}</span>
-          <button type="button" className="mini-button accent-outline" onClick={addShot} disabled={storyboardLocked}>
-            {t("添加第一镜")}
-          </button>
-        </div>
+            <button type="button" className="mini-button accent-outline" onClick={addShot} disabled={storyboardLocked}>
+              {t("添加第一镜")}
+            </button>
+          </div>
+        </>
       )}
+
+      {reviewOpen ? (
+        <DramaReviewMode
+          shots={reviewableShots}
+          characters={project.characters || []}
+          scenes={project.scenes || []}
+          locked={storyboardLocked}
+          onClose={closeReview}
+          onUpdateShot={updateShot}
+          onRenderShot={(shotId) => renderShot(shotId)}
+        />
+      ) : null}
     </section>
   );
 }

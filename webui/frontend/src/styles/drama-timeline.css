@@ -38,8 +38,9 @@
 }
 
 .drama-timeline-row {
+  position: relative;
   display: grid;
-  grid-template-columns: 110px 120px minmax(0, 1fr);
+  grid-template-columns: 20px 96px 120px minmax(0, 1fr);
   gap: 12px;
   align-items: center;
   padding: 10px 12px;
@@ -47,6 +48,27 @@
   border-radius: var(--r-md);
   background: var(--bg-soft);
 }
+
+/* T3.4 时间线拖拽：调序把手 / 插入指示线 / 时长拖动手柄 */
+.drama-timeline-handle {
+  width: 20px; height: 24px; padding: 0;
+  border: none; background: transparent;
+  color: var(--text-muted); cursor: grab;
+  font-size: var(--fs-caption); line-height: 1;
+}
+.drama-timeline-handle:active { cursor: grabbing; color: var(--accent); }
+.drama-timeline-handle:focus-visible { outline: 1px solid var(--accent-border); }
+.drama-timeline-row.dragging { opacity: .45; }
+.drama-timeline-row.drop-target::before {
+  content: ""; position: absolute; left: 0; right: 0; top: -5px; height: 2px;
+  background: var(--accent); border-radius: var(--r-pill);
+}
+.drama-timeline-bar-cell { position: relative; }
+.drama-timeline-duration-handle {
+  position: absolute; top: -3px; bottom: -3px; right: -5px; width: 9px;
+  cursor: ew-resize; border-radius: var(--r-xs);
+}
+.drama-timeline-duration-handle:hover { background: var(--accent-12); }
 
 .drama-timeline-index {
   display: flex;

@@ -38,8 +38,16 @@ function parseHash(hash) {
   const raw = String(hash || "").replace(/^#\/?/, "");
   const [path, query] = raw.split("?");
   const view = VALID_VIEWS.has(path) ? path : "create";
-  const job = new URLSearchParams(query || "").get("job") || "";
-  return { view, job };
+  const params = new URLSearchParams(query || "");
+  const job = params.get("job") || "";
+  return { view, job, params };
+}
+
+/** T1.2：短剧工作区的内部路由（series / project / tab），非 drama 视图返回 null。 */
+function dramaRouteFrom(parsed) {
+  if (!parsed || parsed.view !== "drama") return null;
+  const get = (key) => String(parsed.params?.get?.(key) || "").trim();
+  return { series: get("series"), project: get("project"), tab: get("tab") };
 }
 
 function hashFor(view, job = "") {
@@ -85,6 +93,7 @@ export default function App() {
     initialHashRef.current = parseHash(typeof window !== "undefined" ? window.location.hash : "");
   }
   const [view, setView] = useState(initialHashRef.current.view);
+  const [dramaRoute, setDramaRoute] = useState(() => dramaRouteFrom(initialHashRef.current));
   const [visitedViews, setVisitedViews] = useState(() => new Set(["create", initialHashRef.current.view]));
   const [viewRefresh, setViewRefresh] = useState({ drama: 0, canvas: 0 });
   const [recentCollapsed, setRecentCollapsed] = useState(false);
@@ -115,6 +124,7 @@ export default function App() {
       window.location.hash = nextHash;
     }
     setView(next);
+    setDramaRoute(next === "drama" ? dramaRouteFrom(parseHash(nextHash)) : null);
     if (job) selectJobRef.current?.(job);
     if (next === "drama" || next === "canvas") {
       setViewRefresh((previous) => ({ ...previous, [next]: previous[next] + 1 }));
@@ -211,6 +221,7 @@ export default function App() {
     const onHashChange = () => {
       const parsed = parseHash(window.location.hash);
       setView(parsed.view);
+      setDramaRoute(dramaRouteFrom(parsed));
       if (parsed.job) {
         selectJob(parsed.job);
       }
@@ -514,6 +525,7 @@ export default function App() {
           <ErrorBoundary>
           <Suspense fallback={<ViewLoading label={t("正在加载短剧工作区…")} />}>
           <DramaStudio
+            route={dramaRoute}
             refreshKey={viewRefresh.drama}
             models={models}
             refmods={refmods}

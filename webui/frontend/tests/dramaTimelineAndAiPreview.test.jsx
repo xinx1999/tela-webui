@@ -2,6 +2,7 @@ import React from "react";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DramaTimeline, ShotCard, ScriptPanel } from "../src/drama/dramaParts.jsx";
+import { reorderShot } from "../src/drama/dramaShotUtils.js";
 
 afterEach(() => cleanup());
 
@@ -47,7 +48,7 @@ describe("短剧本集时间线视图", () => {
     const view = render(
       <DramaTimeline project={project} characters={characters} scenes={scenes} rerunImpact={{ total: 1, reusableCount: 0, pendingCount: 1, first: 1, last: 1 }} />
     );
-    expect(view.getByText(/预计重跑 1 镜/)).toBeTruthy();
+    expect(view.getByText(/预计重新生成 1 镜/)).toBeTruthy();
     expect(view.getByText("待重跑")).toBeTruthy();
   });
 });
@@ -212,5 +213,84 @@ describe("分镜审片", () => {
     const view = render(<DramaTimeline project={project} characters={[]} scenes={[]} />);
     expect(view.getByText("已通过")).toBeTruthy();
     expect(view.getByText("需修改")).toBeTruthy();
+  });
+});
+
+describe("T3.4 时间线拖拽", () => {
+  const timelineShots = [
+    { id: "s1", prompt: "镜头一", seconds: 5, status: "draft", character_ids: [], scene_id: "", chain: false },
+    { id: "s2", prompt: "镜头二", seconds: 3, status: "draft", character_ids: [], scene_id: "", chain: true },
+    { id: "s3", prompt: "镜头三", seconds: 2, status: "draft", character_ids: [], scene_id: "", chain: true },
+  ];
+
+  it("reorderShot 纯函数：移动、边界收敛、原地返回原引用", () => {
+    expect(reorderShot(timelineShots, 2, 0).map((item) => item.id)).toEqual(["s3", "s1", "s2"]);
+    expect(reorderShot(timelineShots, 1, 1)).toBe(timelineShots);
+    expect(reorderShot(timelineShots, 0, -5).map((item) => item.id)).toEqual(["s1", "s2", "s3"]);
+    expect(reorderShot(timelineShots, 0, 99).map((item) => item.id)).toEqual(["s2", "s3", "s1"]);
+    expect(reorderShot([], 0, 1)).toEqual([]);
+  });
+
+  it("把手支持 Alt+↑/↓ 键盘调序", () => {
+    const onReorderShot = vi.fn();
+    const view = render(<DramaTimeline project={{ shots: timelineShots }} onReorderShot={onReorderShot} />);
+    const handles = view.getAllByRole("button", { name: /调整镜头顺序/ });
+    fireEvent.keyDown(handles[2], { key: "ArrowUp", altKey: true });
+    expect(onReorderShot).toHaveBeenLastCalledWith(2, 1);
+    fireEvent.keyDown(handles[0], { key: "ArrowDown", altKey: true });
+    expect(onReorderShot).toHaveBeenLastCalledWith(0, 1);
+    // 非 Alt 按键与越界目标不触发
+    fireEvent.keyDown(handles[0], { key: "ArrowUp" });
+    fireEvent.keyDown(handles[0], { key: "ArrowUp", altKey: true });
+    expect(onReorderShot).toHaveBeenCalledTimes(2);
+  });
+
+  it("指针拖拽：跨行移动后回调 from/to，不足 6px 不触发", () => {
+    const onReorderShot = vi.fn();
+    const view = render(<DramaTimeline project={{ shots: timelineShots }} onReorderShot={onReorderShot} />);
+    const rows = view.container.querySelectorAll(".drama-timeline-row");
+    rows.forEach((row, index) => {
+      row.getBoundingClientRect = () => ({
+        top: index * 40, bottom: index * 40 + 40, left: 0, right: 100, width: 100, height: 40,
+      });
+    });
+    const handles = view.getAllByRole("button", { name: /调整镜头顺序/ });
+    fireEvent.pointerDown(handles[2], { button: 0, pointerId: 1, clientY: 105 });
+    fireEvent.pointerMove(handles[2], { pointerId: 1, clientY: 102 });
+    fireEvent.pointerUp(handles[2], { pointerId: 1, clientY: 102 });
+    expect(onReorderShot).not.toHaveBeenCalled();
+
+    fireEvent.pointerDown(handles[2], { button: 0, pointerId: 2, clientY: 105 });
+    fireEvent.pointerMove(handles[2], { pointerId: 2, clientY: 30 });
+    expect(view.container.querySelectorAll(".drama-timeline-row")[0].className).toContain("drop-target");
+    fireEvent.pointerUp(handles[2], { pointerId: 2, clientY: 30 });
+    expect(onReorderShot).toHaveBeenCalledWith(2, 0);
+  });
+
+  it("拖时长仅本地预览，松手提交一次并 clamp", () => {
+    const onUpdateShot = vi.fn();
+    const view = render(<DramaTimeline project={{ shots: timelineShots }} onUpdateShot={onUpdateShot} />);
+    const cell = view.container.querySelector(".drama-timeline-bar-cell");
+    cell.getBoundingClientRect = () => ({ width: 100, top: 0, bottom: 40, left: 0, right: 100 });
+    const handle = view.container.querySelector(".drama-timeline-duration-handle");
+    expect(handle).toBeTruthy();
+    // 总时长 10s，cell 100px → 10px/秒；+20px → +2s
+    fireEvent.pointerDown(handle, { button: 0, pointerId: 3, clientX: 50 });
+    fireEvent.pointerMove(handle, { pointerId: 3, clientX: 70 });
+    expect(onUpdateShot).not.toHaveBeenCalled();
+    expect(view.container.querySelector(".drama-timeline-bar-fill").style.width).toBe("70%");
+    fireEvent.pointerUp(handle, { pointerId: 3, clientX: 70 });
+    expect(onUpdateShot).toHaveBeenCalledTimes(1);
+    expect(onUpdateShot).toHaveBeenCalledWith("s1", { seconds: 7 });
+    // 回到原时长不提交
+    fireEvent.pointerDown(handle, { button: 0, pointerId: 4, clientX: 50 });
+    fireEvent.pointerUp(handle, { pointerId: 4, clientX: 50 });
+    expect(onUpdateShot).toHaveBeenCalledTimes(1);
+  });
+
+  it("locked 或无回调时不出现拖拽把手与时长手柄", () => {
+    const view = render(<DramaTimeline project={{ shots: timelineShots }} locked />);
+    expect(view.container.querySelector(".drama-timeline-handle").disabled).toBe(true);
+    expect(view.container.querySelector(".drama-timeline-duration-handle")).toBeNull();
   });
 });

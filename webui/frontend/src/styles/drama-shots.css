@@ -22,6 +22,7 @@
 
 .drama-shot-toggle {
   flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px;
+  flex-wrap: wrap;
   padding: 0; border: none; background: transparent; color: var(--text-soft); text-align: left;
 }
 
@@ -63,7 +64,16 @@
 }
 
 
-.drama-shot-head-actions { flex: none; display: flex; align-items: center; gap: 2px; }
+.drama-shot-head-actions {
+  flex: none; display: flex; align-items: center; gap: 2px;
+  opacity: 0; transition: opacity .15s ease;
+}
+/* T3.1：右侧 ↑ ↓ ✕ ⋯ 悬停/聚焦时可见；触屏设备常显 */
+.drama-shot-head:hover .drama-shot-head-actions,
+.drama-shot-head:focus-within .drama-shot-head-actions { opacity: 1; }
+@media (hover: none) {
+  .drama-shot-head-actions { opacity: 1; }
+}
 
 
 .drama-shot-head-actions .icon-button { width: 24px; height: 24px; }
@@ -534,3 +544,114 @@
 .drama-shot-look-select { display: flex; min-width: 0; align-items: center; gap: 6px; }
 .drama-shot-look-select > span { white-space: nowrap; }
 .drama-shot-look-select .ui-select { min-width: 104px; }
+
+
+/* T2.5 提交前检查 chip：常驻在生成按钮旁，点开展开问题清单 */
+.drama-preflight-pop { position: relative; }
+.drama-preflight-pop > summary {
+  list-style: none; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 6px 10px; border: 1px solid var(--border); border-radius: var(--r-md);
+  background: var(--panel-deep);
+}
+.drama-preflight-pop > summary::-webkit-details-marker { display: none; }
+.drama-preflight-pop > summary.is-blocked { border-color: var(--error-45); }
+.drama-preflight-pop > summary.is-ok { border-color: var(--accent-border); }
+.drama-preflight-pop > summary strong { color: var(--text); font-size: var(--fs-caption); font-weight: 600; }
+.drama-preflight-pop-body {
+  position: absolute; right: 0; top: calc(100% + 6px);
+  z-index: var(--z-popover);
+  width: min(430px, 74vw);
+  padding: 12px 14px;
+  border: 1px solid var(--border); border-radius: var(--r-md);
+  background: var(--panel);
+  box-shadow: var(--shadow-hover);
+}
+.drama-preflight-pop-actions { display: flex; justify-content: flex-end; margin-top: 10px; }
+.drama-rerun-hint { color: var(--text-muted); font-size: var(--fs-caption); }
+
+
+/* T2.2 折叠卡头快捷审片 */
+.drama-shot-quick-review { flex: none; display: flex; align-items: center; gap: 4px; }
+.drama-shot-quick-review .mini-button { padding: 3px 8px; }
+
+
+/* T2.4 整集进度行：已完成 N/M + 已用/约剩 + 停止整集 */
+.drama-render-live {
+  display: flex; align-items: center; gap: 10px;
+  margin-top: 8px; padding: 8px 12px;
+  border: 1px solid var(--border); border-radius: var(--r-md);
+  background: var(--bg-soft);
+}
+.drama-render-live-text { flex: 1; min-width: 0; color: var(--text-soft); font-size: var(--fs-caption); font-variant-numeric: tabular-nums; }
+.drama-render-queue-progress { color: var(--text-muted); font-family: var(--mono); font-size: var(--fs-caption); }
+
+/* T2.6 成片卡：成片就绪后直接展示，不再折叠 */
+.drama-film-card {
+  margin-top: 12px; padding: 12px 14px;
+  border: 1px solid var(--accent-border); border-radius: var(--r-md);
+  background: var(--accent-soft);
+}
+.drama-film-card video { width: 100%; max-height: 420px; border-radius: var(--r-sm); background: var(--panel-deep); }
+.drama-film-card-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+
+/* T2.1 审片模式 */
+.drama-review-backdrop { z-index: var(--z-modal-stack); align-items: center; }
+.drama-review-mode { width: min(1080px, 96vw); max-height: calc(100vh - 32px); }
+.drama-review-head {
+  flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 14px 16px; border-bottom: 1px solid var(--border);
+}
+.drama-review-head h2 { margin: 2px 0 0; font-size: var(--fs-h2); letter-spacing: -.01em; }
+.drama-review-body {
+  display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 12px;
+  padding: 12px 16px 16px; overflow-y: auto;
+}
+.drama-review-player video { width: 100%; max-height: 64vh; border-radius: var(--r-md); background: var(--panel-deep); }
+.drama-review-info { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.drama-review-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; color: var(--text-muted); font-size: var(--fs-caption); }
+.drama-review-prompt {
+  margin: 0; color: var(--text-soft); font-size: var(--fs-caption); line-height: 1.55;
+  max-height: 120px; overflow-y: auto; white-space: pre-wrap;
+}
+.drama-review-qc { display: flex; flex-direction: column; gap: 8px; }
+.drama-review-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: auto; }
+.drama-review-nav { display: inline-flex; gap: 4px; margin-left: auto; }
+.drama-review-confirm { display: inline-flex; align-items: center; gap: 6px; color: var(--text-soft); font-size: var(--fs-caption); }
+.drama-review-summary { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 32px 24px; text-align: center; }
+.drama-review-summary h2 { margin: 2px 0 0; font-size: var(--fs-h2); }
+.drama-review-summary p { margin: 0; color: var(--text-soft); font-size: var(--fs-body); }
+.drama-review-summary-actions { display: flex; justify-content: center; gap: 8px; flex-wrap: wrap; }
+
+/* T3.1 头部 ⋯ 菜单：下载本镜 / 移除本镜成片收进次要入口 */
+.drama-shot-menu { position: relative; }
+.drama-shot-menu > summary { list-style: none; cursor: pointer; }
+.drama-shot-menu > summary::-webkit-details-marker { display: none; }
+.drama-shot-menu-body {
+  position: absolute; right: 0; top: calc(100% + 4px); z-index: var(--z-popover);
+  min-width: 168px; padding: 6px;
+  display: flex; flex-direction: column; gap: 2px;
+  border: 1px solid var(--border); border-radius: var(--r-md);
+  background: var(--panel); box-shadow: var(--shadow-hover);
+}
+.drama-shot-menu-body a,
+.drama-shot-menu-body button {
+  border: none; background: transparent; color: var(--text-soft);
+  padding: 5px 8px; border-radius: var(--r-xs); cursor: pointer;
+  font-size: var(--fs-caption); text-align: left; text-decoration: none; white-space: nowrap;
+}
+.drama-shot-menu-body a:hover,
+.drama-shot-menu-body button:hover { background: var(--bg-soft); color: var(--text); }
+
+/* T3.1 展开态 meta 行的状态 chips（重新定妆 / 换装 / 重跑次数） */
+.drama-shot-state-chips { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+
+/* T3.1 交接信息折叠区：summary 后缀一行摘要，超长省略 */
+.drama-shot-blueprint summary { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.drama-shot-blueprint-brief {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--text-muted); opacity: .8;
+}
+
+/* T4.3 审片模式键位帮助 */
+.drama-review-help { flex-basis: 100%; color: var(--text-muted); font-size: var(--fs-caption); }

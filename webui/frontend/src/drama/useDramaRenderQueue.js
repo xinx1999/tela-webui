@@ -323,12 +323,12 @@ export function useDramaRenderQueue({
     });
   }, [addWatchers, checkProject, commitDramaSnapshot, continueDramaQueue, persistNow, projectRef, queueResumeRef, runBusy, settings?.tela_exists, t]);
 
-  const redrawAllShots = useCallback(() => {
+  const performRedrawAllShots = useCallback(() => {
     runBusy("storyboard-redraw", async () => {
       const current = projectRef.current;
       if (!current?.shots?.length) throw new Error(t("没有可重绘的镜头。"));
       if (dramaStoryboardBusy(current)) {
-        toast(t("分镜任务正在生成，请等待当前任务结束后再全部重绘。"), "warning", 4800);
+        toast(t("分镜任务正在生成，请等待当前任务结束后再全部重新生成。"), "warning", 4800);
         return;
       }
       if (!settings?.tela_exists) throw new Error(t("找不到 Tela 可执行文件，请先检查模型路径设置。"));
@@ -358,6 +358,90 @@ export function useDramaRenderQueue({
       await submitStoryboard(next);
     });
   }, [checkProject, commitDramaSnapshot, persistNow, projectRef, runBusy, settings?.tela_exists, submitStoryboard, t]);
+
+  /**
+   * T0.1：清空全部成片并全部重新生成属于高成本操作，先确认再执行。
+   * 没有任何成片时与「生成短剧成片」等价，不必二次确认。
+   */
+  const requestRedrawAllShots = useCallback(() => {
+    const current = projectRef.current;
+    if (!current?.shots?.length) return;
+    if (dramaStoryboardBusy(current)) {
+      toast(t("分镜任务正在生成，请等待当前任务结束后再全部重新生成。"), "warning", 4800);
+      return;
+    }
+    const rendered = current.shots.filter((shot) => Boolean(shot.output_url));
+    if (!rendered.length) {
+      performRedrawAllShots();
+      return;
+    }
+    const approved = rendered.filter((shot) => shot.review === "approved").length;
+    setConfirmDialog({
+      title: t("全部重新生成"),
+      message: t("将清空全部 {n} 个镜头的成片并重新生成。", { n: current.shots.length }),
+      detail: t("其中 {m} 镜已有成片（含已通过 {k} 镜）会被重新生成；项目成片也会失效，磁盘文件保留。", {
+        m: rendered.length,
+        k: approved,
+      }),
+      confirmLabel: t("清空并重新生成"),
+      cancelLabel: t("取消"),
+      tone: "danger",
+      onConfirm: () => {
+        setConfirmDialog(null);
+        performRedrawAllShots();
+      },
+    });
+  }, [performRedrawAllShots, projectRef, setConfirmDialog, t]);
+
+  /**
+   * T2.4：停止整集——确认后取消 render_queue 中全部未完成任务，
+   * 清空队列并复位续跑标记；已完成镜头保留，可重新生成补齐。
+   */
+  const requestStopDramaQueue = useCallback(() => {
+    const current = projectRef.current;
+    if (!current) return;
+    const queue = Array.isArray(current.render_queue) ? current.render_queue : [];
+    const active = ["submitting", "queued", "running", "assembling"].includes(current.render_status || "");
+    if (!queue.length && !active) return;
+    const done = (current.shots || []).filter((shot) => Boolean(shot.output_url)).length;
+    setConfirmDialog({
+      title: t("停止整集生成"),
+      message: t("已完成的 {done} 镜会保留，将取消剩余 {n} 个排队/运行中的任务。", {
+        done,
+        n: queue.length || 1,
+      }),
+      detail: t("停止后可随时重新点「生成短剧成片」，只补缺失镜头。"),
+      confirmLabel: t("停止整集"),
+      cancelLabel: t("取消"),
+      tone: "danger",
+      onConfirm: async () => {
+        setConfirmDialog(null);
+        try {
+          const jobMap = current.render_job_ids || {};
+          await Promise.all(queue.map((shotId) => (
+            jobMap[shotId]
+              ? postJson(`/api/jobs/${encodeURIComponent(jobMap[shotId])}/cancel`, {}).catch(() => null)
+              : Promise.resolve(null)
+          )));
+          const stopped = {
+            ...invalidateDramaFilm(current),
+            shots: current.shots.map((shot) => (
+              queue.includes(shot.id) && !shot.output_url && !shot.skipped
+                ? { ...shot, status: "canceled" }
+                : shot
+            )),
+          };
+          queueResumeRef.current = "";
+          assembleResumeRef.current = "";
+          commitDramaSnapshot(stopped, { markDirty: false });
+          await persistNow(stopped, { quiet: true });
+          toast(t("已停止整集生成；已完成的 {done} 镜保留，可重新点「生成短剧成片」补齐。", { done }), "warning", 5600);
+        } catch (error) {
+          toast(t(error.message), "error", 6500);
+        }
+      },
+    });
+  }, [assembleResumeRef, commitDramaSnapshot, persistNow, projectRef, queueResumeRef, setConfirmDialog, t]);
 
   /** 只清空标记为「需修改」的镜头成片并重新生成，其余镜头按指纹复用。 */
   const rerunNeedsFixShots = useCallback(() => {
@@ -697,7 +781,8 @@ export function useDramaRenderQueue({
   return {
     continueDramaQueue,
     submitStoryboard,
-    redrawAllShots,
+    requestRedrawAllShots,
+    requestStopDramaQueue,
     rerunNeedsFixShots,
     clearRenderOutput,
     clearShotOutput,

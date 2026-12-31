@@ -21,7 +21,7 @@ const setup = () => {
   const { result } = renderHook(() => useDramaShotSelection({
     project, projectRef, setCurrentProject, setConfirmDialog, projectResetKey: "project-1",
   }));
-  return { result, project, projectRef, setCurrentProject };
+  return { result, project, projectRef, setCurrentProject, setConfirmDialog };
 };
 
 const selectAll = (result) => {
@@ -123,5 +123,43 @@ describe("分镜批量选择与操作", () => {
     expect(result.current.shotEntries.map((entry) => entry.shot.id)).toEqual(["s1"]);
     act(() => { result.current.setShotFilter("unreviewed"); });
     expect(result.current.shotEntries.map((entry) => entry.shot.id)).toEqual(["s3"]);
+  });
+
+  it("切换筛选清空已选镜头，批量操作不会波及筛选外的镜头", () => {
+    const { result, setCurrentProject } = setup();
+    selectAll(result);
+    expect(result.current.selectedShotIds).toEqual(["s1", "s2"]);
+    act(() => { result.current.setShotFilter("needs_fix"); });
+    expect(result.current.selectedShotIds).toEqual([]);
+    act(() => { result.current.applyBatchShotReview("approved"); });
+    expect(setCurrentProject).not.toHaveBeenCalled();
+  });
+
+  it("批量删除确认文案列出将删除的镜号", () => {
+    const { result, setConfirmDialog } = setup();
+    act(() => { result.current.toggleSelectShot("s1"); });
+    act(() => { result.current.toggleSelectShot("s2"); });
+    act(() => { result.current.requestBatchDeleteShots(); });
+    expect(setConfirmDialog).toHaveBeenCalledTimes(1);
+    const dialog = setConfirmDialog.mock.calls[0][0];
+    expect(dialog.message).toBe("确定要删除选中的 2 个镜头吗？");
+    expect(dialog.detail).toBe("将删除第 1、2 镜；删除后无法恢复，剩余镜头会重新排列并刷新承接关系。");
+  });
+
+  it("批量删除超过 10 镜时只列出前 10 个镜号并说明总数", () => {
+    const shots = Array.from({ length: 12 }, (_, index) => ({
+      id: `s${index + 1}`, prompt: "p", seconds: 5, status: "draft", chain: true,
+    }));
+    const project = { id: "project-12", shots };
+    const projectRef = { current: project };
+    const setConfirmDialog = vi.fn();
+    const { result } = renderHook(() => useDramaShotSelection({
+      project, projectRef, setCurrentProject: vi.fn(), setConfirmDialog, projectResetKey: "project-12",
+    }));
+    act(() => { shots.forEach((shot) => result.current.toggleSelectShot(shot.id)); });
+    act(() => { result.current.requestBatchDeleteShots(); });
+    const dialog = setConfirmDialog.mock.calls[0][0];
+    expect(dialog.message).toBe("确定要删除选中的 12 个镜头吗？");
+    expect(dialog.detail).toBe("将删除选中的 12 个镜头（第 1、2、3、4、5、6、7、8、9、10 镜等）；删除后无法恢复，剩余镜头会重新排列并刷新承接关系。");
   });
 });

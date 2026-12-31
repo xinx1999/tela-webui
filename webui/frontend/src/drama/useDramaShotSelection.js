@@ -21,7 +21,14 @@ export function useDramaShotSelection({ project, projectRef, setCurrentProject, 
   const [shotFilter, setShotFilter] = useState("all");
   const [shotSelectMode, setShotSelectMode] = useState(false);
   const [selectedShotIds, setSelectedShotIds] = useState([]);
-  const [batchShotSeconds, setBatchShotSeconds] = useState(5);
+  // T3.6：批量秒数输入用字符串草稿——允许清空/非法，只有合法值才可「设为该时长」。
+  const [batchShotSeconds, setBatchShotSeconds] = useState("");
+  const batchShotSecondsValid = (() => {
+    const raw = String(batchShotSeconds).trim();
+    if (!raw) return false;
+    const seconds = Number(raw);
+    return Number.isFinite(seconds) && seconds >= 0.2 && seconds <= 120;
+  })();
   const [batchShotCharacterIds, setBatchShotCharacterIds] = useState([]);
   const [batchShotCharacterMode, setBatchShotCharacterMode] = useState("add");
   const [batchShotSceneId, setBatchShotSceneId] = useState("");
@@ -29,6 +36,11 @@ export function useDramaShotSelection({ project, projectRef, setCurrentProject, 
   const [batchShotChain, setBatchShotChain] = useState(true);
   const [shotJumpValue, setShotJumpValue] = useState("");
   const pendingShotJumpRef = useRef(0);
+
+  // T0.5：切换状态筛选时清空已选镜头，避免批量应用/删除波及当前筛选下看不见的镜头。
+  useEffect(() => {
+    setSelectedShotIds([]);
+  }, [shotFilter]);
 
   const shotList = project?.shots || EMPTY_LIST;
 
@@ -170,13 +182,14 @@ export function useDramaShotSelection({ project, projectRef, setCurrentProject, 
       toast(t("分镜正在生成，请等待当前任务结束后再批量修改。"), "warning", 4600);
       return;
     }
-    const seconds = Math.max(0.2, Math.min(120, Number(batchShotSeconds) || 5));
+    if (!batchShotSecondsValid) return;
+    const seconds = Math.max(0.2, Math.min(120, Number(batchShotSeconds)));
     setCurrentProject(invalidateDramaFilm({
       ...current,
       shots: batchSetShotSeconds(current.shots, selectedShotIds, seconds),
     }));
     toast(t("已把选中的 {n} 个镜头时长设为 {seconds} 秒。", { n: selectedShotIds.length, seconds }), "success", 3600);
-  }, [batchShotSeconds, projectRef, selectedShotIds, setCurrentProject, t]);
+  }, [batchShotSeconds, batchShotSecondsValid, projectRef, selectedShotIds, setCurrentProject, t]);
 
   const applyBatchShotCharacters = useCallback(() => {
     const current = projectRef.current;
@@ -266,10 +279,22 @@ export function useDramaShotSelection({ project, projectRef, setCurrentProject, 
       return;
     }
     const count = selectedShotIds.length;
+    const shotNumbers = (current?.shots || [])
+      .map((shot, index) => (selectedShotIds.includes(shot.id) ? index + 1 : 0))
+      .filter((value) => value > 0);
+    const numberList = shotNumbers.slice(0, 10).join("、");
+    const detail = shotNumbers.length > 10
+      ? t("将删除选中的 {n} 个镜头（第 {list} 镜等）；删除后无法恢复，剩余镜头会重新排列并刷新承接关系。", {
+          n: count,
+          list: numberList,
+        })
+      : t("将删除第 {list} 镜；删除后无法恢复，剩余镜头会重新排列并刷新承接关系。", {
+          list: numberList,
+        });
     setConfirmDialog({
       title: t("批量删除镜头"),
       message: t("确定要删除选中的 {n} 个镜头吗？", { n: count }),
-      detail: t("删除后无法恢复，剩余镜头会重新排列并刷新承接关系。"),
+      detail,
       confirmLabel: t("确认删除"),
       cancelLabel: t("取消"),
       tone: "danger",
@@ -296,7 +321,7 @@ export function useDramaShotSelection({ project, projectRef, setCurrentProject, 
     shotFilter, setShotFilter,
     shotSelectMode, setShotSelectMode,
     selectedShotIds, setSelectedShotIds,
-    batchShotSeconds, setBatchShotSeconds,
+    batchShotSeconds, batchShotSecondsValid, setBatchShotSeconds,
     batchShotCharacterIds, setBatchShotCharacterIds,
     batchShotCharacterMode, setBatchShotCharacterMode,
     batchShotSceneId, setBatchShotSceneId,

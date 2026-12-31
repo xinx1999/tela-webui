@@ -134,4 +134,12 @@ describe("DramaOverviewSettings", () => {
     fireEvent.click(screen.getByRole("option", { name: "高清画质" }));
     expect(props.setCurrentProject).toHaveBeenLastCalledWith(expect.objectContaining({ sheet_quality: "hd" }));
   });
+
+  it("T1.4 项目设定默认关闭：抽屉关闭时不渲染内容，打开时才有抽屉", () => {
+    const closed = renderSettings({}, { settingsOpen: false });
+    expect(closed.container.querySelector(".drama-settings-drawer")).toBeNull();
+    cleanup();
+    const opened = renderSettings();
+    expect(opened.container.querySelector(".drama-settings-drawer")).toBeTruthy();
+  });
 });

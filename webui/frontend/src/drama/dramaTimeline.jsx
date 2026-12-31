@@ -1,18 +1,116 @@
 // Episode shot timeline
 
-import { useId } from "react";
+import { useCallback, useId, useRef, useState } from "react";
 import { useI18n } from "../i18n/i18n.jsx";
 
 import { dramaShotSeconds, planDramaRender } from "./dramaHelpers.js";
 
 import { effectiveShotStatus } from "./dramaUtils.js";
 
-export function DramaTimeline({ project, characters = [], scenes = [], jobMap = {}, renderQueue = [], rerunImpact = null, onOpenJob = null, onUpdateShot = null, onJumpToShot = null }) {
+export function DramaTimeline({ project, characters = [], scenes = [], jobMap = {}, renderQueue = [], rerunImpact = null, onOpenJob = null, onUpdateShot = null, onReorderShot = null, locked = false, onJumpToShot = null }) {
   const { t } = useI18n();
+  const shots = Array.isArray(project?.shots) ? project.shots : [];
+  const totalSeconds = shots.reduce((sum, shot) => sum + dramaShotSeconds(shot), 0);
+  // T3.4：拖拽调序与拖时长——仅在未锁定且提供回调时启用。
+  const [orderDrag, setOrderDrag] = useState(null);
+  const [durationPreview, setDurationPreview] = useState(null);
+  const orderDragRef = useRef(null);
+  const durationDragRef = useRef(null);
+  const listRef = useRef(null);
+
+  const beginOrderDrag = useCallback((event, index) => {
+    if (locked || !onReorderShot || event.button !== 0) return;
+    event.preventDefault();
+    try {
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+    } catch {
+      /* pointerId 未激活或环境不支持时忽略，拖拽逻辑不依赖捕获 */
+    }
+    orderDragRef.current = {
+      from: index, to: index, pointerId: event.pointerId,
+      startY: event.clientY, started: false,
+    };
+  }, [locked, onReorderShot]);
+
+  const moveOrderDrag = useCallback((event) => {
+    const state = orderDragRef.current;
+    if (!state || event.pointerId !== state.pointerId) return;
+    if (!state.started) {
+      if (Math.abs(event.clientY - state.startY) < 6) return;
+      state.started = true;
+      setOrderDrag({ from: state.from, to: state.from });
+    }
+    const rows = Array.from(listRef.current?.querySelectorAll(".drama-timeline-row") || []);
+    let target = -1;
+    rows.forEach((row, rowIndex) => {
+      const rect = row.getBoundingClientRect();
+      if (event.clientY >= rect.top && event.clientY <= rect.bottom) target = rowIndex;
+    });
+    if (target >= 0 && target !== state.to) {
+      state.to = target;
+      setOrderDrag({ from: state.from, to: target });
+    }
+  }, []);
+
+  const endOrderDrag = useCallback((event) => {
+    const state = orderDragRef.current;
+    if (!state || event.pointerId !== state.pointerId) return;
+    orderDragRef.current = null;
+    const { from, to, started } = state;
+    setOrderDrag(null);
+    if (started && to !== from) onReorderShot?.(from, to);
+  }, [onReorderShot]);
+
+  const handleOrderKey = useCallback((event, index) => {
+    if (locked || !onReorderShot || !event.altKey) return;
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    event.preventDefault();
+    const to = event.key === "ArrowUp" ? index - 1 : index + 1;
+    if (to >= 0 && to < shots.length) onReorderShot(index, to);
+  }, [locked, onReorderShot, shots.length]);
+
+  const beginDurationDrag = useCallback((event, shot) => {
+    if (locked || !onUpdateShot || event.button !== 0) return;
+    event.preventDefault();
+    const cell = event.currentTarget.closest(".drama-timeline-bar-cell");
+    const width = cell?.getBoundingClientRect().width || 0;
+    if (!width || !totalSeconds) return;
+    try {
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+    } catch {
+      /* pointerId 未激活或环境不支持时忽略，拖拽逻辑不依赖捕获 */
+    }
+    durationDragRef.current = {
+      id: shot.id, pointerId: event.pointerId, startX: event.clientX,
+      seconds: dramaShotSeconds(shot), pxPerSec: width / totalSeconds,
+    };
+    setDurationPreview({ id: shot.id, seconds: dramaShotSeconds(shot) });
+  }, [locked, onUpdateShot, totalSeconds]);
+
+  const moveDurationDrag = useCallback((event) => {
+    const state = durationDragRef.current;
+    if (!state || event.pointerId !== state.pointerId) return;
+    const delta = (event.clientX - state.startX) / state.pxPerSec;
+    const next = Math.max(0.2, Math.min(120, Math.round((state.seconds + delta) * 2) / 2));
+    setDurationPreview((previous) => (
+      previous && previous.id === state.id && previous.seconds !== next
+        ? { id: state.id, seconds: next }
+        : previous
+    ));
+  }, []);
+
+  const endDurationDrag = useCallback((event) => {
+    const state = durationDragRef.current;
+    if (!state || event.pointerId !== state.pointerId) return;
+    durationDragRef.current = null;
+    const delta = (event.clientX - state.startX) / state.pxPerSec;
+    const next = Math.max(0.2, Math.min(120, Math.round((state.seconds + delta) * 2) / 2));
+    setDurationPreview(null);
+    if (onUpdateShot && next !== state.seconds) onUpdateShot(state.id, { seconds: next });
+  }, [onUpdateShot]);
   const characterNames = new Map((Array.isArray(characters) ? characters : []).map((item) => [item.id, item.name]));
   const sceneNames = new Map((Array.isArray(scenes) ? scenes : []).map((item) => [item.id, item.name]));
   const plan = planDramaRender({ ...project, characters, scenes });
-  const shots = Array.isArray(project?.shots) ? project.shots : [];
   const secondsIdPrefix = useId();
   if (!shots.length) {
     return (
@@ -27,7 +125,6 @@ export function DramaTimeline({ project, characters = [], scenes = [], jobMap = 
       </section>
     );
   }
-  const totalSeconds = shots.reduce((sum, shot) => sum + dramaShotSeconds(shot), 0);
   let elapsed = 0;
   return (
     <section>
@@ -40,7 +137,7 @@ export function DramaTimeline({ project, characters = [], scenes = [], jobMap = 
         <div className="drama-section-actions">
           {rerunImpact && rerunImpact.pendingCount ? (
             <span className="drama-upscale-chip" title={t("按当前衔接与关键帧设置，预计需要重新生成的镜头数")}>
-              {t("预计重跑 {n} 镜", { n: rerunImpact.pendingCount })}
+              {t("预计重新生成 {n} 镜", { n: rerunImpact.pendingCount })}
             </span>
           ) : null}
         </div>
@@ -62,7 +159,7 @@ export function DramaTimeline({ project, characters = [], scenes = [], jobMap = 
           })}
         </div>
       </div>
-      <ol className="drama-timeline-list">
+      <ol className="drama-timeline-list" ref={listRef}>
         {shots.map((shot, index) => {
           const entry = plan.entries[index];
           const status = effectiveShotStatus(shot);
@@ -73,7 +170,24 @@ export function DramaTimeline({ project, characters = [], scenes = [], jobMap = 
           const queued = renderQueue.includes(shot.id);
           const chained = entry?.chain ? t("衔接上一镜") : entry?.chain === false ? t("独立") : t("自动");
           return (
-            <li key={shot.id || index} className="drama-timeline-row">
+            <li
+              key={shot.id || index}
+              className={`drama-timeline-row${orderDrag?.from === index ? " dragging" : ""}${orderDrag && orderDrag.to === index && orderDrag.from !== index ? " drop-target" : ""}`}
+            >
+              <button
+                type="button"
+                className="drama-timeline-handle"
+                aria-label={t("调整镜头顺序（拖动或 Alt+方向键）")}
+                title={t("拖动调序；或聚焦后按 Alt+↑/↓")}
+                disabled={locked || !onReorderShot}
+                onPointerDown={(event) => beginOrderDrag(event, index)}
+                onPointerMove={moveOrderDrag}
+                onPointerUp={endOrderDrag}
+                onPointerCancel={endOrderDrag}
+                onKeyDown={(event) => handleOrderKey(event, index)}
+              >
+                ⠿
+              </button>
               <div className="drama-timeline-index">
                 <span className="drama-timeline-index-num">{String(index + 1).padStart(2, "0")}</span>
                 <span className="drama-timeline-time">
@@ -83,9 +197,20 @@ export function DramaTimeline({ project, characters = [], scenes = [], jobMap = 
               <div className="drama-timeline-bar-cell">
                 <div
                   className={`drama-timeline-bar-fill drama-status-${status.tone}`}
-                  style={{ width: `${totalSeconds ? (duration / totalSeconds) * 100 : 0}%` }}
-                  title={t("{seconds} 秒", { seconds: duration.toFixed(1) })}
+                  style={{ width: `${totalSeconds ? ((durationPreview?.id === shot.id ? durationPreview.seconds : duration) / totalSeconds) * 100 : 0}%` }}
+                  title={t("{seconds} 秒", { seconds: (durationPreview?.id === shot.id ? durationPreview.seconds : duration).toFixed(1) })}
                 />
+                {onUpdateShot && !locked ? (
+                  <span
+                    className="drama-timeline-duration-handle"
+                    role="presentation"
+                    title={t("左右拖动调整本镜时长")}
+                    onPointerDown={(event) => beginDurationDrag(event, shot)}
+                    onPointerMove={moveDurationDrag}
+                    onPointerUp={endDurationDrag}
+                    onPointerCancel={endDurationDrag}
+                  />
+                ) : null}
               </div>
               <div className="drama-timeline-info">
                 {(shot.output_url || shot.keyframe_url) ? (

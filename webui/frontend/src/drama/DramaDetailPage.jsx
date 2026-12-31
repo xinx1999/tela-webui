@@ -5,10 +5,13 @@ import { DramaOverviewSettings } from "./DramaOverviewSettings.jsx";
 import { Pagination } from "../ui/Pagination.jsx";
 import { Select } from "../ui/Select.jsx";
 import { DRAMA_TABS, createExtension, dramaChainedUpscale, dramaJobLabel, dramaRerunImpact, dramaStoryboardBusy, dramaUpscaleLabel, isDramaImageModel, isDramaVideoModel } from "./dramaHelpers.js";
-import { DramaHeadMoreMenu, DramaTimeline, ExtensionCard, PreflightPanel, ScriptPanel, effectiveRenderStatus, effectiveShotStatus, episodeNumber, parseDramaTitle } from "./dramaParts.jsx";
+import { DramaHeadMoreMenu, DramaStartChecklist, DramaTimeline, ExtensionCard, ScriptPanel, effectiveRenderStatus, effectiveShotStatus, episodeNumber, parseDramaTitle } from "./dramaParts.jsx";
+import { dramaSettingChips, dramaStartSteps, dramaTabSummaries, nextDramaStep } from "./dramaFlow.js";
 
-export function DramaDetailPage({ activeSeries, activeTab, assetsSlot, addShot, aiEpisodeExpanding, aiEpisodePreview, aiExpandEpisode, aiSplitPreview, aiSplitScript, aiSplitting, applyAiSplit, applyBatchShotCharacters, applyBatchShotChain, applyBatchShotKeyframeFirst, applyBatchShotReview, applyBatchShotScene, applyBatchShotSeconds, applyVideoPreset, applyRecommendedProfile, backToEpisodes, batchShotCharacterIds, setBatchShotCharacterIds, batchShotCharacterMode, setBatchShotCharacterMode, batchShotChain, setBatchShotChain, batchShotKeyframeFirst, setBatchShotKeyframeFirst, batchShotSceneId, setBatchShotSceneId, batchShotSeconds, busy, canExpandEpisode, cancelAiEpisode, cancelAiSplit, changePrecision, clearRenderOutput, clearShotOutput, continueExtension, createMissingAiAssets, deleteProject, deleteShot, dirty, extensionPager, jumpToShot, jumpToShotIndex, keyframing, modelLabel, models, moveShot, onOpenJob, optimizeShotPrompt, openNewEpisodeDialog, preflight, previewKeyframes, project, projectRef, projects, readiness, redrawAllShots, rerunNeedsFixShots, renderCheck, renderShot, retryFailedShots, skipFailedShots, unskipShot, replaceWithAiSplit, requestApplyAiEpisode, requestBatchDeleteShots, runBusy, runPreflight, saveError, saveProjectNow, saving, selectedShotIds, seriesSyncError, setActiveTab, setBatchShotSeconds, setCurrentProject, setSelectedShotIds, setSettingsOpen, setShotFilter, setShotJumpValue, setShotSelectMode, settingsOpen, shotEntries, shotFilter, shotJumpValue, shotFilterCounts, shotPager, shotSelectMode, shotStats, splitCount, splitScript, submitExtension, onUpdateAiPreviewShot, submitStoryboard, switchProject, toggleSelectCurrentPage, toggleSelectShot, totalFrames, updateExtension, updateScript, updateShot, updateSplitCount, updateStateCarry, uploadExtensionSource }) {
+export function DramaDetailPage({ activeSeries, activeTab, assetsSlot, addShot, aiEpisodeExpanding, aiEpisodePreview, aiExpandEpisode, aiSplitPreview, aiSplitScript, aiSplitting, applyAiSplit, applyBatchShotCharacters, applyBatchShotChain, applyBatchShotKeyframeFirst, applyBatchShotReview, applyBatchShotScene, applyBatchShotSeconds, applyVideoPreset, applyRecommendedProfile, backToEpisodes, batchShotCharacterIds, setBatchShotCharacterIds, batchShotCharacterMode, setBatchShotCharacterMode, batchShotChain, setBatchShotChain, batchShotKeyframeFirst, setBatchShotKeyframeFirst, batchShotSceneId, setBatchShotSceneId, batchShotSeconds, busy, canExpandEpisode, cancelAiEpisode, cancelAiSplit, changePrecision, clearRenderOutput, clearShotOutput, continueExtension, createMissingAiAssets, deleteProject, deleteShot, dirty, extensionPager, jumpToShot, jumpToShotIndex, keyframing, modelLabel, models, moveShot, onOpenJob, optimizeShotPrompt, reorderShotTo, openNewEpisodeDialog, preflight, previewMissingKeyframes, requestPreviewAllKeyframes, project, projectRef, projects, readiness, requestRedrawAllShots, requestStopDramaQueue, rerunNeedsFixShots, renderCheck, renderShot, retryFailedShots, skipFailedShots, unskipShot, replaceWithAiSplit, requestApplyAiEpisode, requestBatchDeleteShots, runBusy, runPreflight, saveError, saveProjectNow, saving, selectedShotIds, seriesSyncError, setActiveTab, setBatchShotSeconds, setCurrentProject, setSelectedShotIds, setSettingsOpen, setShotFilter, setShotJumpValue, setShotSelectMode, settingsOpen, shotEntries, shotFilter, shotJumpValue, shotFilterCounts, shotPager, shotSelectMode, shotStats, splitCount, splitScript, submitExtension, onUpdateAiPreviewShot, submitStoryboard, switchProject, toggleSelectCurrentPage, toggleSelectShot, totalFrames, updateExtension, updateScript, updateShot, updateSplitCount, onEditStateCarry, uploadExtensionSource, undoDelete, onUndoDelete, onDismissUndoDelete }) {
   const { t } = useI18n();
+  // T0.3：关键帧试拍只依赖分镜提示词，不依赖剧本正文。
+  const hasPromptShots = (project.shots || []).some((shot) => String(shot.prompt || "").trim());
   const chainedUpscale = dramaChainedUpscale(project);
   const upscaleLabel = dramaUpscaleLabel(project);
   const renderStatus = effectiveRenderStatus(project);
@@ -49,6 +52,26 @@ export function DramaDetailPage({ activeSeries, activeTab, assetsSlot, addShot, 
     ...project,
     chained_upscale: { ...chainedUpscale, ...patch },
   });
+  // T1.1：阶段条副标题与「下一步」阶梯；只导航，不自动提交任务。
+  const tabSummaries = dramaTabSummaries(project, readiness, shotStats, t);
+  const nextStep = nextDramaStep(project);
+  const settingChips = dramaSettingChips(project, chainedUpscale, t);
+  const goNextStep = (step) => {
+    if (step.tab !== activeTab) setActiveTab(step.tab);
+    window.requestAnimationFrame(() => {
+      const page = document.querySelector(".drama-page");
+      const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+      if (page?.scrollTo) page.scrollTo({ top: 0, behavior: reduceMotion ? "auto" : "smooth" });
+    });
+  };
+  // T1.3：空白项目（还没有分镜）显示三步上手清单；有分镜后交给分镜台流程。
+  const startChecklist = !(project.shots || []).length ? (
+    <DramaStartChecklist
+      steps={dramaStartSteps(project)}
+      onGoAssets={() => setActiveTab("assets")}
+      onGoShots={() => setActiveTab("shots")}
+    />
+  ) : null;
   return (
     <>
       <section className="drama-head">
@@ -109,6 +132,17 @@ export function DramaDetailPage({ activeSeries, activeTab, assetsSlot, addShot, 
           </div>
         </div>
         <div className="drama-head-actions">
+          <button
+            type="button"
+            className="mini-button drama-settings-button"
+            onClick={() => setSettingsOpen(true)}
+            title={t("统一影像风格、画幅、模型、超分与生成前检查")}
+          >
+            <strong>{t("项目设定")}</strong>
+            <span className="drama-settings-summary">
+              {project.aspect} · {project.megapixels} MP · {modelLabel}{settingChips.length ? ` · ${settingChips.join(" · ")}` : ""}
+            </span>
+          </button>
           <button type="button" className="mini-button" onClick={backToEpisodes}>{t("← 返回分集")}</button>
           <Select className="drama-head-select" value={project.id} onChange={(event) => switchProject(event.target.value)} aria-label={t("切换分集")}>
             {projects
@@ -129,7 +163,6 @@ export function DramaDetailPage({ activeSeries, activeTab, assetsSlot, addShot, 
         </div>
       </section>
 
-      <PreflightPanel preflight={preflight} renderCheck={renderCheck} rerunImpact={rerunImpact} onRefresh={() => runPreflight(projectRef.current)} />
 
       <DramaOverviewSettings
         {...{
@@ -152,32 +185,63 @@ export function DramaDetailPage({ activeSeries, activeTab, assetsSlot, addShot, 
         }}
       />
 
-      <nav className="drama-tabs" aria-label={t("短剧创作步骤")}>
-        <button
-          type="button"
-          className={`drama-tab-assets${activeTab === "assets" ? " active" : ""}`}
-          onClick={() => setActiveTab("assets")}
-        >
-          {t("系列资产")}
-          <span>{project.characters.length + project.scenes.length}</span>
-        </button>
-        {DRAMA_TABS.map(([id, label]) => (
+      <div className="drama-stage-bar">
+        <nav className="drama-tabs" role="tablist" aria-label={t("短剧创作步骤")}>
           <button
             type="button"
-            key={id}
-            className={activeTab === id ? "active" : ""}
-            onClick={() => setActiveTab(id)}
+            role="tab"
+            id="drama-tab-assets"
+            aria-controls="drama-tabpanel-assets"
+            aria-selected={activeTab === "assets"}
+            className={`drama-tab-assets${activeTab === "assets" ? " active" : ""}`}
+            onClick={() => setActiveTab("assets")}
           >
-            {t(label)}
-            <span>{id === "script" ? (project.script ? project.script.length : 0) : id === "shots" || id === "timeline" ? project.shots.length : project.extensions.length}</span>
+            <span className="drama-tab-line">
+              {t("系列资产")}
+              <span>{project.characters.length + project.scenes.length}</span>
+            </span>
+            <span className="drama-tab-summary">{tabSummaries[0].summary}</span>
           </button>
-        ))}
-      </nav>
+          {DRAMA_TABS.map(([id, label], index) => (
+            <button
+              type="button"
+              key={id}
+              role="tab"
+              id={`drama-tab-${id}`}
+              aria-controls={`drama-tabpanel-${id}`}
+              aria-selected={activeTab === id}
+              className={activeTab === id ? "active" : ""}
+              onClick={() => setActiveTab(id)}
+            >
+              <span className="drama-tab-line">
+                {t(label)}
+                {id !== "timeline" ? (
+                  <span>{id === "script" ? (project.script ? project.script.length : 0) : id === "shots" ? project.shots.length : project.extensions.length}</span>
+                ) : null}
+              </span>
+              <span className="drama-tab-summary">{tabSummaries[index + 1].summary}</span>
+            </button>
+          ))}
+        </nav>
+        {nextStep ? (
+          <button
+            type="button"
+            className="mini-button accent-outline drama-next-step"
+            title={t("只跳转到对应页签，不会自动开始生成")}
+            onClick={() => goNextStep(nextStep)}
+          >
+            {t("下一步：{label}", { label: t(nextStep.label) })}
+          </button>
+        ) : null}
+      </div>
 
       <main className="drama-workspace">
-        {activeTab === "assets" ? assetsSlot : null}
+        {activeTab === "assets" ? (
+          <div id="drama-tabpanel-assets" role="tabpanel" aria-labelledby="drama-tab-assets">{assetsSlot}</div>
+        ) : null}
 
         {activeTab === "script" ? (
+          <div id="drama-tabpanel-script" role="tabpanel" aria-labelledby="drama-tab-script">
           <ScriptPanel
             script={project.script || ""}
             onChangeScript={updateScript}
@@ -190,12 +254,14 @@ export function DramaDetailPage({ activeSeries, activeTab, assetsSlot, addShot, 
             splitCount={splitCount}
             onChangeSplitCount={updateSplitCount}
             onOpenStoryboard={() => setActiveTab("shots")}
+            checklist={startChecklist}
             busy={Boolean(busy["storyboard-render"])}
             locked={storyboardLocked}
-            onPreviewKeyframes={previewKeyframes}
+            hasPromptShots={hasPromptShots}
+            onPreviewKeyframes={previewMissingKeyframes}
             keyframing={keyframing}
             stateCarry={project.state_carry || ""}
-            onChangeStateCarry={updateStateCarry}
+            onEditStateCarry={onEditStateCarry}
             aiPreview={aiSplitPreview}
             onApplyAiSplit={() => applyAiSplit?.("append")}
             onReplaceAiSplit={(project.shots || []).length ? replaceWithAiSplit : undefined}
@@ -208,9 +274,11 @@ export function DramaDetailPage({ activeSeries, activeTab, assetsSlot, addShot, 
             onCreateMissingAssets={createMissingAiAssets}
             onUpdateAiPreviewShot={onUpdateAiPreviewShot}
           />
+        </div>
         ) : null}
 
         {activeTab === "shots" ? (
+          <div id="drama-tabpanel-shots" role="tabpanel" aria-labelledby="drama-tab-shots">
           <DramaShotsTab
             {...{
               addShot,
@@ -234,12 +302,24 @@ export function DramaDetailPage({ activeSeries, activeTab, assetsSlot, addShot, 
               moveShot,
               onOpenJob,
               optimizeShotPrompt,
-              previewKeyframes,
+              previewMissingKeyframes,
+              requestPreviewAllKeyframes,
+              keyframing,
+              preflight,
+              renderCheck,
+              rerunImpact,
+              onRefreshPreflight: () => runPreflight(projectRef.current),
+              checklist: startChecklist,
+              undoDelete,
+              onUndoDelete,
+              onDismissUndoDelete,
               project,
               queueActive,
               queueLabel,
               queueRows,
-              redrawAllShots,
+              requestRedrawAllShots,
+              requestStopDramaQueue,
+              openNewEpisodeDialog,
               renderShot,
               renderStatus,
               requestBatchDeleteShots,
@@ -275,9 +355,11 @@ export function DramaDetailPage({ activeSeries, activeTab, assetsSlot, addShot, 
               upscaleLabel,
             }}
           />
+        </div>
         ) : null}
 
         {activeTab === "timeline" ? (
+          <div id="drama-tabpanel-timeline" role="tabpanel" aria-labelledby="drama-tab-timeline">
           <DramaTimeline
             project={project}
             characters={project.characters || []}
@@ -287,11 +369,15 @@ export function DramaDetailPage({ activeSeries, activeTab, assetsSlot, addShot, 
             rerunImpact={rerunImpact}
             onOpenJob={onOpenJob}
             onUpdateShot={updateShot}
+            onReorderShot={reorderShotTo}
+            locked={storyboardLocked}
             onJumpToShot={jumpToShotIndex}
           />
+        </div>
         ) : null}
 
         {activeTab === "extensions" ? (
+          <div id="drama-tabpanel-extensions" role="tabpanel" aria-labelledby="drama-tab-extensions">
           <section>
             <header className="drama-section-head">
               <div>
@@ -353,6 +439,7 @@ export function DramaDetailPage({ activeSeries, activeTab, assetsSlot, addShot, 
               </div>
             )}
           </section>
+        </div>
         ) : null}
       </main>
     </>

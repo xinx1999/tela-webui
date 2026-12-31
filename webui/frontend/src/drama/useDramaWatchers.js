@@ -159,18 +159,22 @@ export function useDramaWatchers({
       }
       setWatchers((previous) => previous.filter((item) => item.key !== watch.key));
       if (job.status === "completed") {
-        const shotIndex = watch.type === "shot"
-          ? projectRef.current?.shots.findIndex((item) => item.id === watch.targetId) + 1
-          : 0;
-        const label = watch.type === "asset"
-          ? t("{kind}参考图已生成。", { kind: t(assetName(watch.assetKind)) })
-          : watch.type === "keyframe" ? t("镜头 {n} 关键帧已生成。", {
-            n: projectRef.current?.shots.findIndex((item) => item.id === watch.targetId) + 1,
-          })
-          : watch.type === "extension" ? t("续写片段已完成。")
-          : watch.type === "shot" ? t("镜头 {n} 试拍片段已完成。", { n: shotIndex })
-          : t("短剧成片已生成。");
-        toast(label, "success", 5200);
+        // T3.5：整集队列中的镜头完成不逐镜弹 toast——收尾拼接完成时会弹「短剧成片已生成。」，
+        // 生成期间由分镜台的整集进度行展示进度；失败/中断仍逐条提示，方便定位镜头。
+        if (!inQueue) {
+          const shotIndex = watch.type === "shot"
+            ? projectRef.current?.shots.findIndex((item) => item.id === watch.targetId) + 1
+            : 0;
+          const label = watch.type === "asset"
+            ? t("{kind}参考图已生成。", { kind: t(assetName(watch.assetKind)) })
+            : watch.type === "keyframe" ? t("镜头 {n} 关键帧已生成。", {
+              n: projectRef.current?.shots.findIndex((item) => item.id === watch.targetId) + 1,
+            })
+            : watch.type === "extension" ? t("续写片段已完成。")
+            : watch.type === "shot" ? t("镜头 {n} 已生成。", { n: shotIndex })
+            : t("短剧成片已生成。");
+          toast(label, "success", 5200);
+        }
       } else {
         const stage2Failed = job.status === "failed"
           && job.stage1_output_available

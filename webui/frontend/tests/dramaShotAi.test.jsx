@@ -355,16 +355,33 @@ describe("短剧分集卡缩略图与状态 (B8)", () => {
     expect(view.container.querySelector(".drama-episode-delete")).toBeNull();
   });
 
-  it("无成片时给出可见占位文案与 aria-label", () => {
+  it("无成片时给出差异化占位（集号大字 + 阶段），不回退角色参考图", () => {
     const view = render(
       <EpisodeCard
         project={{ id: "ep-2", episodeLabel: "第二集", status: "draft", shots: [] }}
         onOpen={() => {}}
       />
     );
-    const thumb = view.container.querySelector(".drama-episode-thumb");
-    expect(thumb.getAttribute("aria-label")).toBe("尚无成片");
-    expect(thumb.textContent).toContain("尚无成片");
+    const placeholder = view.container.querySelector(".drama-episode-cover-placeholder");
+    expect(placeholder).toBeTruthy();
+    expect(placeholder.textContent).toContain("第二集");
+    expect(placeholder.textContent).toContain("待资产");
+    expect(view.container.querySelector(".drama-episode-thumb")).toBeNull();
+  });
+
+  it("T4.1 有关键帧无成片时封面回退关键帧，卡片带阶段标签", () => {
+    const view = render(
+      <EpisodeCard
+        project={{
+          id: "ep-4", episodeLabel: "第四集", status: "draft",
+          characters: [{ id: "c1", name: "林夏", ref_url: "/c.png" }],
+          shots: [{ id: "s1", seconds: 5, status: "draft", keyframe_url: "/k.png" }],
+        }}
+        onOpen={() => {}}
+      />
+    );
+    expect(view.container.querySelector(".drama-episode-thumb img")?.getAttribute("src")).toBe("/k.png");
+    expect(view.container.querySelector(".drama-stage-tag").textContent).toBe("待生成");
   });
 
   it("传入 onDelete 时渲染删除按钮，点击只触发删除而不进入分集", () => {

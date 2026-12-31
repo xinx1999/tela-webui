@@ -1,1 +1,1 @@
-import{i as e,l as t}from"./storage.js";var n=`tela.prompt_skill_version`;function r(r){let i=String(r||``).trim();if(!i)return!1;try{let r=e(n,``);return t(n,i),!!(r&&r!==i)}catch{return!1}}export{r as t};
+import{r as e,s as t}from"./storage.js";var n=`tela.prompt_skill_version`;function r(r){let i=String(r||``).trim();if(!i)return!1;try{let r=e(n,``);return t(n,i),!!(r&&r!==i)}catch{return!1}}export{r as t};

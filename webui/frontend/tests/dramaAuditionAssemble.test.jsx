@@ -163,8 +163,36 @@ describe("drama per-shot audition auto assemble", () => {
 
     await waitFor(() => expect(result.current.watchers).toHaveLength(0));
     expect(continueQueueRef.current).not.toHaveBeenCalled();
-    expect(toast).toHaveBeenCalledWith("镜头 2 试拍片段已完成。", "success", 5200);
+    expect(toast).toHaveBeenCalledWith("镜头 2 已生成。", "success", 5200);
   });
+  it("T3.5 整集队列中的镜头完成不逐镜弹 toast", async () => {
+    mockDramaApi();
+    const project = makeProject([
+      { id: "s1", prompt: "第一镜", seconds: 5, chain: false, status: "rendered", job_id: "job-1" },
+      { id: "s2", prompt: "第二镜", seconds: 5, chain: true, status: "queued", job_id: "job-2" },
+    ]);
+    const queued = {
+      ...markRendered(project, "s1", "job-1"),
+      render_queue: ["s2"],
+      render_status: "running",
+    };
+    const { result, rerender, props } = renderWatchers(queued);
+
+    act(() => {
+      result.current.addWatchers([{
+        key: "job-2:shot:s2",
+        jobId: "job-2",
+        projectId: "drama-1",
+        type: "shot",
+        targetId: "s2",
+      }]);
+    });
+    rerender({ ...props, jobs: [{ id: "job-2", status: "completed", progress: 100 }] });
+
+    await waitFor(() => expect(result.current.watchers).toHaveLength(0));
+    expect(toast).not.toHaveBeenCalledWith("镜头 2 已生成。", "success", 5200);
+  });
+
 
   it("keeps a result non-reusable when the shot changes while its job is running", async () => {
     mockDramaApi();

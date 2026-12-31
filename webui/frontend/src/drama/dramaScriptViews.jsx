@@ -88,7 +88,7 @@ const AI_DRAFT_IDEA_STARTERS = [
 
 export function ScriptPanel({
   script, onChangeScript, onSplit, onAiSplit, aiSplitting, splitCount, onChangeSplitCount, onOpenStoryboard, busy, locked = false,
-  onPreviewKeyframes, keyframing, stateCarry, onChangeStateCarry,
+  onPreviewKeyframes, keyframing, hasPromptShots = false, stateCarry, onEditStateCarry, checklist = null,
   aiPreview, onApplyAiSplit, onReplaceAiSplit, onCancelAiSplit, onCreateMissingAssets = null, onUpdateAiPreviewShot = null, characters = [], scenes = [],
   onAiExpandEpisode, aiEpisodeExpanding = false, canExpandEpisode = false,
   aiEpisodePreview, onApplyAiEpisode, onCancelAiEpisode,
@@ -223,10 +223,10 @@ export function ScriptPanel({
             type="button"
             className="mini-button"
             onClick={onPreviewKeyframes}
-            disabled={locked || busy || keyframing || !script.trim()}
-            title={t("先为每个分镜出一张静帧，确认角色与风格一致后再渲染视频")}
+            disabled={locked || busy || keyframing || !hasPromptShots}
+            title={t("为还没有关键帧的分镜补拍静帧，确认角色与风格一致后再渲染视频")}
           >
-            {keyframing ? t("试拍中…") : t("批量试拍关键帧")}
+            {keyframing ? t("试拍中…") : t("补拍缺失关键帧")}
           </button>
           <button
             type="button"
@@ -238,6 +238,7 @@ export function ScriptPanel({
           </button>
         </div>
       </header>
+      {checklist}
       <div className="drama-script-wrap">
         <textarea
           className="drama-script-input"
@@ -395,20 +396,14 @@ export function ScriptPanel({
           </footer>
         </section>
       ) : null}
-      <div className="drama-state-carry">
-        <label className="drama-wide-field" htmlFor="drama-state-carry-input">
-          <span>{t("剧情状态承接（全剧共享，自动注入每集每镜）")}</span>
-          <textarea
-            id="drama-state-carry-input"
-            className="drama-state-carry-input"
-            rows="3"
-            value={stateCarry || ""}
-            disabled={locked}
-            placeholder={t("例如：从第三集起凌霜左肩受伤、改穿黑色风衣；时间是深夜；苏屿已知道她的真实身份。")}
-            onChange={(event) => onChangeStateCarry?.(event.target.value)}
-          />
-        </label>
-        <p className="drama-script-hint">{t("填写跨集要延续的状态（伤势、服装、时间、关系进展），所有分镜和续写会自动带上，避免剧情凭空跳跃。")}</p>
+      {/* T3.7：剧情状态承接迁到 系列资产·剧情状态；这里只留只读摘要与入口。 */}
+      <div className="drama-state-carry-brief">
+        <span className="drama-state-carry-brief-text" title={stateCarry || ""}>
+          {t("剧情状态承接 · {len} 字 · 系列共享", { len: (stateCarry || "").length })}
+        </span>
+        {onEditStateCarry ? (
+          <button type="button" className="mini-button" onClick={onEditStateCarry}>{t("去编辑")}</button>
+        ) : null}
       </div>
     </section>
   );

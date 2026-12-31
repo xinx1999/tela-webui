@@ -68,7 +68,7 @@ const tabProps = (overrides = {}) => {
     "addShot", "applyBatchShotChain", "applyBatchShotCharacters", "applyBatchShotKeyframeFirst",
     "applyBatchShotReview", "applyBatchShotScene", "applyBatchShotSeconds", "clearRenderOutput",
     "clearShotOutput", "deleteShot", "jumpToShot", "moveShot", "onOpenJob", "optimizeShotPrompt",
-    "redrawAllShots", "renderShot", "requestBatchDeleteShots", "rerunNeedsFixShots",
+    "requestRedrawAllShots", "renderShot", "requestBatchDeleteShots", "rerunNeedsFixShots",
     "retryFailedShots", "skipFailedShots", "unskipShot", "setBatchShotChain",
     "setBatchShotCharacterIds", "setBatchShotCharacterMode", "setBatchShotKeyframeFirst",
     "setBatchShotSceneId", "setBatchShotSeconds", "setSelectedShotIds", "setShotFilter",

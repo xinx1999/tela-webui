@@ -245,3 +245,14 @@
 
 
 .drama-prompt-hint { color: var(--text-muted); font-size: var(--fs-caption); text-align: right; }
+
+/* T3.7 剧情状态承接：剧本页只读摘要行（可编辑入口在 系列资产·剧情状态） */
+.drama-state-carry-brief {
+  margin-top: 20px; padding: 8px 12px;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  border: 1px dashed var(--border); border-radius: var(--r-md);
+}
+.drama-state-carry-brief-text {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--text-muted); font-size: var(--fs-caption);
+}

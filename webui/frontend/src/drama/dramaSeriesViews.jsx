@@ -4,6 +4,7 @@ import Thumb from "../ui/Thumb.jsx";
 import { alignFramesUp } from "../shared/api.js";
 import { Pagination, usePagination } from "../ui/Pagination.jsx";
 import { SHOT_BUSY_STATUSES, SHOT_FAILED_STATUSES, episodeNumber, episodeStage, formatUpdatedAt, seriesStage, shotStage, statusTone } from "./dramaUtils.js";
+import { episodeCoverSource, episodeProgressStage } from "./dramaFlow.js";
 import { DeleteIcon, FilterChips } from "./dramaCommon.jsx";
 
 export function SeriesCard({ series, onOpen, onDelete }) {
@@ -64,7 +65,7 @@ export function SeriesCard({ series, onOpen, onDelete }) {
         <div className="drama-series-meta">
           <span>{first.aspect || "—"} · {first.megapixels || "—"} MP</span>
           <span>{t("{seconds} 秒总时长", { seconds: totalSeconds.toFixed(0) })}</span>
-          {rendered ? <span className="ok">{t("已成片 {n} 集", { n: rendered })}</span> : null}
+          <span className={rendered ? "ok" : ""}>{t("已成片 {n} 集 · 制作中 {m} 集", { n: rendered, m: Math.max(0, episodes.length - rendered) })}</span>
           {latestUpdated ? <span className="drama-updated-at">{t("更新 {time}", { time: formatUpdatedAt(latestUpdated, t) })}</span> : null}
         </div>
       </div>
@@ -170,12 +171,15 @@ export function EpisodeCard({ project, onOpen, onDelete }) {
     (sum, shot) => sum + alignFramesUp(Math.round((Number(shot.seconds) || 5) * 24)), 0
   );
   const duration = totalFrames / 24;
-  // B8：优先该集第一镜成片（按 jobId 请求 2x 缩略图），无成片则回退首个角色参考图。
-  const firstRenderedShot = shots.find((shot) => shot.job_id && shot.output_url)
-    || shots.find((shot) => shot.output_url);
-  const firstCharacter = (project.characters || []).find((item) => item.ref_url);
-  const thumbJobId = firstRenderedShot?.job_id || "";
-  const thumbSrc = thumbJobId ? "" : (firstRenderedShot?.output_url || firstCharacter?.ref_url || "");
+  // T4.1：封面优先级 成片 > 首镜成片 > 关键帧 > 占位（不再回退角色参考图）。
+  const cover = episodeCoverSource(project);
+  const stage = episodeProgressStage(project);
+  const thumbJobId = cover.kind === "shot" ? (cover.shot.job_id || "") : "";
+  const thumbSrc = cover.kind === "shot" && !thumbJobId
+    ? cover.shot.output_url
+    : cover.kind === "keyframe" ? cover.url
+      : cover.kind === "film" ? project.render_output_url
+        : "";
   const doneCount = shots.filter((shot) => shotStage(shot) === "done").length;
   const busyCount = shots.filter((shot) => shotStage(shot) === "busy").length;
   const failedCount = shots.filter((shot) => shotStage(shot) === "failed").length;
@@ -207,14 +211,21 @@ export function EpisodeCard({ project, onOpen, onDelete }) {
       onKeyDown={handleKeyDown}
     >
       <div className="drama-episode-cover">
-        <Thumb
-          jobId={thumbJobId}
-          src={thumbSrc}
-          alt={`${project.episodeLabel} ${t("成片缩略图")}`}
-          width={220}
-          className="drama-episode-thumb"
-          placeholderText={t("尚无成片")}
-        />
+        {cover.kind === "placeholder" ? (
+          <div className={`drama-episode-cover-placeholder stage-${stage.id}`} aria-hidden="true">
+            <strong>{project.episodeLabel}</strong>
+            <span>{t(stage.label)}</span>
+          </div>
+        ) : (
+          <Thumb
+            jobId={thumbJobId}
+            src={thumbSrc}
+            alt={`${project.episodeLabel} ${t("成片缩略图")}`}
+            width={220}
+            className="drama-episode-thumb"
+            placeholderText={t("尚无成片")}
+          />
+        )}
         <span className={`drama-status ${statusTone(project.status)}`}>
           <span className="drama-status-dot" data-state={renderState.key} aria-hidden="true" />
           {renderState.text}
@@ -222,7 +233,10 @@ export function EpisodeCard({ project, onOpen, onDelete }) {
       </div>
       <div className="drama-episode-info">
         <strong>{project.episodeLabel}</strong>
-        <small>{shotCount} {t("镜")} · {duration.toFixed(1)} {t("秒")}</small>
+        <small>
+          <span className={`drama-stage-tag stage-${stage.id}`}>{t(stage.label)}</span>
+          {shotCount} {t("镜")} · {duration.toFixed(1)} {t("秒")}
+        </small>
         <div
           className="drama-episode-progress"
           role="progressbar"

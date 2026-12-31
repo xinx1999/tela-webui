@@ -30,6 +30,15 @@ export function dramaStoryboardBusy(project) {
   ));
 }
 
+/** 还没有关键帧（也非生成中）且有提示词的分镜：批量试拍默认只补这些镜头。 */
+export function keyframeMissingShots(shots) {
+  return (Array.isArray(shots) ? shots : []).filter((shot) => (
+    String(shot?.prompt || "").trim()
+    && !shot?.keyframe_url
+    && shot?.keyframe_status !== "generating"
+  ));
+}
+
 export function invalidateDramaFilm(project) {
   return {
     ...project,
@@ -81,6 +90,21 @@ export function dramaId(prefix) {
   const suffix = globalThis.crypto?.randomUUID?.().replaceAll("-", "").slice(0, 12)
     || `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
   return `${prefix}-${suffix}`;
+}
+
+/**
+ * T3.4：把 from 位置的镜头移动到 to 位置（其余顺序保持）。
+ * 边界自动收敛；from === to 时返回原数组引用（便于调用方做廉价短路）。
+ */
+export function reorderShot(shots, from, to) {
+  const list = Array.isArray(shots) ? [...shots] : [];
+  const count = list.length;
+  if (from < 0 || from >= count) return list;
+  const dest = Math.max(0, Math.min(count - 1, to));
+  if (dest === from) return Array.isArray(shots) ? shots : list;
+  const [moved] = list.splice(from, 1);
+  list.splice(dest, 0, moved);
+  return list;
 }
 
 export function dramaShotSeconds(shot) {

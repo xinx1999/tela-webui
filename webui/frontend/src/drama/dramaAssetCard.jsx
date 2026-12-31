@@ -31,6 +31,8 @@ export function AssetCard({
   const identityInputId = useId();
   const [moreOpen, setMoreOpen] = useState(false);
   const [selectedLookId, setSelectedLookId] = useState("");
+  // T4.2：卡片默认折叠——只露主图/名称/状态/造型/生成按钮；低频设定展开后编辑。
+  const [cardOpen, setCardOpen] = useState(false);
   const isCharacter = kind === "character";
   const label = t(assetName(kind));
   // 角色造型：默认造型（内联字段）+ 额外造型（character.looks[]），各自一张设定图。
@@ -174,7 +176,7 @@ export function AssetCard({
         </div>
       ) : null}
 
-      {readyViews.length ? (
+      {cardOpen && readyViews.length ? (
         <div className="drama-asset-views" aria-label={t("角色三视图参考")}>
           {DRAMA_REF_VIEWS.map((view) => {
             const item = asset.ref_views?.[view.id];
@@ -213,7 +215,7 @@ export function AssetCard({
             aria-label={t("{label}名称", { label })}
             onChange={(event) => onChange({ name: event.target.value })}
           />
-          {isCharacter ? (
+          {cardOpen && isCharacter ? (
             <Select
               className="drama-refmod-select drama-asset-title-refmod"
               value={currentRefmod}
@@ -231,6 +233,7 @@ export function AssetCard({
         </div>
 
         {isCharacter ? (
+          cardOpen ? (
           <>
             <label className="drama-asset-field">
               <span>{t("外观")}</span>
@@ -398,7 +401,9 @@ export function AssetCard({
               </div>
             ) : null}
           </>
+          ) : null
         ) : (
+          cardOpen ? (
           <>
             <label className="drama-asset-field">
               <span>{t("场景描述")}</span>
@@ -418,6 +423,7 @@ export function AssetCard({
               />
             </label>
           </>
+          ) : null
         )}
 
         <div className="drama-asset-actions">
@@ -468,6 +474,14 @@ export function AssetCard({
               </button>
             </div>
           </details>
+          <button
+            type="button"
+            className="mini-button drama-asset-expand"
+            aria-expanded={cardOpen}
+            onClick={() => setCardOpen((value) => !value)}
+          >
+            {cardOpen ? t("收起设定 ▴") : t("展开设定 ▾")}
+          </button>
         </div>
       </div>
     </article>

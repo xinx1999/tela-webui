@@ -673,3 +673,90 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+
+/* T1.1 阶段条：双行页签 + sticky + 唯一主按钮「下一步」（只导航，不自动提交） */
+.drama-stage-bar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 8px 0;
+  background: var(--bg);
+}
+.drama-stage-bar .drama-tabs { flex: 1; margin: 0; min-width: 0; }
+.drama-stage-bar .drama-tabs button {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 3px;
+  padding: 7px 10px;
+  text-align: left;
+}
+.drama-tab-line { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
+.drama-tab-summary {
+  max-width: 100%;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--text-muted); font-weight: 400; line-height: 1.35;
+}
+.drama-tabs button.active .drama-tab-summary { color: var(--accent); }
+.drama-next-step { flex: none; align-self: center; white-space: nowrap; }
+
+/* T1.4 头部「项目设定」按钮 + 抽屉 */
+.drama-settings-button {
+  flex-direction: column; align-items: flex-start; gap: 2px;
+  max-width: 360px; text-align: left;
+}
+.drama-settings-button strong { color: var(--text); }
+.drama-settings-summary {
+  max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--text-muted); font-weight: 400; font-size: var(--fs-caption); line-height: 1.35;
+}
+.drama-settings-backdrop { align-items: flex-start; padding: 6vh 16px; }
+.drama-settings-drawer { width: min(720px, 94vw); max-height: calc(100vh - 12vh); }
+.drama-settings-drawer-head {
+  flex: none; display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+  padding: 14px 16px 12px; border-bottom: 1px solid var(--border);
+}
+.drama-settings-drawer-head h2 { margin: 2px 0 4px; font-size: var(--fs-h2); letter-spacing: -.01em; }
+.drama-settings-drawer-head p { margin: 0; color: var(--text-muted); font-size: var(--fs-caption); }
+.drama-settings-drawer .drama-settings-body { flex: 1; overflow-y: auto; }
+
+/* T1.3 三步上手清单 */
+.drama-start-checklist {
+  margin-top: 12px; padding: 10px 14px;
+  border: 1px solid var(--accent-border); border-radius: var(--r-md);
+  background: var(--accent-soft);
+}
+.drama-start-checklist strong { color: var(--text); font-size: var(--fs-caption); font-weight: 600; }
+.drama-start-checklist ol { list-style: none; display: flex; flex-direction: column; gap: 6px; margin: 8px 0 0; padding: 0; }
+.drama-start-checklist li { display: flex; align-items: center; gap: 8px; color: var(--text-soft); font-size: var(--fs-caption); }
+.drama-start-checklist li.done { color: var(--text-muted); }
+.drama-start-checklist li.done .drama-start-step-label { text-decoration: line-through; }
+.drama-start-step-mark {
+  flex: none; width: 20px; height: 20px; display: grid; place-items: center;
+  border: 1px solid var(--border); border-radius: var(--r-sm);
+  color: var(--text-muted); font-family: var(--mono); font-size: var(--fs-caption);
+}
+.drama-start-checklist li.done .drama-start-step-mark { color: var(--accent); border-color: var(--accent-border); }
+.drama-start-checklist .mini-button { margin-left: auto; }
+
+/* T3.3 项目设定抽屉「高级参数」折叠区 */
+.drama-settings-advanced { margin-top: 10px; border-top: 1px solid var(--border-soft); padding-top: 8px; }
+.drama-settings-advanced > summary {
+  display: flex; align-items: center; gap: 6px;
+  color: var(--text-muted); font-size: var(--fs-caption); cursor: pointer;
+}
+.drama-settings-advanced .drama-config-grid { margin-top: 8px; }
+.drama-modified-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+
+/* T4.3 减少动态效果：短剧相关过渡不做动画 */
+@media (prefers-reduced-motion: reduce) {
+  .drama-shot-head-actions,
+  .drama-shot-caret,
+  .drama-episode-cover video,
+  .drama-episode-cover-placeholder { transition: none; }
+}

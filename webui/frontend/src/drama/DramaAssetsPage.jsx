@@ -26,10 +26,17 @@ export function DramaAssetsPage({
   setAssetLibraryTarget,
   onBack,
   embedded = false,
+  stateCarry = "",
+  onChangeStateCarry,
+  seriesEpisodeCount = 0,
+  jumpSub = null,
 }) {
   const { t } = useI18n();
   const [tab, setTab] = useState("characters");
-  const isCharacters = tab === "characters";
+  // T3.7：外部「去编辑」跳转——jumpSub 变化时切到对应子页。
+  React.useEffect(() => {
+    if (jumpSub?.sub) setTab(jumpSub.sub);
+  }, [jumpSub]);
   const Root = embedded ? "section" : "div";
   return (
     <Root className={`drama-assets-page${embedded ? " is-embedded" : ""}`}>
@@ -48,8 +55,8 @@ export function DramaAssetsPage({
       <nav className="drama-tabs drama-asset-tabs" aria-label={t("系列资产")}>
         <button
           type="button"
-          className={isCharacters ? "active" : ""}
-          aria-pressed={isCharacters}
+          className={tab === "characters" ? "active" : ""}
+          aria-pressed={tab === "characters"}
           onClick={() => setTab("characters")}
         >
           {t("角色")}
@@ -57,15 +64,31 @@ export function DramaAssetsPage({
         </button>
         <button
           type="button"
-          className={!isCharacters ? "active" : ""}
-          aria-pressed={!isCharacters}
+          className={tab === "scenes" ? "active" : ""}
+          aria-pressed={tab === "scenes"}
           onClick={() => setTab("scenes")}
         >
           {t("场景")}
           <span>{project.scenes.length}</span>
         </button>
+        <button
+          type="button"
+          className={tab === "carry" ? "active" : ""}
+          aria-pressed={tab === "carry"}
+          onClick={() => setTab("carry")}
+        >
+          {t("剧情状态承接")}
+          <span>{(stateCarry || "").trim() ? t("{n} 字", { n: (stateCarry || "").length }) : t("未填写")}</span>
+        </button>
       </nav>
-      {isCharacters ? (
+      {tab === "characters" || tab === "scenes" ? (
+        <p className="drama-shared-hint" role="note">
+          {tab === "characters"
+            ? t("角色为系列共享：修改会同步到本系列的全部 {n} 集", { n: seriesEpisodeCount || 1 })
+            : t("场景为系列共享：修改会同步到本系列的全部 {n} 集", { n: seriesEpisodeCount || 1 })}
+        </p>
+      ) : null}
+      {tab === "characters" ? (
         <section>
           <header className="drama-section-head">
             <div>
@@ -128,6 +151,30 @@ export function DramaAssetsPage({
               <span>{t("先添加主角和配角，后续每个分镜都能沿用同一套人物参考。")}</span>
             </div>
           )}
+        </section>
+      ) : tab === "carry" ? (
+        <section>
+          <header className="drama-section-head">
+            <div>
+              <span className="eyebrow">CONTINUITY</span>
+              <h2>{t("剧情状态承接")}</h2>
+              <p>{t("系列共享 · 影响全部 {n} 集与每一镜提示词", { n: seriesEpisodeCount || 1 })}</p>
+            </div>
+          </header>
+          <label className="drama-wide-field" htmlFor="drama-state-carry-input">
+            <span>{t("剧情状态承接（全剧共享，自动注入每集每镜）")}</span>
+            <textarea
+              id="drama-state-carry-input"
+              className="drama-state-carry-input"
+              rows="4"
+              value={stateCarry || ""}
+              disabled={Boolean(busy["storyboard-render"])}
+              placeholder={t("例如：从第三集起凌霜左肩受伤、改穿黑色风衣；时间是深夜；苏屿已知道她的真实身份。")}
+              onChange={(event) => onChangeStateCarry?.(event.target.value)}
+            />
+          </label>
+          <p className="drama-script-hint">{t("填写跨集要延续的状态（伤势、服装、时间、关系进展），所有分镜和续写会自动带上，避免剧情凭空跳跃。")}</p>
+          <p className="drama-script-hint">{t("修改后本集需重新生成才能带上新状态。")}</p>
         </section>
       ) : (
         <section>

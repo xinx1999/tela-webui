@@ -1,10 +1,10 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useI18n } from "../i18n/i18n.jsx";
 import { Select } from "../ui/Select.jsx";
 import { ASPECTS, SAMPLERS, VIDEO_MEGAPIXELS, basename } from "../shared/api.js";
 import { alignDramaModelForCheckpoint, quantForCheckpoint } from "./dramaHelpers.js";
 import { resolveDramaImageSettings } from "./dramaModelUtils.js";
-import { rememberSettingsOpen } from "./dramaParts.jsx";
+import { useFocusTrap } from "../shared/useFocusTrap.js";
 
 /**
  * 短剧项目设定面板：统一影像风格 + 「视频生成 / 图片生成」两个页签，
@@ -32,6 +32,17 @@ export function DramaOverviewSettings({
 }) {
   const { t } = useI18n();
   const [settingsTab, setSettingsTab] = useState("video");
+  const closeSettings = () => setSettingsOpen(false);
+  const trapRef = useFocusTrap(Boolean(settingsOpen), closeSettings);
+  // 抽屉打开时锁住背景滚动，关闭后恢复。
+  useEffect(() => {
+    if (!settingsOpen) return undefined;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [settingsOpen]);
   const steps = String(project.model?.steps || "6");
   const qualityTier = steps === "4" ? "fast" : steps === "8" ? "high" : steps === "6" ? "balanced" : "";
   const qualityOptions = [
@@ -51,22 +62,59 @@ export function DramaOverviewSettings({
     image_model: { ...imageModel, ...patch },
   });
   const sheetQuality = ["draft", "standard", "hd"].includes(project.sheet_quality) ? project.sheet_quality : "standard";
+  // T3.3：高级参数区出现非默认值时在 summary 上显示「已修改」小点。
+  const videoAdvancedModified = Boolean(
+    String(project.model?.text_encoder || "").trim()
+    || (project.model?.sampler || "lcm") !== "lcm"
+    || String(project.model?.steps || "6") !== "6"
+    || String(project.model?.cfg || "1") !== "1"
+    || (project.precision || "int8") !== "int8"
+    || (project.megapixels || "1") !== "1"
+    || String(chainedUpscale.upscaler_seed ?? "") !== ""
+    || (upscalerFamily === "relayvsr" && (
+      String(chainedUpscale.upscaler_detail ?? "1") !== "1"
+      || String(chainedUpscale.upscaler_interval ?? "15") !== "15"
+      || chainedUpscale.chunk_enabled === false
+      || String(chainedUpscale.chunk_seconds ?? "30") !== "30"
+      || String(chainedUpscale.chunk_threshold ?? "45") !== "45"
+    ))
+    || (upscalerFamily === "seedvr2" && (
+      (chainedUpscale.upscaler_color_fix || "lab") !== "lab"
+      || String(chainedUpscale.upscaler_tile ?? "0") !== "0"
+      || String(chainedUpscale.upscaler_tile_overlap ?? "64") !== "64"
+    ))
+  );
   const tabClass = (tab) => `drama-settings-tab${settingsTab === tab ? " active" : ""}`;
+  // T1.4：项目设定从常驻折叠面板改为按需抽屉，不再把内容页签顶下去。
+  if (!settingsOpen) return null;
   return (
-    <section className="drama-overview">
-      <details
-        className="drama-settings"
-        open={settingsOpen}
-        onToggle={(event) => {
-          const nextOpen = event.currentTarget.open;
-          setSettingsOpen(nextOpen);
-          rememberSettingsOpen(nextOpen);
-        }}
+    <div
+      className="modal-backdrop drama-settings-backdrop"
+      data-overlay
+      role="presentation"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) closeSettings();
+      }}
+    >
+      <section
+        ref={trapRef}
+        className="modal-card drama-settings-drawer"
+        role="dialog"
+        aria-modal="true"
+        aria-label={t("项目设定")}
+        tabIndex={-1}
+        onMouseDown={(event) => event.stopPropagation()}
       >
-        <summary>
-          <span>{t("项目设定")}</span>
-          <em>{project.aspect} · {project.megapixels} MP · {modelLabel} · {settingsOpen ? t("点击收起") : t("点击展开")}</em>
-        </summary>
+        <header className="drama-settings-drawer-head">
+          <div>
+            <span className="eyebrow">PROJECT SETTINGS</span>
+            <h2>{t("项目设定")}</h2>
+            <p>{project.aspect} · {project.megapixels} MP · {modelLabel}</p>
+          </div>
+          <button type="button" className="icon-button" data-autofocus="true" onClick={closeSettings} aria-label={t("关闭")}>
+            ×
+          </button>
+        </header>
         <fieldset className="drama-settings-body drama-settings-lock" disabled={storyboardLocked}>
           <label className="drama-wide-field" htmlFor="drama-field-1">
             <span>{t("统一影像风格")}</span>
@@ -137,18 +185,7 @@ export function DramaOverviewSettings({
                   <small>{t("「均衡」会按已扫描模型自动配好主模型、采样与精度，适合大多数情况；也可以在下方单独调整模型与采样参数。")}</small>
                 </div>
               </div>
-              <div className="drama-config-grid cols-3">
-                <label><span>{t("像素")}</span>
-                  <Select size="sm" value={project.megapixels} onChange={(event) => setCurrentProject({ ...project, megapixels: event.target.value })}>
-                    {VIDEO_MEGAPIXELS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-                  </Select>
-                </label>
-                <label><span>{t("精度")}</span>
-                  <Select size="sm" value={project.precision} onChange={(event) => changePrecision(event.target.value)}>
-                    <option value="int4">{t("INT4 · 低显存")}</option>
-                    <option value="int8">{t("INT8 · 高画质")}</option>
-                  </Select>
-                </label>
+              <div className="drama-config-grid model-grid">
                 <label><span>{t("声音")}</span>
                   <Select size="sm" value={project.audio} onChange={(event) => setCurrentProject({ ...project, audio: event.target.value })}>
                     <option value="generate">{t("自动生成")}</option>
@@ -156,8 +193,7 @@ export function DramaOverviewSettings({
                     <option value="none">{t("静音")}</option>
                   </Select>
                 </label>
-              </div>
-              <div className="drama-config-grid model-grid">
+
                 <label className="drama-model-field"><span>{t("视频主模型")}</span>
                   <Select
                     value={project.model?.checkpoint || ""}
@@ -175,62 +211,6 @@ export function DramaOverviewSettings({
                     {videoCheckpoints.map((item) => <option key={item.path} value={item.path}>{item.name}</option>)}
                   </Select>
                 </label>
-                <label className="drama-model-field"><span>{t("文本编码器")}</span>
-                  <Select
-                    value={project.model?.text_encoder || ""}
-                    onChange={(event) => {
-                      const textEncoder = event.target.value;
-                      setCurrentProject({
-                        ...project,
-                        model: {
-                          ...project.model,
-                          text_encoder: textEncoder,
-                          quant: quantForCheckpoint(project.model?.checkpoint || "", textEncoder),
-                        },
-                      });
-                    }}
-                  >
-                    <option value="">{t("自动 / 不使用")}</option>
-                    {models.text_encoders.map((item) => <option key={item.path} value={item.path}>{item.name}</option>)}
-                  </Select>
-                </label>
-                <label className="drama-sampler-field"><span>{t("采样器")}</span>
-                  <Select
-                    size="sm"
-                    value={project.model?.sampler || "lcm"}
-                    onChange={(event) => setCurrentProject({
-                      ...project,
-                      model: { ...project.model, sampler: event.target.value },
-                    })}
-                  >
-                    {SAMPLERS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-                  </Select>
-                </label>
-                <label htmlFor="drama-field-2"><span>{t("采样步数")}</span>
-                  <input
-                    type="number"
-                    min="1"
-                    max="200"
-                    value={project.model?.steps || "6"}
-                    onChange={(event) => setCurrentProject({
-                      ...project,
-                      model: { ...project.model, steps: event.target.value },
-                    })}
-                   id="drama-field-2" />
-                </label>
-                <label htmlFor="drama-field-3"><span>CFG</span>
-                  <input
-                    type="number"
-                    min="0"
-                    max="20"
-                    step="0.1"
-                    value={project.model?.cfg || "1"}
-                    onChange={(event) => setCurrentProject({
-                      ...project,
-                      model: { ...project.model, cfg: event.target.value },
-                    })}
-                   id="drama-field-3" />
-                </label>
               </div>
               <div className="drama-model-hint">
                 <span title={project.model?.checkpoint || undefined}>
@@ -242,7 +222,7 @@ export function DramaOverviewSettings({
                 <label className="switch-row inline drama-upscale-toggle" htmlFor="drama-field-4">
                   <span>
                     <strong>{t("两阶段超分（生成后自动超分）")}</strong>
-                    <small>{t("阶段 1 正常生成；完成后自动对成片或分镜做 AI 超分并输出最终结果。生成短剧成片和单镜试拍都会生效；阶段 2 失败时会保留第一阶段成片。")}</small>
+                    <small>{t("完成后自动对成片做 AI 超分；阶段 2 失败会保留第一阶段成片。")}</small>
                   </span>
                   <input
                     type="checkbox"
@@ -296,6 +276,10 @@ export function DramaOverviewSettings({
                           <option value="bf16">bf16</option>
                         </Select>
                       </label>
+                    </div>
+                    <details className="drama-upscale-advanced">
+                      <summary>{t("高级超分参数")}{upscalerFamily === "relayvsr" ? " · RelayVSR" : upscalerFamily === "seedvr2" ? " · SeedVR2" : ""}</summary>
+                      <div className="drama-config-grid">
                       <label htmlFor="drama-field-5"><span>{t("超分种子")}</span>
                         <input
                           type="number"
@@ -306,9 +290,7 @@ export function DramaOverviewSettings({
                           onChange={(event) => setChainedUpscale({ upscaler_seed: event.target.value })}
                          id="drama-field-5" />
                       </label>
-                    </div>
-                    <details className="drama-upscale-advanced">
-                      <summary>{t("高级超分参数")}{upscalerFamily === "relayvsr" ? " · RelayVSR" : upscalerFamily === "seedvr2" ? " · SeedVR2" : ""}</summary>
+                      </div>
                       {(upscalerFamily === "relayvsr" || upscalerFamily === "seedvr2") ? (
                         <div className="drama-config-grid">
                           {upscalerFamily === "relayvsr" ? (
@@ -444,6 +426,83 @@ export function DramaOverviewSettings({
                   <span>{t("最严格：所有镜头都必须先试拍关键帧并点「通过」（适合一致性要求高的连载）。")}</span>
                 </label>
               </div>
+              <details className="drama-settings-advanced">
+                <summary>
+                  {t("高级参数")}
+                  {videoAdvancedModified ? <span className="drama-modified-dot" title={t("有与默认值不同的设置")} /> : null}
+                </summary>
+                <div className="drama-config-grid cols-3">
+                <label><span>{t("像素")}</span>
+                  <Select size="sm" value={project.megapixels} onChange={(event) => setCurrentProject({ ...project, megapixels: event.target.value })}>
+                    {VIDEO_MEGAPIXELS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                  </Select>
+                </label>
+                <label><span>{t("精度")}</span>
+                  <Select size="sm" value={project.precision} onChange={(event) => changePrecision(event.target.value)}>
+                    <option value="int4">{t("INT4 · 低显存")}</option>
+                    <option value="int8">{t("INT8 · 高画质")}</option>
+                  </Select>
+                </label>
+                </div>
+                <div className="drama-config-grid model-grid">
+                <label className="drama-model-field"><span>{t("文本编码器")}</span>
+                  <Select
+                    value={project.model?.text_encoder || ""}
+                    onChange={(event) => {
+                      const textEncoder = event.target.value;
+                      setCurrentProject({
+                        ...project,
+                        model: {
+                          ...project.model,
+                          text_encoder: textEncoder,
+                          quant: quantForCheckpoint(project.model?.checkpoint || "", textEncoder),
+                        },
+                      });
+                    }}
+                  >
+                    <option value="">{t("自动 / 不使用")}</option>
+                    {models.text_encoders.map((item) => <option key={item.path} value={item.path}>{item.name}</option>)}
+                  </Select>
+                </label>
+                <label className="drama-sampler-field"><span>{t("采样器")}</span>
+                  <Select
+                    size="sm"
+                    value={project.model?.sampler || "lcm"}
+                    onChange={(event) => setCurrentProject({
+                      ...project,
+                      model: { ...project.model, sampler: event.target.value },
+                    })}
+                  >
+                    {SAMPLERS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                  </Select>
+                </label>
+                <label htmlFor="drama-field-2"><span>{t("采样步数")}</span>
+                  <input
+                    type="number"
+                    min="1"
+                    max="200"
+                    value={project.model?.steps || "6"}
+                    onChange={(event) => setCurrentProject({
+                      ...project,
+                      model: { ...project.model, steps: event.target.value },
+                    })}
+                   id="drama-field-2" />
+                </label>
+                <label htmlFor="drama-field-3"><span>CFG</span>
+                  <input
+                    type="number"
+                    min="0"
+                    max="20"
+                    step="0.1"
+                    value={project.model?.cfg || "1"}
+                    onChange={(event) => setCurrentProject({
+                      ...project,
+                      model: { ...project.model, cfg: event.target.value },
+                    })}
+                   id="drama-field-3" />
+                </label>
+                </div>
+              </details>
             </div>
           ) : (
             <div
@@ -522,7 +581,7 @@ export function DramaOverviewSettings({
             </div>
           )}
         </fieldset>
-      </details>
-    </section>
+      </section>
+    </div>
   );
 }

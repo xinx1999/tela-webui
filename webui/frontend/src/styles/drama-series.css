@@ -260,3 +260,50 @@
   .asset-source-row { align-items: flex-start; flex-direction: column; }
   .asset-source-row .mini-button { width: 100%; justify-content: center; }
 }
+
+/* T4.1 分集卡：差异化占位（集号大字 + 阶段色带）与阶段标签 */
+.drama-episode-cover-placeholder { position: relative; }
+.drama-episode-cover-placeholder strong { font-size: var(--fs-h1); color: var(--text-soft); }
+.drama-episode-cover-placeholder span { font-size: var(--fs-caption); color: var(--text-muted); font-weight: 400; }
+.drama-episode-cover-placeholder::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 3px;
+  background: var(--border);
+}
+.drama-episode-cover-placeholder.stage-assets::after,
+.drama-episode-cover-placeholder.stage-split::after { background: var(--warn-45, var(--warn-12)); }
+.drama-episode-cover-placeholder.stage-keyframe::after,
+.drama-episode-cover-placeholder.stage-render::after,
+.drama-episode-cover-placeholder.stage-review::after { background: var(--accent-45); }
+.drama-episode-cover-placeholder.stage-passed::after { background: var(--accent); }
+
+.drama-stage-tag {
+  display: inline-block; margin-right: 6px; padding: 1px 6px;
+  border: 1px solid var(--border); border-radius: var(--r-sm);
+  color: var(--text-muted); font-size: var(--fs-caption);
+}
+.drama-stage-tag.stage-keyframe,
+.drama-stage-tag.stage-render,
+.drama-stage-tag.stage-review,
+.drama-stage-tag.stage-passed { color: var(--accent); border-color: var(--accent-border); }
+.drama-stage-tag.stage-passed { background: var(--accent-12); }
+
+/* T4.2 系列共享提示行（角色/场景页顶部） */
+.drama-shared-hint {
+  margin: 10px 0 0; padding: 7px 10px;
+  border: 1px solid var(--accent-border); border-radius: var(--r-md);
+  background: var(--accent-12); color: var(--text-soft);
+  font-size: var(--fs-caption);
+}
+
+/* T4.2 内层子页签改轻量 segmented，避免与外层阶段条同重 */
+.drama-tabs.drama-asset-tabs { gap: 4px; margin-top: 10px; }
+.drama-tabs.drama-asset-tabs button {
+  padding: 4px 10px; font-size: var(--fs-caption);
+  border-color: transparent; background: transparent; color: var(--text-muted);
+}
+.drama-tabs.drama-asset-tabs button.active {
+  background: var(--accent-12); border-color: var(--accent-border); color: var(--accent);
+}
+
+/* T4.2 资产卡折叠：展开设定按钮 */
+.drama-asset-expand { margin-left: auto; }

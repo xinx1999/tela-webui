@@ -307,3 +307,34 @@ export function AssetPreviewModal({ preview, onClose }) {
     </div>
   );
 }
+
+
+/** T1.3：空白短剧的三步上手清单；全部完成后不渲染。 */
+export function DramaStartChecklist({ steps = [], onGoAssets, onGoShots }) {
+  const { t } = useI18n();
+  const meta = {
+    assets: { label: t("添加角色并生成定妆图"), cta: t("去添加角色"), action: onGoAssets },
+    script: { label: t("写剧本或用 AI 拆解分镜"), cta: t("去写剧本"), action: null },
+    shots: { label: t("试拍关键帧并核对分镜台"), cta: t("去分镜台"), action: onGoShots },
+  };
+  if (steps.length && steps.every((step) => step.done)) return null;
+  return (
+    <section className="drama-start-checklist" aria-label={t("新短剧上手清单")}>
+      <strong>{t("三步开始你的短剧")}</strong>
+      <ol>
+        {steps.map((step, index) => {
+          const info = meta[step.id] || {};
+          return (
+            <li key={step.id || index} className={step.done ? "done" : ""}>
+              <span className="drama-start-step-mark" aria-hidden="true">{step.done ? "✓" : String(index + 1).padStart(2, "0")}</span>
+              <span className="drama-start-step-label">{info.label}</span>
+              {!step.done && info.action ? (
+                <button type="button" className="mini-button" onClick={info.action}>{info.cta}</button>
+              ) : null}
+            </li>
+          );
+        })}
+      </ol>
+    </section>
+  );
+}
