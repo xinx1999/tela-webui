@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import "../styles/styles.drama.css";
 import { removeStorage } from "../shared/storage.js";
 import { useI18n } from "../i18n/i18n.jsx";
 import {

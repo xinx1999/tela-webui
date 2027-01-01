@@ -161,15 +161,16 @@ class HttpRequestMixin:
 
     def _reject_request(self, error: ApiError) -> None:
         self.close_connection = True
-        self._send_json(error.status, {"error": error.message})
-        if str(self.headers.get("Expect") or "").strip().lower() == "100-continue":
-            return
-        try:
-            length = self._content_length()
-            if 0 < length <= MAX_JSON_BYTES:
+        # Drain the request body before writing the error response. Sending a
+        # response and closing the socket while the client is still writing a
+        # body triggers a TCP reset, which surfaced as an intermittent
+        # ConnectionAbortedError on rejected cross-origin POSTs.
+        if str(self.headers.get("Expect") or "").strip().lower() != "100-continue":
+            try:
                 self._drain_body()
-        except (ApiError, OSError):
-            pass
+            except (ApiError, OSError):
+                pass
+        self._send_json(error.status, {"error": error.message}, {"Connection": "close"})
 
     def _send_bytes(
         self,
@@ -190,12 +191,17 @@ class HttpRequestMixin:
         if not head_only:
             self.wfile.write(body)
 
-    def _send_json(self, status: int, value: Any) -> None:
+    def _send_json(
+        self, status: int, value: Any, headers: dict[str, str] | None = None
+    ) -> None:
+        merged = {"Cache-Control": "no-store"}
+        if headers:
+            merged.update(headers)
         self._send_bytes(
             status,
             json_dumps(value),
             "application/json; charset=utf-8",
-            {"Cache-Control": "no-store"},
+            merged,
         )
 
     def _read_json(self) -> dict[str, Any]:

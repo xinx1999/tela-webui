@@ -59,6 +59,8 @@ jobs:
         run: npm test
       - name: Validate committed precompressed assets
         run: npm run check:gzip
+      - name: Bundle size budget (gzip)
+        run: npm run check:budget
       - name: Rebuild static bundle
         run: npm run build
       - name: Static bundle must match sources

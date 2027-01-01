@@ -197,7 +197,7 @@ tela-webui/
 ├─ LICENSE                  # 本仓库代码采用 MIT 许可
 ├─ 启动Tela-WebUI.bat / .sh   # Windows / Linux 启动脚本
 ├─ start-webui.bat             # 英文名 Windows 启动脚本（行为同启动Tela-WebUI.bat）
-├─ pyproject.toml              # ruff 静态检查配置（E4/E7/E9/F）
+├─ pyproject.toml              # 项目元数据、可选依赖与 ruff 静态检查配置
 ├─ .github/workflows/ci.yml    # 后端 ruff + unittest、前端 lint/test/build、构建产物一致性校验
 ├─ docs/                       # 安装、使用要点、许可、常见问题、参数说明、模型配方速查与界面截图
 ├─ tests/                      # Python 后端单元测试
@@ -297,7 +297,7 @@ tela-webui/
 └─ refmods/                   # 烘焙的角色 RefMod（含 .thumb.png 缩略图）
 ```
 
-后端只使用 Python 标准库，不需要数据库。任务记录写入 `webui/data/jobs.json`，输出默认位于 `webui/data/output/<分类>/`（以设置中的「作品输出目录」为准），每个任务还会保存 `.log` 日志与 `.meta.json` 参数快照；短剧的逐镜单镜 mp4 和整集 final mp4 都落在 `<作品输出目录>/drama/`。服务端用单 worker 的 FIFO 队列串行执行任务，避免多个 Tela 进程争抢显存。
+后端只使用 Python 标准库，不需要数据库。任务记录写入 `webui/data/jobs.json`，输出默认位于 `webui/data/output/<分类>/`（以设置中的「作品输出目录」为准），每个任务还会保存 `.log` 日志与 `.meta.json` 参数快照；短剧的逐镜单镜 mp4 和整集 final mp4 都落在 `<作品输出目录>/drama/`。服务端用单 worker 的 FIFO 队列串行执行任务，避免多个 Tela 进程争抢显存。可选安装 `Pillow`、`imageio-ffmpeg`、`keyring` 可分别启用图片缩略图与参考图处理、视频封面抽帧兜底、系统密钥环保存 API Key（见 [docs/installation.md](docs/installation.md)），不装也能运行。
 
 WebUI 的创作向导直接调用 `tela render`，不依赖 `tela serve`，因此失败时可以看到完整 CLI 输出；代价是每个任务由 Tela 重新加载模型，不会长期保留热权重。
 
@@ -322,6 +322,7 @@ npm install
 npm run lint      # ESLint + CSS token 校验
 npm test          # i18n 覆盖校验 + Node 单元测试 + Vitest 组件测试
 npm run check:gzip # 校验已提交的 .gz 解压后与当前静态产物一致
+npm run check:budget # 校验首屏 app.js / index.css / vendor-react 的 gzip 体积预算
 npm run build     # 写入 webui/static/ 并生成 .gz 预压缩产物
 ```
 

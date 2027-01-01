@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import "../styles/prompt-ai.css";
+import "../styles/brief.css";
 import { createPortal } from "react-dom";
 import Modal from "../ui/Modal.jsx";
 import { useI18n } from "../i18n/i18n.jsx";

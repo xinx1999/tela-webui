@@ -276,7 +276,7 @@
 .drama-skeleton-body { display: flex; flex-direction: column; gap: 8px; padding: 12px 0; }
 
 
-.drama-skeleton-line { height: 11px; border-radius: var(--r-xs); }
+.drama-skeleton-line { height: 12px; border-radius: var(--r-sm); }
 
 
 .drama-skeleton-line.tall { height: 20px; }
@@ -296,16 +296,6 @@
 
 
 @media (max-width: 720px) {
-  .library-pager { align-items: flex-start; flex-direction: column; gap: 8px; padding: 12px 12px; }
-  .library-pager-controls { flex-wrap: wrap; }
-  .library-pager-pages { flex-wrap: wrap; }
-  .library-toolbar { padding: 12px 12px; }
-  .library-search { flex: 1 1 100%; max-width: none; min-width: 0; }
-  .library-sort { flex: 1 1 auto; }
-  .library-sort .ui-select { flex: 1; min-width: 0; }
-  .library-type { flex: 1 1 auto; }
-  .library-type .ui-select { flex: 1; min-width: 0; }
-  .library-batch-actions { margin-left: 0; width: 100%; }
   .drama-list-head { flex-direction: column; align-items: flex-start; gap: 12px; }
   .drama-list-actions { width: 100%; flex-wrap: wrap; }
   .drama-list-actions .button { flex: 1 1 auto; justify-content: center; }
@@ -328,13 +318,6 @@
   .drama-ai-draft-stats { justify-content: flex-start; }
   .drama-ai-draft-section-head { align-items: flex-start; flex-direction: column; }
   .drama-ai-draft-section-head > span { text-align: left; }
-}
-
-
-@media (max-width: 720px) {
-  .prompt-skills-grid { grid-template-columns: 1fr; }
-  .prompt-skills-row { grid-template-columns: 1fr; }
-  .prompt-skills-head { flex-direction: column; }
 }
 
 

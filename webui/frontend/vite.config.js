@@ -13,6 +13,9 @@ export default defineConfig({
     include: ["tests/**/*.test.{js,jsx}"],
     setupFiles: ["./tests/setup.js"],
     restoreMocks: true,
+    // 整套并行运行时，个别重型组件测试在慢机上会超过默认 5s；放宽上限避免偶发超时。
+    testTimeout: 15000,
+    hookTimeout: 15000,
   },
   build: {
     outDir: resolve(dirname, "../static"),

@@ -751,3 +751,26 @@ class RequestGuardTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(payload["id"], "demo")
         self.assertEqual(self.calls, ["drama_delete"])
+
+    def test_rejected_cross_origin_post_drains_body_and_closes_connection(self) -> None:
+        import http.client
+
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        try:
+            body = b'{"payload":"' + b"x" * 2048 + b'"}'
+            connection.request(
+                "POST",
+                "/api/serve/start",
+                body=body,
+                headers={
+                    "Origin": "http://evil.example",
+                    "Content-Type": "application/json",
+                },
+            )
+            response = connection.getresponse()
+            response.read()
+            self.assertEqual(response.status, 403)
+            self.assertEqual(response.getheader("Connection"), "close")
+        finally:
+            connection.close()
+        self.assertEqual(self.calls, [])

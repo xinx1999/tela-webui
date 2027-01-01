@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "vite build && node scripts/gzip-static.mjs",
     "check:gzip": "node scripts/gzip-static.mjs --check",
+    "check:budget": "node scripts/check-bundle-budget.mjs",
     "preview": "vite preview",
     "lint": "eslint src tests --max-warnings 0 && node scripts/check-css-tokens.mjs",
     "test": "npm run test:i18n && npm run test:unit && npm run test:ui",

@@ -11,6 +11,16 @@
 - `ffmpeg` 与 `ffprobe` 已加入 `PATH`
 - Node.js `20.19+` 或 `22.12+`：仅修改前端源码时需要
 
+WebUI 后端只依赖 Python 标准库，直接启动即可。以下可选依赖按需安装，不装也能运行，只是对应增强会降级：
+
+```powershell
+pip install Pillow          # 图片缩略图、角色参考图压缩与校验
+pip install imageio-ffmpeg  # 视频封面抽帧（系统 ffmpeg 不可用时的兜底）
+pip install keyring         # 非 Windows 平台用系统密钥环保存 AI API Key（Windows 默认走 DPAPI）
+```
+
+> 不装 `Pillow` / `imageio-ffmpeg` 时，作品库缩略图与视频封面会退回占位图；不装 `keyring` 时非 Windows 平台的 AI API Key 退回本地明文保存（设置页会提示）。可选依赖声明在根目录 `pyproject.toml` 的 `[project.optional-dependencies]`。
+
 ### 1. 获取本项目
 
 ```powershell

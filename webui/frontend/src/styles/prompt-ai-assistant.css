@@ -440,3 +440,14 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+
+@media (max-width: 760px) {
+  .prompt-ai-compare.has-result { grid-template-columns: 1fr; }
+  .prompt-ai-skills-inline { flex-basis: 100%; }
+  .prompt-ai-card { width: 96vw; }
+  .prompt-ai-controls { align-items: flex-start; flex-direction: column; }
+  .prompt-ai-language { width: 100%; }
+  .prompt-ai-result-actions { justify-content: stretch; }
+  .prompt-ai-result-actions .mini-button { flex: 1; justify-content: center; }
+}

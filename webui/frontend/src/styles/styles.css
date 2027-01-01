@@ -1,13 +1,12 @@
-/* Entry point: CSS cascade order is significant; keep these imports in order. */
+/* Entry point: CSS cascade order is significant; keep these imports in order.
+   Route-only styles (drama / canvas / library-modal / AI assistant) are imported by
+   their lazy-loaded components instead, so the first screen only parses what the
+   creator workbench needs. Generic responsive rules that used to live in route
+   sheets stay here in styles.legacy-route-shared.css to keep the cascade identical. */
 @import "./tokens.css";
 @import "./styles.library.css";
-@import "./ai-config.css";
-@import "./prompt-ai.css";
-@import "./brief.css";
 @import "./modal.css";
-@import "./canvas-gen.css";
-@import "./styles.drama.css";
-@import "./styles.canvas.css";
+@import "./styles.legacy-route-shared.css";
 @import "./styles.compare.css";
 @import "./styles.base.css";
 @import "./styles.layout.css";

@@ -322,8 +322,8 @@
   display: grid;
   place-items: center;
   padding: 24px;
-  background: rgba(2,5,8,.9);
-  backdrop-filter: blur(6px);
+  background: var(--overlay);
+  backdrop-filter: var(--overlay-blur);
   animation: confirm-fade .16s ease;
 }
 

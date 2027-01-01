@@ -1,4 +1,5 @@
 import React from "react";
+import "../styles/prompt-skills-modal.css";
 import Modal from "../ui/Modal.jsx";
 import { useI18n } from "../i18n/i18n.jsx";
 import { PromptSkillsPanel } from "./PromptSkillsPanel.jsx";

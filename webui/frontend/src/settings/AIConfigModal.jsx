@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useMemo, useState } from "react";
+import "../styles/ai-config.css";
 import { api, formatBytes, postJson, toast } from "../shared/api.js";
 import { Select } from "../ui/Select.jsx";
 import Modal from "../ui/Modal.jsx";

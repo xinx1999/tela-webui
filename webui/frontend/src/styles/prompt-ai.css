@@ -1,4 +1,3 @@
-/* prompt-ai entry point; keep imports in cascade order. */
+/* prompt-ai entry point; keep imports in cascade order. Loaded lazily by PromptAssistant.jsx. */
 @import "./prompt-ai-assistant.css";
 @import "./prompt-ai-skill-picker.css";
-@import "./prompt-skills-modal.css";

@@ -397,3 +397,15 @@
 
 
 .llm-vram-footer .accent-outline { margin-left: auto; }
+
+
+@media (max-width: 760px) {
+  .ai-config-modal { width: 96vw; }
+  .ai-config-lead { align-items: flex-start; flex-direction: column; }
+  .ai-endpoint-preview { grid-template-columns: 1fr; }
+  .ai-config-actions { flex-wrap: wrap; }
+  .ai-config-spacer { display: none; }
+  .ai-config-actions .mini-button { flex: 1; justify-content: center; }
+  .llm-vram-switch { min-width: 0; }
+  .llm-vram-footer .accent-outline { flex: 1; justify-content: center; }
+}

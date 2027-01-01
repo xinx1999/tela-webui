@@ -59,7 +59,7 @@ The Studio uses a **left-rail five-step wizard + content pane + sticky action ba
 
 - **OS:** Windows 10 / 11 x86_64 (official Tela builds and the auto-updater target Windows; Linux can reuse an existing `tela` binary and models via `./启动Tela-WebUI.sh` or `python3 webui/server.py --open`).
 - **GPU:** NVIDIA RTX 20 / 30 / 40 / 50 series; current Tela builds support `sm_86 / sm_89 / sm_120`. 8 GB VRAM minimum recommended (use INT4 / W4A8 for low VRAM, INT8 + AnyFlow2 4-step for speed), 16 GB+ system RAM recommended.
-- **Python:** 3.10+ (backend uses only the Python standard library — no `pip install` needed for the WebUI itself).
+- **Python:** 3.10+ (backend uses only the Python standard library — no `pip install` needed for the WebUI itself; optional `Pillow` / `imageio-ffmpeg` / `keyring` extras unlock thumbnails, video covers and keyring secret storage — see `docs/installation.md`).
 - **Media tools:** `ffmpeg` and `ffprobe` available on `PATH` (or alongside `tela`).
 - **Node.js:** `20.19+` or `22.12+` — **only needed if you modify frontend source**; prebuilt assets in `webui/static/` are served directly.
 
@@ -191,6 +191,7 @@ npm install
 npm run lint      # ESLint (--max-warnings 0) + CSS token check
 npm test          # i18n dictionary coverage + node --test unit tests + vitest UI/i18n tests
 npm run check:gzip # verify committed .gz files decompress to the current static assets
+npm run check:budget # enforce gzip size budgets for first-screen app.js / index.css / vendor-react
 npm run build     # outputs to webui/static/ and generates .gz precompressed assets
 ```
 

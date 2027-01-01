@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import "../styles/canvas-gen.css";
+import "../styles/styles.canvas.css";
 import { useI18n } from "../i18n/i18n.jsx";
 import { shortName, toast } from "../shared/api.js";
 import { CanvasNodeCard } from "./CanvasNodeCard.jsx";

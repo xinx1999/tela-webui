@@ -158,7 +158,7 @@
 }
 
 
-.prompt-skills-empty { padding: 30px 12px; color: var(--text-muted); font-size: var(--fs-caption); text-align: center; }
+.prompt-skills-empty { padding: 30px 12px; color: var(--text-secondary); font-size: var(--fs-caption); text-align: center; }
 
 
 .prompt-skills-form-head { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 10px; align-items: baseline; }
@@ -217,3 +217,10 @@
 
 
 .prompt-skills-spacer { flex: 1; }
+
+
+@media (max-width: 720px) {
+  .prompt-skills-grid { grid-template-columns: 1fr; }
+  .prompt-skills-row { grid-template-columns: 1fr; }
+  .prompt-skills-head { flex-direction: column; }
+}
