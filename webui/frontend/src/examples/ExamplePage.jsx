@@ -55,9 +55,22 @@ function ExampleCard({ example, onOpen, onCopy, onApply }) {
   const { t } = useI18n();
   const hasPrompt = Boolean(examplePromptForCopy(example));
   const eta = estimatedMinutes(example);
+  const [coverFailed, setCoverFailed] = useState(false);
+  const coverSrc = example.cover || "";
+  const showCover = Boolean(coverSrc) && !coverFailed;
   return (
     <article className="example-card">
-      <button type="button" className={`example-cover tone-${example.tone}`} onClick={() => onOpen(example)} aria-label={t("查看示例详情：{title}", { title: example.title })}>
+      <button type="button" className={`example-cover tone-${example.tone}${showCover ? " has-cover" : ""}`} onClick={() => onOpen(example)} aria-label={t("查看示例详情：{title}", { title: example.title })}>
+        {showCover ? (
+          <img
+            className="example-cover-media"
+            src={coverSrc}
+            alt=""
+            loading="lazy"
+            decoding="async"
+            onError={() => setCoverFailed(true)}
+          />
+        ) : null}
         <span className="example-cover-grid" aria-hidden="true" />
         <span className="example-index">EXAMPLE {example.index}</span>
         <span className="example-glyph" aria-hidden="true">{example.icon}</span>

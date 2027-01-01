@@ -234,6 +234,20 @@
   background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--cover-accent) 42%, transparent), transparent);
   box-shadow: 0 0 18px color-mix(in srgb, var(--cover-accent) 28%, transparent);
 }
+.example-cover-media {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  object-fit: cover; transition: transform .35s ease;
+}
+.example-cover.has-cover::before {
+  opacity: 1;
+  background: linear-gradient(180deg, rgba(4,8,12,.58), rgba(4,8,12,.06) 30%, rgba(4,8,12,.12) 55%, rgba(4,8,12,.82));
+}
+.example-cover.has-cover::after { display: none; }
+.example-cover.has-cover .example-cover-grid,
+.example-cover.has-cover .example-glyph { display: none; }
+.example-cover.has-cover .example-index { color: var(--text-primary); text-shadow: 0 1px 10px rgba(0,0,0,.75); }
+.example-cover.has-cover .example-cover-foot { color: var(--text-primary); text-shadow: 0 1px 8px rgba(0,0,0,.8); }
+.example-card:hover .example-cover-media { transform: scale(1.035); }
 .example-cover-grid {
   position: absolute; inset: 12px;
   border: 1px solid color-mix(in srgb, var(--cover-accent) 18%, transparent);
