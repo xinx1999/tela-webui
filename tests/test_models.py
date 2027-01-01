@@ -120,6 +120,7 @@ class ModelScanTests(unittest.TestCase):
     def test_doctor_entries_with_basename_resolve_against_models_dir(self) -> None:
         """doctor 只返回基名时不能按相对路径读取，也不能把超分权重重复归入主模型。"""
         import struct
+
         from webui.models.models import merge_doctor_models, scan_and_validate_models
 
         header = json.dumps(

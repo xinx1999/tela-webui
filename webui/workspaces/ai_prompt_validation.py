@@ -1,0 +1,803 @@
+"""Parsing and validation helpers for AI prompts (split from ai_prompts.py)."""
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from webui.base.core import (
+    H3_BASIC_SECTIONS,
+    H3_PROMPT_MAX_CHARS,
+    H3_REFERENCE_SECTIONS,
+    H3_RETENTION_KEYWORDS,
+)
+from webui.workspaces.prompt_skills import (
+    CRAFT_ISSUE_KEYS,
+    DIALOGUE_ISSUE_KEYS,
+    FRAME_ALIGNMENT_MISSING_KEYS,
+    PHASE_ISSUE_KEYS,
+    REGISTRY,
+    SCHEMA_ISSUE_KEYS,
+    TIMELINE_ISSUE_KEYS,
+    guard_flags,
+)
+
+
+def _issue(messages: dict[str, str], key: str, **values: Any) -> str:
+    """Render one validation issue message contributed by a skill."""
+    template = messages.get(key)
+    if not template:
+        return ""
+    return template.format(**values) if values else template
+
+
+_CJK_PATTERN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]")
+
+_AI_DIALOGUE_TAG_PATTERN = re.compile(
+    r"<d(?:\s[^>]*)?>[\s\S]*?</d>",
+    re.IGNORECASE,
+)
+
+# Technical tokens that must stay in ASCII even in Chinese prompts (H3 fields,
+# retention keywords, reference tags, shot markers, timecodes, N/A, dialogue glue).
+_AI_TECHNICAL_TOKEN_PATTERN = re.compile(
+    r"<(?:Picture|Subject|Audio|Video)\s+\d+>"
+    r"|\[(?:Shot|Segment)\s+\d+\]"
+    r"|\[reference generation\]"
+    r"|\b(?:integrated_multimodal_description|overall_soundscape|non_diegetic_music|"
+    r"subject_definitions|summary|retention_analysis|detailed_description|"
+    r"fully_preserved|partially_preserved|attribute_transfer|weak_reference|"
+    r"N/A|Keyframe alignment|from)\b",
+    re.IGNORECASE,
+)
+_AI_NON_CHINESE_WORD_PATTERN = re.compile(r"[A-Za-z]{3,}")
+
+_AI_SEGMENT_COUNT_WORDS = {
+    "一": 1,
+    "二": 2,
+    "两": 2,
+    "三": 3,
+    "四": 4,
+    "五": 5,
+    "六": 6,
+    "七": 7,
+    "八": 8,
+    "九": 9,
+    "十": 10,
+}
+
+_AI_H3_SECTION_HEADER_PATTERN = re.compile(
+    r"^[ \t]*("
+    r"subject_definitions|summary|retention_analysis|detailed_description|"
+    r"integrated_multimodal_description|overall_soundscape|non_diegetic_music"
+    r")[ \t]*[:：][ \t]*",
+    re.MULTILINE,
+)
+
+_AI_VALID_SEPARATOR_PATTERN = re.compile(r"(?<=\s)\|\|(?=\s)")
+
+_AI_BARE_SEPARATOR_PATTERN = re.compile(r"(?<!\s)\|\||\|\|(?!\s)")
+
+_AI_RETENTION_TOKEN_PATTERN = re.compile(
+    r"\b(?:fully|partially|attribute|weak)_[a-z][a-z_]*\b",
+    re.IGNORECASE,
+)
+
+_AI_SHOT_MARKER_PATTERN = re.compile(r"\[(Shot|Segment)\s+(\d+)\]")
+
+_AI_AT_TIMESTAMP_PATTERN = re.compile(
+    r"At\s+(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?",
+    re.IGNORECASE,
+)
+
+_AI_RANGE_TIMESTAMP_PATTERN = re.compile(
+    r"(?<!\d)(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\s*"
+    r"(?:-|–|—|~|to)\s*"
+    r"(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?",
+    re.IGNORECASE,
+)
+
+_AI_SEGMENT_INSTRUCTION_PATTERN = re.compile(
+    r"分镜|分段|多段|多镜头|分成.{0,4}镜头|故事板|"
+    r"\b(?:storyboard|segments?|multiple shots|multi[- ]shot|shot list)\b",
+    re.IGNORECASE,
+)
+
+_AI_SPEAKER_TAG_PATTERN = re.compile(r"[（(]\s*S\d+\s*[)）]")
+
+_AI_MALFORMED_SPEAKER_PATTERN = re.compile(r"<\s*S\d+\s*>", re.IGNORECASE)
+
+_AI_DIALOGUE_OPEN_PATTERN = re.compile(r"<d(?:\s[^>]{0,40})?>", re.IGNORECASE)
+
+_AI_DIALOGUE_CLOSE_PATTERN = re.compile(r"</d>", re.IGNORECASE)
+
+_AI_DIALOGUE_LANG_PATTERN = re.compile(
+    r"<d>\s*\[[^\]\n]{1,40}\]",
+    re.IGNORECASE,
+)
+
+_AI_FRAME_ALIGNMENT_PATTERN = re.compile(
+    r"关键帧对齐|Keyframe\s+alignment",
+    re.IGNORECASE,
+)
+
+_AI_H3_FIELD_TOKEN_PATTERN = re.compile(
+    r"\b(?:subject_definitions|summary|retention_analysis|detailed_description|"
+    r"integrated_multimodal_description|overall_soundscape|non_diegetic_music)\b",
+    re.IGNORECASE,
+)
+
+_AI_REFERENCE_TAG_PATTERN = re.compile(
+    r"<(?:Picture|Subject)\s+\d+>", re.IGNORECASE
+)
+
+_AI_DURATION_DECLARATION_PATTERN = re.compile(
+    r"\b(\d{1,2})\s+seconds?\s+long\b", re.IGNORECASE
+)
+
+_AI_THROUGH_TIMESTAMP_PATTERN = re.compile(
+    r"\bthrough\s+(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\b", re.IGNORECASE
+)
+
+_AI_UNBROKEN_TAKE_PATTERN = re.compile(
+    r"\b(?:one\s+continuous\s+unbroken\s+take|unbroken\s+take|no\s+cuts)\b",
+    re.IGNORECASE,
+)
+
+_AI_ASPECT_PATTERN = re.compile(r"\b(?:9:16|16:9|4:3|1:1|2\.39:1|21:9)\b")
+
+_AI_VISUAL_TIER_PATTERNS = {
+    "live-action": re.compile(
+        r"\b(?:live[- ]action|photorealistic|real[- ]world\s+footage)\b",
+        re.IGNORECASE,
+    ),
+    "3DCG": re.compile(
+        r"\b(?:3d\s*cg|cg3d|cgi|3d\s+render(?:ed|ing)?)\b",
+        re.IGNORECASE,
+    ),
+    "cel-shaded": re.compile(
+        r"\b(?:cel[- ]shaded|anime[- ]style|2d\s+anime|toon[- ]shaded)\b",
+        re.IGNORECASE,
+    ),
+}
+
+_AI_META_LEAK_PATTERN = re.compile(
+    r"\bFACS\b|\bAU\d{1,2}\b|\bnegative_prompt\b|\badditional_[a-z_]*\b|"
+    r"优化后的提示词|优化后的\s*prompt|生成的提示词|提示词[：:]|Prompt[：:]",
+    re.IGNORECASE,
+)
+
+_AI_SENTENCE_SPLIT_PATTERN = re.compile(r"(?<=[.!?。！？])\s+")
+
+_AI_NEGATIVE_CLAUSE_PATTERN = re.compile(
+    r"不要|禁止|避免|不得|切勿|别(?:要|让|把)?|"
+    r"\b(?:do\s+not|don't|never|avoid|refrain\s+from|without)\b",
+    re.IGNORECASE,
+)
+
+_AI_REFERENCE_WORKFLOWS = frozenset({"character", "reference"})
+
+def split_ai_prompt_beats(value: Any) -> list[str]:
+    text = str(value or "").replace("\r\n", "\n").replace("\r", "\n")
+    return [
+        part.strip()
+        for part in _AI_VALID_SEPARATOR_PATTERN.split(text)
+        if part.strip()
+    ]
+
+def ai_prompt_segment_count(value: Any) -> int:
+    return max(1, len(split_ai_prompt_beats(value)))
+
+def has_bare_ai_prompt_separator(value: Any) -> bool:
+    return bool(_AI_BARE_SEPARATOR_PATTERN.search(str(value or "")))
+
+def parse_ai_prompt_sections(beat: str) -> list[tuple[str, str]]:
+    text = str(beat or "").replace("\r\n", "\n").replace("\r", "\n")
+    matches = list(_AI_H3_SECTION_HEADER_PATTERN.finditer(text))
+    sections: list[tuple[str, str]] = []
+    for index, match in enumerate(matches):
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
+        sections.append((match.group(1), text[match.end() : end].strip()))
+    return sections
+
+def ai_prompt_section_names(value: Any) -> list[str]:
+    names: list[str] = []
+    for beat in split_ai_prompt_beats(value) or [str(value or "")]:
+        names.extend(name for name, _ in parse_ai_prompt_sections(beat))
+    return names
+
+def ai_prompt_schema(value: Any) -> tuple[str, ...] | None:
+    beats = split_ai_prompt_beats(value) or [str(value or "").strip()]
+    schemas: list[tuple[str, ...]] = []
+    for beat in beats:
+        names = tuple(name for name, _ in parse_ai_prompt_sections(beat))
+        if names:
+            schemas.append(names)
+    if not schemas:
+        return None
+    if schemas[0] in (H3_BASIC_SECTIONS, H3_REFERENCE_SECTIONS) and all(
+        schema == schemas[0] for schema in schemas
+    ):
+        return schemas[0]
+    return None
+
+def requested_ai_segment_count(value: Any) -> int | None:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    match = re.search(
+        r"(?:分成|分为|拆成|拆为|划分成|划为|切成|切为)\s*"
+        r"([0-9]+|[一二两三四五六七八九十]+)\s*"
+        r"(?:个|段|镜|镜头|部分)",
+        text,
+    )
+    if not match:
+        match = re.search(
+            r"([0-9]+)\s*(?:shots?|segments?|parts?)",
+            text,
+            re.IGNORECASE,
+        )
+    if not match:
+        return None
+    raw = match.group(1)
+    if raw.isdigit():
+        count = int(raw)
+    else:
+        count = _AI_SEGMENT_COUNT_WORDS.get(raw, 0)
+    return count if 1 < count <= 20 else None
+
+def ai_generate_allows_segments(value: Any) -> bool:
+    text = str(value or "").strip()
+    return bool(requested_ai_segment_count(text)) or bool(
+        _AI_SEGMENT_INSTRUCTION_PATTERN.search(text)
+    )
+
+def ai_output_language_ok(value: Any, language: str) -> bool:
+    text = str(value or "")
+    if not text.strip():
+        return True
+    visible = _AI_DIALOGUE_TAG_PATTERN.sub("", text)
+    if language == "en":
+        return not _CJK_PATTERN.search(visible)
+    prose = _AI_TECHNICAL_TOKEN_PATTERN.sub(" ", visible)
+    return bool(_CJK_PATTERN.search(prose)) and not _AI_NON_CHINESE_WORD_PATTERN.search(prose)
+
+def ai_prompt_invalid_retention_words(
+    value: Any,
+    allowed: set[str] | list[str] | tuple[str, ...] | None = None,
+) -> list[str]:
+    text = str(value or "")
+    valid = {str(item).lower() for item in allowed} if allowed is not None else set(H3_RETENTION_KEYWORDS)
+    invalid = {
+        match.group(0).lower()
+        for match in _AI_RETENTION_TOKEN_PATTERN.finditer(text)
+        if match.group(0).lower() not in valid
+    }
+    return sorted(invalid)
+
+def _parse_ai_timestamp(
+    minutes: str,
+    seconds: str,
+    fraction: str | None,
+) -> float | None:
+    try:
+        minute_value = int(minutes)
+        second_value = int(seconds)
+    except (TypeError, ValueError):
+        return None
+    if minute_value > 59 or second_value > 59:
+        return None
+    fraction_text = str(fraction or "0")
+    milliseconds = int(fraction_text.ljust(3, "0")[:3])
+    return minute_value * 60 + second_value + milliseconds / 1000.0
+
+def _ai_timeline_issues(
+    text: str,
+    messages: dict[str, str] | None = None,
+) -> list[str]:
+    messages = REGISTRY.issue_messages() if messages is None else messages
+    if not (TIMELINE_ISSUE_KEYS & messages.keys()):
+        return []
+    issues: list[str] = []
+    depths: list[int] = []
+    depth = 0
+    for character in text:
+        depths.append(depth)
+        if character in "(（":
+            depth += 1
+        elif character in ")）":
+            depth = max(0, depth - 1)
+    markers = [
+        match
+        for match in _AI_SHOT_MARKER_PATTERN.finditer(text)
+        if depths[match.start()] == 0
+    ]
+    grouped: dict[str, list[re.Match[str]]] = {}
+    for match in markers:
+        grouped.setdefault(match.group(1), []).append(match)
+    for kind, group in grouped.items():
+        label = "Shot" if kind.lower() == "shot" else "Segment"
+        numbers = [int(match.group(2)) for match in group]
+        if len(set(numbers)) != len(numbers):
+            issues.append(_issue(messages, "timeline_duplicate_number", label=label))
+        elif numbers != list(range(1, len(numbers) + 1)):
+            issues.append(_issue(messages, "timeline_non_sequential", label=label))
+        timestamps: list[tuple[int, float]] = []
+        for index, match in enumerate(group):
+            end = (
+                group[index + 1].start()
+                if index + 1 < len(group)
+                else len(text)
+            )
+            chunk = text[match.end() : end]
+            timestamp_match = re.match(
+                r"\s*" + _AI_AT_TIMESTAMP_PATTERN.pattern,
+                chunk,
+                re.IGNORECASE,
+            )
+            if not timestamp_match:
+                continue
+            number = int(match.group(2))
+            value = _parse_ai_timestamp(
+                timestamp_match.group(1),
+                timestamp_match.group(2),
+                timestamp_match.group(3),
+            )
+            if value is None:
+                issues.append(
+                    _issue(messages, "timeline_invalid_timestamp", label=label, number=number)
+                )
+                continue
+            timestamps.append((number, value))
+        if timestamps:
+            first_number, first_time = timestamps[0]
+            if first_number == 1 and abs(first_time) > 1e-6:
+                issues.append(_issue(messages, "timeline_must_start_zero", label=label))
+            previous_time = first_time
+            for number, value in timestamps[1:]:
+                if value <= previous_time:
+                    issues.append(
+                        _issue(messages, "timeline_not_increasing", label=label, number=number)
+                    )
+                previous_time = value
+    ranges: list[tuple[float, float]] = []
+    for match in _AI_RANGE_TIMESTAMP_PATTERN.finditer(text):
+        start = _parse_ai_timestamp(
+            match.group(1),
+            match.group(2),
+            match.group(3),
+        )
+        end = _parse_ai_timestamp(
+            match.group(4),
+            match.group(5),
+            match.group(6),
+        )
+        if start is None or end is None:
+            issues.append(_issue(messages, "timeline_invalid_range"))
+            continue
+        if end <= start:
+            issues.append(_issue(messages, "timeline_range_order"))
+            continue
+        ranges.append((start, end))
+    for (_, previous_end), (start, _) in zip(ranges, ranges[1:]):
+        if start < previous_end - 1e-6:
+            issues.append(_issue(messages, "timeline_range_overlap"))
+        elif abs(start - previous_end) > 1e-6:
+            issues.append(_issue(messages, "timeline_range_gap"))
+    return [item for item in issues if item]
+
+def _ai_dialogue_issues(
+    text: str,
+    messages: dict[str, str] | None = None,
+) -> list[str]:
+    messages = REGISTRY.issue_messages() if messages is None else messages
+    if not (DIALOGUE_ISSUE_KEYS & messages.keys()):
+        return []
+    issues: list[str] = []
+    malformed = sorted(
+        {
+            match.group(0)
+            for match in _AI_MALFORMED_SPEAKER_PATTERN.finditer(text)
+        }
+    )
+    if malformed:
+        issues.append(
+            _issue(messages, "dialogue_malformed_speaker", matches="、".join(malformed))
+        )
+    speaker_count = len(_AI_SPEAKER_TAG_PATTERN.findall(text))
+    open_tags = list(_AI_DIALOGUE_OPEN_PATTERN.finditer(text))
+    close_tags = list(_AI_DIALOGUE_CLOSE_PATTERN.finditer(text))
+    if open_tags:
+        if len(open_tags) != len(close_tags):
+            issues.append(_issue(messages, "dialogue_unclosed_tag"))
+        for match in open_tags:
+            if not _AI_DIALOGUE_LANG_PATTERN.match(text, match.start()):
+                issues.append(_issue(messages, "dialogue_missing_language"))
+                break
+        for match in re.finditer(
+            r"<d(?:\s[^>]{0,40})?>([\s\S]*?)</d>",
+            text,
+            re.IGNORECASE,
+        ):
+            body = match.group(1)
+            body = re.sub(r"^\s*\[[^\]\n]{1,40}\]", "", body).strip()
+            if not body:
+                issues.append(_issue(messages, "dialogue_empty"))
+                break
+        if not speaker_count:
+            issues.append(_issue(messages, "dialogue_missing_speaker"))
+    elif speaker_count:
+        issues.append(_issue(messages, "dialogue_missing_tag"))
+    return [item for item in issues if item]
+
+
+def _format_ai_timestamp(seconds: float) -> str:
+    total_ms = int(round(seconds * 1000))
+    minutes, rest = divmod(total_ms, 60000)
+    secs, milliseconds = divmod(rest, 1000)
+    return f"{minutes:02d}:{secs:02d}.{milliseconds:03d}"
+
+
+def _ai_craft_issues(
+    text: str,
+    messages: dict[str, str] | None = None,
+) -> list[str]:
+    """Check first-sentence framing, duration closure and prompt-executability craft."""
+    messages = REGISTRY.issue_messages() if messages is None else messages
+    if not (CRAFT_ISSUE_KEYS & messages.keys()):
+        return []
+    issues: list[str] = []
+    opening = text[:400]
+    declared = _AI_DURATION_DECLARATION_PATTERN.search(opening)
+    declared_seconds: float | None = None
+    if declared:
+        declared_seconds = float(int(declared.group(1)))
+        if not 4 <= declared_seconds <= 15:
+            issues.append(
+                _issue(messages, "duration_out_of_range", seconds=declared.group(1))
+            )
+        if not _AI_ASPECT_PATTERN.search(opening):
+            issues.append(_issue(messages, "aspect_ratio_missing"))
+        shot_numbers = [
+            int(match.group(2)) for match in _AI_SHOT_MARKER_PATTERN.finditer(text)
+        ]
+        if shot_numbers and max(shot_numbers) == 1 and not _AI_UNBROKEN_TAKE_PATTERN.search(text):
+            issues.append(_issue(messages, "one_take_marker_missing"))
+        through_matches = list(_AI_THROUGH_TIMESTAMP_PATTERN.finditer(text))
+        if through_matches and 4 <= declared_seconds <= 15:
+            last = through_matches[-1]
+            actual = _parse_ai_timestamp(
+                last.group(1), last.group(2), last.group(3)
+            )
+            if actual is not None and abs(actual - declared_seconds) > 1e-6:
+                issues.append(
+                    _issue(
+                        messages,
+                        "duration_closure_mismatch",
+                        expected=_format_ai_timestamp(declared_seconds),
+                        actual=_format_ai_timestamp(actual),
+                    )
+                )
+    tiers = [
+        name for name, pattern in _AI_VISUAL_TIER_PATTERNS.items()
+        if pattern.search(text)
+    ]
+    if len(tiers) > 1:
+        issues.append(_issue(messages, "visual_tier_mixed"))
+    leaks = sorted({match.group(0) for match in _AI_META_LEAK_PATTERN.finditer(text)})
+    if leaks:
+        issues.append(_issue(messages, "meta_prompt_leak", matches="、".join(leaks)))
+    sections = dict(parse_ai_prompt_sections(text))
+    description = sections.get("integrated_multimodal_description", "")
+    soundscape = sections.get("overall_soundscape", "")
+    if description and soundscape:
+        desc_sentences = {
+            re.sub(r"\s+", " ", part).strip().casefold()
+            for part in _AI_SENTENCE_SPLIT_PATTERN.split(description)
+            if len(part.strip()) >= 30
+        }
+        sound_sentences = {
+            re.sub(r"\s+", " ", part).strip().casefold()
+            for part in _AI_SENTENCE_SPLIT_PATTERN.split(soundscape)
+            if len(part.strip()) >= 30
+        }
+        if desc_sentences & sound_sentences:
+            issues.append(_issue(messages, "soundscape_duplication"))
+    return [item for item in issues if item]
+
+
+def _ai_phase_issues(
+    text: str,
+    messages: dict[str, str] | None = None,
+) -> list[str]:
+    """Flag negative-constraint pileups that should be positive phase boundaries."""
+    messages = REGISTRY.issue_messages() if messages is None else messages
+    if not (PHASE_ISSUE_KEYS & messages.keys()):
+        return []
+    count = len(_AI_NEGATIVE_CLAUSE_PATTERN.findall(text))
+    if count < 3:
+        return []
+    issue = _issue(messages, "negative_constraint_pileup", count=count)
+    return [issue] if issue else []
+
+
+def _ai_frame_alignment_instruction(
+    *,
+    language: str,
+    seconds: float,
+    first_frame: bool,
+    last_frame: bool,
+    messages: dict[str, str] | None = None,
+) -> str:
+    messages = REGISTRY.issue_messages() if messages is None else messages
+    seconds_label = f"{seconds:.2f}" if seconds > 0 else ""
+    suffix = "en" if language == "en" else "zh"
+    if first_frame and last_frame and seconds_label:
+        key = f"frame_alignment_both_{suffix}"
+    elif first_frame and not last_frame:
+        key = f"frame_alignment_first_{suffix}"
+    elif last_frame and not first_frame and seconds_label:
+        key = f"frame_alignment_last_{suffix}"
+    else:
+        key = f"frame_alignment_generic_{suffix}"
+    return _issue(messages, key, seconds=seconds_label)
+
+
+def _ai_h3_beat_issues(
+    beat: str,
+    *,
+    require_sections: bool,
+    required_schema: str = "",
+    required_sections: tuple[str, ...] | None = None,
+    messages: dict[str, str] | None = None,
+) -> tuple[list[str], tuple[str, ...] | None]:
+    messages = REGISTRY.issue_messages() if messages is None else messages
+    if not (SCHEMA_ISSUE_KEYS & messages.keys()):
+        return [], None
+    sections = parse_ai_prompt_sections(beat)
+    if not sections:
+        if required_schema == "reference":
+            return [_issue(messages, "h3_missing_reference_sections")], None
+        return (
+            [_issue(messages, "h3_missing_any_sections")]
+            if require_sections
+            else []
+        ), None
+    names = tuple(name for name, _ in sections)
+    issues: list[str] = []
+    duplicate_names = sorted(
+        {name for name in names if names.count(name) > 1}
+    )
+    if duplicate_names:
+        issues.append(
+            _issue(messages, "h3_duplicate_fields", names="、".join(duplicate_names))
+        )
+    reference_only = {
+        "subject_definitions",
+        "summary",
+        "retention_analysis",
+        "detailed_description",
+    }
+    if required_sections:
+        expected = required_sections
+    elif required_schema == "reference":
+        expected = H3_REFERENCE_SECTIONS
+    elif required_schema == "basic":
+        expected = H3_BASIC_SECTIONS
+    else:
+        expected = (
+            H3_REFERENCE_SECTIONS
+            if reference_only.intersection(names)
+            else H3_BASIC_SECTIONS
+        )
+    missing = [name for name in expected if name not in names]
+    unexpected = [name for name in names if name not in expected]
+    if missing:
+        issues.append(_issue(messages, "h3_missing_fields", names="、".join(missing)))
+    if unexpected:
+        issues.append(
+            _issue(
+                messages,
+                "h3_mixed_schemas",
+                names="、".join(sorted(set(unexpected))),
+            )
+        )
+    if (
+        not duplicate_names
+        and not missing
+        and not unexpected
+        and names != expected
+    ):
+        issues.append(
+            _issue(messages, "h3_wrong_order", names=" → ".join(expected))
+        )
+    for name, content in sections:
+        if not content.strip():
+            issues.append(_issue(messages, "h3_empty_field", name=name))
+    schema = (
+        names
+        if names in (H3_BASIC_SECTIONS, H3_REFERENCE_SECTIONS)
+        else None
+    )
+    return [item for item in issues if item], schema
+
+def ai_prompt_validation_issues(
+    value: Any,
+    *,
+    language: str = "zh",
+    source_prompt: str = "",
+    mode: str = "optimize",
+    explicit_segments: int | None = None,
+    require_sections: bool = True,
+    required_schema: str = "",
+    require_frame_alignment: bool = False,
+    forbid_sections: bool = False,
+    require_nondiegetic_na: bool = False,
+    forbid_reference_tags: bool = False,
+    constraints: dict[str, Any] | None = None,
+    issue_messages: dict[str, str] | None = None,
+) -> list[str]:
+    messages = REGISTRY.issue_messages() if issue_messages is None else dict(issue_messages)
+    if constraints is None:
+        constraints = {}
+        guard_required_sections: tuple[str, ...] = ()
+    else:
+        guard = guard_flags(
+            constraints,
+            source_has_sections=bool(ai_prompt_section_names(source_prompt)),
+        )
+        require_sections = guard["require_sections"]
+        required_schema = guard["required_schema"]
+        require_frame_alignment = guard["require_frame_alignment"]
+        forbid_sections = guard["forbid_sections"]
+        require_nondiegetic_na = guard["require_nondiegetic_na"]
+        forbid_reference_tags = guard["forbid_reference_tags"]
+        guard_required_sections = guard["required_sections"]
+    max_chars = int(constraints.get("max_chars", H3_PROMPT_MAX_CHARS))
+    retention_tokens = constraints.get("retention_tokens") or [
+        "fully_preserved",
+        "partially_preserved",
+        "attribute_transfer",
+        "weak_reference",
+    ]
+    text = str(value or "")
+    issues: list[str] = []
+    if not text.strip():
+        empty = _issue(messages, "empty_prompt")
+        return [empty] if empty else []
+    if len(text) > max_chars:
+        issues.append(_issue(messages, "max_chars_exceeded", max_chars=max_chars))
+    if has_bare_ai_prompt_separator(text):
+        issues.append(_issue(messages, "bare_separator"))
+    if not ai_output_language_ok(text, language):
+        language_label = "English" if language == "en" else "简体中文"
+        issues.append(
+            _issue(messages, "output_language_wrong", language_label=language_label)
+        )
+    segments = ai_prompt_segment_count(text)
+    if explicit_segments and segments != explicit_segments:
+        issues.append(
+            _issue(
+                messages,
+                "explicit_segments_mismatch",
+                count=explicit_segments,
+                actual=segments,
+            )
+        )
+    source_names: list[str] = []
+    source_schema: tuple[str, ...] | None = None
+    if mode == "optimize":
+        source_prompt = str(source_prompt or "")
+        if source_prompt:
+            source_segments = ai_prompt_segment_count(source_prompt)
+            if segments != source_segments:
+                issues.append(
+                    _issue(
+                        messages,
+                        "segment_structure_changed",
+                        source=source_segments,
+                        actual=segments,
+                    )
+                )
+        source_names = ai_prompt_section_names(source_prompt)
+        source_schema = ai_prompt_schema(source_prompt)
+    if (
+        require_frame_alignment
+        and (FRAME_ALIGNMENT_MISSING_KEYS & messages.keys())
+        and not _AI_FRAME_ALIGNMENT_PATTERN.search(text)
+    ):
+        key = "frame_alignment_missing_en" if language == "en" else "frame_alignment_missing_zh"
+        issues.append(_issue(messages, key))
+    invalid_retention = ai_prompt_invalid_retention_words(text, allowed=retention_tokens)
+    if invalid_retention:
+        issues.append(
+            _issue(
+                messages,
+                "invalid_retention_words",
+                words="、".join(invalid_retention),
+                allowed="、".join(str(token) for token in retention_tokens),
+            )
+        )
+    beats = split_ai_prompt_beats(text)
+    if not beats and text.strip():
+        beats = [text.strip()]
+    first_beat_schema: tuple[str, ...] | None = None
+    for index, beat in enumerate(beats, start=1):
+        prefix = f"第 {index} 段" if len(beats) > 1 else ""
+        beat_issues, beat_schema = _ai_h3_beat_issues(
+            beat,
+            require_sections=require_sections or bool(source_names),
+            required_schema=required_schema,
+            required_sections=guard_required_sections or None,
+            messages=messages,
+        )
+        beat_sections = parse_ai_prompt_sections(beat)
+        if forbid_sections and _AI_H3_FIELD_TOKEN_PATTERN.search(beat):
+            beat_issues.append(_issue(messages, "forbid_sections"))
+        if require_nondiegetic_na:
+            for section_name, section_content in beat_sections:
+                if (
+                    section_name == "non_diegetic_music"
+                    and section_content.strip().upper() != "N/A"
+                ):
+                    beat_issues.append(_issue(messages, "require_nondiegetic_na"))
+        if forbid_reference_tags:
+            bad_tags = sorted(
+                {
+                    match.group(0)
+                    for match in _AI_REFERENCE_TAG_PATTERN.finditer(beat)
+                }
+            )
+            if bad_tags:
+                beat_issues.append(
+                    _issue(messages, "forbid_reference_tags", tags="、".join(bad_tags))
+                )
+        beat_issues.extend(_ai_dialogue_issues(beat, messages))
+        issues.extend(
+            f"{prefix}：{issue}" if prefix else issue
+            for issue in beat_issues
+            if issue
+        )
+        if beat_schema:
+            if first_beat_schema is None:
+                first_beat_schema = beat_schema
+            elif beat_schema != first_beat_schema:
+                message = _issue(messages, "beat_schema_mismatch")
+                if message:
+                    issues.append(f"{prefix}：{message}" if prefix else message)
+        if source_schema and beat_schema and beat_schema != source_schema:
+            message = _issue(messages, "source_schema_mismatch")
+            if message:
+                issues.append(f"{prefix}：{message}" if prefix else message)
+        timeline_issues = _ai_timeline_issues(beat, messages)
+        issues.extend(
+            f"{prefix}：{issue}" if prefix else issue
+            for issue in timeline_issues
+            if issue
+        )
+        craft_issues = _ai_craft_issues(beat, messages)
+        issues.extend(
+            f"{prefix}：{issue}" if prefix else issue
+            for issue in craft_issues
+            if issue
+        )
+        phase_issues = _ai_phase_issues(beat, messages)
+        issues.extend(
+            f"{prefix}：{issue}" if prefix else issue
+            for issue in phase_issues
+            if issue
+        )
+    if mode == "optimize" and source_names:
+        output_names = set(ai_prompt_section_names(text))
+        missing_source = list(
+            dict.fromkeys(
+                name for name in source_names if name not in output_names
+            )
+        )
+        missing_prefix = messages.get("h3_missing_fields", "").split("{", 1)[0]
+        if missing_source and not (
+            missing_prefix and any(missing_prefix in issue for issue in issues)
+        ):
+            issues.append(
+                _issue(messages, "missing_source_fields", names="、".join(missing_source))
+            )
+    return [item for item in issues if item]

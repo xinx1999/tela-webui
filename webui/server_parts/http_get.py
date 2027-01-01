@@ -8,6 +8,7 @@ from pathlib import Path
 from webui.base import instance_guard
 from webui.base.core import JOB_ORIGIN_DIRS, ApiError, all_origin_output_dirs, origin_output_dir, settings_output_root
 from webui.base.field_meta import payload_meta
+from webui.base.storage_stats import collect_storage_usage
 from webui.engine import memory_guard, vram_guard
 from webui.engine.commands import resolve_ram_budget
 from webui.models.refmods import refmods_directory
@@ -318,6 +319,10 @@ class HttpGetMixin:
             pagefiles=report.get("pagefiles") or [],
         )
         self._send_json(200, report)
+
+    def _get_system_storage(self, ctx: _RequestContext) -> None:
+        settings = self.app.settings.snapshot()
+        self._send_json(200, collect_storage_usage(settings))
 
     def _get_system_power(self, ctx: _RequestContext) -> None:
         self._send_json(200, self.app.power_status())

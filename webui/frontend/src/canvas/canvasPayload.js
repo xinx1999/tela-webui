@@ -2,6 +2,8 @@
 import { alignedResolution, alignFramesUp } from "../shared/api.js";
 import { CANVAS_ASPECTS } from "./canvasModel.js";
 import {
+  IDEOGRAM_RECIPE,
+  IDEOGRAM_STEPS,
   declaredPrecision,
   declaredRole,
   findIdeogramModel,
@@ -39,8 +41,6 @@ export const CANVAS_VIDEO_MODES = [
 export const CANVAS_VIDEO_REF_LIMIT = 8;
 const CANVAS_STEP_MIN = 1;
 const CANVAS_STEP_MAX = 50;
-const IDEOGRAM_RECIPE = { label: "Ideogram 12步", sampler: "euler", cfg: 1, shift: "", knots: "" };
-const IDEOGRAM_STEPS = 12;
 
 export function normalizeCanvasMegapixels(type, value) {
   const mode = type === "video" ? "video" : "image";

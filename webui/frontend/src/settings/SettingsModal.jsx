@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
-import { api, postJson, toast } from "../shared/api.js";
+import { api, formatBytes, postJson, toast } from "../shared/api.js";
 import { Select } from "../ui/Select.jsx";
 import Modal from "../ui/Modal.jsx";
 import { useI18n } from "../i18n/i18n.jsx";
@@ -12,6 +12,15 @@ const WATERMARK_POSITIONS = [
   { id: "bottom_left", label: "左下角" },
   { id: "bottom_right", label: "右下角" },
 ];
+
+const STORAGE_ITEM_LABELS = {
+  output: "作品输出",
+  uploads: "上传与素材",
+  thumb_cache: "缩略图缓存",
+  projects: "画布与短剧项目",
+  jobs: "任务记录",
+  skills: "提示词技能",
+};
 
 const TABS = [
   { id: "paths", label: "模型与路径" },
@@ -376,6 +385,7 @@ export function SettingsModal({ settings, system, models, onClose, onSaved, onOp
   const [saving, setSaving] = useState(false);
   const [pickingSpill, setPickingSpill] = useState(false);
   const [memory, setMemory] = useState(null);
+  const [storage, setStorage] = useState(null);
   const [tab, setTab] = useState("paths");
   const [dirtyPrompt, setDirtyPrompt] = useState(false);
   const [savedScan, setSavedScan] = useState(null);
@@ -396,6 +406,14 @@ export function SettingsModal({ settings, system, models, onClose, onSaved, onOp
       .catch(() => {});
     return () => { alive = false; };
   }, [draft.ram_budget, draft.vram_budget, draft.device]);
+
+  useEffect(() => {
+    let alive = true;
+    api("/api/system/storage")
+      .then((data) => { if (alive) setStorage(data); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, []);
 
   const requestClose = () => {
     if (saving) return;
@@ -679,6 +697,25 @@ export function SettingsModal({ settings, system, models, onClose, onSaved, onOp
                 placeholder={t("留空不结束任何程序，例如：chrome.exe, WorkBuddy-app.exe")}
               />
               <small>{t("仅在渲染内存不足时按 exe 名精确匹配结束后台进程，真正释放被占用的内存；不会结束 tela.exe、系统关键进程、当前前台程序和 WebUI 自身。")}</small>
+            </div>
+            <div className="settings-field">
+              <label>{t("本地数据占用")}</label>
+              {storage ? (
+                <>
+                  <ul className="storage-usage-list">
+                    {(storage.items || []).map((item) => (
+                      <li key={item.key}>
+                        <span>{t(STORAGE_ITEM_LABELS[item.key] || item.key)}</span>
+                        <em>{formatBytes(item.bytes)}</em>
+                      </li>
+                    ))}
+                  </ul>
+                  <small>{t("共 {size} · {files} 个文件", { size: formatBytes(storage.total_bytes), files: storage.total_files })}</small>
+                  <small>{t("数据目录：{dir}", { dir: storage.data_dir })}</small>
+                </>
+              ) : (
+                <small>{t("正在读取存储占用…")}</small>
+              )}
             </div>
           </div>
 

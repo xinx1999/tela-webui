@@ -130,6 +130,7 @@ GET_ROUTES: dict[str, str] = {
     "/api/capabilities": "_get_capabilities",
     "/api/doctor": "_get_doctor",
     "/api/system/memory": "_get_system_memory",
+    "/api/system/storage": "_get_system_storage",
     "/api/serve/status": "_get_serve_status",
     "/api/serve/proxy": "_get_serve_proxy",
     "/api/jobs": "_get_jobs",

@@ -4,9 +4,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from webui.engine.render_flags import _checkpoint_declared_precision, _is_h3_ref2va_swap_checkpoint
 from webui.engine.precheck import precheck_render_payload, precheck_upscale_payload
-from webui.engine.render_flags import _align_h3_dit_quant
+from webui.engine.render_flags import _align_h3_dit_quant, _checkpoint_declared_precision, _is_h3_ref2va_swap_checkpoint
 from webui.models.model_files import _H3_AUDIO_SIGNATURES, _H3_BLOCK_SIGNATURES
 
 

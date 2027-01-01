@@ -1,42 +1,48 @@
 // Pure model/matching presets and LoRA helpers shared by UI and payload builders.
 // Extracted from ModelPanel.jsx so logic modules never import JSX components.
+//
+// 配方参数与匹配规则的事实来源是 webui/shared/model_recipes.json（Python 后端与前端共用），
+// 这里只做正则编译与选择逻辑，不再手写步数、shift、knots 或文件名模式。
+import { MODEL_RECIPES } from "./modelRecipesData.js";
 
-export const QUICK_STEPS = [4, 6, 8];
+function recipe(key) {
+  return MODEL_RECIPES.recipes[key];
+}
+
+function regexList(patterns) {
+  return (patterns || []).map((pattern) => new RegExp(pattern, "i"));
+}
+
+function regexMapByMode(groups) {
+  return Object.fromEntries(
+    Object.entries(groups || {}).map(([mode, patterns]) => [mode, regexList(patterns)]),
+  );
+}
+
+export const QUICK_STEPS = MODEL_RECIPES.quick_steps;
 const QUICK_RECIPES = {
-  4: { label: "极速", sampler: "euler", cfg: 1, shift: "12/3", knots: "" },
-  6: { label: "均衡", sampler: "lcm", cfg: 1, shift: "", knots: "1.0,0.972973,0.923077,0.8,0.571429,0.333333,0.0" },
+  4: recipe("quick_4"),
+  6: recipe("quick_6"),
 };
 // LightX2V 8 步官方 FL2VA 配方：euler + 8 步 + shift 6/3，不传 knots
 // （残留手动 Sigmas 会吞掉 shift 6/3 并错配步数，见 H3-Studio solver_guards）。
-const FL2VA_8STEP_RECIPE = {
-  label: "LightX2V",
-  sampler: "euler",
-  cfg: 1,
-  shift: "6/3",
-  knots: "",
-};
-const IMAGE_RECIPE = { label: "PDD 默认", sampler: "euler", cfg: 1, shift: "", knots: "" };
-const IDEOGRAM_RECIPE = { label: "Ideogram 12步", sampler: "euler", cfg: 1, shift: "", knots: "" };
-export const IDEOGRAM_STEPS = 12;
-const ANYFLOW2_RECIPE = { label: "AnyFlow2 4步", sampler: "euler", cfg: 1, shift: "12/3", knots: "" };
-const INT4_BRANCH_4STEP_RECIPE = { label: "INT4 4步·branch", sampler: "euler", cfg: 1, shift: "12/3", knots: "" };
+const FL2VA_8STEP_RECIPE = recipe("fl2va_8");
+const IMAGE_RECIPE = recipe("image");
+export const IDEOGRAM_RECIPE = recipe("ideogram");
+export const IDEOGRAM_STEPS = MODEL_RECIPES.defaults.ideogram_steps;
+const ANYFLOW2_RECIPE = recipe("anyflow2");
+const INT4_BRANCH_4STEP_RECIPE = recipe("int4_branch");
 // 对齐 H3-Studio：8 步 LightX2V 作用于 Ref2VA 时 shift 固定 6/3（lora_fam=lightx2v 自动填充）。
-const REF2VA_8STEP_RECIPE = { label: "实验性·无官方配方", sampler: "euler", cfg: 1, shift: "6/3", knots: "" };
+const REF2VA_8STEP_RECIPE = recipe("ref2va_8");
 const ANYFLOW2_LORA_PATTERNS = {
-  ref2va: /anyflow2_h3_ref2va.*4step/i,
-  t2va: /anyflow2_h3_t2va.*4step/i,
+  ref2va: new RegExp(MODEL_RECIPES.patterns.anyflow2_lora.ref2va, "i"),
+  t2va: new RegExp(MODEL_RECIPES.patterns.anyflow2_lora.t2va, "i"),
 };
-const H3_REF2VA_SWAP_RECIPE = {
-  label: "H3 参考换人",
-  sampler: "lcm",
-  cfg: 1,
-  shift: "12/3",
-  knots: "1.0,0.972973,0.923077,0.8,0.571429,0.333333,0.0",
-};
+const H3_REF2VA_SWAP_RECIPE = recipe("ref2va_swap");
 export const QUICK_MODE_LABELS = { t2va: "文本生视频", fl2va: "首尾帧", ref2va: "参考视频", image: "图片创作" };
 // INT8 视频模式（文生视频 / 首尾帧 / 多图参考）统一优先使用的主模型；
 // 优先采用扫描得到的 role/precision 元数据，只有元数据缺失时才回退到文件名。
-export const INT8_SINGULARITY_REF2VA_RE = /singularity.*ref2va.*int8/i;
+export const INT8_SINGULARITY_REF2VA_RE = new RegExp(MODEL_RECIPES.patterns.universal_int8_video, "i");
 export function declaredPrecision(item) {
   const value = String(item?.precision || "").toLowerCase();
   if (value.startsWith("int8")) return "int8";
@@ -66,26 +72,16 @@ export function isUniversalInt8VideoModel(item) {
 }
 
 const BASE_PATTERNS = {
-  int8: {
-    ref2va: [/ref2va.*pruned.*int8/i, /singularity.*ref2va.*int8/i, /minimax_h3_ref2va.*int8/i],
-    fl2va: [/fl2va.*pruned.*int8/i, /minimax_h3_fl2va.*int8/i],
-    t2va: [/fl2va.*pruned.*int8/i, /minimax_h3_fl2va.*int8/i],
-    image: [/h3[-_]image.*int8/i, /minimax_h3_image.*int8/i],
-  },
-  int4: {
-    ref2va: [/^minimax-h3-ref2va-int4/i],
-    fl2va: [/^minimax-h3-fl2va-int4/i],
-    t2va: [/^minimax-h3-fl2va-int4/i],
-    image: [],
-  },
+  int8: regexMapByMode(MODEL_RECIPES.patterns.checkpoints.int8),
+  int4: regexMapByMode(MODEL_RECIPES.patterns.checkpoints.int4),
 };
 const TEXT_ENCODER_PATTERNS = {
-  int8: [/qwen3vl.*int8/i],
-  int4: [/qwen3vl.*int4/i],
+  int8: regexList(MODEL_RECIPES.patterns.text_encoder.int8),
+  int4: regexList(MODEL_RECIPES.patterns.text_encoder.int4),
 };
 export function quantForPrecision(precision) {
   // 对齐 H3-Studio 默认：text 走引擎 auto，不显式发 text=（引擎按文本编码器文件自动判断）。
-  return precision === "int4" ? "dit=w4a8" : "dit=int8";
+  return precision === "int4" ? MODEL_RECIPES.quant.int4 : MODEL_RECIPES.quant.int8;
 }
 
 export function matchesCheckpointPrecision(item, precision) {
@@ -125,7 +121,7 @@ export function firstMatchingCheckpoint(checkpoints, mode, precision) {
     || null;
 }
 export function loraModifierForPrecision(precision) {
-  return precision === "int4" ? "branch" : "fold";
+  return precision === "int4" ? MODEL_RECIPES.lora_modifier.int4 : MODEL_RECIPES.lora_modifier.int8;
 }
 
 export function isIdeogramModel(item) {
@@ -233,11 +229,11 @@ export function resolveH3Ref2vaSwapPreset(models, precision = "auto") {
   const modelPrecision = h3Ref2vaSwapPrecision(base) || (precision === "int4" ? "int4" : "int8");
   return {
     kind: "ref2va",
-    steps: 6,
+    steps: MODEL_RECIPES.defaults.ref2va_swap_steps,
     precision: modelPrecision,
     recipe: H3_REF2VA_SWAP_RECIPE,
     base,
-    lora: firstMatch(models?.loras || [], [/pika.*ref2va/i, /pika.*ref2v/i]),
+    lora: firstMatch(models?.loras || [], regexList(MODEL_RECIPES.patterns.ref2va_swap_lora)),
     textEncoder: firstMatch(
       models?.text_encoders || [],
       TEXT_ENCODER_PATTERNS[modelPrecision] || TEXT_ENCODER_PATTERNS.int4
@@ -247,19 +243,14 @@ export function resolveH3Ref2vaSwapPreset(models, precision = "auto") {
     audio: "forced",
   };
 }
-const LORA_PATTERNS = {
-  ref2va: {
-    4: [/ref2v.*turbo.*4step/i, /turbo.*4step.*ref2v/i],
-    6: [/pika.*ref2va/i, /pika.*ref2v/i],
-    8: [/ref2v.*turbo.*8step/i, /turbo.*8step.*ref2v/i],
-  },
-  fl2va: {
-    4: [/fl2v.*turbo.*4step/i, /turbo.*4step.*fl2v/i],
-    6: [/pika.*fl2va/i, /pika.*fl2v/i],
-    8: [/fl2v.*turbo.*8step/i, /turbo.*8step.*fl2v/i],
-  },
-  image: { 4: [], 6: [], 8: [] },
-};
+const LORA_PATTERNS = Object.fromEntries(
+  Object.entries(MODEL_RECIPES.patterns.lora).map(([mode, bySteps]) => [
+    mode,
+    Object.fromEntries(
+      Object.entries(bySteps).map(([step, patterns]) => [step, regexList(patterns)]),
+    ),
+  ]),
+);
 LORA_PATTERNS.t2va = LORA_PATTERNS.fl2va;
 
 const WORKFLOW_MODEL_FIELDS = {
@@ -353,7 +344,7 @@ export function resolveQuickPreset(mode, steps, models, precision = "int4", work
       ))
       || null;
     return {
-      steps: 6,
+      steps: MODEL_RECIPES.defaults.image_steps,
       precision: "int8",
       recipe: IMAGE_RECIPE,
       base: imageBase,
@@ -376,8 +367,8 @@ export function resolveQuickPreset(mode, steps, models, precision = "int4", work
         ? REF2VA_8STEP_RECIPE
         : steps === 8
           ? FL2VA_8STEP_RECIPE
-          : QUICK_RECIPES[steps] || QUICK_RECIPES[6];
-  const effectiveSteps = Math.max(1, Math.round(Number(steps) || 6));
+          : QUICK_RECIPES[steps] || QUICK_RECIPES[MODEL_RECIPES.quick_steps_fallback];
+  const effectiveSteps = Math.max(1, Math.round(Number(steps) || MODEL_RECIPES.quick_steps_fallback));
   // 6 步 Pika 的 knots 来自 tela 官方 default.txt 的 Ref2VA 换人配方；
   // 官方仅给 Ref2VA 背书，T2VA/FL2VA 借用它属于实验性用法（参数合法但无官方配方保证）。
   const experimental = effectiveSteps === 6

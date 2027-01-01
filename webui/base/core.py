@@ -9,6 +9,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
+from webui.base.model_recipes import load_model_recipes as _load_model_recipes
+
 WEBUI_DIR = Path(__file__).resolve().parents[1]
 
 APP_ROOT = WEBUI_DIR.parent
@@ -209,7 +211,7 @@ H3_REF2VA_SWAP_GUIDE_SIZE = "0.23mp"
 
 H3_REF2VA_SWAP_IMAGE_SIZE = "0.92mp"
 
-H3_REF2VA_SWAP_LORA = "pika_h3_flex_ref2va_v1_bf16.safetensors"
+H3_REF2VA_SWAP_LORA = str(_load_model_recipes()["swap_lora_file"])
 
 H3_PROMPT_MAX_CHARS = 7000
 
@@ -249,11 +251,11 @@ H3_VIDEO_SECONDS_PER_FRAME_MP_STEP = 0.55
 
 H3_IMAGE_SECONDS_PER_MP_STEP = 5.0
 
-H3_IMAGE_DEFAULT_STEPS = 6
+H3_IMAGE_DEFAULT_STEPS = int(_load_model_recipes()["defaults"]["image_steps"])
 
-IDEOGRAM_DEFAULT_STEPS = 12
+IDEOGRAM_DEFAULT_STEPS = int(_load_model_recipes()["defaults"]["ideogram_steps"])
 
-IDEOGRAM_DEFAULT_SAMPLER = "euler"
+IDEOGRAM_DEFAULT_SAMPLER = str(_load_model_recipes()["defaults"]["ideogram_sampler"])
 
 IDEOGRAM_CHECKPOINT_TOKEN = "ideogram"
 

@@ -192,8 +192,11 @@ npm run lint      # ESLint (--max-warnings 0) + CSS token check
 npm test          # i18n dictionary coverage + node --test unit tests + vitest UI/i18n tests
 npm run check:gzip # verify committed .gz files decompress to the current static assets
 npm run check:budget # enforce gzip size budgets for first-screen app.js / index.css / vendor-react
+npm run check:recipes # verify generated frontend model recipes match webui/shared/model_recipes.json
 npm run build     # outputs to webui/static/ and generates .gz precompressed assets
 ```
+
+Model recipes (default steps, quant mapping, LoRA modifier, checkpoint/LoRA match patterns, per-recipe shift/knots) live in one canonical file, `webui/shared/model_recipes.json`. The backend reads it through `webui/base/model_recipes.py`; the frontend copy is generated into `src/shared/modelRecipesData.js` by `node scripts/sync-model-recipes.mjs`. Edit the JSON, regenerate, then run `npm test` and the backend tests.
 
 Backend tests (run from repository root; make sure `ffmpeg` is on `PATH`):
 

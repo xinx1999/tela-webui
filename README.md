@@ -323,8 +323,11 @@ npm run lint      # ESLint + CSS token 校验
 npm test          # i18n 覆盖校验 + Node 单元测试 + Vitest 组件测试
 npm run check:gzip # 校验已提交的 .gz 解压后与当前静态产物一致
 npm run check:budget # 校验首屏 app.js / index.css / vendor-react 的 gzip 体积预算
+npm run check:recipes # 校验前端生成的模型配方数据与 webui/shared/model_recipes.json 一致
 npm run build     # 写入 webui/static/ 并生成 .gz 预压缩产物
 ```
+
+模型配方（默认步数、量化映射、LoRA 修饰符、模型/LoRA 匹配正则、各配方 shift/knots）的唯一事实来源是 `webui/shared/model_recipes.json`：后端 `webui/base/model_recipes.py` 直接读取；前端数据由 `node scripts/sync-model-recipes.mjs` 生成到 `src/shared/modelRecipesData.js`。修改配方时只改 JSON 并重新生成，再跑 `npm test` 与后端测试。
 
 开发时可运行 `npm run dev`，并把 API 代理到 `127.0.0.1:8790`。后端静态检查与测试可在仓库根目录执行 `python -m ruff check webui tests` 与 `python -X utf8 -m unittest discover -s tests -p "test_*.py"`。
 

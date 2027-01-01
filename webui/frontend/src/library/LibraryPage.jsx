@@ -1,10 +1,10 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
-import { readJsonStorage, writeJsonStorage, readSessionJson, writeSessionJson } from "../shared/storage.js";
 import { STATUS_LABELS, api, postJson, toast } from "../shared/api.js";
 import { workflowForParams, workflowLabel } from "../shared/workflows.js";
 import { Select } from "../ui/Select.jsx";
 import { moveItem, useDragSort } from "../shared/useDragSort.js";
-import { DEFAULT_PAGE_SIZE, PAGE_SIZES, Pagination } from "../ui/Pagination.jsx";
+import { Pagination } from "../ui/Pagination.jsx";
+import { SORT_OPTIONS, useLibraryViewState } from "./useLibraryViewState.js";
 import { ConfirmDialog } from "../ui/ConfirmDialog.jsx";
 import { useFocusTrap } from "../shared/useFocusTrap.js";
 import { comparePairForJob } from "../ui/comparePair.js";
@@ -16,67 +16,13 @@ import { dramaProjectIdForJob, isDramaStoryboardJob } from "../shared/appHelpers
 
 const CompareView = lazy(() => import("../ui/CompareView.jsx").then((module) => ({ default: module.CompareView })));
 
-const LIBRARY_ORDER_KEY = "tela.library.order";
-const LIBRARY_VIEW_STATE_KEY = "tela.library.view-state";
 const MODE_LABELS = { t2va: "文本生视频", fl2va: "首尾帧", ref2va: "参考驱动", image: "H3 生图", upscale: "独立超分" };
-const SORT_OPTIONS = [
-  ["newest", "最新优先"],
-  ["oldest", "最早优先"],
-  ["elapsed", "耗时最长"],
-  ["manual", "手动排序"],
-];
-const ORIGIN_FILTERS = ["all", "studio", "canvas", "drama"];
 const ORIGIN_META = {
   studio: { label: "创作台", title: "创作台" },
   canvas: { label: "画布", title: "无限画布" },
   drama: { label: "短剧", title: "短剧创作" },
 };
 const DEFAULT_ORIGIN_COUNTS = { all: 0, studio: 0, canvas: 0, drama: 0 };
-const MEDIA_FILTERS = ["all", "video", "image"];
-
-function readSavedOrder() {
-  try {
-    const parsed = readJsonStorage(LIBRARY_ORDER_KEY, []);
-    return Array.isArray(parsed) ? parsed.filter((id) => typeof id === "string") : [];
-  } catch {
-    return [];
-  }
-}
-
-function readLibraryState() {
-  const base = {
-    filter: "all",
-    originFilter: "all",
-    workflowFilter: "",
-    checkpointFilter: "",
-    loraFilter: "",
-    statusFilter: "",
-    query: "",
-    sort: "newest",
-    page: 1,
-    pageSize: DEFAULT_PAGE_SIZE,
-  };
-  try {
-    const parsed = readSessionJson(LIBRARY_VIEW_STATE_KEY, null);
-    if (!parsed || typeof parsed !== "object") return base;
-    const pageValue = Number(parsed.page);
-    const sizeValue = Number(parsed.pageSize);
-    return {
-      filter: MEDIA_FILTERS.includes(parsed.filter) ? parsed.filter : "all",
-      originFilter: ORIGIN_FILTERS.includes(parsed.originFilter) ? parsed.originFilter : "all",
-      workflowFilter: typeof parsed.workflowFilter === "string" ? parsed.workflowFilter : "",
-      checkpointFilter: typeof parsed.checkpointFilter === "string" ? parsed.checkpointFilter : "",
-      loraFilter: typeof parsed.loraFilter === "string" ? parsed.loraFilter : "",
-      statusFilter: typeof parsed.statusFilter === "string" ? parsed.statusFilter : "",
-      query: typeof parsed.query === "string" ? parsed.query : "",
-      sort: SORT_OPTIONS.some(([id]) => id === parsed.sort) ? parsed.sort : "newest",
-      page: Number.isFinite(pageValue) && pageValue >= 1 ? Math.floor(pageValue) : 1,
-      pageSize: PAGE_SIZES.includes(sizeValue) ? sizeValue : DEFAULT_PAGE_SIZE,
-    };
-  } catch {
-    return base;
-  }
-}
 
 function formatVideoSeconds(frames) {
   const value = Number(frames) || 0;
@@ -375,27 +321,16 @@ export function LibraryPage({ jobs, jobsRevision: jobsRevisionProp, selectedJobI
   const { t } = useI18n();
   const storeRevision = useJobsRevision();
   const jobsRevision = jobsRevisionProp ?? storeRevision;
-  const initialStateRef = useRef(null);
-  if (!initialStateRef.current) initialStateRef.current = readLibraryState();
-  const initialState = initialStateRef.current;
-
-  const [filter, setFilter] = useState(initialState.filter);
-  const [originFilter, setOriginFilter] = useState(initialState.originFilter);
-  const [workflowFilter, setWorkflowFilter] = useState(initialState.workflowFilter);
-  const [checkpointFilter, setCheckpointFilter] = useState(initialState.checkpointFilter);
-  const [loraFilter, setLoraFilter] = useState(initialState.loraFilter);
-  const [statusFilter, setStatusFilter] = useState(initialState.statusFilter);
-  const [queryInput, setQueryInput] = useState(initialState.query);
-  const [appliedQuery, setAppliedQuery] = useState(initialState.query.trim());
-  const [sort, setSort] = useState(initialState.sort);
-  const [filtersOpen, setFiltersOpen] = useState(false);
+  const {
+    filter, setFilter, originFilter, setOriginFilter, workflowFilter, setWorkflowFilter,
+    checkpointFilter, setCheckpointFilter, loraFilter, setLoraFilter, statusFilter, setStatusFilter,
+    queryInput, setQueryInput, appliedQuery, setAppliedQuery, sort, setSort, filtersOpen, setFiltersOpen,
+    manualOrder, setManualOrder, page, setPage, pageSize, setPageSize, queryString,
+  } = useLibraryViewState();
   const [previewId, setPreviewId] = useState(null);
   const [upscalingId, setUpscalingId] = useState(null);
   const [promptId, setPromptId] = useState(null);
   const [comparePair, setComparePair] = useState(null);
-  const [manualOrder, setManualOrder] = useState(readSavedOrder);
-  const [page, setPage] = useState(initialState.page);
-  const [pageSize, setPageSize] = useState(initialState.pageSize);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState("");
@@ -415,67 +350,6 @@ export function LibraryPage({ jobs, jobsRevision: jobsRevisionProp, selectedJobI
   const gridRef = useRef(null);
   const searchInputRef = useRef(null);
   const previewModalRef = useFocusTrap(Boolean(previewId && library.items.some((job) => job.id === previewId)), () => setPreviewId(null));
-
-  useEffect(() => {
-    try {
-      writeJsonStorage(LIBRARY_ORDER_KEY, manualOrder);
-    } catch {
-      // 本地存储不可用时仅保留本次会话的顺序。
-    }
-  }, [manualOrder]);
-
-  // 搜索输入防抖，避免每次按键都请求服务端。
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      setAppliedQuery(queryInput.trim());
-    }, 260);
-    return () => window.clearTimeout(timer);
-  }, [queryInput]);
-
-  // 把筛选/排序/分页写入 sessionStorage，刷新页面后仍回到原位置。
-  useEffect(() => {
-    try {
-      writeSessionJson(LIBRARY_VIEW_STATE_KEY, {
-        filter,
-        originFilter,
-        workflowFilter,
-        checkpointFilter,
-        loraFilter,
-        statusFilter,
-        query: queryInput,
-        sort,
-        page,
-        pageSize,
-      });
-    } catch {
-      // 会话存储不可用时忽略。
-    }
-  }, [filter, originFilter, workflowFilter, checkpointFilter, loraFilter, statusFilter, queryInput, sort, page, pageSize]);
-
-  // 筛选条件或每页数量变化时回到第一页（首次挂载保留还原的页码）。
-  const filterResetReadyRef = useRef(false);
-  useEffect(() => {
-    if (!filterResetReadyRef.current) {
-      filterResetReadyRef.current = true;
-      return;
-    }
-    setPage(1);
-  }, [filter, originFilter, workflowFilter, checkpointFilter, loraFilter, statusFilter, appliedQuery, pageSize]);
-
-  const queryString = useMemo(() => {
-    const search = new URLSearchParams();
-    search.set("offset", String((page - 1) * pageSize));
-    search.set("limit", String(pageSize));
-    if (originFilter !== "all") search.set("origin", originFilter);
-    if (filter !== "all") search.set("category", filter);
-    if (workflowFilter) search.set("workflow", workflowFilter);
-    if (checkpointFilter) search.set("checkpoint", checkpointFilter);
-    if (loraFilter) search.set("lora", loraFilter);
-    if (statusFilter) search.set("status", statusFilter);
-    if (appliedQuery) search.set("q", appliedQuery);
-    if (sort === "oldest" || sort === "elapsed") search.set("sort", sort);
-    return search.toString();
-  }, [page, pageSize, originFilter, filter, workflowFilter, checkpointFilter, loraFilter, statusFilter, appliedQuery, sort]);
 
   // 仅在任务列表结构变化（新增/状态变化/删除/重试）时重新拉取当前页；
   // SSE progress 帧只改 jobStore 的 progressMap，不再每帧发分页请求（P0-2）。
@@ -528,7 +402,7 @@ export function LibraryPage({ jobs, jobsRevision: jobsRevisionProp, selectedJobI
   useEffect(() => {
     if (loading) return;
     if (page > totalPages) setPage(totalPages);
-  }, [loading, page, totalPages]);
+  }, [loading, page, totalPages, setPage]);
 
   useEffect(() => {
     if (gridRef.current) gridRef.current.scrollTop = 0;

@@ -21,6 +21,7 @@ from webui.base.core import (
 )
 from webui.base.field_meta import BATCH_SEED_MODES
 from webui.engine.render_flags import (
+    _checkpoint_declared_precision,
     _find_in_models,
     _parse_decode,
     _parse_float_in_range,
@@ -29,7 +30,6 @@ from webui.engine.render_flags import (
     _parse_reuse_schedule,
     _parse_step_number,
     _payload_bool,
-    _checkpoint_declared_precision,
 )
 from webui.engine.tela_caps import supports_flag
 
