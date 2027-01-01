@@ -47,6 +47,7 @@ export function useCanvasGeneration({
   flushPendingSave,
   models,
   onReuseJob,
+  onRefreshJobs,
   defaultNodeOptions,
 }) {
   const { t } = useI18n();
@@ -435,6 +436,49 @@ export function useCanvasGeneration({
     }
   };
 
+  // 一采预览完成后的二采精修与丢弃：精修成功后卡片立即改跟新任务，成片由任务同步回填。
+  const refinePreview = async (node) => {
+    const nodeId = typeof node === "string" ? node : node?.id;
+    const target = projectRef.current?.nodes?.find((item) => item.id === nodeId);
+    const jobId = target?.job_id;
+    if (!target || !jobId || submittingRef.current) return;
+    submittingRef.current = true;
+    setBusyNodeId(nodeId);
+    try {
+      const created = await postJson(`/api/jobs/${encodeURIComponent(jobId)}/refine`, { action: "refine" });
+      mutateProject((previous) => (previous ? {
+        ...previous,
+        nodes: patchCanvasNode(previous.nodes, nodeId, {
+          job_id: created.id,
+          job_status: created.status || "queued",
+          error: "",
+          auto_upscale_spawned: false,
+        }),
+      } : previous), { record: false });
+      toast(t("已提交二采精修任务。"), "success", 3200);
+      onRefreshJobs?.();
+    } catch (error) {
+      toast(t(error.message), "error", 6000);
+    } finally {
+      submittingRef.current = false;
+      setBusyNodeId("");
+    }
+  };
+
+  const discardPreview = async (node) => {
+    const nodeId = typeof node === "string" ? node : node?.id;
+    const target = projectRef.current?.nodes?.find((item) => item.id === nodeId);
+    const jobId = target?.job_id;
+    if (!target || !jobId) return;
+    try {
+      await postJson(`/api/jobs/${encodeURIComponent(jobId)}/refine`, { action: "discard" });
+      toast(t("已丢弃预览，一采潜变量已清理。"), "success", 3200);
+      onRefreshJobs?.();
+    } catch (error) {
+      toast(t(error.message), "error", 6000);
+    }
+  };
+
   return {
     openGeneration,
     ensureUploadAsset,
@@ -444,6 +488,8 @@ export function useCanvasGeneration({
     submitGeneration,
     retryGeneration,
     runUpscale,
+    refinePreview,
+    discardPreview,
     cancelNodeJob,
     reuseNodeJob,
   };

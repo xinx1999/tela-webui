@@ -186,6 +186,10 @@ def _normalize_canvas_options(raw: Any, node_type: str) -> dict[str, Any]:
         "megapixels": megapixels,
         "ref_order": ref_order,
         "mentions": _normalize_canvas_mentions(raw.get("mentions")),
+        # 视频节点可选后处理：一采预览后再精修、成片完成后自动派生超分卡片。
+        # 缺这两个字段时前端勾选会在自动保存回填时被抹掉。
+        "preview_refine": node_type == "video" and raw.get("preview_refine") is True,
+        "auto_upscale": node_type == "video" and raw.get("auto_upscale") is True,
     }
 
 
@@ -222,6 +226,9 @@ def _normalize_canvas_node(raw: Any, index: int) -> dict[str, Any] | None:
         gen_meta = _normalize_canvas_gen_meta(raw.get("gen_meta"))
         if gen_meta:
             node["gen_meta"] = gen_meta
+        if node_type == "video":
+            # 已派生的自动超分卡片标记：缺失时刷新/重新保存会重复派生超分卡片。
+            node["auto_upscale_spawned"] = raw.get("auto_upscale_spawned") is True
     if node_type == "group":
         raw_members = raw.get("group_members")
         members: list[str] = []

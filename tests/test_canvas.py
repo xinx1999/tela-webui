@@ -241,6 +241,52 @@ class CanvasProjectTests(unittest.TestCase):
             self.assertEqual(invalid["nodes"][0]["options"]["megapixels"], "1")
             self.assertEqual(invalid["nodes"][0]["options"]["ref_order"], [])
 
+    def test_normalize_preserves_preview_refine_and_auto_upscale_flags(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            store = CanvasProjectStore(Path(temporary))
+            created = store.create(
+                {
+                    "title": "画布视频后处理选项",
+                    "nodes": [
+                        {
+                            "id": "vid-flags",
+                            "type": "video",
+                            "options": {
+                                "aspect": "16:9",
+                                "preview_refine": True,
+                                "auto_upscale": True,
+                            },
+                            "auto_upscale_spawned": True,
+                        },
+                        {
+                            "id": "img-flags",
+                            "type": "image",
+                            "options": {"preview_refine": True, "auto_upscale": "yes"},
+                            "auto_upscale_spawned": True,
+                        },
+                    ],
+                }
+            )
+            video = next(node for node in created["nodes"] if node["id"] == "vid-flags")
+            self.assertTrue(video["options"]["preview_refine"])
+            self.assertTrue(video["options"]["auto_upscale"])
+            self.assertTrue(video["auto_upscale_spawned"])
+
+            # 模拟自动保存回填：读取后原样再次保存，两个开关与已派生标记都不能丢。
+            loaded = store.get(created["id"])
+            updated = store.update(created["id"], loaded)
+            reloaded = next(node for node in updated["nodes"] if node["id"] == "vid-flags")
+            self.assertTrue(reloaded["options"]["preview_refine"])
+            self.assertTrue(reloaded["options"]["auto_upscale"])
+            self.assertTrue(reloaded["auto_upscale_spawned"])
+
+            # 图片节点与非布尔值一律回退为关闭。
+            image = next(node for node in updated["nodes"] if node["id"] == "img-flags")
+            self.assertFalse(image["options"]["preview_refine"])
+            self.assertFalse(image["options"]["auto_upscale"])
+            self.assertNotIn("auto_upscale_spawned", image)
+            self.assertNotIn("auto_upscale_spawned", created["nodes"][1])
+
     def test_normalize_preserves_mentions_and_gen_meta_with_safe_urls(self) -> None:
         project = normalize_canvas_project(
             {

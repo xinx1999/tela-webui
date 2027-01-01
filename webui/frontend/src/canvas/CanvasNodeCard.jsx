@@ -17,6 +17,7 @@ export const CanvasNodeCard = React.memo(function CanvasNodeCard({
   jobLabel,
   jobPercent,
   failedUrl,
+  previewPending = false,
   renaming,
   renameDraft,
   actionsRef,
@@ -253,6 +254,30 @@ export const CanvasNodeCard = React.memo(function CanvasNodeCard({
             </button>
           </div>
         ) : null}
+        {!running && !isFailed && previewPending ? (
+          <div
+            className="canvas-node-status canvas-node-preview-status"
+            data-state="preview"
+            title={t("一采预览已完成。确认效果后提交二采精修，或丢弃预览释放潜变量。")}
+            onPointerDown={(event) => event.stopPropagation()}
+          >
+            <strong>{t("待精修")}</strong>
+            <button
+              type="button"
+              className="mini-button accent-outline"
+              onClick={(event) => { event.stopPropagation(); act().refinePreview?.(node); }}
+            >
+              {t("精修此条")}
+            </button>
+            <button
+              type="button"
+              className="mini-button danger-outline"
+              onClick={(event) => { event.stopPropagation(); act().discardPreview?.(node); }}
+            >
+              {t("丢弃预览")}
+            </button>
+          </div>
+        ) : null}
       </div>
 
       <span
@@ -281,6 +306,7 @@ export const CanvasNodeCard = React.memo(function CanvasNodeCard({
   && previous.jobLabel === next.jobLabel
   && previous.jobPercent === next.jobPercent
   && previous.failedUrl === next.failedUrl
+  && previous.previewPending === next.previewPending
   && previous.renaming === next.renaming
   && previous.renameDraft === next.renameDraft
   && previous.actionsRef === next.actionsRef

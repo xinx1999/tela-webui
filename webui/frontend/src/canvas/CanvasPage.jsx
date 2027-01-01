@@ -69,6 +69,7 @@ export function CanvasPage({
   jobs = [],
   models = {},
   onReuseJob,
+  onRefreshJobs,
   active = false,
 }) {
   const { t } = useI18n();
@@ -140,7 +141,7 @@ export function CanvasPage({
     setSelectedEdgeId, setGenNodeId, setTitleDraft,
   });
 
-  const jobById = useCanvasJobsSync({ jobs, projectRef, mutateProject });
+  const jobById = useCanvasJobsSync({ jobs, projectRef, project, mutateProject });
 
   const handleConnectDropEmpty = useCallback(({ fromId, clientX, clientY }) => {
     const current = projectRef.current;
@@ -312,6 +313,8 @@ export function CanvasPage({
     submitGeneration,
     retryGeneration,
     runUpscale,
+    refinePreview,
+    discardPreview,
     cancelNodeJob,
     reuseNodeJob,
   } = useCanvasGeneration({
@@ -329,6 +332,7 @@ export function CanvasPage({
     flushPendingSave,
     models,
     onReuseJob,
+    onRefreshJobs,
     defaultNodeOptions,
   });
 
@@ -336,13 +340,18 @@ export function CanvasPage({
   useEffect(() => {
     const current = projectRef.current;
     if (!current?.nodes?.length) return;
-    const target = current.nodes.find((node) => (
-      node.type === "video"
-      && node.options?.auto_upscale
-      && node.job_status === "completed"
-      && node.asset
-      && !node.auto_upscale_spawned
-    ));
+    const target = current.nodes.find((node) => {
+      if (
+        node.type !== "video"
+        || !node.options?.auto_upscale
+        || node.job_status !== "completed"
+        || !node.asset
+        || node.auto_upscale_spawned
+      ) return false;
+      const job = node.job_id ? jobById.get(node.job_id) : null;
+      // 一采预览只是低步数草稿：等二采精修成片生成后再派生超分卡片，避免把 GPU 花在预览上。
+      return !job?.preview_state;
+    });
     if (!target) return;
     mutateProject((previous) => (previous ? {
       ...previous,
@@ -743,6 +752,8 @@ export function CanvasPage({
       if (node?.prompt) setPromptPreview(node.prompt);
     },
     runUpscale,
+    refinePreview: (node) => refinePreview(node),
+    discardPreview: (node) => discardPreview(node),
     retryNode: retryGeneration,
     reuseNodeJob,
     cancelNodeJob,
@@ -1119,6 +1130,10 @@ export function CanvasPage({
               </svg>
               {cardNodes.map((node) => {
                 const jobState = renderNodeJobState(node);
+                const nodeJob = node.job_id ? jobById.get(node.job_id) : null;
+                const previewPending = Boolean(
+                  nodeJob?.preview_state === "pending" && nodeJob?.preview_refine_available,
+                );
                 return (
                   <CanvasNodeCard
                     key={node.id}
@@ -1128,6 +1143,7 @@ export function CanvasPage({
                     jobLabel={jobState?.label || ""}
                     jobPercent={jobState?.percent != null ? String(jobState.percent) : ""}
                     failedUrl={Boolean(node.asset?.url && failedMedia[node.asset.url])}
+                    previewPending={previewPending}
                     renaming={renamingNodeId === node.id}
                     renameDraft={renamingNodeId === node.id ? renameDraft : ""}
                     actionsRef={nodeActionsRef}

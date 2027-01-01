@@ -1462,3 +1462,102 @@ describe("canvas auto-upscale after generation", () => {
     expect(postJson.mock.calls.filter(([url]) => url === "/api/jobs").length).toBe(1);
   });
 });
+
+describe("canvas preview refine flow", () => {
+  const previewProject = (options = {}) => ({
+    ...createCanvasProject("预览精修画布"),
+    id: "canvas-preview-refine",
+    updated_at: "2026-12-31T10:00:00+08:00",
+    nodes: [
+      createCanvasNode("video", 100, 120, {
+        id: "preview-node",
+        prompt: "雨夜街道",
+        job_id: "preview-job",
+        job_status: "completed",
+        asset: {
+          kind: "job",
+          media: "video",
+          path: "",
+          url: "/api/jobs/preview-job/output",
+          name: "preview.mp4",
+          source_job_id: "preview-job",
+        },
+        options,
+      }),
+    ],
+    edges: [],
+  });
+  const previewJob = {
+    id: "preview-job",
+    status: "completed",
+    title: "雨夜街道.mp4",
+    output_url: "/api/jobs/preview-job/output",
+    output_extension: ".mp4",
+    preview_state: "pending",
+    preview_refine_available: true,
+    refined_job_id: "",
+  };
+
+  it("一采预览待精修时卡片出现精修/丢弃入口，精修提交二采并切换任务，且不会对预览触发自动超分", async () => {
+    const project = previewProject({ preview_refine: true, auto_upscale: true });
+    api.mockImplementation(async (url) => (
+      url === "/api/canvas/projects" ? { projects: [project] } : {}
+    ));
+    postJson.mockImplementation(async (url) => (
+      url === "/api/jobs/preview-job/refine"
+        ? { id: "refined-job", status: "queued" }
+        : { id: "unexpected-job", status: "queued" }
+    ));
+    localStorage.setItem("tela.canvas.lastVisit", project.id);
+    const view = render(
+      <CanvasPage models={MODELS} jobs={[previewJob]} active onReuseJob={() => {}} />,
+    );
+    const bar = await waitFor(() => {
+      const el = view.container.querySelector(".canvas-node-preview-status");
+      expect(el).toBeTruthy();
+      return el;
+    });
+    expect(bar.textContent).toContain("精修此条");
+    expect(bar.textContent).toContain("丢弃预览");
+    // 自动超分不应把 GPU 花在低步数预览上。
+    expect(postJson.mock.calls.filter(([url]) => url === "/api/jobs")).toHaveLength(0);
+
+    const refineButton = [...bar.querySelectorAll("button")].find((btn) => btn.textContent.includes("精修此条"));
+    fireEvent.click(refineButton);
+    await waitFor(() => {
+      expect(postJson).toHaveBeenCalledWith("/api/jobs/preview-job/refine", { action: "refine" });
+    });
+    await waitFor(() => {
+      expect(view.container.querySelector(".canvas-node-preview-status")).toBeNull();
+    });
+    expect(postJson.mock.calls.filter(([url]) => url === "/api/jobs")).toHaveLength(0);
+  });
+
+  it("预览在其它入口被精修后，卡片自动跟随二采任务并切到精修成片", async () => {
+    const project = previewProject({ preview_refine: true });
+    api.mockImplementation(async (url) => (
+      url === "/api/canvas/projects" ? { projects: [project] } : {}
+    ));
+    localStorage.setItem("tela.canvas.lastVisit", project.id);
+    const refinedJob = {
+      id: "refined-job",
+      status: "completed",
+      title: "雨夜街道·精修.mp4",
+      output_url: "/api/jobs/refined-job/output",
+      output_extension: ".mp4",
+      preview_state: "",
+    };
+    const jobs = [
+      { ...previewJob, preview_state: "refined", refined_job_id: "refined-job" },
+      refinedJob,
+    ];
+    const view = render(
+      <CanvasPage models={MODELS} jobs={jobs} active onReuseJob={() => {}} />,
+    );
+    await waitFor(() => {
+      const video = view.container.querySelector(".canvas-node-video video");
+      expect(video?.getAttribute("src")).toBe("/api/jobs/refined-job/output");
+    });
+    expect(view.container.querySelector(".canvas-node-preview-status")).toBeNull();
+  });
+});

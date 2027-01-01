@@ -373,6 +373,10 @@
 .canvas-node-status[data-state="running"] strong { color: var(--accent); }
 .canvas-node-status[data-state="error"] { border-color: var(--error-45); }
 .canvas-node-status[data-state="error"] strong { color: var(--error); }
+.canvas-node-preview-status { border-color: var(--accent-border); }
+.canvas-node-preview-status strong { flex: 1 1 auto; color: var(--accent); }
+.canvas-node-preview-status .mini-button { padding: 3px 8px; }
+.canvas-node-preview-status .mini-button + .mini-button { margin-left: 0; }
 
 .canvas-handle {
   position: absolute;

@@ -559,6 +559,7 @@ export default function App() {
             jobs={jobs}
             models={models}
             onReuseJob={reuseJob}
+            onRefreshJobs={refreshJobs}
             active={view === "canvas"}
           />
           </Suspense>
