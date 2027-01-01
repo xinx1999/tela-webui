@@ -1,16 +1,17 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef } from "react";
 import "../styles/canvas-gen.css";
 import "../styles/styles.canvas.css";
 import { useI18n } from "../i18n/i18n.jsx";
 import { shortName, toast } from "../shared/api.js";
 import { CanvasNodeCard } from "./CanvasNodeCard.jsx";
 import { FINAL_JOB_STATUSES, JOB_STATUS_LABELS } from "./canvasNodeStatus.js";
-import { readLastOptions, readMinimapPref } from "./canvasStorage.js";
+import { readLastOptions } from "./canvasStorage.js";
 import { useCanvasHistory } from "./useCanvasHistory.js";
 import { useCanvasJobsSync } from "./useCanvasJobsSync.js";
 import { useCanvasPointer } from "./useCanvasPointer.js";
 import { useCanvasPersistence } from "./useCanvasPersistence.js";
 import { useCanvasGeneration } from "./useCanvasGeneration.js";
+import { useCanvasInteractionState, useCanvasWorkspaceState } from "./useCanvasPageState.js";
 import { useCanvasSelection } from "./useCanvasSelection.js";
 import { useCanvasNodes } from "./useCanvasNodes.js";
 import { useCanvasProjects } from "./useCanvasProjects.js";
@@ -73,40 +74,20 @@ export function CanvasPage({
   active = false,
 }) {
   const { t } = useI18n();
-  const [projects, setProjects] = useState([]);
-  const [projectId, setProjectId] = useState("");
-  const [project, setProject] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [creating, setCreating] = useState(false);
-  const [titleDraft, setTitleDraft] = useState("");
-  const [saveState, setSaveState] = useState({ status: "saved", error: "" });
-  const [selectedIds, setSelectedIds] = useState([]);
-  const [selectedEdgeId, setSelectedEdgeId] = useState("");
-  const [genNodeId, setGenNodeId] = useState("");
-  const [lightbox, setLightbox] = useState(null);
-  const [promptPreview, setPromptPreview] = useState("");
-  const [busyNodeId, setBusyNodeId] = useState("");
-  const [canvasAi, setCanvasAi] = useState({ busyId: "", suggestion: null });
-  const [picker, setPicker] = useState(null);
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  const [confirmDeleteListId, setConfirmDeleteListId] = useState("");
-  const [marquee, setMarquee] = useState(null);
-  const [connecting, setConnecting] = useState(null);
-  const [connectMenu, setConnectMenu] = useState(null);
-  const [isPanning, setIsPanning] = useState(false);
-  const [showMinimap, setShowMinimap] = useState(() => readMinimapPref());
-  const [stageSize, setStageSize] = useState({ width: 0, height: 0 });
-  const [renamingNodeId, setRenamingNodeId] = useState("");
-  const [renameDraft, setRenameDraft] = useState("");
-  const [genPanelHeight, setGenPanelHeight] = useState(330);
-  const [clipboardSize, setClipboardSize] = useState(0);
-  // 列表 / 详情：进入时若最近使用过的画布还在列表里就直接进详情，否则先显示列表。
-  const [mode, setMode] = useState("list");
-  const [renamingListId, setRenamingListId] = useState("");
-  const [listRenameDraft, setListRenameDraft] = useState("");
-  const [failedMedia, setFailedMedia] = useState({});
-  const [helpOpen, setHelpOpen] = useState(false);
-
+  const {
+    projects, setProjects, projectId, setProjectId, project, setProject, loading, setLoading,
+    creating, setCreating, titleDraft, setTitleDraft, saveState, setSaveState, mode, setMode,
+    renamingListId, setRenamingListId, listRenameDraft, setListRenameDraft, failedMedia, setFailedMedia,
+  } = useCanvasWorkspaceState();
+  const {
+    selectedIds, setSelectedIds, selectedEdgeId, setSelectedEdgeId, genNodeId, setGenNodeId,
+    lightbox, setLightbox, promptPreview, setPromptPreview, busyNodeId, setBusyNodeId,
+    canvasAi, setCanvasAi, picker, setPicker, confirmDelete, setConfirmDelete,
+    confirmDeleteListId, setConfirmDeleteListId, marquee, setMarquee, connecting, setConnecting,
+    connectMenu, setConnectMenu, isPanning, setIsPanning, showMinimap, setShowMinimap,
+    stageSize, setStageSize, renamingNodeId, setRenamingNodeId, renameDraft, setRenameDraft,
+    genPanelHeight, setGenPanelHeight, clipboardSize, setClipboardSize, helpOpen, setHelpOpen,
+  } = useCanvasInteractionState();
   const projectRef = useRef(null);
   const savedSnapshotRef = useRef(null);
   const skipSaveRef = useRef(true);
@@ -166,7 +147,7 @@ export function CanvasPage({
       worldX: world.x,
       worldY: world.y,
     });
-  }, [t]);
+  }, [t, setConnectMenu]);
 
   const pointer = useCanvasPointer({
     projectRef, canvasRef, minimapRef, genPanelRef,
@@ -520,7 +501,11 @@ export function CanvasPage({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [active, helpOpen, picker, confirmDelete, lightbox, promptPreview, undo, redo, duplicateSelection, copySelection, pasteClipboard, deleteSelection, groupSelection, dissolveSelection]);
+  }, [
+    active, helpOpen, picker, confirmDelete, lightbox, promptPreview, undo, redo,
+    duplicateSelection, copySelection, pasteClipboard, deleteSelection, groupSelection, dissolveSelection,
+    setSelectedEdgeId, setSelectedIds, setConnecting, setGenNodeId, setMarquee, setHelpOpen,
+  ]);
 
   // 拖线松手在空白处后，自动弹出的「新建并连接」菜单：点外部或 Esc 关闭。
   useEffect(() => {
@@ -538,7 +523,7 @@ export function CanvasPage({
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [connectMenu]);
+  }, [connectMenu, setConnectMenu]);
 
   const finishConnectMenu = (type) => {
     const menu = connectMenu;
