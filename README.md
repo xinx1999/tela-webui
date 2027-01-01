@@ -63,6 +63,7 @@ Tela WebUI 是围绕 [Tela](https://github.com/sfumato-ai/tela) CLI 构建的本
 | **分类输出目录** | 任务输出默认按来源分到 `webui/data/output/` 下的 `studio`、`drama`、`canvas`（根目录可在「设置 → 模型与路径」中修改），预检与预览临时文件也落在对应分类 |
 | **作品库删除联动** | 删除作品会同步清理任务输出、日志、参数快照、采纳素材、首尾帧、短剧成片状态与画布节点引用 |
 | **清理素材缓存** | 顶栏「设置 → 清理素材缓存」只删除未被任何任务或项目引用的 `asset-*` 素材，按分类逐项核对后给出明细 |
+| **本地数据占用总览** | 「设置 → 显存与内存」展示作品输出、上传素材、缩略图缓存、画布/短剧项目、任务记录与提示词技能六类占用与文件数，便于判断是否需要清理 |
 | **短剧整集按序入队** | 点「生成短剧成片」一次性把整集所有镜头按镜号排队，任务标题标明「剧名·第几集 · 第 N/M 镜」，无需逐个等待 |
 | **短剧镜头复用与首帧衔接** | 已生成镜头用指纹比对，参数未变则跳过重跑；同场同角色的相邻镜头默认用前一镜尾帧作首帧，换场或换角色自动断开，服务端执行前解析 |
 | **短剧断点恢复与拼接** | 页面刷新后只恢复监听、不重复提交；单镜成片与整集 final mp4 分开保存，失败会取消剩余排队任务 |
@@ -112,7 +113,7 @@ Tela WebUI 是围绕 [Tela](https://github.com/sfumato-ai/tela) CLI 构建的本
 
 ### 短剧创作
 
-按系列管理短剧，系列卡片附带统计筛选（全部 / 已成片 / 制作中 / 有失败 / 悬稿）；进入后是分集列表，每集显示角色封面与「已生成 N/M 镜」进度；再进入某一集可维护角色、场景、剧本与分镜。点「生成短剧成片」会一次性把整集镜头按镜号顺序排队。
+按系列管理短剧，系列卡片附带统计筛选（全部 / 已成片 / 制作中 / 有失败 / 草稿）；进入后是分集列表，每集封面按「成片 > 首镜成片 > 关键帧 > 占位」取图，并显示「已生成 N/M 镜」进度；再进入某一集可维护角色、场景、剧本与分镜。分镜台提供审片模式（逐镜标记通过 / 需修改，支持 `A` / `D` 快捷键）与「只重跑需修改镜头」；点「生成短剧成片」会一次性把整集镜头按镜号顺序排队。详细流程见 [docs/usage.md](docs/usage.md) 的短剧章节。
 
 ![短剧创作分集列表](docs/screenshots/drama.png)
 
@@ -124,7 +125,7 @@ Tela WebUI 是围绕 [Tela](https://github.com/sfumato-ai/tela) CLI 构建的本
 
 ### 示例灵感库
 
-30 个示例按创作目标筛选并支持关键词搜索，卡片标注画幅、时长、显存需求与预计耗时；详情包含操作步骤、素材清单、推荐参数和中英文提示词。
+30 个示例按创作目标筛选并支持关键词搜索，每张卡片配有对应场景的 16:9 封面图，并标注画幅、时长、显存需求与预计耗时；详情包含操作步骤、素材清单、推荐参数和中英文提示词。
 
 ![示例灵感库](docs/screenshots/examples.png)
 
@@ -210,27 +211,29 @@ tela-webui/
    │  ├─ app_*_mixin.py        # App 的 6 个域 mixin：jobs / uploads / models / ai / refmods / commands
    │  ├─ drama_service.py      # 短剧删除/引用清理与资产读取校验
    │  ├─ ai_service.py         # AI 提示词、短剧起稿、分集扩写与拆解
-   │  └─ jobs/                 # JobManager 的三个 mixin：store（持久化/查询）、planner（创建/规划）、runner（执行/内存/关停）
+   │  └─ jobs/                 # JobManager 的三个 mixin：store（持久化/查询）、planner（创建/规划）、runner（执行/内存/关停）；planner_stages / runner_memory 为附加 mixin
    ├─ base/                    # 基础配置与通用工具
    │  ├─ core.py               # 常量、错误类型、JSON/路径工具、输出分类目录
    │  ├─ settings.py           # 配置读写与校验
    │  ├─ payload_schema.py     # 任务载荷字段白名单与归一化
    │  ├─ field_meta.py         # 前端字段元数据与枚举契约
+   │  ├─ model_recipes.py      # 读取 webui/shared/model_recipes.json（模型配方唯一事实来源）
+   │  ├─ storage_stats.py      # 本地数据目录占用统计（/api/system/storage）
    │  ├─ events.py             # SSE EventBus 与帧编码
    │  ├─ net.py                # 回环地址直连，避免系统代理干扰本地 LLM 探测
    │  └─ instance_guard.py     # 单实例端口锁与占用保护
    ├─ engine/                  # 渲染编译、参数规则与 Tela 运行时
    │  ├─ commands.py           # 渲染 / 超分命令构建、共享规则与预检兼容导出
-   │  ├─ precheck.py           # 渲染 / 超分提交前冲突预检
+   │  ├─ precheck.py           # 渲染 / 超分提交前冲突预检（校验函数在 precheck_checks.py）
    │  ├─ render_flags/         # 声明式 CLI 参数表与归一化（10 个无环模块，__init__.py 统一导出）
    │  ├─ render_plan/         # 纯计划层：基础校验、素材/选项解析、管线守卫、告警策略与归一化
    │  ├─ render_features.py    # 高级渲染特性参数组装
-   │  ├─ memory_guard.py / vram_guard.py / llm_vram.py  # 内存/显存护栏与本地 LLM 显存卸载
+   │  ├─ memory_guard.py / vram_guard.py / llm_vram.py  # 内存/显存护栏与本地 LLM 显存卸载（Windows 原生辅助在 memory_native.py）
    │  ├─ deep_clean.py         # 低内存实时守护与管理员内核级工作集整理
    │  ├─ tela_caps.py          # Tela 能力探测与版本门控
    │  ├─ tela_hud.py           # 采样 HUD ANSI 解析
    │  ├─ tela_runtime.py       # 非 ASCII 路径 / 提示词 staging
-   │  ├─ tela_pull.py          # Tela 模型/权重拉取
+   │  ├─ tela_pull.py          # Tela 模型/权重拉取（静态目录数据在 tela_pull_catalog.py）
    │  ├─ engine_upgrade.py     # 引擎在线升级与校验
    │  └─ serve_manager.py      # Tela serve 常驻进程生命周期管理
    ├─ models/                  # 模型扫描、下载与媒体处理
@@ -242,8 +245,8 @@ tela-webui/
    │  └─ thumbnails.py         # 缩略图生成与缓存
    ├─ workspaces/              # 画布、短剧、AI 提示词与任务列表数据
    │  ├─ canvas.py             # 无限画布项目存储与校验
-   │  ├─ drama.py              # 短剧项目 / 系列存储、镜头指纹与渲染队列
-   │  ├─ ai_prompts.py         # AI 提示词生成、校验与重试
+   │  ├─ drama.py              # 短剧项目 / 系列存储、镜头指纹与渲染队列（schema 规范化在 drama_schema.py）
+   │  ├─ ai_prompts.py         # AI 提示词生成、校验与重试（解析/校验在 ai_prompt_validation.py）
    │  ├─ prompt_skills.py      # 声明式技能加载、自动匹配与选择
    │  ├─ skill_import.py       # 外部 SKILL.md / GitHub 链接转换与导入
    │  ├─ brief_composer.py     # 结构化 Brief 离线纯函数组装器
@@ -256,7 +259,7 @@ tela-webui/
    │  ├─ repair/               # 校验失败自动重试时的纠偏语
    │  └─ task/                 # shared/、generate/、optimize/、storyboard/ 按任务分目录
    ├─ frontend/                # React + Vite 源码、前端测试（tests/）与校验脚本（scripts/）
-   │  ├─ scripts/              # i18n 校验、CSS token 校验、静态产物 gzip 打包
+   │  ├─ scripts/              # i18n / CSS token / 模型配方同步 / 静态产物 gzip 与体积预算脚本
    │  └─ src/
    │     ├─ main.jsx / App.jsx # 应用入口与顶层壳（根目录仅保留这两个文件；hash 路由与弹窗编排）
    │     ├─ shared/            # API 客户端、工作流注册、参数解析、jobStore 切片订阅、storage.js 安全存储封装与通用 hooks

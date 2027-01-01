@@ -55,6 +55,10 @@ The Studio uses a **left-rail five-step wizard + content pane + sticky action ba
 
 ![Tela WebUI Studio](docs/screenshots/creator.png)
 
+The **Example Gallery** ships 30 ready-to-apply cases with 16:9 cover art, goal filters and keyword search; cards list aspect ratio, duration, VRAM needs and estimated time, and each detail view includes steps, asset checklist, recommended parameters and bilingual prompts.
+
+![Example Gallery](docs/screenshots/examples.png)
+
 ## Requirements
 
 - **OS:** Windows 10 / 11 x86_64 (official Tela builds and the auto-updater target Windows; Linux can reuse an existing `tela` binary and models via `./启动Tela-WebUI.sh` or `python3 webui/server.py --open`).

@@ -98,7 +98,11 @@
 - 参考保留词统一使用 `fully_preserved`、`partially_preserved`、`attribute_transfer`、`weak_reference`；时间轴连续不重叠，`[Shot N]` / `[Segment N]` 编号不重复。
 - 单条提示词上限为 7000 字符。长视频用 ` || `（前后保留空格或换行）分隔窗口分段；裸 `||` 不会被 Tela 当作分段，提交前会校验并提示。
 
-示例库按“电影感镜头、人物一致性、剧情与续写、图片换装/换脸、画质增强”分类。官方提示词指南：
+示例库收录 30 个本地可套用案例，按「电影感镜头 / 人物一致性 / 剧情与续写 / 图片创作 / 画质增强」分类；卡片配有对应场景的 16:9 封面图，并标注画幅、时长与预计耗时，支持按目标筛选和关键词搜索；点开可查看操作步骤、素材清单、推荐参数与中英文提示词。
+
+![示例灵感库](screenshots/examples.png)
+
+官方提示词指南：
 
 - [MiniMax-H3 基础视频提示词](https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/docs/VIDEO_PROMPT_WRITING_GUIDE_base_en.md)
 - [MiniMax-H3 参考视频提示词](https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/docs/VIDEO_PROMPT_WRITING_GUIDE_ref_en.md)

@@ -1,6 +1,7 @@
 # Tela WebUI 优化评审报告
 
 > 评审日期：2026-12-25 · 方式：只读代码/样式/测试/截图分析（未改动任何文件）
+> 更新（2027-01-01）：E6 的示例封面缺口已补齐——30 个示例均配有 16:9 主题封面图（`webui/frontend/public/example-covers/`），渐变封面保留为图片加载失败时的兜底，卡片保留预计耗时；其余条目状态以代码与 git 记录为准。
 > 参与：视觉设计（frontend-design-architect）· 体验设计（ux-ui-designer）· 前端工程（frontend-engineer）· 主理人汇编
 > 范围：`webui/frontend/src`（85 文件 / 1.99 MB）、`webui/frontend/tests`、`webui/static` 产物、`scripts/check-i18n.mjs`、`docs/screenshots`
 
