@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef } from "react";
 import "../styles/styles.drama.css";
 import { removeStorage } from "../shared/storage.js";
 import { useI18n } from "../i18n/i18n.jsx";
@@ -15,6 +15,7 @@ import { useDramaRenderQueue } from "./useDramaRenderQueue.js";
 import { useDramaPersistence } from "./useDramaPersistence.js";
 import { useDramaShotSelection } from "./useDramaShotSelection.js";
 import { useDramaDialogs } from "./useDramaDialogs.js";
+import { useDramaLibraryState, useDramaNavigationState, useDramaRenderState } from "./useDramaStudioState.js";
 import { defaultDramaTab, formatDramaRoute, isValidDramaTab, parseDramaRoute } from "../shared/dramaRoute.js";
 import { usePagination } from "../ui/Pagination.jsx";
 import { LibraryAssetPicker } from "../library/LibraryAssetPicker.jsx";
@@ -78,35 +79,25 @@ export function DramaStudio({
   onOpenJob,
 }) {
   const { t } = useI18n();
-  const [projects, setProjects] = useState([]);
-  const [seriesLibrary, setSeriesLibrary] = useState([]);
+  const {
+    projects, setProjects, seriesLibrary, setSeriesLibrary, project, setProject,
+    loading, setLoading, saving, setSaving, dirty, setDirty, saveError, setSaveError,
+    seriesSyncError, setSeriesSyncError,
+  } = useDramaLibraryState();
+  const {
+    busy, setBusy, preflight, setPreflight, renderCheck, setRenderCheck,
+    splitCount, setSplitCount, keyframing, setKeyframing, undoDelete, setUndoDelete,
+  } = useDramaRenderState();
+  const initialRoute = route || {};
+  const {
+    view, setView, activeSeries, setActiveSeries, activeTab, setActiveTab,
+    assetsJump, setAssetsJump,
+  } = useDramaNavigationState(initialRoute);
   const seriesLibraryRef = useRef([]);
-  const [project, setProject] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [dirty, setDirty] = useState(false);
-  const [saveError, setSaveError] = useState("");
-  const [seriesSyncError, setSeriesSyncError] = useState("");
   const seriesSyncErrorRef = useRef("");
   const lastSeriesSyncAlertRef = useRef("");
   const lastAutosaveAlertRef = useRef("");
-  const [busy, setBusy] = useState({});
-  const [preflight, setPreflight] = useState(null);
-  const [renderCheck, setRenderCheck] = useState({ loading: false, issues: [] });
-  const [splitCount, setSplitCount] = useState(4);
-  const [keyframing, setKeyframing] = useState(false);
-  // T0.4：单镜删除后的 8 秒撤销缓冲区（仅内存，不持久化）。
-  const [undoDelete, setUndoDelete] = useState(null);
   const undoDeleteTimerRef = useRef(null);
-  // T1.2：初始视图/页签来自 #hash 路由（#/drama?series=… / #/drama?project=…&tab=…）。
-  const initialRoute = route || {};
-  const [view, setView] = useState(() => (
-    initialRoute.project ? "detail" : initialRoute.series ? "episodes" : "list"
-  ));
-  const [activeSeries, setActiveSeries] = useState(initialRoute.series || "");
-  const [activeTab, setActiveTab] = useState(() => (isValidDramaTab(initialRoute.tab) ? initialRoute.tab : "script"));
-  // T3.7：剧本页「去编辑」跳到 系列资产·剧情状态 子页的令牌。
-  const [assetsJump, setAssetsJump] = useState({ sub: "", seq: 0 });
   const projectRef = useRef(null);
   const busyRef = useRef({});
   const revisionRef = useRef(0);
@@ -325,7 +316,7 @@ export function DramaStudio({
     if (!Number.isFinite(plannedShots) || plannedShots < 1 || plannedShots > 12) return;
     splitPlanProjectRef.current = current.id;
     setSplitCount(plannedShots);
-  }, [project?.id, seriesLibrary, setAiEpisodePreview, setAiSplitPreview]);
+  }, [project?.id, seriesLibrary, setAiEpisodePreview, setAiSplitPreview, setSplitCount]);
 
   // T1.2：进入短剧页仍由 useDramaPersistence 按 refreshKey 重新拉项目与系列数据；
   // 页签改由路由与项目状态决定，不再强制回到「剧本」页（刷新/后退/软刷新都保留当前页签）。
@@ -368,7 +359,7 @@ export function DramaStudio({
     pendingShotJumpRef.current = current.shots.length + 1;
     setActiveTab("shots");
     toast(t("已从剧本拆分 {n} 个镜头。", { n: nextShots.length }), "success", 4200);
-  }, [pendingShotJumpRef, setCurrentProject, setShotFilter, t]);
+  }, [pendingShotJumpRef, setCurrentProject, setShotFilter, t, setActiveTab]);
 
 
   /**
@@ -436,7 +427,7 @@ export function DramaStudio({
     } finally {
       setKeyframing(false);
     }
-  }, [addWatchers, commitDramaSnapshot, keyframing, models, persistNow, projectRef, t]);
+  }, [addWatchers, commitDramaSnapshot, keyframing, models, persistNow, projectRef, t, setKeyframing]);
 
   /** 默认入口：只给还没有关键帧（且非生成中）的分镜补拍。 */
   const previewMissingKeyframes = useCallback(() => {
@@ -488,7 +479,7 @@ export function DramaStudio({
 
   const updateSplitCount = useCallback((count) => {
     setSplitCount(Math.max(1, Math.min(12, Math.round(count) || 1)));
-  }, []);
+  }, [setSplitCount]);
 
   const runBusy = useCallback(async (key, task) => {
     if (busyRef.current[key]) return;
@@ -504,7 +495,7 @@ export function DramaStudio({
       busyRef.current = next;
       setBusy(next);
     }
-  }, [t]);
+  }, [t, setBusy]);
 
   const saveProjectNow = useCallback(() => runBusy("save-project", async () => {
     await persistNow(projectRef.current, { quiet: false });
@@ -551,7 +542,7 @@ export function DramaStudio({
     setInheritAssets(Boolean(source));
     setActiveSeries(name);
     setNewProjectOpen(true);
-  }, [activeSeries, projects, setInheritAssets, setInheritSource, setNewDialogMode, setNewProjectName, setNewProjectOpen]);
+  }, [activeSeries, projects, setInheritAssets, setInheritSource, setNewDialogMode, setNewProjectName, setNewProjectOpen, setActiveSeries]);
 
 
   const submitNewProject = useCallback(async () => {
@@ -640,7 +631,7 @@ export function DramaStudio({
     } finally {
       setNewProjectBusy(false);
     }
-  }, [activeSeries, dirty, inheritAssets, inheritSource, models, newDialogMode, newProjectBusy, newProjectName, persistNow, projects, setNewProjectBusy, setNewProjectOpen, t]);
+  }, [activeSeries, dirty, inheritAssets, inheritSource, models, newDialogMode, newProjectBusy, newProjectName, persistNow, projects, setNewProjectBusy, setNewProjectOpen, t, setActiveSeries, setActiveTab, setDirty, setProject, setProjects, setSeriesLibrary, setView]);
 
   const generateAiDramaDraft = useCallback((payload) => (
     postJson("/api/drama/ai-draft", payload)
@@ -674,12 +665,12 @@ export function DramaStudio({
       }
     };
     importProject();
-  }, [initialImport, loading, models, onImportHandled, promptLanguage, setWatchers, t]);
+  }, [initialImport, loading, models, onImportHandled, promptLanguage, setWatchers, t, setActiveTab, setDirty, setProject, setProjects, setView]);
 
   const openSeries = useCallback((series) => {
     setActiveSeries(series);
     setView("episodes");
-  }, []);
+  }, [setActiveSeries, setView]);
 
   const switchProject = useCallback(async (projectId, { tab = "" } = {}) => {
     if (!projectId) return;
@@ -723,7 +714,7 @@ export function DramaStudio({
       // 路由指向的分集不存在时回到列表，避免停在加载不出来的详情页。
       if (!projectRef.current) setView("list");
     }
-  }, [dirty, persistNow, setWatchers, view, t]);
+  }, [dirty, persistNow, setWatchers, view, t, setActiveSeries, setActiveTab, setDirty, setProject, setProjects, setSeriesLibrary, setView]);
 
   // 系列资产是详情页的第一个页签；切入时拉取最新系列角色与场景，本地未保存内容先落盘，拉取期间有新输入则不覆盖。
   const openAssets = useCallback(() => {
@@ -799,7 +790,7 @@ export function DramaStudio({
         toast(error?.message || t("拉取最新数据失败，请稍后重试。"), "error", 5000);
       }
     })();
-  }, [persistNow, setCurrentProject, syncSeriesFromProject, t]);
+  }, [persistNow, setCurrentProject, syncSeriesFromProject, t, setActiveTab, setSeriesLibrary]);
 
   const handleTabChange = useCallback((nextTab) => {
     if (nextTab === "assets") {
@@ -808,13 +799,13 @@ export function DramaStudio({
     }
     tabSyncSeqRef.current += 1;
     setActiveTab(nextTab);
-  }, [openAssets]);
+  }, [openAssets, setActiveTab]);
 
   // T3.7：剧本页「去编辑」→ 系列资产 · 剧情状态子页。
   const goAssetsCarry = useCallback(() => {
     setAssetsJump((previous) => ({ sub: "carry", seq: previous.seq + 1 }));
     openAssets();
-  }, [openAssets]);
+  }, [openAssets, setAssetsJump]);
   const seriesEpisodeCount = projects.filter((item) => parseDramaTitle(item.title).series === activeSeries).length;
 
   // T1.2：外部路由（浏览器后退 / 直接粘贴链接）驱动内部视图；project 优先，其次 series，最后回列表。
@@ -875,21 +866,21 @@ export function DramaStudio({
     processedTargetRef.current = token;
     setView("detail");
     switchProject(projectId);
-  }, [initialTarget, switchProject]);
+  }, [initialTarget, switchProject, setView]);
 
   const backToEpisodes = useCallback(async () => {
     if (dirty && projectRef.current) {
       await persistNow(projectRef.current, { quiet: false });
     }
     setView("episodes");
-  }, [dirty, persistNow]);
+  }, [dirty, persistNow, setView]);
 
   const backToList = useCallback(async () => {
     if (dirty && projectRef.current) {
       await persistNow(projectRef.current, { quiet: false });
     }
     setView("list");
-  }, [dirty, persistNow]);
+  }, [dirty, persistNow, setView]);
 
   const deleteProject = useCallback(async () => {
     const target = projectRef.current;
@@ -929,7 +920,7 @@ export function DramaStudio({
         }
       },
     });
-  }, [projects, setWatchers, setConfirmDialog, t]);
+  }, [projects, setWatchers, setConfirmDialog, t, setActiveSeries, setDirty, setProject, setProjects, setView]);
 
 
   const uploadFile = useCallback(async (file) => {
@@ -1283,7 +1274,7 @@ export function DramaStudio({
       undoDeleteTimerRef.current = null;
     }
     setUndoDelete(null);
-  }, []);
+  }, [setUndoDelete]);
 
   // 切换项目 / 视图 / 页签后，旧的删除撤销机会作废；卸载时清掉定时器。
   useEffect(() => {
@@ -1313,7 +1304,7 @@ export function DramaStudio({
       undoDeleteTimerRef.current = null;
       setUndoDelete(null);
     }, 8000);
-  }, [setCurrentProject]);
+  }, [setCurrentProject, setUndoDelete]);
 
   /** 撤销单镜删除：只把被删镜头按原位置插回并重算衔接，不整表回滚其它编辑。 */
   const undoDeleteShot = useCallback(() => {
