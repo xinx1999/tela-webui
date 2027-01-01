@@ -21,6 +21,7 @@ import {
   buildCanvasUpscalePayload,
   buildCanvasVideoPayload,
   canUpscaleAsset,
+  canvasJobDisplayTitle,
   normalizeCanvasMegapixels,
   resolveCanvasVideoMode,
 } from "./canvasPayload.js";
@@ -189,6 +190,13 @@ export function useCanvasGeneration({
     submittingRef.current = true;
     setBusyNodeId(nodeId);
     try {
+      const groupTitle = current.nodes.find(
+        (node) => node.type === "group" && (node.group_members || []).includes(nodeId)
+      )?.title || "";
+      const displayTitle = canvasJobDisplayTitle(current.title, target.title, {
+        groupTitle,
+        nodeType: target.type,
+      });
       if (mentionResult.ignoredTokens.length) {
         const detail = mentionResult.ignoredTokens
           .slice(0, 3)
@@ -207,6 +215,7 @@ export function useCanvasGeneration({
         const payload = buildCanvasImagePayload({
           models,
           prompt: promptText,
+          displayTitle,
           refs,
           aspect: target.options?.aspect || "1:1",
           megapixels: normalizeCanvasMegapixels("image", target.options?.megapixels),
@@ -247,6 +256,7 @@ export function useCanvasGeneration({
         const payload = buildCanvasVideoPayload({
           models,
           prompt: promptText,
+          displayTitle,
           firstFrame,
           lastFrame,
           refs,

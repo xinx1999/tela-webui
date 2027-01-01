@@ -10,6 +10,7 @@ import {
   buildCanvasVideoPayload,
   canUpscaleAsset,
   canvasCheckpointGroups,
+  canvasJobDisplayTitle,
   canvasPresetSummary,
   checkpointLabel,
   checkpointSizeLabel,
@@ -103,6 +104,30 @@ const VIDEO_INT8 = MODELS.checkpoints[3];
 const IDEOGRAM = MODELS.checkpoints[4];
 
 describe("canvas payload builders", () => {
+  it("uses project and card names as the library display title", () => {
+    const displayTitle = canvasJobDisplayTitle(
+      "雨夜画布",
+      "02｜视频 · 5秒",
+      { groupTitle: "02｜雨夜重逢", nodeType: "video" },
+    );
+    expect(displayTitle).toBe("第 2 镜「雨夜重逢」 · 视频 · 雨夜画布");
+    expect(buildCanvasImagePayload({
+      models: MODELS,
+      prompt: "关键帧",
+      displayTitle,
+    }).display_title).toBe(displayTitle);
+    expect(buildCanvasVideoPayload({
+      models: MODELS,
+      prompt: "缓慢推进",
+      displayTitle,
+    }).display_title).toBe(displayTitle);
+    expect(canvasJobDisplayTitle(
+      "雨夜画布",
+      "人物锚点｜主角",
+      { groupTitle: "人物锚点｜先建主角", nodeType: "image" },
+    )).toBe("人物锚点｜主角 · 雨夜画布");
+  });
+
   it("builds an image payload from the H3-Image preset and keeps upstream refs", () => {
     const payload = buildCanvasImagePayload({
       models: MODELS,

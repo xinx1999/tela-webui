@@ -246,7 +246,10 @@ class PreviewRefineTests(unittest.TestCase):
             retry = manager.refine_preview_job(preview["id"], "refine")
             retry_current = self._wait(manager, retry["id"])
             self.assertEqual(retry_current["status"], "completed", retry_current.get("error"))
-            self.assertFalse(latent.is_file())
+            deadline = time.monotonic() + 5
+            while latent.exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertFalse(latent.exists(), "pass-1 latent should be cleaned after successful retry refine")
         finally:
             manager.shutdown()
 

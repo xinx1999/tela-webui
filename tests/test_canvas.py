@@ -18,6 +18,43 @@ from webui.workspaces.canvas import CanvasProjectStore, normalize_canvas_project
 
 
 class CanvasProjectTests(unittest.TestCase):
+    def test_job_display_titles_use_project_and_card_names(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            store = CanvasProjectStore(Path(temporary))
+            store.create(
+                {
+                    "title": "《虞美人》短片",
+                    "nodes": [
+                        {
+                            "id": "group-3",
+                            "type": "group",
+                            "title": "03｜背飞双燕帖云寒",
+                            "group_members": ["image-3", "video-3"],
+                        },
+                        {
+                            "id": "image-3",
+                            "type": "image",
+                            "title": "03｜关键帧",
+                            "job_id": "job-image-3",
+                        },
+                        {
+                            "id": "video-3",
+                            "type": "video",
+                            "title": "03｜视频 · 5秒",
+                            "job_id": "job-video-3",
+                            "asset": {"source_job_id": "job-video-3"},
+                        },
+                    ],
+                }
+            )
+            self.assertEqual(
+                store.job_display_titles(),
+                {
+                    "job-image-3": "第 3 镜「背飞双燕帖云寒」 · 关键帧 · 《虞美人》短片",
+                    "job-video-3": "第 3 镜「背飞双燕帖云寒」 · 视频 · 《虞美人》短片",
+                },
+            )
+
     def test_project_update_rejects_stale_revision(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             store = CanvasProjectStore(Path(temporary))

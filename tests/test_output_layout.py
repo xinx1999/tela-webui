@@ -390,6 +390,17 @@ class EpisodeQueueTests(unittest.TestCase):
         log = (origin_output_dir(self.output_root, JOB_ORIGIN_DRAMA) / f"{job['id']}.log")
         self.assertIn("[drama]", log.read_text(encoding="utf-8"))
 
+    def test_canvas_display_title_becomes_the_library_title(self) -> None:
+        payload = {
+            **self._base_payload(),
+            "origin": JOB_ORIGIN_CANVAS,
+            "display_title": "《虞美人》短片 · 03｜视频 · 5秒",
+        }
+        job = self.app.jobs.create_job(payload, capabilities={})
+        self.assertEqual(job["title"], "《虞美人》短片 · 03｜视频 · 5秒")
+        self.assertEqual(job["display_title"], "《虞美人》短片 · 03｜视频 · 5秒")
+        self.assertEqual(job["params"]["display_title"], "《虞美人》短片 · 03｜视频 · 5秒")
+
     def test_first_frame_is_patched_into_storyboard_right_before_the_shot_runs(self) -> None:
         dep_id = "20261223-000000-job002"
         shot_id = "20261223-000000-job003"

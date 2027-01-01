@@ -182,6 +182,7 @@ RENDER_PAYLOAD_FIELDS = frozenset(
         "chained_upscale",
         "refined_from",
         "drama_project_id",
+        "display_title",
         "origin",
     }
 ) | _COMMON_FIELDS

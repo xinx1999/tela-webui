@@ -402,6 +402,7 @@ describe("canvas prompt viewer and image lightbox", () => {
       expect(postJson).toHaveBeenCalledWith("/api/jobs", expect.objectContaining({
         mode: "image",
         steps: 7,
+        display_title: "图片 · 雨夜画布",
         ...alignedResolution("1:1", "8"),
       }));
     });

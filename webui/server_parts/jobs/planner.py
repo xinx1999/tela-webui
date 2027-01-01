@@ -544,8 +544,11 @@ class JobPlannerMixin(JobPlannerStagesMixin):
             drama_shot_total = max(0, int(payload.get("drama_shot_total") or 0))
         except (TypeError, ValueError):
             drama_shot_total = 0
+        display_title = " ".join(str(payload.get("display_title") or "").split())[:120]
+        if display_title:
+            normalized["display_title"] = display_title
         first_frame_from_job = str(payload.get("first_frame_from_job") or "").strip()[:120]
-        base_title = normalized["prompt"].replace("\n", " ").strip()
+        base_title = display_title or normalized["prompt"].replace("\n", " ").strip()
         if len(base_title) > 72:
             base_title = base_title[:71] + "…"
         batch_index = int(normalized.get("batch_index") or 1)
@@ -576,6 +579,7 @@ class JobPlannerMixin(JobPlannerStagesMixin):
             "kind": "render",
             "origin": origin,
             "title": title,
+            "display_title": display_title,
             "status": "queued",
             "progress": 0,
             "error": "",

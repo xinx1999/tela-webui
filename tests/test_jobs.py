@@ -193,6 +193,40 @@ class JobPipelineTests(unittest.TestCase):
         self.assertEqual(captured[0]["drama_shot_total"], 6)
         self.assertNotIn("first_frame_from_job", captured[0])
 
+    def test_sync_canvas_display_titles_only_updates_canvas_jobs(self) -> None:
+        with self.manager.lock:
+            self.manager.jobs["canvas-title-job"] = {
+                "id": "canvas-title-job",
+                "origin": "canvas",
+                "title": "一段很长的视频提示词",
+                "status": "completed",
+                "created_at": "2026-01-01T00:00:00Z",
+                "params": {"origin": "canvas", "prompt": "一段很长的视频提示词"},
+            }
+            self.manager.jobs["studio-title-job"] = {
+                "id": "studio-title-job",
+                "origin": "studio",
+                "title": "创作台提示词",
+                "status": "completed",
+                "created_at": "2026-01-01T00:00:00Z",
+                "params": {"origin": "studio", "prompt": "创作台提示词"},
+            }
+        self.manager.sync_canvas_display_titles(
+            {
+                "canvas-title-job": "《虞美人》短片 · 03｜视频 · 5秒",
+                "studio-title-job": "不应改写",
+            }
+        )
+        self.assertEqual(
+            self.manager.jobs["canvas-title-job"]["title"],
+            "《虞美人》短片 · 03｜视频 · 5秒",
+        )
+        self.assertEqual(
+            self.manager.jobs["canvas-title-job"]["params"]["display_title"],
+            "《虞美人》短片 · 03｜视频 · 5秒",
+        )
+        self.assertEqual(self.manager.jobs["studio-title-job"]["title"], "创作台提示词")
+
 
 
 class JobListPaginationTests(unittest.TestCase):

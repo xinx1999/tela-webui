@@ -87,6 +87,34 @@ class JobStoreMixin:
         jobs = [public_job(job) for job in ordered[:200]]
         return {"jobs": jobs, "total": len(ordered), "offset": 0, "limit": 200}
 
+    def sync_canvas_display_titles(self, titles: dict[str, str]) -> None:
+        """按当前画布卡片回填已有画布任务的作品库标题。"""
+        changed = False
+        with self.lock:
+            for job_id, raw_title in titles.items():
+                job = self.jobs.get(job_id)
+                if not job or _job_origin(job) != JOB_ORIGIN_CANVAS:
+                    continue
+                title = str(raw_title or "").strip()[:120]
+                if not title:
+                    continue
+                params = job.get("params")
+                if not isinstance(params, dict):
+                    params = {}
+                    job["params"] = params
+                if (
+                    job.get("title") == title
+                    and job.get("display_title") == title
+                    and params.get("display_title") == title
+                ):
+                    continue
+                job["title"] = title
+                job["display_title"] = title
+                params["display_title"] = title
+                changed = True
+            if changed:
+                self._persist()
+
     def _persist(self) -> None:
         with self.lock:
             ordered = sorted(

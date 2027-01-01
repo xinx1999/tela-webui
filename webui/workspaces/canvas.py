@@ -353,6 +353,51 @@ class CanvasProjectStore:
             projects.sort(key=lambda item: item.get("updated_at") or "", reverse=True)
             return projects
 
+    def job_display_titles(self, project: dict[str, Any] | None = None) -> dict[str, str]:
+        """返回画布卡片当前关联任务的友好作品库标题（可只计算单个项目）。"""
+        titles: dict[str, str] = {}
+        projects = [project] if isinstance(project, dict) else self.list()
+        for current in projects:
+            project_title = _canvas_text(current.get("title"), 120) or "未命名画布"
+            nodes = current.get("nodes") or []
+            parent_groups: dict[str, str] = {}
+            for group in nodes:
+                if not isinstance(group, dict) or group.get("type") != "group":
+                    continue
+                group_title = _canvas_text(group.get("title"), 120)
+                for member_id in group.get("group_members") or []:
+                    if group_title:
+                        parent_groups[_canvas_text(member_id, 80)] = group_title
+            for node in nodes:
+                if not isinstance(node, dict) or node.get("type") not in {"image", "video"}:
+                    continue
+                fallback = "图片" if node.get("type") == "image" else "视频"
+                node_title = _canvas_text(node.get("title"), 120) or fallback
+                group_title = parent_groups.get(node["id"], "")
+                shot = re.fullmatch(r"0*(\d+)\s*[｜|]\s*(.+)", group_title)
+                if shot:
+                    if node.get("type") == "video":
+                        role = "视频"
+                    elif "尾帧" in node_title:
+                        role = "尾帧"
+                    elif "首帧" in node_title or "关键帧" in node_title:
+                        role = "关键帧"
+                    else:
+                        role = "图片"
+                    card_title = f"第 {int(shot.group(1))} 镜「{shot.group(2).strip()}」 · {role}"
+                    display_title = f"{card_title} · {project_title}"[:120]
+                else:
+                    display_title = f"{node_title} · {project_title}"[:120]
+                asset = node.get("asset") if isinstance(node.get("asset"), dict) else {}
+                job_ids = (
+                    _canvas_text(node.get("job_id"), 120),
+                    _canvas_text(asset.get("source_job_id"), 120),
+                )
+                for job_id in job_ids:
+                    if job_id:
+                        titles[job_id] = display_title
+        return titles
+
     def get(self, project_id: str) -> dict[str, Any]:
         path = self._path(project_id)
         value = read_json(path, None)

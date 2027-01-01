@@ -283,6 +283,7 @@ class App(AppJobsMixin, AppUploadsMixin, AppModelsMixin, AppAiMixin, AppRefmodsM
         self.drama_series = DramaSeriesStore()
         self._ai_service = AiService(settings=self.settings, drama_series=self.drama_series)
         self.canvas = CanvasProjectStore()
+        self.jobs.sync_canvas_display_titles(self.canvas.job_display_titles())
         self._drama_service = DramaService(
             drama=self.drama,
             drama_series=self.drama_series,

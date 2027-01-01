@@ -127,7 +127,10 @@ class HttpPostMixin:
 
     def _post_canvas_update(self, ctx: _RequestContext) -> None:
         project_id = urllib.parse.unquote(ctx.match.group(1))
-        self._send_json(200, self.app.canvas.update(project_id, self._read_json()))
+        project = self.app.canvas.update(project_id, self._read_json())
+        # 卡片 / 项目改名后立即同步关联画布任务的作品库标题。
+        self.app.jobs.sync_canvas_display_titles(self.app.canvas.job_display_titles(project))
+        self._send_json(200, project)
 
     def _post_download_cancel(self, ctx: _RequestContext) -> None:
         self._drain_body()

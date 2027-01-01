@@ -76,6 +76,7 @@ class PayloadSchemaTests(unittest.TestCase):
             "batch_total": 3,
             "origin": "studio",
             "drama_project_id": "drama-1",
+            "display_title": "画布短片 · 03｜视频",
         }
         clean, ignored = normalize_payload("render", payload)
         self.assertEqual(ignored, [])

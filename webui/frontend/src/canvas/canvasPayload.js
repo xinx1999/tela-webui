@@ -42,6 +42,25 @@ export const CANVAS_VIDEO_REF_LIMIT = 8;
 const CANVAS_STEP_MIN = 1;
 const CANVAS_STEP_MAX = 50;
 
+export function canvasJobDisplayTitle(projectTitle, nodeTitle, { groupTitle = "", nodeType = "" } = {}) {
+  const project = String(projectTitle || "").replace(/\s+/g, " ").trim();
+  const node = String(nodeTitle || "").replace(/\s+/g, " ").trim();
+  const group = String(groupTitle || "").replace(/\s+/g, " ").trim();
+  const shot = /^0*(\d+)\s*[｜|]\s*(.+?)\s*$/.exec(group);
+  if (shot) {
+    const role = nodeType === "video"
+      ? "视频"
+      : (/尾帧/.test(node) ? "尾帧" : (/首帧|关键帧/.test(node) ? "关键帧" : "图片"));
+    return [`第 ${Number(shot[1])} 镜「${shot[2]}」`, role, project]
+      .filter(Boolean)
+      .join(" · ");
+  }
+  return [node || group, project]
+    .map((value) => String(value || "").replace(/\s+/g, " ").trim())
+    .filter(Boolean)
+    .join(" · ");
+}
+
 export function normalizeCanvasMegapixels(type, value) {
   const mode = type === "video" ? "video" : "image";
   const options = CANVAS_MEGAPIXELS[mode];
@@ -423,6 +442,7 @@ export function resolveCanvasVideoPreset(models, mode = "t2va", { checkpoint = "
 export function buildCanvasImagePayload({
   models,
   prompt,
+  displayTitle = "",
   refs = [],
   aspect = "1:1",
   megapixels = "4",
@@ -436,6 +456,7 @@ export function buildCanvasImagePayload({
   return {
     mode: "image",
     origin: "canvas",
+    display_title: String(displayTitle || "").replace(/\s+/g, " ").trim(),
     precision: preset.precision,
     prompt: text,
     negative_prompt: "",
@@ -461,6 +482,7 @@ export function buildCanvasImagePayload({
 export function buildCanvasVideoPayload({
   models,
   prompt,
+  displayTitle = "",
   firstFrame = "",
   lastFrame = "",
   refs = [],
@@ -491,6 +513,7 @@ export function buildCanvasVideoPayload({
   return {
     mode,
     origin: "canvas",
+    display_title: String(displayTitle || "").replace(/\s+/g, " ").trim(),
     precision: preset.precision,
     prompt: text,
     negative_prompt: "",
