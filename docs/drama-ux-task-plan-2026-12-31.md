@@ -1,7 +1,7 @@
 # 短剧创作 UI / 流程优化实施方案（v2 · 定稿）
 
 > 日期：2026-12-31 · 状态：**已按建议拍板，可直接排期执行**（v1 待拍板版作废，以本版为准）
-> 进度：**S1–S6 全部落地并补齐测试**（2026-12-31）。S4：T3.1 分镜卡层级重组、T3.2 术语统一、T3.5 toast 合并、T3.6 秒数容错、T3.3 设定降噪、T3.4 时间线拖拽、T3.7 剧情状态迁移。S5：T3.8 卡片 memo、T4.1 分集卡阶段/封面、T4.2 资产卡折叠+共享提示。S6：T4.3 aria/tabpanel/live、T4.4 文档收尾（截图重拍待有演示数据的环境补）。
+> 进度：**S1–S6 全部落地并补齐测试**（2026-12-31）。S4：T3.1 分镜卡层级重组、T3.2 术语统一、T3.5 toast 合并、T3.6 秒数容错、T3.3 设定降噪、T3.4 时间线拖拽、T3.7 剧情状态迁移。S5：T3.8 卡片 memo、T4.1 分集卡阶段/封面、T4.2 资产卡折叠+共享提示。S6：T4.3 aria/tabpanel/live、T4.4 文档收尾、截图重拍（2027-01-01 补齐 `drama.png` / `drama-shots.png` / `drama-review.png`）。
 > 范围：`webui/frontend/src/drama/`、`webui/frontend/src/styles/drama-*.css`、`i18n/locales/en.js`、`docs/usage.md`、`docs/screenshots/`
 > 阅读顺序：§1 已拍板决策 → §3 执行总览 → 按 Sprint 做 §4 任务卡；§2 是本轮新发现问题与任务映射
 
@@ -358,6 +358,6 @@ npm run build && npm run check:gzip
 | S3 | T2.2 折叠卡头快捷审片+成片置顶 / T2.3 批量条吸底 / T2.4 整集进度+ETA+停止整集 / T2.6 成片卡 / T2.1 审片模式 | ✅ |
 | S4 | T3.1 分镜卡层级重组（头部 2 徽章 + ⋯ 菜单 + 展开体重排）/ T3.2 术语统一 / T3.5 批量 toast 合并 / T3.6 秒数输入容错 / T3.3 设定常用+高级分组 / T3.4 时间线拖拽排序+拖时长 / T3.7 剧情状态迁到系列资产 | ✅ |
 | S5 | T3.8 ShotCard memo / T4.1 分集卡封面优先级+细阶段+系列卡统计 / T4.2 资产卡折叠+系列共享提示+子页签分级 | ✅ |
-| S6 | T4.3 aria-controls/tabpanel、进度 live 区域、审片键位帮助、prefers-reduced-motion / T4.4 usage.md 术语表与行为同步 | ✅（截图重拍待办） |
+| S6 | T4.3 aria-controls/tabpanel、进度 live 区域、审片键位帮助、prefers-reduced-motion / T4.4 usage.md 术语表与行为同步 / 截图重拍 | ✅ |
 
-**待办**：`docs/screenshots/drama.png` 重拍并新增 `drama-shots.png`、`drama-review.png`——需要带演示成片/关键帧数据的环境，本次跳过。
+**截图已补齐（2027-01-01）**：`docs/screenshots/drama.png` 已重拍并新增 `drama-shots.png`、`drama-review.png`（1280×900，演示数据为临时生成的占位画面，不含个人素材），已写入 `docs/usage.md`。
